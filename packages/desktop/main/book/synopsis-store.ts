@@ -91,6 +91,17 @@ export interface PublishSynopsisInput {
   readonly openingContract: ArchitectOpeningContract
 }
 
+export interface FinalizeSynopsisInput {
+  /** Used only when the independent version chain is truly empty (v0). */
+  readonly fallbackText: string
+  readonly expectedVersion: number
+  readonly fallbackSource: 'author' | 'synopsis' | 'architect'
+  readonly draftIndex: number
+  readonly draftRevision: number
+  readonly createdAt: string
+  readonly openingContract: ArchitectOpeningContract
+}
+
 /**
  * Owns the compatibility invariant between `.swarm/book.json.synopsis` and
  * `synopsisState.activeVersion`. All mutations are OCC guarded.
@@ -148,6 +159,62 @@ export class SynopsisStore {
       path: plan.path,
       content: `${JSON.stringify(nextBookJson, null, 2)}\n`,
       text: plan.text,
+      state,
+    }
+  }
+
+  /**
+   * Bind Book Bible finalization to the current independent synopsis. The
+   * draft text is only a compatibility fallback for an empty store; an author
+   * version already saved through OCC remains byte-for-byte authoritative.
+   */
+  planFinalize(input: FinalizeSynopsisInput): SynopsisFilePlan {
+    const bookJson = this.readBookJson()
+    const current = snapshotFromBookJson(bookJson, 'pre-bible')
+    assertExpectedVersion(current.state, input.expectedVersion)
+
+    const hasIndependentVersion = current.state.activeVersion !== 0
+    const fallbackText = input.fallbackText.trim()
+    if (hasIndependentVersion && current.text.trim().length === 0) {
+      throw new Error('A non-empty synopsis is required to finalize BookBible')
+    }
+    if (!hasIndependentVersion && fallbackText.length === 0) {
+      throw new Error('A non-empty synopsis is required to finalize BookBible')
+    }
+
+    const text = hasIndependentVersion ? current.text : fallbackText
+    const versionedState = hasIndependentVersion
+      ? current.state
+      : appendVersionToState(current.state, {
+          text,
+          source: input.fallbackSource,
+          createdAt: input.createdAt,
+          baseVersion: current.state.activeVersion,
+          draftIndex: input.draftIndex,
+          draftRevision: input.draftRevision,
+        })
+    const synopsisState = withMinimumPhase(versionedState, 'pre-chapter-one')
+    const definition = ArchitectOpeningContractSchema.parse(input.openingContract)
+    const state = SynopsisStateSchema.parse({
+      ...synopsisState,
+      openingContract: {
+        schemaVersion: 1,
+        architectDraftIndex: input.draftIndex,
+        architectRevision: input.draftRevision,
+        publishedWithSynopsisVersion: synopsisState.activeVersion,
+        definition,
+        progress: definition.promises.map((promise) => ({
+          promiseId: promise.id,
+          status: 'pending' as const,
+        })),
+        deviations: [],
+      },
+    })
+    const nextBookJson = withSynopsisState(bookJson, text, state)
+    return {
+      path: '.swarm/book.json',
+      content: `${JSON.stringify(nextBookJson, null, 2)}\n`,
+      text,
       state,
     }
   }

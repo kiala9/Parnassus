@@ -172,6 +172,10 @@ const api = {
       input: IpcRequest['pipeline:revise-book-synopsis'],
     ): Promise<IpcResponse['pipeline:revise-book-synopsis']> =>
       ipcRenderer.invoke('pipeline:revise-book-synopsis', input),
+    saveAuthorSynopsis: (
+      input: IpcRequest['pipeline:save-author-synopsis'],
+    ): Promise<IpcResponse['pipeline:save-author-synopsis']> =>
+      ipcRenderer.invoke('pipeline:save-author-synopsis', input),
     resumeArchitect: (
       bookId: string,
       draftIndex: number,

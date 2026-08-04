@@ -31,6 +31,7 @@ import {
   serializeVolumeMapDocument,
 } from '@muses/writing-formats'
 import { gateWorkshopBookBible } from '../ipc/bookbible-format-gate.js'
+import { SynopsisStore } from '../book/synopsis-store.js'
 import { BookBibleDraftStore } from './bookbible-draft-store.js'
 import { finalizeArchitectDraft } from './architect-finalization.js'
 
@@ -358,7 +359,7 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
     expect(runtime.state().bookBible.storyFrame).toContain('沈砚')
   })
 
-  it('atomically publishes the selected V2 revision synopsis with the final Bible', () => {
+  it('binds finalization to the newer author synopsis without overwriting it from the draft', () => {
     const candidate = foundationV2()
     const gate = writeV2Candidate(candidate)
     writeBookMetadata({
@@ -407,21 +408,144 @@ describe('finalizeArchitectDraft (durable Chapter-0 UoW)', () => {
         phase: string
         activeVersion: number
         versions: Array<Record<string, unknown>>
+        openingContract?: {
+          publishedWithSynopsisVersion: number
+        }
       }
     }
     expect(result.mode).toBe('applied')
     expect(draftStore.read(root, 1)?.finalRevision).toBe(1)
-    expect(book.synopsis).toBe(candidate.synopsis)
+    expect(book.synopsis).toBe('作者种子')
     expect(book.synopsisState).toMatchObject({
       phase: 'pre-chapter-one',
-      activeVersion: 2,
+      activeVersion: 1,
+      openingContract: {
+        publishedWithSynopsisVersion: 1,
+      },
     })
-    expect(book.synopsisState.versions.at(-1)).toMatchObject({
+    expect(book.synopsisState.versions).toEqual([expect.objectContaining({
+      version: 1,
+      text: '作者种子',
+      source: 'legacy',
+    })])
+  })
+
+  it('falls back to the draft synopsis only when the independent store is empty', () => {
+    const candidate = foundationV2()
+    const gate = writeV2Candidate(candidate)
+    writeBookMetadata({
+      id: 'book-1',
+      title: '灰烬王冠',
+      synopsis: '',
+      createdAt: '2026-07-01T00:00:00.000Z',
+    })
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+
+    finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      revisionSource: 'architect',
+      chapter: 0,
+      expectedFoundationVersion: 2,
+      expectedSynopsisVersion: 0,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: {
+        storyFrame: candidate.story_frame,
+        volumeMap: candidate.volume_map,
+        roles: '',
+        bookRules: '',
+        pendingHooks: candidate.pending_hooks,
+      },
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })
+
+    const snapshot = new SynopsisStore(root).read('pre-chapter-one')
+    expect(snapshot).toMatchObject({
       text: candidate.synopsis,
-      source: 'author',
+      state: {
+        phase: 'pre-chapter-one',
+        activeVersion: 1,
+        openingContract: { publishedWithSynopsisVersion: 1 },
+      },
+    })
+    expect(snapshot.state.versions[0]).toMatchObject({
+      source: 'synopsis',
       draftIndex: 1,
       draftRevision: 1,
     })
+  })
+
+  it('does not replace an intentionally blank author version with the draft fallback', () => {
+    const candidate = foundationV2()
+    const gate = writeV2Candidate(candidate)
+    writeBookMetadata({
+      id: 'book-1',
+      title: '灰烬王冠',
+      synopsis: '',
+      createdAt: '2026-07-01T00:00:00.000Z',
+      synopsisState: {
+        schemaVersion: 1,
+        phase: 'pre-bible',
+        activeVersion: 1,
+        versions: [{
+          version: 1,
+          text: '',
+          source: 'author',
+          createdAt: '2026-07-18T00:00:00.000Z',
+          baseVersion: 0,
+        }],
+        pendingProposals: [],
+      },
+    })
+    const before = readFileSync(join(root, '.swarm', 'book.json'), 'utf8')
+    const runtime = realPipelineHarness(root, 'book-1')
+    const transaction = makeTransaction(root, 'book-1', runtime.snapshotStore)
+    const executeSpy = vi.spyOn(transaction.coordinator, 'execute')
+
+    expect(() => finalizeArchitectDraft({
+      bookId: 'book-1',
+      bookRoot: root,
+      draftIndex: 1,
+      revision: 1,
+      revisionCreatedAt: CREATED_AT,
+      revisionSource: 'architect',
+      chapter: 0,
+      expectedFoundationVersion: 2,
+      expectedSynopsisVersion: 1,
+      content: gate.content,
+      formatReport: gate.formatReport,
+      runtimeProjection: {
+        storyFrame: candidate.story_frame,
+        volumeMap: candidate.volume_map,
+        roles: '',
+        bookRules: '',
+        pendingHooks: candidate.pending_hooks,
+      },
+    }, {
+      pipeline: runtime.pipeline,
+      codexStore,
+      codexProposalStore,
+      editProposalStore,
+      draftStore,
+      transaction,
+      now: () => CREATED_AT,
+    })).toThrow(/non-empty synopsis is required/)
+
+    expect(executeSpy).not.toHaveBeenCalled()
+    expect(readFileSync(join(root, '.swarm', 'book.json'), 'utf8')).toBe(before)
+    expect(draftStore.list(root).finalIndex).toBeNull()
   })
 
   it('keeps the V2 synopsis, active version, and final revision untouched when commit fails', () => {

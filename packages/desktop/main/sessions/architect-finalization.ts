@@ -89,12 +89,6 @@ export function finalizeArchitectDraft(
     ? input.content
     : null
   const foundationVersion = v2Content ? 2 : 1
-  if (
-    v2Content
-    && (v2Content.synopsis?.trim().length ?? 0) === 0
-  ) {
-    throw new Error('Foundation V2 requires a non-empty synopsis before finalization')
-  }
   if (v2Content && !v2Content.opening_contract) {
     throw new Error('Foundation V2 requires an Architect opening contract before finalization')
   }
@@ -137,7 +131,14 @@ export function finalizeArchitectDraft(
     throw new Error(`Architect finalization chapter must be non-negative, got ${input.chapter}`)
   }
 
-  const contentHash = hashString(JSON.stringify(input.content))
+  const contentHash = hashString(JSON.stringify(
+    v2Content
+      ? {
+          content: input.content,
+          synopsisVersion: input.expectedSynopsisVersion,
+        }
+      : input.content,
+  ))
   if (
     previousReceipt !== null
     && previousReceipt.draftIndex === input.draftIndex
@@ -213,10 +214,10 @@ export function finalizeArchitectDraft(
     },
   )
   const synopsisPlan = isFoundationV2Content(input.content)
-    ? new SynopsisStore(input.bookRoot).planPublish({
-        text: input.content.synopsis!,
+    ? new SynopsisStore(input.bookRoot).planFinalize({
+        fallbackText: input.content.synopsis ?? '',
         expectedVersion: input.expectedSynopsisVersion!,
-        source: synopsisSourceForRevision(input.revisionSource ?? 'architect'),
+        fallbackSource: synopsisSourceForRevision(input.revisionSource ?? 'architect'),
         draftIndex: input.draftIndex,
         draftRevision: input.revision,
         createdAt,

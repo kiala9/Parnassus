@@ -139,6 +139,51 @@ describe('bookshelf IPC handlers', () => {
     expect(hasBookshelfUpdated()).toBe(true)
   })
 
+  it('allows pre-Chapter-1 save and restores history by appending a new version', async () => {
+    const h = await wire()
+    const bookRoot = makeBookRoot('one', {
+      bookId: 'book-1',
+      synopsis: '第一版',
+      synopsisState: {
+        schemaVersion: 1,
+        phase: 'pre-chapter-one',
+        activeVersion: 1,
+        versions: [{
+          version: 1,
+          text: '第一版',
+          source: 'author',
+          createdAt: '2026-08-04T00:00:00.000Z',
+        }],
+        pendingProposals: [],
+      },
+    })
+    const imported = await h.get('bookshelf:import')!({}, { paths: [bookRoot] })
+    const entryId = imported.imported[0].entryId
+
+    await h.get('bookshelf:update-synopsis')!({}, {
+      entryId,
+      synopsis: '第二版',
+      expectedVersion: 1,
+    })
+    await h.get('bookshelf:restore-synopsis')!({}, {
+      entryId,
+      version: 1,
+      expectedVersion: 2,
+    })
+
+    const state = await h.get('bookshelf:read-synopsis-state')!({}, { entryId })
+    expect(state).toMatchObject({
+      text: '第一版',
+      phase: 'pre-chapter-one',
+      activeVersion: 3,
+    })
+    expect(state.versions).toHaveLength(3)
+    expect(state.versions[2]).toMatchObject({
+      source: 'restore',
+      restoredFromVersion: 1,
+    })
+  })
+
   it('bookshelf:remove deletes index entry and broadcasts', async () => {
     const h = await wire()
     const bookRoot = makeBookRoot('one', { bookId: 'book-1' })

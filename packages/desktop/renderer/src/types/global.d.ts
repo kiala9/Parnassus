@@ -123,6 +123,9 @@ declare global {
         reviseBookSynopsis: (
           input: IpcRequest['pipeline:revise-book-synopsis'],
         ) => Promise<IpcResponse['pipeline:revise-book-synopsis']>
+        saveAuthorSynopsis: (
+          input: IpcRequest['pipeline:save-author-synopsis'],
+        ) => Promise<IpcResponse['pipeline:save-author-synopsis']>
         resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
         discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>
         reauditDraft: (

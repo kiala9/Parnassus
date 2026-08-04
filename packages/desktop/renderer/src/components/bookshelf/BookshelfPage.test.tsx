@@ -138,9 +138,17 @@ describe('App bookshelf wiring', () => {
     expect(appSource).toMatch(
       /<BookshelfPage[\s\S]*?onClose=\{\(\) => setActiveView\('workshop'\)\}[\s\S]*?onCreateBook=\{\(\) => setBookPickerTab\('new'\)\}/,
     )
-    expect(appSource).toMatch(/<SidebarContent[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
-    expect(appSource).toMatch(/<SidebarPeekPortal[\s\S]*onOpenBookshelf=\{\(\) => setActiveView\('bookshelf'\)\}/)
+    expect(appSource).toMatch(/<SidebarContent[\s\S]*onOpenBookshelf=\{\(\) => \{ void handleOpenBookshelf\(\) \}\}/)
+    expect(appSource).toMatch(/<SidebarPeekPortal[\s\S]*onOpenBookshelf=\{\(\) => \{ void handleOpenBookshelf\(\) \}\}/)
     expect(appSource).toMatch(/noActiveSessionProps[\s\S]*onCreateBook: \(\) => setBookPickerTab\('new'\)/)
+  })
+
+  it('guards both the Bookshelf UI action and Ctrl+L before unmounting Workshop', () => {
+    const appSource = readFileSync(__dirname + '/../../App.tsx', 'utf-8')
+    const openBlock = appSource.match(/const handleOpenBookshelf = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[activeView\]\)/)
+    expect(openBlock, 'handleOpenBookshelf callback not found').toBeTruthy()
+    expect(openBlock![0]).toMatch(/if \(!\(await runWorkshopDirtyGuard\(\)\)\) return[\s\S]*setActiveView\('bookshelf'\)/)
+    expect(appSource).toMatch(/else if \(key === 'l'\) \{[\s\S]*?void handleToggleBookshelf\(\)/)
   })
 
   it('openSessionFromSidebar returns to workshop view on success (bela #2)', () => {

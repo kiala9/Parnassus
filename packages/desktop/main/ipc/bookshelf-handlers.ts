@@ -68,11 +68,6 @@ export function wireBookshelfHandlers(options: WireBookshelfHandlersOptions): vo
         synopsisPhaseForEntry(entry),
       )
       const intent = input.intent ?? 'author-save'
-      if (snapshot.state.phase === 'pre-chapter-one' && intent !== 'migration') {
-        throw new Error(
-          '已定稿简介必须在 Story Frame 中创建“仅简介”revision，并采用后更新定稿',
-        )
-      }
       if (intent === 'migration') {
         const suggestion = readSynopsisMigrationSuggestion(entry.path, snapshot.text)
         if (!suggestion || suggestion.text.trim() !== input.synopsis.trim()) {
@@ -126,12 +121,6 @@ export function wireBookshelfHandlers(options: WireBookshelfHandlersOptions): vo
       const entry = store.read(input.entryId)
       if (!entry) throw new Error(`bookshelf:restore-synopsis: not found: ${input.entryId}`)
       const synopsisStore = new SynopsisStore(entry.path)
-      const snapshot = synopsisStore.read(synopsisPhaseForEntry(entry))
-      if (snapshot.state.phase === 'pre-chapter-one') {
-        throw new Error(
-          '已定稿简介必须在 Story Frame 中创建“仅简介”revision，并采用后更新定稿',
-        )
-      }
       synopsisStore.restoreVersion({
         version: input.version,
         expectedVersion: input.expectedVersion,

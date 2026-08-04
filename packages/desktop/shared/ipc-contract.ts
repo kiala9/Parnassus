@@ -409,6 +409,22 @@ export interface SynopsisStateView {
   proposals: Array<SynopsisProposal & { stale: boolean }>
 }
 
+export type WorkshopSynopsisSaveInput =
+  | {
+      bookId: string
+      text: string
+      expectedVersion: number
+      source: 'author'
+    }
+  | {
+      bookId: string
+      text: string
+      expectedVersion: number
+      source: 'synopsis'
+      draftIndex: number
+      draftRevision: number
+    }
+
 export type ChapterTagLite =
   | 'opening' | 'buildup' | 'climax' | 'aftermath' | 'transit' | 'filler'
 
@@ -1260,6 +1276,7 @@ export interface IpcRequest {
     baseRevision: number
     instruction?: string
   }
+  'pipeline:save-author-synopsis': WorkshopSynopsisSaveInput
   'pipeline:resume-architect': { bookId: string; draftIndex: number }
   'pipeline:discard-generating-draft': { bookId: string; draftIndex: number }
   'pipeline:retry-architect': { bookId: string }
@@ -1788,6 +1805,7 @@ export interface IpcResponse {
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:stream-architect-cycle': { draftIndex: number }
   'pipeline:revise-book-synopsis': SynopsisCandidateSet
+  'pipeline:save-author-synopsis': SynopsisStateView
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }

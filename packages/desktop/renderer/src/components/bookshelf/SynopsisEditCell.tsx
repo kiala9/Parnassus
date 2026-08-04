@@ -58,8 +58,6 @@ export function SynopsisEditCell({
     }
   }, [editing, synopsis])
 
-  const canEditDirectly = phase !== 'pre-chapter-one'
-
   const saveText = async (
     text: string,
     intent: 'author-save' | 'migration' = 'author-save',
@@ -133,28 +131,17 @@ export function SynopsisEditCell({
         <button
           type="button"
           className="sec-display"
-          onClick={() => {
-            if (canEditDirectly) setEditing(true)
-          }}
-          aria-disabled={!canEditDirectly}
-          aria-label={
-            canEditDirectly
-              ? synopsis ? '编辑简介' : '添加简介'
-              : '简介已随 Bible 定稿，请在 Story Frame 中修订'
-          }
+          onClick={() => setEditing(true)}
+          aria-label={synopsis ? '编辑简介' : '添加简介'}
         >
           {synopsis ? (
             <span className="sec-synopsis-text">{synopsis}</span>
           ) : (
             <span className="sec-add-prompt">
-              {phase === 'pre-bible' || phase === 'pre-chapter-one'
-                ? '简介随 Bible 定稿发布'
-                : '添加简介'}
+              添加简介
             </span>
           )}
-          {canEditDirectly ? (
-            <IconEdit size={10} className="sec-pencil" aria-hidden="true" />
-          ) : null}
+          <IconEdit size={10} className="sec-pencil" aria-hidden="true" />
         </button>
         {(version ?? 0) > 0 || pendingProposals > 0 ? (
           <button
@@ -177,10 +164,6 @@ export function SynopsisEditCell({
           {phase === 'canonical' ? ' · 正式版本' : ''}
         </span>
       ) : null}
-      {phase === 'pre-chapter-one' ? (
-        <span className="sec-revision-hint">在 Story Frame 中修订，采用后再更新定稿</span>
-      ) : null}
-
       {!synopsis && suggestion ? (
         <div className="sec-migration">
           {!showSuggestion ? (
@@ -250,10 +233,6 @@ function SynopsisHistoryDialog(props: {
 
   const restore = async (targetVersion: number) => {
     if (!state) return
-    if (state.phase === 'pre-chapter-one') {
-      setError('已定稿简介请在 Story Frame 中创建“仅简介”revision，再采用并更新定稿。')
-      return
-    }
     setBusy(true)
     try {
       await window.muses?.bookshelf.restoreSynopsis({
@@ -360,7 +339,7 @@ function SynopsisHistoryDialog(props: {
                       <time>{new Date(version.createdAt).toLocaleString('zh-CN')}</time>
                     </div>
                     <p>{version.text || '（空简介）'}</p>
-                    {version.version !== state.activeVersion && state.phase !== 'pre-chapter-one' ? (
+                    {version.version !== state.activeVersion ? (
                       <button
                         type="button"
                         disabled={busy}
@@ -368,8 +347,6 @@ function SynopsisHistoryDialog(props: {
                       >
                         恢复为新版本
                       </button>
-                    ) : version.version !== state.activeVersion ? (
-                      <span className="sec-active-version">需从 Story Frame 修订</span>
                     ) : <span className="sec-active-version">当前版本</span>}
                   </li>
                 ))}

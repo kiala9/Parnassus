@@ -1178,6 +1178,56 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     rmSync(tmpRoot, { recursive: true, force: true })
   })
 
+  it('saves an authoritative author synopsis without creating or auditing a Book Bible revision', async () => {
+    mkdirSync(join(tmpRoot, '.swarm'), { recursive: true })
+    writeFileSync(join(tmpRoot, '.swarm', 'book.json'), JSON.stringify({
+      bookId,
+      bookTitle: '独立简介测试',
+      synopsis: '旧简介',
+      createdAt: '2026-08-04T00:00:00.000Z',
+    }))
+    const baseContent = editedContent({ roles: '初始角色' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-08-04T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+    }))
+    const pipeline = makeFakePipeline({})
+    registerWithBook(bookId, tmpRoot, pipeline)
+
+    const result = await handlers.get('pipeline:save-author-synopsis')!({}, {
+      bookId,
+      text: '作者亲自保存的新简介',
+      expectedVersion: 1,
+      source: 'author',
+    })
+
+    expect(result).toMatchObject({
+      text: '作者亲自保存的新简介',
+      phase: 'pre-bible',
+      activeVersion: 2,
+    })
+    expect(bookBibleDraftStore.read(tmpRoot, 1)).toMatchObject({
+      activeRevision: 1,
+      revisions: [{ version: 1 }],
+    })
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+    expect(pipeline.invokeRevisionRelevanceReviewer).not.toHaveBeenCalled()
+    expect(pipeline.dispatchStandalone).not.toHaveBeenCalled()
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:book-changed', null)
+    expect(new SynopsisStore(tmpRoot).read('pre-bible')).toMatchObject({
+      text: '作者亲自保存的新简介',
+      state: { activeVersion: 2 },
+    })
+  })
+
   it('autosaves manual edits to the working sidecar and explicit save commits a new revision', async () => {
     const baseContent = editedContent({ roles: '初始角色' })
     bookBibleDraftStore.write(tmpRoot, makeDraft({

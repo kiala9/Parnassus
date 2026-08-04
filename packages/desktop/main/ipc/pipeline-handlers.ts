@@ -2989,6 +2989,43 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:save-author-synopsis',
+    async (
+      _event,
+      input: IpcRequest['pipeline:save-author-synopsis'],
+    ): Promise<IpcResponse['pipeline:save-author-synopsis']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const saved = new SynopsisStore(current.summary.path).appendVersion({
+        text: input.text,
+        expectedVersion: input.expectedVersion,
+        source: input.source,
+        phase: current.summary.synopsisPhase ?? 'pre-bible',
+        ...(input.source === 'synopsis'
+          ? {
+              draftIndex: input.draftIndex,
+              draftRevision: input.draftRevision,
+            }
+          : {}),
+      })
+
+      bookManager.refreshMetadataFromDisk?.(input.bookId)
+      broadcastForHandler(null, 'event:book-changed', null)
+      broadcastForHandler(null, 'event:bookshelf-updated', undefined)
+
+      return {
+        text: saved.text,
+        phase: saved.state.phase,
+        activeVersion: saved.state.activeVersion,
+        versions: saved.state.versions,
+        proposals: saved.state.pendingProposals.map((proposal) => ({
+          ...proposal,
+          stale: proposal.baseVersion !== saved.state.activeVersion,
+        })),
+      }
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:resume-architect',
     async (
       _event,

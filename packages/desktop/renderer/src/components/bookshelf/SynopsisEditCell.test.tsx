@@ -49,7 +49,7 @@ describe('SynopsisEditCell', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
-  it('keeps a finalized pre-Chapter-1 synopsis read-only on the bookshelf', () => {
+  it('allows an author to edit a pre-Chapter-1 synopsis independently', () => {
     render(
       <SynopsisEditCell
         entryId="entry-1"
@@ -58,11 +58,9 @@ describe('SynopsisEditCell', () => {
         onSave={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByRole('button', {
-      name: '简介已随 Bible 定稿，请在 Story Frame 中修订',
-    }))
-    expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.getByText('在 Story Frame 中修订，采用后再更新定稿')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '编辑简介' }))
+    expect((screen.getByRole('textbox', { name: '编辑简介' }) as HTMLTextAreaElement).value)
+      .toBe('已定稿简介')
   })
 
   it('marks an explicitly accepted V1 suggestion as migration', async () => {

@@ -8,6 +8,7 @@ import { useGateListenerRepoint } from './hooks/use-gate-listener-repoint'
 import { usePipelineSurfaces } from './hooks/use-pipeline-surfaces'
 import { ConsolePanel } from './components/canvas/ConsolePanel'
 import { OutlinerRunProvider } from './components/canvas/outline-workshop/OutlinerRunContext'
+import { runWorkshopDirtyGuard } from './components/canvas/outline-workshop/workshop-dirty-registry'
 import { RightSidebar } from './components/right-sidebar/RightSidebar'
 import { GlobalSearchModal } from './components/overlays/GlobalSearchModal'
 import { AddToDialoguePopup } from './components/overlays/AddToDialoguePopup'
@@ -90,6 +91,18 @@ function AppContent() {
     'recent' | 'new' | null
   >(null)
   const [activeView, setActiveView] = useState<'workshop' | 'bookshelf'>('workshop')
+  const handleOpenBookshelf = useCallback(async () => {
+    if (activeView === 'bookshelf') return
+    if (!(await runWorkshopDirtyGuard())) return
+    setActiveView('bookshelf')
+  }, [activeView])
+  const handleToggleBookshelf = useCallback(async () => {
+    if (activeView === 'bookshelf') {
+      setActiveView('workshop')
+      return
+    }
+    await handleOpenBookshelf()
+  }, [activeView, handleOpenBookshelf])
   const [adoptingSession, setAdoptingSession] = useState<Session | null>(null)
   // Chapter Console is the sole global pipeline surface (auto-open + manual).
   // BookBible runs surface only inside ArchitectWorkshop — no global drawer.
@@ -218,12 +231,12 @@ function AppContent() {
         setBookPickerTab('recent')
       } else if (key === 'l') {
         e.preventDefault()
-        setActiveView((v) => v === 'bookshelf' ? 'workshop' : 'bookshelf')
+        void handleToggleBookshelf()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openSettings])
+  }, [handleToggleBookshelf, openSettings])
 
   const cancelLeave = () => {
     if (peekTimer.current !== null) {
@@ -436,7 +449,7 @@ function AppContent() {
         onDelete={onSessionDelete}
         onTogglePin={onSessionTogglePin}
         onOpenSettings={() => openSettings()}
-        onOpenBookshelf={() => setActiveView('bookshelf')}
+        onOpenBookshelf={() => { void handleOpenBookshelf() }}
       />
       {showPeek && (
         <SidebarPeekPortal
@@ -450,7 +463,7 @@ function AppContent() {
           onDelete={onSessionDelete}
           onTogglePin={onSessionTogglePin}
           onOpenSettings={() => openSettings()}
-          onOpenBookshelf={() => setActiveView('bookshelf')}
+          onOpenBookshelf={() => { void handleOpenBookshelf() }}
         />
       )}
       {activeView === 'bookshelf' ? (
