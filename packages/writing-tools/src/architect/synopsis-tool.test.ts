@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  SYNOPSIS_HARD_MAX_CHARS,
+  SYNOPSIS_HARD_MIN_CHARS,
+  countSynopsisVisibleCharacters,
+} from "@muses/writing-contracts";
 import { runTool } from "../index.js";
 import {
   submitSynopsisCandidatesTool,
@@ -18,6 +23,32 @@ const GOOD_COVERAGE = {
   hook:
     "在大雪融尽之前，他究竟能找到真凶，还是会先忘记自己是谁",
 };
+
+const LEGACY_BOUNDARY_COVERAGE = {
+  titleExplanation: "aaaaaa",
+  crisis: "aaaaaa",
+  cheatMechanism: "aaaaaa",
+  hook: "aaaaaa",
+};
+
+function legacyBoundarySubmission(length: number) {
+  return {
+    text: "a".repeat(length),
+    coverage: LEGACY_BOUNDARY_COVERAGE,
+  };
+}
+
+function legacyBoundaryCandidateSet(length: number) {
+  const base = "a".repeat(Math.max(0, length - 1));
+  return {
+    schemaVersion: 2 as const,
+    candidates: [
+      { id: "A" as const, presentation: "scene" as const, text: `${base}A`, coverage: LEGACY_BOUNDARY_COVERAGE },
+      { id: "B" as const, presentation: "reaction" as const, text: `${base}B`, coverage: LEGACY_BOUNDARY_COVERAGE },
+      { id: "C" as const, presentation: "progression" as const, text: `${base}C`, coverage: LEGACY_BOUNDARY_COVERAGE },
+    ],
+  };
+}
 
 describe("submit_synopsis", () => {
   it("accepts one story-first webnovel blurb with verbatim coverage evidence", () => {
@@ -93,6 +124,41 @@ describe("submit_synopsis", () => {
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.value.text).toContain("\n");
+  });
+
+  it("retains the V2 legacy hard gate through 520 visible-by-legacy characters", () => {
+    for (const length of [321, 520]) {
+      const outcome = runTool(submitSynopsisTool, legacyBoundarySubmission(length));
+      expect(outcome.ok, `legacy length ${length}`).toBe(true);
+    }
+  });
+
+  it("rejects V2 legacy synopsis text above 520 characters", () => {
+    const outcome = runTool(submitSynopsisTool, legacyBoundarySubmission(521));
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        path: "text",
+        expected: expect.stringContaining("80-520"),
+      }),
+    ]));
+  });
+
+  it("retains the V2 legacy hard gate for the three-candidate tool", () => {
+    for (const length of [321, 520]) {
+      const outcome = runTool(submitSynopsisCandidatesTool, legacyBoundaryCandidateSet(length));
+      expect(outcome.ok, `legacy candidate length ${length}`).toBe(true);
+    }
+    const tooLong = runTool(submitSynopsisCandidatesTool, legacyBoundaryCandidateSet(521));
+    expect(tooLong.ok).toBe(false);
+  });
+
+  it("keeps the V3 visible-character helper boundaries at 80 and 320", () => {
+    expect(SYNOPSIS_HARD_MIN_CHARS).toBe(80);
+    expect(SYNOPSIS_HARD_MAX_CHARS).toBe(320);
+    expect(countSynopsisVisibleCharacters("a".repeat(SYNOPSIS_HARD_MIN_CHARS))).toBe(80);
+    expect(countSynopsisVisibleCharacters("a".repeat(SYNOPSIS_HARD_MAX_CHARS))).toBe(320);
   });
 
   it("accepts exactly three presentation-distinct candidates", () => {

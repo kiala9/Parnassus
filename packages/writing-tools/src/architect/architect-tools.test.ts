@@ -136,6 +136,30 @@ describe("submit_story_frame", () => {
     });
   });
 
+  it("keeps the legacy synopsis gate and guidance truthful at the 160-character boundary", () => {
+    const outcome = runTool(submitStoryFrameTool, {
+      storyFrameDocument: storyFrame,
+      synopsis: {
+        text: "a".repeat(150),
+        coverage: {
+          titleExplanation: "aaaaaaaa",
+          crisis: "aaaaaaaa",
+          cheatMechanism: "aaaaaaaa",
+          hook: "aaaaaaaa",
+        },
+      },
+    });
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        path: "synopsis.text",
+        expected: "160-360 字的一段自然简介",
+        got: "150 字",
+      }),
+    ]));
+  });
+
   it("产出的 canonical sentinel-v2 文本往返不丢字段", () => {
     const outcome = runTool(submitStoryFrameTool, storyFrameSubmission);
     expect(outcome.ok).toBe(true);

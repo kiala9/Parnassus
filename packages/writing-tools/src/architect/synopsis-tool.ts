@@ -1,8 +1,4 @@
 import {
-  SYNOPSIS_HARD_MAX_CHARS,
-  SYNOPSIS_HARD_MIN_CHARS,
-  SYNOPSIS_TARGET_MAX_CHARS,
-  SYNOPSIS_TARGET_MIN_CHARS,
   SynopsisCandidateSetSchema,
   SynopsisSubmissionSchema,
   type SynopsisCandidate,
@@ -12,6 +8,18 @@ import {
 import { defineTool, type ToolError } from "../define-tool.js";
 
 const COVERAGE_EVIDENCE_FLOOR = 6;
+
+// V2 tool payloads are persisted/read compatibility data. Keep their former
+// generation gate and UTF-16/whitespace counting until the contextual V3 tool
+// is introduced in Task 3.
+const LEGACY_SYNOPSIS_TARGET_MIN_CHARS = 160;
+const LEGACY_SYNOPSIS_TARGET_MAX_CHARS = 360;
+const LEGACY_SYNOPSIS_HARD_MIN_CHARS = 80;
+const LEGACY_SYNOPSIS_HARD_MAX_CHARS = 520;
+
+function countLegacySynopsisCharacters(text: string): number {
+  return text.replace(/\s+/g, "").length;
+}
 
 const INTERNAL_META_PATTERNS: ReadonlyArray<{
   readonly pattern: RegExp;
@@ -80,17 +88,17 @@ function validateSynopsis(
 ): ToolError[] {
   const errors: ToolError[] = [];
   const text = normalizeSynopsisText(submission.text);
-  const compactLength = text.replace(/\s+/g, "").length;
+  const compactLength = countLegacySynopsisCharacters(text);
 
   if (
-    compactLength < SYNOPSIS_HARD_MIN_CHARS
-    || compactLength > SYNOPSIS_HARD_MAX_CHARS
+    compactLength < LEGACY_SYNOPSIS_HARD_MIN_CHARS
+    || compactLength > LEGACY_SYNOPSIS_HARD_MAX_CHARS
   ) {
     errors.push({
       path: `${pathPrefix}text`,
       expected:
-        `${SYNOPSIS_HARD_MIN_CHARS}-${SYNOPSIS_HARD_MAX_CHARS} 字；`
-        + `通常以 ${SYNOPSIS_TARGET_MIN_CHARS}-${SYNOPSIS_TARGET_MAX_CHARS} 字为目标`,
+        `${LEGACY_SYNOPSIS_HARD_MIN_CHARS}-${LEGACY_SYNOPSIS_HARD_MAX_CHARS} 字；`
+        + `通常以 ${LEGACY_SYNOPSIS_TARGET_MIN_CHARS}-${LEGACY_SYNOPSIS_TARGET_MAX_CHARS} 字为目标`,
       got: `${compactLength} 字`,
       fix: "保留具体处境、危机、能力作用和可追读的未完成动作，删去设定表与远端剧透",
     });

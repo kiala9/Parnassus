@@ -1,6 +1,4 @@
 import {
-  SYNOPSIS_TARGET_MAX_CHARS,
-  SYNOPSIS_TARGET_MIN_CHARS,
   StoryFrameSubmissionSchema,
   isCompleteStoryFrameDocument,
 } from "@muses/writing-contracts";
@@ -14,8 +12,12 @@ import { defineTool, serializerErrorOutcome, type ToolError } from "../define-to
  */
 const NARRATIVE_FIELD_FLOOR = 20;
 const NARRATIVE_FIELD_TARGET = 60;
+// Legacy Story Frame payloads retain their former synopsis gate and guidance;
+// V3 generation bounds live in the contextual Synopsis tool instead.
 const SYNOPSIS_FLOOR = 160;
 const SYNOPSIS_CEILING = 520;
+const LEGACY_SYNOPSIS_TARGET_MIN_CHARS = 160;
+const LEGACY_SYNOPSIS_TARGET_MAX_CHARS = 360;
 const COVERAGE_EVIDENCE_FLOOR = 8;
 const NARRATIVE_FIELDS: ReadonlyArray<readonly [number, string]> = [
   [0, "theme"],
@@ -52,7 +54,7 @@ export const submitStoryFrameTool = defineTool({
         thin.push({
           path: "synopsis.text",
           expected:
-            `${SYNOPSIS_TARGET_MIN_CHARS}-${SYNOPSIS_TARGET_MAX_CHARS} 字的一段自然简介`,
+            `${LEGACY_SYNOPSIS_TARGET_MIN_CHARS}-${LEGACY_SYNOPSIS_TARGET_MAX_CHARS} 字的一段自然简介`,
           got: `${synopsisText.length} 字`,
           fix:
             "旧协议兼容输入仍须满足简介门禁；新生成不要在 submit_story_frame 中提交 synopsis",

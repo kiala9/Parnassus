@@ -1,9 +1,28 @@
 import { z } from "zod";
 
-export const SYNOPSIS_TARGET_MIN_CHARS = 160;
-export const SYNOPSIS_TARGET_MAX_CHARS = 360;
+export const SYNOPSIS_TARGET_MIN_CHARS = 140;
+export const SYNOPSIS_TARGET_MAX_CHARS = 240;
 export const SYNOPSIS_HARD_MIN_CHARS = 80;
-export const SYNOPSIS_HARD_MAX_CHARS = 520;
+export const SYNOPSIS_HARD_MAX_CHARS = 320;
+
+/**
+ * Normalize and count the reader-visible characters in synopsis prose.
+ *
+ * Generation guidance must not vary with line-ending style, Unicode
+ * normalization form, or formatting-only characters. `Array.from` iterates
+ * Unicode code points, so astral characters count once rather than once per
+ * UTF-16 code unit.
+ */
+function normalizeSynopsisVisibleText(text: string): string {
+  return text
+    .normalize("NFC")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}]/gu, "");
+}
+
+export function countSynopsisVisibleCharacters(text: string): number {
+  return Array.from(normalizeSynopsisVisibleText(text)).length;
+}
 
 /**
  * Evidence returned by Synopsis together with reader-facing synopsis prose.
@@ -93,6 +112,178 @@ export const SynopsisCandidateSetSchema = z
     }
   });
 export type SynopsisCandidateSet = z.infer<typeof SynopsisCandidateSetSchema>;
+
+/** A stable reference to an item in the host-compiled Synopsis workset. */
+export const SynopsisWorksetItemRefSchema = z
+  .string()
+  .refine(
+    (value) => countSynopsisVisibleCharacters(value) > 0,
+    "workset item refs must contain a visible character",
+  );
+export type SynopsisWorksetItemRef = z.infer<typeof SynopsisWorksetItemRefSchema>;
+
+function uniqueWorksetRefsSchema(label: string) {
+  return z
+    .array(SynopsisWorksetItemRefSchema)
+    .min(1)
+    .superRefine((refs, ctx) => {
+      const seen = new Set<string>();
+      for (let index = 0; index < refs.length; index += 1) {
+        const ref = refs[index]!;
+        if (seen.has(ref)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `${label} must not contain duplicate item refs`,
+            path: [index],
+          });
+        }
+        seen.add(ref);
+      }
+    });
+}
+
+/** Metadata that identifies the exact immutable source workset for V3. */
+export const SynopsisWorksetBindingSchema = z
+  .object({
+    compilerVersion: z
+      .string()
+      .refine(
+        (value) => countSynopsisVisibleCharacters(value) > 0,
+        "compilerVersion must contain a visible character",
+      ),
+    sourceRevisionRefs: uniqueWorksetRefsSchema("sourceRevisionRefs"),
+    worksetDigest: z
+      .string()
+      .refine(
+        (value) => countSynopsisVisibleCharacters(value) > 0,
+        "worksetDigest must contain a visible character",
+      ),
+  })
+  .strict();
+export type SynopsisWorksetBinding = z.infer<typeof SynopsisWorksetBindingSchema>;
+
+/** One V3 coverage proof points at workset items instead of copying source text. */
+export const SynopsisCoverageEntrySchema = z
+  .object({
+    quote: z
+      .string()
+      .refine(
+        (value) => countSynopsisVisibleCharacters(value) > 0,
+        "coverage quote must contain a visible character",
+      ),
+    itemRefs: uniqueWorksetRefsSchema("coverage itemRefs"),
+  })
+  .strict();
+export type SynopsisCoverageEntry = z.infer<typeof SynopsisCoverageEntrySchema>;
+
+/** The four semantic promises are fixed; only their evidence representation is V3-specific. */
+export const SynopsisCoverageV3Schema = z
+  .object({
+    titleExplanation: SynopsisCoverageEntrySchema,
+    crisis: SynopsisCoverageEntrySchema,
+    cheatMechanism: SynopsisCoverageEntrySchema,
+    hook: SynopsisCoverageEntrySchema,
+  })
+  .strict();
+export type SynopsisCoverageV3 = z.infer<typeof SynopsisCoverageV3Schema>;
+
+/** The ordered path through the workset that a candidate asks the reader to notice. */
+export const SynopsisFocusOrderSchema = uniqueWorksetRefsSchema("focusOrder");
+export type SynopsisFocusOrder = z.infer<typeof SynopsisFocusOrderSchema>;
+
+function synopsisProseKey(text: string): string {
+  return normalizeSynopsisVisibleText(text);
+}
+
+/** V3 candidate: no presentation enum; reader-facing focus is explicit workset references. */
+export const SynopsisCandidateV3Schema = z
+  .object({
+    id: SynopsisCandidateIdSchema,
+    text: z
+      .string()
+      .refine(
+        (value) => countSynopsisVisibleCharacters(value) > 0,
+        "candidate text must contain a visible character",
+      ),
+    focusOrder: SynopsisFocusOrderSchema,
+    coverage: SynopsisCoverageV3Schema,
+  })
+  .strict();
+export type SynopsisCandidateV3 = z.infer<typeof SynopsisCandidateV3Schema>;
+
+/**
+ * V3 candidate set. It binds candidates to metadata only; source bodies remain
+ * in the host workset and are never copied into this transient review payload.
+ */
+export const SynopsisCandidateSetV3Schema = z
+  .object({
+    schemaVersion: z.literal(3),
+    worksetBinding: SynopsisWorksetBindingSchema,
+    candidates: z.tuple([
+      SynopsisCandidateV3Schema,
+      SynopsisCandidateV3Schema,
+      SynopsisCandidateV3Schema,
+    ]),
+  })
+  .strict()
+  .superRefine((set, ctx) => {
+    const expectedIds = ["A", "B", "C"] as const;
+    const prose = new Set<string>();
+    const focusPaths = new Set<string>();
+    for (let index = 0; index < set.candidates.length; index += 1) {
+      const candidate = set.candidates[index]!;
+      if (candidate.id !== expectedIds[index]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `candidate ${index + 1} must use id ${expectedIds[index]}`,
+          path: ["candidates", index, "id"],
+        });
+      }
+
+      const proseKey = synopsisProseKey(candidate.text);
+      if (prose.has(proseKey)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "all three candidates must contain different prose",
+          path: ["candidates", index, "text"],
+        });
+      }
+      prose.add(proseKey);
+
+      const focusPath = JSON.stringify(candidate.focusOrder);
+      if (focusPaths.has(focusPath)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "all three candidates must use different focus paths",
+          path: ["candidates", index, "focusOrder"],
+        });
+      }
+      focusPaths.add(focusPath);
+
+      const coverageRefs = new Set<string>();
+      for (const entry of Object.values(candidate.coverage)) {
+        for (const ref of entry.itemRefs) coverageRefs.add(ref);
+      }
+      for (let focusIndex = 0; focusIndex < candidate.focusOrder.length; focusIndex += 1) {
+        const ref = candidate.focusOrder[focusIndex]!;
+        if (!coverageRefs.has(ref)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "focusOrder refs must be included in the candidate coverage refs",
+            path: ["candidates", index, "focusOrder", focusIndex],
+          });
+        }
+      }
+    }
+  });
+export type SynopsisCandidateSetV3 = z.infer<typeof SynopsisCandidateSetV3Schema>;
+
+/** Explicit read contract for persisted/transient candidate sets across V2 and V3. */
+export const SynopsisCandidateSetReadSchema = z.union([
+  SynopsisCandidateSetSchema,
+  SynopsisCandidateSetV3Schema,
+]);
+export type SynopsisCandidateSetRead = z.infer<typeof SynopsisCandidateSetReadSchema>;
 
 export const OpeningPromiseKindSchema = z.enum([
   "title-explanation",
