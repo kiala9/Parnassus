@@ -11,19 +11,27 @@ import type {
   AgentName,
   ArchitectOpeningContract,
   SynopsisCandidateSet,
+  SynopsisCandidateSetRead,
+  SynopsisCandidateSetV3,
   SynopsisWorkset,
   SynopsisWorksetItem,
 } from "@muses/writing-contracts";
+import { synopsisWorksetBinding } from "@muses/writing-contracts";
 import type {
   AgentContext,
   AgentMessage,
+  AgentRuntimeRequest,
+  AgentRuntimeResult,
 } from "@muses/writing-core";
 import { runToolLoop } from "@muses/writing-core";
+import { loadPrompt } from "@muses/writing-prompts";
 import {
+  createSubmitSynopsisCandidatesV3Tool,
   renderToolOutcome,
   runTool,
   submitSynopsisCandidatesTool,
   toPiAiTool,
+  type ToolError,
 } from "@muses/writing-tools";
 import { apiSupportsTools } from "./architect-tool-capability.js";
 import { BaseAgent, extractJsonObject } from "./base.js";
@@ -40,6 +48,11 @@ export interface SynopsisInput {
   readonly openingContract?: ArchitectOpeningContract;
   /** Frozen, host-owned public material for this one provider invocation. */
   readonly workset: SynopsisWorkset;
+  /**
+   * Staged activation gate. Production hosts stay on V2 until their persistence
+   * and renderer paths accept V3; direct V3 callers must opt in explicitly.
+   */
+  readonly outputSchemaVersion?: 2 | 3;
 }
 
 function worksetItems(
@@ -49,7 +62,7 @@ function worksetItems(
   return workset.items.filter((item) => item.source === source);
 }
 
-export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet> {
+export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSetRead> {
   override readonly name: AgentName = "synopsis";
 
   protected override buildUserMessage(input: SynopsisInput): string {
@@ -127,8 +140,26 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
   override async invoke(
     input: SynopsisInput,
     ctx: AgentContext,
+  ): Promise<SynopsisCandidateSetRead> {
+    if (input.outputSchemaVersion === 3) {
+      return this.invokeV3(input, ctx);
+    }
+    return this.invokeV2(input, ctx);
+  }
+
+  private async invokeV2(
+    input: SynopsisInput,
+    ctx: AgentContext,
   ): Promise<SynopsisCandidateSet> {
-    const prompt = this.loadOwnPrompt();
+    const prompt = loadPrompt(
+      {
+        agent: this.name,
+        language: this.language,
+        domain: this.domain,
+        version: "0.2.1",
+      },
+      { fileName: "synopsis-v2" },
+    );
     const messages: AgentMessage[] = [
       { role: "system", content: prompt.systemPrompt },
       { role: "user", content: this.buildUserMessage(input) },
@@ -232,6 +263,93 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
     return outcome.value;
   }
 
+  private buildV3UserMessage(input: SynopsisInput): string {
+    return [
+      `请为《${input.bookTitle}》生成 A/B/C 三个可直接上架的中文网文简介候选。`,
+      "",
+      "## 书籍元信息",
+      `- 书名：${input.bookTitle}`,
+      `- 题材：${input.genre}`,
+      `- 平台：${input.platform}`,
+      "",
+      "## 本次不可变 Workset binding",
+      JSON.stringify(synopsisWorksetBinding(input.workset), null, 2),
+      "",
+      "## 本次冻结的公开 Workset items",
+      "只能取用下列 item 的公开事实；coverage 与 focusOrder 只复制其中的 ref。",
+      JSON.stringify(input.workset.items, null, 2),
+      "",
+      "在同一次正常调用内静默完成起草、共享 Writer 自检、Synopsis 自检、重写和最终 metadata 重建，然后只调用一次 submit_synopsis_candidates。",
+    ].join("\n");
+  }
+
+  private async invokeV3(
+    input: SynopsisInput,
+    ctx: AgentContext,
+  ): Promise<SynopsisCandidateSetV3> {
+    const api = ctx.runtime.cachePricing?.(ctx.route)?.api;
+    if (api !== undefined && !apiSupportsTools(api)) {
+      throw new Error(
+        "Synopsis V3 requires a tool-capable API; natural-language fallback is disabled",
+      );
+    }
+
+    const prompt = this.loadOwnPrompt();
+    const tool = createSubmitSynopsisCandidatesV3Tool(input.workset);
+    const messages: AgentMessage[] = [
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: this.buildV3UserMessage(input) },
+    ];
+    const request: AgentRuntimeRequest = {
+      agent: this.name,
+      stage: ctx.stage,
+      bookId: ctx.bookId,
+      ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+      messages,
+      route: ctx.route,
+      tools: [toPiAiTool(tool)],
+      toolChoice: "required",
+      ...(ctx.alternateRoutes !== undefined && ctx.alternateRoutes.length > 0
+        ? { alternateRoutes: ctx.alternateRoutes }
+        : {}),
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    };
+
+    // Deliberately pass no streaming callbacks. Invalid draft/repair metadata
+    // never reaches renderer surfaces, and provider thinking is never exposed.
+    const firstResult = await ctx.runtime.stream(request, {});
+    const firstOutcome = validateV3Result(firstResult, tool);
+    if (firstOutcome.ok) return firstOutcome.value;
+
+    const repairPayload = {
+      immutableBinding: synopsisWorksetBinding(input.workset),
+      validationErrors: firstOutcome.errors,
+    } as const;
+    const repairMessages: AgentMessage[] = [
+      ...messages,
+      {
+        role: "assistant",
+        content: JSON.stringify(
+          { toolCalls: firstResult.toolCalls ?? [] },
+          null,
+          2,
+        ),
+      },
+      {
+        role: "user",
+        content: JSON.stringify(repairPayload, null, 2),
+      },
+    ];
+    const repairResult = await ctx.runtime.stream(
+      { ...request, messages: repairMessages },
+      {},
+    );
+    const repairOutcome = validateV3Result(repairResult, tool);
+    if (repairOutcome.ok) return repairOutcome.value;
+
+    throw new SynopsisV3ValidationError(repairOutcome.errors);
+  }
+
   private async invokeTextFallback(
     initialMessages: readonly AgentMessage[],
     ctx: AgentContext,
@@ -293,5 +411,58 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
     throw new Error(
       `Synopsis text fallback exhausted after 3 attempts: ${lastFailureDetail}`,
     );
+  }
+}
+
+type SynopsisV3Tool = ReturnType<typeof createSubmitSynopsisCandidatesV3Tool>;
+
+type SynopsisV3ResultValidation =
+  | { readonly ok: true; readonly value: SynopsisCandidateSetV3 }
+  | { readonly ok: false; readonly errors: readonly ToolError[] };
+
+function validateV3Result(
+  result: AgentRuntimeResult,
+  tool: SynopsisV3Tool,
+): SynopsisV3ResultValidation {
+  const calls = result.toolCalls ?? [];
+  if (calls.length !== 1) {
+    return {
+      ok: false,
+      errors: [{
+        path: "toolCalls",
+        expected: `exactly one ${tool.name} tool call`,
+        got: calls.length === 0
+          ? "no tool call"
+          : `${calls.length} tool calls: ${calls.map((call) => call.name).join(", ")}`,
+        fix: `提交完整的最终参数，并且只调用一次 ${tool.name}`,
+      }],
+    };
+  }
+  const call = calls[0]!;
+  if (call.name !== tool.name) {
+    return {
+      ok: false,
+      errors: [{
+        path: "toolCalls[0].name",
+        expected: tool.name,
+        got: call.name,
+        fix: `只调用 ${tool.name}`,
+      }],
+    };
+  }
+  const outcome = runTool(tool, call.arguments);
+  return outcome.ok
+    ? { ok: true, value: outcome.value }
+    : { ok: false, errors: outcome.errors };
+}
+
+export class SynopsisV3ValidationError extends Error {
+  readonly code = "SYNOPSIS_V3_VALIDATION_FAILED";
+
+  constructor(readonly validationErrors: readonly ToolError[]) {
+    super(
+      `Synopsis V3 validation failed after one structured repair: ${JSON.stringify(validationErrors)}`,
+    );
+    this.name = "SynopsisV3ValidationError";
   }
 }

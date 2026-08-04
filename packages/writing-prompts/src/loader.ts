@@ -69,6 +69,89 @@ export interface LoadPromptOptions {
   readonly fileName?: string;
 }
 
+const FRAGMENT_PLACEHOLDER_PATTERN = /\{\{fragment:([a-z0-9][a-z0-9-]*)\}\}/g;
+const ANY_FRAGMENT_LIKE_PATTERN = /\{\{\s*fragment\b/i;
+
+type PromptEol = "\n" | "\r\n" | "\r";
+
+function canonicalizeEol(content: string): string {
+  return content.replace(/\r\n?|\n/g, "\n");
+}
+
+function detectPromptEol(content: string): PromptEol {
+  const detected = content.match(/\r\n|\n|\r/)?.[0] as PromptEol | undefined;
+  return detected ?? "\n";
+}
+
+function renderWithEol(content: string, eol: PromptEol): string {
+  return eol === "\n" ? content : content.replace(/\n/g, eol);
+}
+
+function fragmentPath(
+  root: string,
+  language: string,
+  fragmentName: string,
+): string {
+  return path.join(root, language, "fragments", `${fragmentName}.md`);
+}
+
+function expandPromptFragments(
+  content: string,
+  root: string,
+  language: string,
+  targetEol: PromptEol,
+  activeFragments: readonly string[] = [],
+): string {
+  const expanded = content.replace(
+    FRAGMENT_PLACEHOLDER_PATTERN,
+    (_placeholder, fragmentName: string) => {
+      if (activeFragments.includes(fragmentName)) {
+        throw new Error(
+          `Muses prompt fragment recursion detected: ${[
+            ...activeFragments,
+            fragmentName,
+          ].join(" -> ")}`,
+        );
+      }
+      const filepath = fragmentPath(root, language, fragmentName);
+      if (!existsSync(filepath)) {
+        throw new Error(
+          `Muses prompt fragment not found: language=${language} fragment=${fragmentName}. Looked at: ${filepath}`,
+        );
+      }
+      const canonicalFragment = canonicalizeEol(
+        readFileSync(filepath, "utf-8"),
+      ).trim();
+      if (!canonicalFragment) {
+        throw new Error(`Muses prompt fragment is empty at ${filepath}`);
+      }
+      const expandedFragment = expandPromptFragments(
+        canonicalFragment,
+        root,
+        language,
+        "\n",
+        [...activeFragments, fragmentName],
+      );
+      return renderWithEol(expandedFragment, targetEol);
+    },
+  );
+  if (ANY_FRAGMENT_LIKE_PATTERN.test(expanded)) {
+    throw new Error("Muses prompt contains an invalid fragment placeholder");
+  }
+  return expanded;
+}
+
+/** Load the exact bytes inserted for one canonical prompt fragment. */
+export function loadPromptFragment(
+  language: PromptRef["language"],
+  fragmentName: string,
+  options: Pick<LoadPromptOptions, "promptsRoot"> = {},
+): string {
+  const root = resolvePromptsRoot(options.promptsRoot);
+  const placeholder = `{{fragment:${fragmentName}}}`;
+  return expandPromptFragments(placeholder, root, language, "\n");
+}
+
 export function loadPrompt(
   ref: PromptRef,
   options: LoadPromptOptions = {},
@@ -110,7 +193,13 @@ export function loadPrompt(
     );
   }
 
-  const body = parsed.content.trim();
+  const parentContent = parsed.content.trim();
+  const body = expandPromptFragments(
+    parentContent,
+    root,
+    ref.language,
+    detectPromptEol(parentContent),
+  );
   if (!body) {
     throw new Error(`Muses prompt body is empty at ${filepath}`);
   }

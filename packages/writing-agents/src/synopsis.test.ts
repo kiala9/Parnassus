@@ -1,6 +1,21 @@
-import { describe, expect, it } from "vitest";
-import { ArchitectCodexEntriesSchema } from "@muses/writing-contracts";
-import { SynopsisAgent, type SynopsisInput } from "./synopsis.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ArchitectCodexEntriesSchema,
+  synopsisWorksetBinding,
+  type SynopsisCandidateSetV3,
+  type SynopsisCoverageBasis,
+} from "@muses/writing-contracts";
+import { loadPromptFragment } from "@muses/writing-prompts";
+import type {
+  AgentRuntime,
+  AgentRuntimeStreamCallbacks,
+} from "@muses/writing-core";
+import {
+  SynopsisAgent,
+  SynopsisV3ValidationError,
+  type SynopsisInput,
+} from "./synopsis.js";
+import { WriterAgent } from "./writer.js";
 import { compileSynopsisWorkset } from "./synopsis-workset.js";
 import {
   makeContext,
@@ -56,7 +71,12 @@ const GOOD_CANDIDATE_SET = {
   ],
 };
 
-function synopsisInput(options: { readonly legacy?: boolean } = {}): SynopsisInput {
+function synopsisInput(
+  options: {
+    readonly legacy?: boolean;
+    readonly outputSchemaVersion?: 2 | 3;
+  } = {},
+): SynopsisInput {
   const storyFrameDocument = {
     ...storyFrameDocV2,
     cards: storyFrameDocV2.cards.map((card) =>
@@ -138,10 +158,124 @@ function synopsisInput(options: { readonly legacy?: boolean } = {}): SynopsisInp
     platform: "起点",
     ...(options.legacy ? {} : { openingContract: openingContractParams }),
     workset,
+    ...(options.outputSchemaVersion
+      ? { outputSchemaVersion: options.outputSchemaVersion }
+      : {}),
   };
 }
 
+function supportingRef(
+  input: SynopsisInput,
+  basis: SynopsisCoverageBasis,
+): string {
+  const ref = input.workset.items.find(
+    (item) => item.visibility === "public" && item.coverageBases.includes(basis),
+  )?.ref;
+  if (!ref) throw new Error(`test fixture has no public ${basis} ref`);
+  return ref;
+}
+
+function goodV3CandidateSet(input: SynopsisInput): SynopsisCandidateSetV3 {
+  const refs = {
+    titleExplanation: supportingRef(input, "titleExplanation"),
+    crisis: supportingRef(input, "crisis"),
+    cheatMechanism: supportingRef(input, "cheatMechanism"),
+    hook: supportingRef(input, "hook"),
+  };
+  const candidate = (
+    id: "A" | "B" | "C",
+    text: string,
+    focusOrder: readonly string[],
+  ) => ({
+    id,
+    text,
+    focusOrder: [...focusOrder],
+    coverage: {
+      titleExplanation: {
+        quote: GOOD_SUBMISSION.coverage.titleExplanation,
+        itemRefs: [refs.titleExplanation],
+      },
+      crisis: {
+        quote: GOOD_SUBMISSION.coverage.crisis,
+        itemRefs: [refs.crisis],
+      },
+      cheatMechanism: {
+        quote: GOOD_SUBMISSION.coverage.cheatMechanism,
+        itemRefs: [refs.cheatMechanism],
+      },
+      hook: {
+        quote: GOOD_SUBMISSION.coverage.hook,
+        itemRefs: [refs.hook],
+      },
+    },
+  });
+  return {
+    schemaVersion: 3,
+    worksetBinding: synopsisWorksetBinding(input.workset),
+    candidates: [
+      candidate("A", GOOD_TEXT, [
+        refs.titleExplanation,
+        refs.crisis,
+        refs.cheatMechanism,
+        refs.hook,
+      ]),
+      candidate("B", GOOD_TEXT.replace(
+        "理工科毕业生沈砚睁开眼",
+        "“最后一页为什么是我的名字？”\n\n理工科毕业生沈砚睁开眼",
+      ), [
+        refs.crisis,
+        refs.titleExplanation,
+        refs.cheatMechanism,
+        refs.hook,
+      ]),
+      candidate("C", GOOD_TEXT.replace(
+        "理工科毕业生",
+        "只剩三天自救时间的理工科毕业生",
+      ), [
+        refs.cheatMechanism,
+        refs.crisis,
+        refs.titleExplanation,
+        refs.hook,
+      ]),
+    ],
+  };
+}
+
+class SynopsisPromptProbe extends SynopsisAgent {
+  systemPrompt(): string {
+    return this.loadOwnPrompt().systemPrompt;
+  }
+}
+
+class WriterPromptProbe extends WriterAgent {
+  systemPrompt(): string {
+    return this.loadOwnPrompt().systemPrompt;
+  }
+}
+
+function extractSharedProseQualityFragment(prompt: string): string {
+  const startMarker = "## 去 AI 味铁律";
+  const endMarker = "- 正文中禁止出现 hook_id / 账本式数据";
+  const start = prompt.indexOf(startMarker);
+  const end = prompt.indexOf(endMarker, start);
+  if (start < 0 || end < 0) {
+    throw new Error("assembled prompt is missing the shared prose-quality fragment");
+  }
+  return prompt.slice(start, end + endMarker.length);
+}
+
 describe("SynopsisAgent", () => {
+  it("assembles the exact same canonical prose-quality bytes as Writer", () => {
+    const canonicalFragment = loadPromptFragment("zh", "writer-prose-quality");
+    const writerPrompt = new WriterPromptProbe().systemPrompt();
+    const synopsisPrompt = new SynopsisPromptProbe().systemPrompt();
+    const writerFragment = extractSharedProseQualityFragment(writerPrompt);
+    const synopsisFragment = extractSharedProseQualityFragment(synopsisPrompt);
+
+    expect(writerFragment.replace(/\r\n?|\n/g, "\n")).toBe(canonicalFragment);
+    expect(synopsisFragment.replace(/\r\n?|\n/g, "\n")).toBe(canonicalFragment);
+  });
+
   it("owns the synopsis identity and sends only public opening context", async () => {
     const runtime = scriptedRuntime([
       {
@@ -233,5 +367,161 @@ describe("SynopsisAgent", () => {
     expect(output).toEqual(GOOD_CANDIDATE_SET);
     expect(runtime.requests).toHaveLength(1);
     expect(runtime.requests[0]!.tools).toBeUndefined();
+  });
+
+  it("runs one V3 creative request and returns metadata from the final tool result", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const submission = goodV3CandidateSet(input);
+    const runtime = scriptedRuntime([
+      {
+        toolCalls: [toolCall("submit_synopsis_candidates", submission)],
+      },
+    ]);
+
+    const output = await new SynopsisAgent().invoke(input, makeContext(runtime));
+
+    expect(output).toEqual(submission);
+    expect(runtime.requests).toHaveLength(1);
+    expect(runtime.requests[0]!.toolChoice).toBe("required");
+    expect(runtime.requests[0]!.reasoningEffort).toBeUndefined();
+    expect(runtime.requests[0]!.messages[0]!.content).not.toMatch(
+      /`scene`|`progression`|`reaction`|`interface`|`compact`/,
+    );
+    expect(JSON.stringify(runtime.requests[0]!.tools)).not.toMatch(
+      /presentation|emotionalAngle/,
+    );
+    expect(runtime.requests[0]!.messages[1]!.content).toContain(
+      input.workset.worksetDigest,
+    );
+  });
+
+  it("allows exactly one structured V3 repair with immutable binding and aggregated attribution", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const submission = goodV3CandidateSet(input);
+    const invalid = {
+      ...submission,
+      worksetBinding: {
+        ...submission.worksetBinding,
+        worksetDigest: "stale-workset",
+      },
+      candidates: submission.candidates.map((candidate, index) =>
+        index === 0
+          ? {
+              ...candidate,
+              coverage: {
+                ...candidate.coverage,
+                titleExplanation: {
+                  ...candidate.coverage.titleExplanation,
+                  quote: "这不是最终正文里的证据",
+                },
+              },
+            }
+          : candidate
+      ),
+    };
+    const runtime = scriptedRuntime([
+      { toolCalls: [toolCall("submit_synopsis_candidates", invalid)] },
+      { toolCalls: [toolCall("submit_synopsis_candidates", submission)] },
+    ]);
+
+    const onAgentDelta = vi.fn();
+    const output = await new SynopsisAgent().invoke(input, {
+      ...makeContext(runtime),
+      onAgentDelta,
+    });
+
+    expect(output).toEqual(submission);
+    expect(runtime.requests).toHaveLength(2);
+    expect(runtime.requests.map((request) => ({
+      agent: request.agent,
+      stage: request.stage,
+      bookId: request.bookId,
+    }))).toEqual([
+      { agent: "synopsis", stage: "architecting", bookId: "book-1" },
+      { agent: "synopsis", stage: "architecting", bookId: "book-1" },
+    ]);
+    // The stable system/user brief and failed tool arguments remain as dialogue
+    // history. Only the newly appended repair tail is contract-limited to the
+    // immutable binding plus structured validation errors.
+    expect(runtime.requests[1]!.messages.slice(0, 2)).toEqual(
+      runtime.requests[0]!.messages,
+    );
+    expect(runtime.requests[1]!.messages.at(-2)).toMatchObject({
+      role: "assistant",
+    });
+    const repairMessage = JSON.parse(
+      runtime.requests[1]!.messages.at(-1)!.content,
+    ) as Record<string, unknown>;
+    expect(Object.keys(repairMessage).sort()).toEqual([
+      "immutableBinding",
+      "validationErrors",
+    ]);
+    expect(repairMessage.immutableBinding).toEqual(
+      synopsisWorksetBinding(input.workset),
+    );
+    expect(runtime.requests[1]!.messages.filter((message) =>
+      message.content.includes("## 本次冻结的公开 Workset items")
+    )).toHaveLength(1);
+    expect(onAgentDelta).not.toHaveBeenCalled();
+  });
+
+  it("fails closed after a second invalid V3 result without a third request", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const submission = goodV3CandidateSet(input);
+    const invalid = {
+      ...submission,
+      worksetBinding: {
+        ...submission.worksetBinding,
+        worksetDigest: "stale-workset",
+      },
+    };
+    const runtime = scriptedRuntime([
+      { toolCalls: [toolCall("submit_synopsis_candidates", invalid)] },
+      { toolCalls: [toolCall("submit_synopsis_candidates", invalid)] },
+    ]);
+
+    await expect(
+      new SynopsisAgent().invoke(input, makeContext(runtime)),
+    ).rejects.toBeInstanceOf(SynopsisV3ValidationError);
+    expect(runtime.requests).toHaveLength(2);
+  });
+
+  it("does not request or forward V3 thinking/tool deltas", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const submission = goodV3CandidateSet(input);
+    const baseRuntime = scriptedRuntime([
+      { toolCalls: [toolCall("submit_synopsis_candidates", submission)] },
+    ]);
+    const callbacksSeen: AgentRuntimeStreamCallbacks[] = [];
+    const runtime = {
+      ...baseRuntime,
+      async stream(request, callbacks) {
+        callbacksSeen.push(callbacks);
+        return baseRuntime.stream(request, callbacks);
+      },
+    } satisfies AgentRuntime;
+    const onAgentDelta = vi.fn();
+    const ctx = {
+      ...makeContext(runtime),
+      onAgentDelta,
+    };
+
+    await new SynopsisAgent().invoke(input, ctx);
+
+    expect(callbacksSeen).toHaveLength(1);
+    expect(callbacksSeen[0]!.onThinkingDelta).toBeUndefined();
+    expect(callbacksSeen[0]!.onTextDelta).toBeUndefined();
+    expect(callbacksSeen[0]!.onToolCallDelta).toBeUndefined();
+    expect(onAgentDelta).not.toHaveBeenCalled();
+  });
+
+  it("refuses a V3 natural-language fallback before calling a non-tool transport", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const runtime = scriptedRuntime([], { api: "legacy-text-api" });
+
+    await expect(
+      new SynopsisAgent().invoke(input, makeContext(runtime)),
+    ).rejects.toThrow(/tool-capable API/);
+    expect(runtime.requests).toHaveLength(0);
   });
 });
