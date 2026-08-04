@@ -2309,21 +2309,55 @@ button.ask-brief-decision-chip[aria-expanded="true"] {
   background: var(--status-warn-soft);
 }
 
-.ask-brief-weak-links-open.is-done {
-  border-color: color-mix(in srgb, var(--status-success) 42%, transparent);
-  color: var(--status-success);
-  background: var(--status-success-soft);
-}
-
-.ask-brief-synthesis-head-start {
+.ask-brief-weak-links-fab {
+  position: sticky;
+  top: 10px;
+  z-index: 6;
   display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
+  height: 0;
+  justify-content: flex-end;
+  overflow: visible;
 }
 
-.ask-brief-synthesis-head-start > .ask-brief-weak-links-open {
+.ask-brief-weak-links-fab > .ask-brief-weak-links-open {
   flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0 11px;
+  font-size: 9.5px;
+  box-shadow: var(--shadow-sm);
+  animation: ask-wl-fab-in .28s ease-out, ask-wl-fab-pulse 2.4s ease-in-out .6s infinite;
+}
+
+.ask-brief-weak-links-fab > .ask-brief-weak-links-open:hover {
+  animation-play-state: running, paused;
+}
+
+@keyframes ask-wl-fab-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ask-wl-fab-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-warn) 34%, transparent);
+  }
+
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--status-warn) 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-brief-weak-links-fab > .ask-brief-weak-links-open {
+    animation: none;
+  }
 }
 
 

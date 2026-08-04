@@ -1952,7 +1952,7 @@ describe('FoundationBriefPanel', () => {
     expect(onOpenWeakLinks).toHaveBeenCalledTimes(1)
   })
 
-  it('retires the per-item weak-link block into a single synthesis-head entry', () => {
+  it('retires the per-item weak-link block into a floating open-tab entry', () => {
     const { state } = v3BriefLifecycleState({
       weakLinkGate: 'needs_disposition',
       weakLinkCount: 2,
@@ -1968,7 +1968,7 @@ describe('FoundationBriefPanel', () => {
       />,
     )
 
-    // One pending out of two → the head entry carries the pending count.
+    // One pending out of two → the floating entry carries the pending count.
     expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
     // The retired block leaves nothing per-item behind in the Brief panel.
     expect(screen.queryByText('逐项状态')).not.toBeInTheDocument()
@@ -1978,7 +1978,7 @@ describe('FoundationBriefPanel', () => {
     expect(screen.queryByText('unsupported_bridge')).not.toBeInTheDocument()
   })
 
-  it('shows the all-disposed state in the head entry and releases the confirmation gate', () => {
+  it('hides the floating entry once nothing is pending and releases the confirmation gate', () => {
     const { state } = v3BriefLifecycleState({
       weakLinkGate: 'clear',
       weakLinkCount: 2,
@@ -2000,7 +2000,8 @@ describe('FoundationBriefPanel', () => {
       />,
     )
 
-    expect(screen.getByText('薄弱环节 · 已处置 2 / 2')).toBeInTheDocument()
+    // Nothing pending → no floating entry, no footer entry either.
+    expect(screen.queryByRole('button', { name: '打开薄弱环节处置面板' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认 Foundation Brief' })).toBeEnabled()
   })
   it('keeps candidate, confirmed, and comparison tabs tied to their own panels and only confirms the visible candidate', async () => {

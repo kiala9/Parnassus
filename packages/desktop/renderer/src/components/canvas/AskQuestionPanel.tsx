@@ -2626,20 +2626,6 @@ export function FoundationBriefPanel({
       {renderDecisionChips(claim.decisionRefs)}
     </article>
   )
-  const weakLinkDispositionFor = (weakLinkId: string) => {
-    const activeRef = activeArtifact?.ref
-    if (!activeRef) return undefined
-    return [...(lifecycle?.weakLinkDispositions ?? [])]
-      .reverse()
-      .find((entry) => sameBriefRef(entry.briefRef, activeRef) && entry.weakLinkId === weakLinkId)
-  }
-  const weakLinkNeedsDisposition = (weakLinkId: string) => pendingWeakLinkIds.includes(weakLinkId)
-  const weakLinkPendingCount = v3Synthesis
-    ? v3Synthesis.weakLinks.filter((weakLink) => weakLinkNeedsDisposition(weakLink.id)).length
-    : 0
-  const weakLinkDisposedCount = v3Synthesis
-    ? v3Synthesis.weakLinks.filter((weakLink) => weakLinkDispositionFor(weakLink.id)).length
-    : 0
   const candidateSynthesis = readFoundationBriefSynthesisV3(candidateArtifact?.brief)
   const confirmedSynthesis = readFoundationBriefSynthesisV3(confirmedArtifact?.brief)
   const comparisonCopy = (candidate: typeof candidateArtifact, synthesis: FoundationBriefSynthesisV3 | undefined) =>
@@ -2702,6 +2688,19 @@ export function FoundationBriefPanel({
       </header>
       <div className="ask-panel-scroll">
         <div className="ask-manuscript ask-brief-manuscript">
+          {pendingWeakLinkIds.length > 0 && onOpenWeakLinks && (
+            <div className="ask-brief-weak-links-fab">
+              <button
+                type="button"
+                className="ask-brief-weak-links-open is-pending"
+                aria-label="打开薄弱环节处置面板"
+                onClick={onOpenWeakLinks}
+              >
+                {`薄弱环节 · ${pendingWeakLinkIds.length} 项待处置`}
+                <IconChevronRight size={11} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <section className="ask-manuscript-section">
             <div className="ask-manuscript-eyebrow">
               <strong>Σ</strong>
@@ -2823,24 +2822,7 @@ export function FoundationBriefPanel({
               aria-labelledby={canCompareReadyCandidate ? activeBriefTabId : `${previewId}-structured-synthesis`}
             >
               <div className="ask-brief-synthesis-head">
-                <div className="ask-brief-synthesis-head-start">
-                  <span id={`${previewId}-structured-synthesis`}>结构化闭环 · Structured Synthesis</span>
-                  {v3Synthesis.weakLinks.length > 0 && onOpenWeakLinks && (
-                    <button
-                      type="button"
-                      className={`ask-brief-weak-links-open${weakLinkPendingCount > 0 ? ' is-pending' : weakLinkDisposedCount > 0 ? ' is-done' : ''}`}
-                      aria-label="打开薄弱环节处置面板"
-                      onClick={onOpenWeakLinks}
-                    >
-                      {weakLinkPendingCount > 0
-                        ? `薄弱环节 · ${weakLinkPendingCount} 项待处置`
-                        : weakLinkDisposedCount > 0
-                          ? `薄弱环节 · 已处置 ${weakLinkDisposedCount} / ${v3Synthesis.weakLinks.length}`
-                          : '薄弱环节'}
-                      <IconChevronRight size={11} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
+                <span id={`${previewId}-structured-synthesis`}>结构化闭环 · Structured Synthesis</span>
                 <small>每项可悬停或聚焦关联决定，查看原始方案与证据。</small>
               </div>
               {renderClaimCard('项目定义', v3Synthesis.projectDefinition, 'is-project-definition')}
