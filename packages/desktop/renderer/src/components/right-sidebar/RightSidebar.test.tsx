@@ -6,6 +6,7 @@ import { RunTabsProvider } from '../../hooks/use-run-tabs.js'
 import { EditorTabsProvider } from '../../hooks/use-editor-tabs.js'
 import { RightSidebarProvider } from '../../hooks/use-right-sidebar.js'
 import { WorkshopAuditTabProvider } from '../../hooks/useWorkshopAuditTab.js'
+import { FoundationWeakLinksTabProvider } from '../../hooks/useFoundationWeakLinksTab.js'
 import { RunGateStoreProvider } from '../../contexts/run-gate-store.js'
 import { RightSidebar } from './RightSidebar.js'
 import type { BookFileSnapshot } from '../../../../shared/ipc-contract.js'
@@ -99,9 +100,9 @@ describe('RightSidebar History→Transcript run open', () => {
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'scratch' }}>
           <RunTabsProvider>
-            <WorkshopAuditTabProvider>
+            <WorkshopAuditTabProvider><FoundationWeakLinksTabProvider>
               <RightSidebar activeSessionId={null} />
-            </WorkshopAuditTabProvider>
+            </FoundationWeakLinksTabProvider></WorkshopAuditTabProvider>
           </RunTabsProvider>
         </EditorTabsProvider>
       </RightSidebarProvider>
@@ -122,9 +123,9 @@ describe('RightSidebar History→Transcript run open', () => {
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'scratch' }}>
           <RunTabsProvider>
-            <WorkshopAuditTabProvider>
+            <WorkshopAuditTabProvider><FoundationWeakLinksTabProvider>
               <RightSidebar activeSessionId={null} />
-            </WorkshopAuditTabProvider>
+            </FoundationWeakLinksTabProvider></WorkshopAuditTabProvider>
           </RunTabsProvider>
         </EditorTabsProvider>
       </RightSidebarProvider>
@@ -149,9 +150,9 @@ describe('RightSidebar History→Transcript run open', () => {
       <RightSidebarProvider>
         <EditorTabsProvider scope={{ kind: 'book', bookId: 'book-1' }}>
           <RunTabsProvider>
-            <WorkshopAuditTabProvider>
+            <WorkshopAuditTabProvider><FoundationWeakLinksTabProvider>
               <RightSidebar activeSessionId={null} />
-            </WorkshopAuditTabProvider>
+            </FoundationWeakLinksTabProvider></WorkshopAuditTabProvider>
           </RunTabsProvider>
         </EditorTabsProvider>
       </RightSidebarProvider>

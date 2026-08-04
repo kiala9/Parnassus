@@ -3,9 +3,13 @@ import { RsTabs, type RsTab } from '../RsTabs.js'
 import { useBoardsEvents } from './boards/use-boards-events.js'
 import { useRunTabsContext } from '../../../hooks/use-run-tabs.js'
 import { AUDIT_TAB_ID, useWorkshopAuditTab } from '../../../hooks/useWorkshopAuditTab.js'
+import {
+  FOUNDATION_WEAK_LINKS_TAB_ID,
+  useFoundationWeakLinksTab,
+} from '../../../hooks/useFoundationWeakLinksTab.js'
 import { emitRendererRunPurged } from '../../../utils/run-purge-notification.js'
 import { BoardsTranscript, type FaultSurfaceInfo } from './boards/BoardsTranscript.js'
-import { IconEye } from '../../icons'
+import { IconEye, IconTarget } from '../../icons'
 
 function pad4(value: number): string {
   return String(value).padStart(4, '0')
@@ -29,6 +33,7 @@ function requestStagedTakeover(chapter: number): void {
 export function TranscriptDivision({ currentBookId }: { currentBookId?: string }) {
   const { runTabs, activeRunId, setActiveRun, closeRun } = useRunTabsContext()
   const audit = useWorkshopAuditTab()
+  const weakLinks = useFoundationWeakLinksTab()
   const hostFocusRef = useRef(false)
   const emptyRef = useRef<HTMLDivElement | null>(null)
   // Fault chip (vune v4.1 层1): surface lifted from the boards shell of the
@@ -58,13 +63,30 @@ export function TranscriptDivision({ currentBookId }: { currentBookId?: string }
   if (audit.tab) {
     tabs.push({ id: AUDIT_TAB_ID, title: audit.tab.title, icon: <IconEye size={11} /> })
   }
-  const showStrip = runTabs.length > 0 || audit.tab !== null
-  const stripActiveId = audit.active ? AUDIT_TAB_ID : (activeRunId ?? AUDIT_TAB_ID)
+  if (weakLinks.tab) {
+    tabs.push({ id: FOUNDATION_WEAK_LINKS_TAB_ID, title: weakLinks.tab.title, icon: <IconTarget size={11} /> })
+  }
+  const showStrip = runTabs.length > 0 || audit.tab !== null || weakLinks.tab !== null
+  const stripActiveId = audit.active
+    ? AUDIT_TAB_ID
+    : weakLinks.active
+      ? FOUNDATION_WEAK_LINKS_TAB_ID
+      : (activeRunId ?? (audit.tab ? AUDIT_TAB_ID : FOUNDATION_WEAK_LINKS_TAB_ID))
   const active = runTabs.find((tab) => tab.runId === activeRunId)
 
   const handleSelect = (id: string): void => {
-    if (id === AUDIT_TAB_ID) { audit.activate(); return }
+    if (id === AUDIT_TAB_ID) {
+      weakLinks.deactivate()
+      audit.activate()
+      return
+    }
+    if (id === FOUNDATION_WEAK_LINKS_TAB_ID) {
+      audit.deactivate()
+      weakLinks.activate()
+      return
+    }
     audit.deactivate()
+    weakLinks.deactivate()
     setActiveRun(id)
   }
 
@@ -87,6 +109,10 @@ export function TranscriptDivision({ currentBookId }: { currentBookId?: string }
         ae instanceof HTMLElement &&
         ae.closest('.rs-tab')?.classList.contains('rs-tab-active') === true
       audit.closeTab()
+      return
+    }
+    if (id === FOUNDATION_WEAK_LINKS_TAB_ID) {
+      weakLinks.closeTab()
       return
     }
     closeRun(id)
@@ -139,7 +165,7 @@ export function TranscriptDivision({ currentBookId }: { currentBookId?: string }
         />
       )}
       {active && (
-        <div className={`rs-keepalive${audit.active ? ' rs-hidden' : ''}`}>
+        <div className={`rs-keepalive${audit.active || weakLinks.active ? ' rs-hidden' : ''}`}>
           <ActiveRun
             runId={active.runId}
             {...(isForeignTab(active) ? { bookId: active.bookId } : {})}
@@ -153,10 +179,10 @@ export function TranscriptDivision({ currentBookId }: { currentBookId?: string }
       {audit.tab && (
         <div
           ref={audit.registerHost}
-          className={`rs-audit-host${audit.active ? '' : ' rs-hidden'}`}
+          className={`rs-audit-host${audit.active && stripActiveId === AUDIT_TAB_ID ? '' : ' rs-hidden'}`}
           role="region"
           aria-label="架构评审"
-          hidden={!audit.active}
+          hidden={!(audit.active && stripActiveId === AUDIT_TAB_ID)}
           onFocusCapture={() => { hostFocusRef.current = true }}
           onBlurCapture={(e) => {
             const next = e.relatedTarget
@@ -166,7 +192,16 @@ export function TranscriptDivision({ currentBookId }: { currentBookId?: string }
           }}
         />
       )}
-      {runTabs.length === 0 && !audit.active && (
+      {weakLinks.tab && (
+        <div
+          ref={weakLinks.registerHost}
+          className={`rs-audit-host rs-weak-links-host${weakLinks.active && stripActiveId === FOUNDATION_WEAK_LINKS_TAB_ID ? '' : ' rs-hidden'}`}
+          role="region"
+          aria-label="薄弱环节处置"
+          hidden={!(weakLinks.active && stripActiveId === FOUNDATION_WEAK_LINKS_TAB_ID)}
+        />
+      )}
+      {runTabs.length === 0 && !audit.active && !weakLinks.active && (
         <div className="rs-empty" ref={emptyRef} tabIndex={-1}>
           尚无运行 · 在 Composer 开始写章，或从 Session History 选择历史运行
         </div>

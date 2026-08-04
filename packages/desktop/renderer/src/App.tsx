@@ -18,6 +18,7 @@ import { EditorTabsProvider } from './hooks/use-editor-tabs'
 import { RunTabsProvider } from './hooks/use-run-tabs'
 import { RightSidebarProvider } from './hooks/use-right-sidebar'
 import { WorkshopAuditTabProvider } from './hooks/useWorkshopAuditTab'
+import { FoundationWeakLinksTabProvider } from './hooks/useFoundationWeakLinksTab'
 import { useTheme } from './hooks/use-theme'
 import { useTabs } from './hooks/use-tabs'
 import { useBook } from './hooks/use-book'
@@ -401,6 +402,7 @@ function AppContent() {
     <EditorTabsProvider scope={scope}>
     <RunTabsProvider>
     <WorkshopAuditTabProvider onReveal={revealRightSidebar}>
+    <FoundationWeakLinksTabProvider onReveal={revealRightSidebar}>
     <LiveRunAutoOpenBridge state={runState} bookId={currentBook?.bookId ?? 'scratch'} />
     <div className="app-shell" style={shellStyle}>
       <AppTitleBar
@@ -550,6 +552,7 @@ function AppContent() {
         />
       )}
     </div>
+    </FoundationWeakLinksTabProvider>
     </WorkshopAuditTabProvider>
     </RunTabsProvider>
     </EditorTabsProvider>

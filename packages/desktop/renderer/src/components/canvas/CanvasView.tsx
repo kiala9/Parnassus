@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   ChapterTagLite,
   ProviderProfile,
@@ -20,6 +21,8 @@ import { computePlanState } from './plan-state'
 import type { StagedChapterRun } from './BeginChapterButton'
 import { Composer } from './Composer'
 import { AskQuestionPanel, FoundationBriefPanel } from './AskQuestionPanel'
+import { FoundationWeakLinksPanel } from './FoundationWeakLinksPanel'
+import { useFoundationWeakLinksTab } from '../../hooks/useFoundationWeakLinksTab'
 import { Thread } from './Thread'
 import { NoBookEmptyState } from '../empty-state/NoBookEmptyState'
 import {
@@ -97,6 +100,7 @@ export function CanvasView({
   const [briefReviewOpen, setBriefReviewOpen] = useState(false)
   const [dismissedBriefKey, setDismissedBriefKey] = useState<string | null>(null)
   const foundationInterview = sessionState.session?.foundationInterview
+  const weakLinksTab = useFoundationWeakLinksTab()
   const briefPanelKey = foundationInterview
     ? `${sessionState.session?.id ?? ''}:${foundationInterview.briefDraft?.createdAt ?? 'none'}:${foundationInterview.status}`
     : 'none'
@@ -670,6 +674,7 @@ export function CanvasView({
             sending={sessionState.sending}
             error={sessionState.error}
             onCommand={sessionState.foundationCommand}
+            onOpenWeakLinks={() => weakLinksTab.openTab('薄弱环节')}
             onClose={() => {
               setBriefReviewOpen(false)
               setDismissedBriefKey(briefPanelKey)
@@ -691,6 +696,17 @@ export function CanvasView({
           />
         )}
       {guardModal}{planGateModal}
+      {weakLinksTab.tab && weakLinksTab.hostElement && foundationInterview
+        ? createPortal(
+            <FoundationWeakLinksPanel
+              interview={foundationInterview}
+              sending={sessionState.sending}
+              error={sessionState.error}
+              onCommand={sessionState.foundationCommand}
+            />,
+            weakLinksTab.hostElement,
+          )
+        : null}
     </main>
   )
 }

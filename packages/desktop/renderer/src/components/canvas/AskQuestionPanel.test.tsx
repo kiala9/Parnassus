@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IpcRequest } from '../../../../shared/ipc-contract'
 import type { AskQuestionSegment, FoundationInterviewV1 } from '../../../../shared/session'
 import { AskQuestionPanel, FoundationBriefPanel } from './AskQuestionPanel'
+import { interview, v3BriefLifecycleState } from './foundation-brief-test-fixture'
 
 vi.mock('../../hooks/use-providers', () => ({
   useProviders: () => ({
@@ -47,50 +48,6 @@ function segment(overrides: Partial<AskQuestionSegment> = {}): AskQuestionSegmen
   }
 }
 
-function interview(): FoundationInterviewV1 {
-  const usage = {
-    calls: 3,
-    promptTokens: 320,
-    completionTokens: 70,
-    costReportedCalls: 1,
-    cacheReadReportedCalls: 1,
-    cacheWriteReportedCalls: 0,
-    cacheReadTokens: 180,
-    costUsd: 0.03,
-  }
-  return {
-    version: 1,
-    id: 'foundation-1',
-    status: 'active',
-    sourceSnapshot: 'source',
-    sourceHash: 'hash',
-    sourceMessageIds: [],
-    model: { providerId: 'openai', modelSlug: 'gpt-5' },
-    cacheLineageId: 'cache-1',
-    anchors: {
-      premise_hook: { key: 'premise_hook', label: '前提钩子', status: 'unanswered' },
-      protagonist_core: { key: 'protagonist_core', label: '主角身份与欲望', status: 'unanswered' },
-      conflict_mechanism: { key: 'conflict_mechanism', label: '冲突机制', status: 'unanswered' },
-      win_loss_conditions: { key: 'win_loss_conditions', label: '胜负条件', status: 'unanswered' },
-      irreversible_cost: { key: 'irreversible_cost', label: '不可逆代价', status: 'unanswered' },
-      long_term_opponent: { key: 'long_term_opponent', label: '长期对手', status: 'unanswered' },
-      escalation_engine: { key: 'escalation_engine', label: '连载升级引擎', status: 'unanswered' },
-      emotional_promise: { key: 'emotional_promise', label: '情绪承诺与最终去向', status: 'unanswered' },
-    },
-    negativePreferences: [],
-    usage,
-    usageLineages: [{
-      id: 'cache-1',
-      providerId: 'openai',
-      modelSlug: 'gpt-5',
-      usage,
-      createdAt: '2026-07-30T00:00:00.000Z',
-    }],
-    currentQuestion: { messageId: 'message-1', questionId: 'q-1', revision: 1 },
-    createdAt: '2026-07-30T00:00:00.000Z',
-    updatedAt: '2026-07-30T00:00:00.000Z',
-  }
-}
 
 function fusionSegment(
   generation: number,
@@ -122,262 +79,6 @@ function fusionSegment(
   })
 }
 
-function v3BriefLifecycleState(options: {
-  weakLinkGate?: 'clear' | 'needs_disposition'
-  weakLinkCount?: 1 | 2
-  dispositions?: ReadonlyArray<{
-    weakLinkId: string
-    disposition: 'revise' | 'accept_risk' | 'mark_non_blocking'
-    note?: string
-  }>
-} = {}): {
-  state: FoundationInterviewV1
-  candidateRef: { briefId: string; revision: number; contentHash: string }
-} {
-  const base = interview()
-  const candidateRef = {
-    briefId: 'brief-candidate',
-    revision: 2,
-    contentHash: 'c'.repeat(64),
-  }
-  const confirmedRef = {
-    briefId: 'brief-confirmed',
-    revision: 1,
-    contentHash: 'd'.repeat(64),
-  }
-  const evidenceContent = JSON.stringify({
-    label: '档案方案卡',
-    description: '精确摘录中的方案正文。',
-    consequence: '每次裁决都会暴露新的制度债。',
-    comment: '先让制度受益，再让它反噬主角。',
-    internal: 'not-for-raw-render',
-  })
-  const evidenceArtifact = {
-    artifactId: 'artifact-card',
-    sequence: 1,
-    kind: 'card' as const,
-    revision: 1,
-    contentHash: 'e'.repeat(64),
-    capturedAt: '2026-08-02T00:00:00.000Z',
-    parentRefs: [],
-    authority: 'model_proposal' as const,
-    title: '01号 · 档案方案卡',
-    content: evidenceContent,
-  }
-  const commentResolution = {
-    commentId: 'supplemental:supplemental-v3',
-    commentHash: 'f'.repeat(64),
-    authorCommentRaw: '让公议庭先解决一案，再暴露制度债。',
-    status: 'grounded' as const,
-    canonicalSupplement: '公议庭的公开裁决会把地方利益带入长期制度冲突。',
-    evidenceRefs: [{
-      artifactId: evidenceArtifact.artifactId,
-      revision: evidenceArtifact.revision,
-      contentHash: evidenceArtifact.contentHash,
-      excerptHash: 'a'.repeat(64),
-      excerptSnapshot: evidenceContent,
-    }],
-    resolvedAt: '2026-08-02T00:00:00.000Z',
-    model: { providerId: 'openai', modelSlug: 'gpt-5', cacheLineageId: 'cache-1' },
-  }
-  const bridgeWeakLink = {
-    id: 'weak-v3-bridge',
-    kind: 'unsupported_bridge' as const,
-    statement: '地方利益为何愿意服从首轮公议庭尚未被证明。',
-    decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
-    severity: 'blocking' as const,
-    missingInformation: '第一座城市接受公开裁决的直接交换条件。',
-  }
-  const paceWeakLink = {
-    id: 'weak-v3-pace',
-    kind: 'serialization_gap' as const,
-    statement: '连载升级引擎只闭合了首卷循环，后续卷次的压力来源尚未落实。',
-    decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
-    severity: 'watch' as const,
-  }
-  const weakLinks = options.weakLinkCount === 2 ? [bridgeWeakLink, paceWeakLink] : [bridgeWeakLink]
-  const candidateBrief = {
-    version: 3 as const,
-    briefId: candidateRef.briefId,
-    revision: candidateRef.revision,
-    basisFingerprint: 'basis-candidate',
-    reviewState: 'ready' as const,
-    unresolvedCommentIds: [],
-    createdAt: '2026-08-02T00:00:00.000Z',
-    anchors: [{
-      key: 'premise_hook' as const,
-      label: '前提钩子',
-      status: 'answered' as const,
-      option: {
-        id: 'candidate-premise',
-        label: '注销令公议庭',
-        description: '公开裁决罪神，并让地方共同承担后果。',
-        consequence: '每次胜利都会累积制度债。',
-      },
-    }],
-    supplementalQuestions: [{
-      id: 'supplemental-v3',
-      question: '公议庭如何把一案扩展成长期制度冲突？',
-      status: 'answered' as const,
-      option: {
-        id: 'candidate-supplemental',
-        label: '巡回公议庭',
-        description: '各地代表轮值审理神权遗案。',
-        consequence: '公开裁决会持续侵蚀地方既得利益。',
-      },
-      commentResolution,
-    }],
-    negativePreferences: [],
-    unresolved: [],
-    synthesis: {
-      projectDefinition: {
-        text: '主角以公开注销令逼迫旧神权交出裁决权。',
-        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
-      },
-      coherenceClaims: [{
-        text: '公议庭把个案胜利变成持续的制度债。',
-        decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
-      }],
-      serializationLogic: {
-        repeatableLoop: {
-          text: '每卷以一桩神权遗案开局，再让裁决反噬主角。',
-          decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
-        },
-        escalationPath: {
-          text: '从一地公议庭升级到全国裁决秩序。',
-          decisionRefs: [{ kind: 'supplemental' as const, id: 'supplemental-v3' }],
-        },
-      },
-      terminalPromise: {
-        text: '主角必须决定是否用新的制度复制旧神权。',
-        decisionRefs: [{ kind: 'anchor' as const, key: 'premise_hook' as const }],
-      },
-      weakLinks,
-    },
-  }
-  const confirmedBrief = {
-    ...candidateBrief,
-    briefId: confirmedRef.briefId,
-    revision: confirmedRef.revision,
-    basisFingerprint: 'basis-confirmed',
-    synthesis: {
-      ...candidateBrief.synthesis,
-      projectDefinition: {
-        ...candidateBrief.synthesis.projectDefinition,
-        text: '主角秘密注销罪神，避免地方公开参与裁决。',
-      },
-    },
-  }
-  const liveBasis = {
-    version: 1 as const,
-    revision: 8,
-    fingerprint: 'basis-live',
-    capturedAt: '2026-08-02T00:00:00.000Z',
-    components: {
-      messages: 'messages',
-      activeVersions: 'versions',
-      anchors: 'anchors',
-      supplemental: 'supplemental',
-      comments: 'comments',
-      fusion: 'fusion',
-      negativePreferences: 'negative',
-      model: 'model',
-    },
-  }
-  const confirmation = {
-    version: 1 as const,
-    confirmationId: 'confirmation-confirmed',
-    briefRef: confirmedRef,
-    confirmedAgainst: { ...liveBasis, revision: 7, fingerprint: 'basis-confirmed' },
-    confirmedAt: '2026-08-01T00:00:00.000Z',
-    mode: 'confirm_generated' as const,
-    acknowledgedChangeIds: [],
-  }
-  const needsDisposition = options.weakLinkGate === 'needs_disposition'
-  const disposedWeakLinkIds = new Set((options.dispositions ?? []).map((entry) => entry.weakLinkId))
-  const pendingWeakLinkIds = weakLinks
-    .map((weakLink) => weakLink.id)
-    .filter((id) => !disposedWeakLinkIds.has(id))
-  const weakLinkDispositions = (options.dispositions ?? []).map((entry, index) => ({
-    version: 1 as const,
-    briefRef: candidateRef,
-    weakLinkId: entry.weakLinkId,
-    disposition: entry.disposition,
-    ...(entry.note ? { note: entry.note } : {}),
-    disposedAt: `2026-08-02T00:10:0${index}.000Z`,
-  }))
-  return {
-    candidateRef,
-    state: {
-      ...base,
-      version: 3,
-      status: 'ready',
-      anchors: {
-        ...base.anchors,
-        premise_hook: {
-          key: 'premise_hook',
-          label: '前提钩子',
-          status: 'answered',
-          option: candidateBrief.anchors[0]!.option,
-        },
-      },
-      supplementalQuestions: [{
-        id: 'supplemental-v3',
-        question: '公议庭如何把一案扩展成长期制度冲突？',
-        status: 'answered',
-        option: candidateBrief.supplementalQuestions[0]!.option,
-        createdAt: '2026-08-02T00:00:00.000Z',
-        updatedAt: '2026-08-02T00:00:00.000Z',
-      }],
-      briefDraft: candidateBrief,
-      confirmedBrief,
-      evidenceArchive: {
-        version: 1,
-        completeness: 'complete',
-        artifacts: [evidenceArtifact],
-        nextSequence: 2,
-      },
-      briefHistory: [confirmedBrief],
-      briefLifecycle: {
-        version: 1,
-        liveBasis,
-        artifacts: [{
-          version: 1,
-          ref: candidateRef,
-          createdAt: candidateBrief.createdAt,
-          generatedAgainstFingerprint: candidateBrief.basisFingerprint,
-          brief: candidateBrief,
-        }, {
-          version: 1,
-          ref: confirmedRef,
-          createdAt: confirmedBrief.createdAt,
-          generatedAgainstFingerprint: confirmedBrief.basisFingerprint,
-          brief: confirmedBrief,
-        }],
-        candidateRef,
-        confirmations: [confirmation],
-        weakLinkDispositions,
-        activeConfirmationId: confirmation.confirmationId,
-        operation: { kind: 'idle' },
-        view: {
-          phase: 'candidate',
-          freshness: 'unconfirmed',
-          candidateState: 'ready',
-          adoptable: false,
-          commentGate: { kind: 'clear', commentIds: [] },
-          weakLinkGate: needsDisposition
-            ? { kind: 'needs_disposition', weakLinkIds: pendingWeakLinkIds }
-            : { kind: 'clear', weakLinkIds: [] },
-          staleChanges: [],
-          confirmedBriefRef: confirmedRef,
-          candidateBriefRef: candidateRef,
-          displayBriefRef: candidateRef,
-          activeConfirmation: confirmation,
-        },
-      },
-    } as FoundationInterviewV1,
-  }
-}
 
 afterEach(() => {
   cleanup()
@@ -2230,37 +1931,34 @@ describe('FoundationBriefPanel', () => {
     expect(within(confirmedSupplementalPreview).queryByText(/候选 B|现场 C/)).not.toBeInTheDocument()
   })
 
-  it('uses the lifecycle weak-link gate and disposition journal to block confirmation until an action is recorded', async () => {
-    const onCommand = vi.fn(async () => {})
-    const { state, candidateRef } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+  it('blocks confirmation behind the weak-link gate and offers open-tab entries', () => {
+    const onOpenWeakLinks = vi.fn()
+    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
     render(
       <FoundationBriefPanel
         interview={state}
         sending={false}
         error={null}
-        onCommand={onCommand}
+        onCommand={vi.fn(async () => {})}
+        onOpenWeakLinks={onOpenWeakLinks}
       />,
     )
 
     expect(screen.getByRole('button', { name: '先处置 1 个薄弱环节' })).toBeDisabled()
     expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
-    expect(screen.getByText('待你决定')).toBeInTheDocument()
-    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
-    expect(acceptRisk).toBeEnabled()
-    fireEvent.click(acceptRisk)
-
-    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'dispose-weak-link',
-      weakLinkId: 'weak-v3-bridge',
-      disposition: 'accept_risk',
-      expectedBriefRef: candidateRef,
-      expectedBasisRevision: 8,
-      expectedBasisFingerprint: 'basis-live',
-    })))
+    expect(screen.getByText('待处置 1')).toBeInTheDocument()
+    const entries = screen.getAllByRole('button', { name: '打开薄弱环节处置面板' })
+    expect(entries).toHaveLength(2)
+    fireEvent.click(entries[0]!)
+    expect(onOpenWeakLinks).toHaveBeenCalledTimes(1)
   })
 
-  it('presents weak links as required disposition questions with counts and option hints', () => {
-    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
+  it('lists per-item status rows in the compact weak-link summary with human labels only', () => {
+    const { state } = v3BriefLifecycleState({
+      weakLinkGate: 'needs_disposition',
+      weakLinkCount: 2,
+      dispositions: [{ weakLinkId: 'weak-v3-bridge', disposition: 'revise' }],
+    })
     render(
       <FoundationBriefPanel
         interview={state}
@@ -2270,29 +1968,23 @@ describe('FoundationBriefPanel', () => {
       />,
     )
 
-    expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
-    expect(screen.getByText('确认 Foundation Brief 前，请逐项选择处理方式。')).toBeInTheDocument()
-    expect(screen.getByText('待处置 1')).toBeInTheDocument()
+    expect(screen.getByText('逐项状态')).toBeInTheDocument()
     expect(screen.getByText('支撑跳跃')).toBeInTheDocument()
-    expect(screen.getByText('请选择处置方式')).toBeInTheDocument()
-    expect(screen.getByText('必选')).toBeInTheDocument()
-    const group = screen.getByRole('group', { name: '处置薄弱环节：unsupported_bridge' })
-    expect(within(group).getByText('返回关联决定重新回答')).toBeInTheDocument()
-    expect(within(group).getByText('保留风险并写入 Brief')).toBeInTheDocument()
-    expect(within(group).getByText('不阻止确认，交给 Architect 自由处理')).toBeInTheDocument()
-    for (const name of ['转回改：unsupported_bridge', '接受风险：unsupported_bridge', '标记不阻塞：unsupported_bridge']) {
-      expect(within(group).getByRole('button', { name }).querySelector('svg')).not.toBeNull()
-    }
+    expect(screen.getByText('已转回改')).toBeInTheDocument()
+    expect(screen.getByText('连载缺口')).toBeInTheDocument()
+    expect(screen.getByText('待你决定')).toBeInTheDocument()
+    // Variable-style raw kinds are no longer user-visible text.
+    expect(screen.queryByText('serialization_gap')).not.toBeInTheDocument()
+    expect(screen.queryByText('unsupported_bridge')).not.toBeInTheDocument()
   })
 
-  it('marks the recorded disposition as the selected option once the journal catches up', () => {
+  it('shows the all-disposed summary state and releases the confirmation gate', () => {
     const { state } = v3BriefLifecycleState({
       weakLinkGate: 'clear',
       weakLinkCount: 2,
       dispositions: [{
         weakLinkId: 'weak-v3-bridge',
         disposition: 'accept_risk',
-        note: '首卷用驻留条件换取地方服从。',
       }, {
         weakLinkId: 'weak-v3-pace',
         disposition: 'mark_non_blocking',
@@ -2310,154 +2002,8 @@ describe('FoundationBriefPanel', () => {
     expect(screen.getByText('已处置 2 / 2')).toBeInTheDocument()
     expect(screen.getByText('已接受风险')).toBeInTheDocument()
     expect(screen.getByText('已交给 Architect')).toBeInTheDocument()
-    expect(screen.queryByText('待你决定')).not.toBeInTheDocument()
-    expect(screen.getByText(/处置说明：首卷用驻留条件/)).toBeInTheDocument()
-    const selected = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
-    expect(selected).toHaveAttribute('aria-pressed', 'true')
-    expect(selected).toBeDisabled()
-    const delegated = screen.getByRole('button', { name: '标记不阻塞：serialization_gap' })
-    expect(delegated).toHaveAttribute('aria-pressed', 'true')
-    expect(delegated).toBeDisabled()
     expect(screen.getByRole('button', { name: '确认 Foundation Brief' })).toBeEnabled()
   })
-
-  it('keeps remaining pending weak links actionable while others are already disposed', () => {
-    const { state } = v3BriefLifecycleState({
-      weakLinkGate: 'needs_disposition',
-      weakLinkCount: 2,
-      dispositions: [{ weakLinkId: 'weak-v3-bridge', disposition: 'revise' }],
-    })
-    render(
-      <FoundationBriefPanel
-        interview={state}
-        sending={false}
-        error={null}
-        onCommand={vi.fn(async () => {})}
-      />,
-    )
-
-    expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
-    expect(screen.getByText('待处置 1')).toBeInTheDocument()
-    expect(screen.getByText('已转回改')).toBeInTheDocument()
-    expect(screen.getByText('连载缺口')).toBeInTheDocument()
-    const revise = screen.getByRole('button', { name: '转回改：unsupported_bridge' })
-    expect(revise).toHaveAttribute('aria-pressed', 'true')
-    expect(revise).toBeDisabled()
-    expect(screen.getByRole('button', { name: '接受风险：serialization_gap' })).toBeEnabled()
-  })
-
-  it('shows a per-card saving state while the disposition command is in flight', async () => {
-    let resolveCommand: (() => void) | undefined
-    const onCommand = vi.fn(() => new Promise<void>((resolve) => {
-      resolveCommand = resolve
-    }))
-    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
-    render(
-      <FoundationBriefPanel
-        interview={state}
-        sending={false}
-        error={null}
-        onCommand={onCommand}
-      />,
-    )
-
-    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
-    fireEvent.click(acceptRisk)
-
-    expect(await screen.findByText('正在保存处置…')).toBeInTheDocument()
-    expect(acceptRisk).toBeDisabled()
-    expect(acceptRisk).toHaveTextContent('保存中…')
-    expect(screen.getByRole('button', { name: '转回改：unsupported_bridge' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '标记不阻塞：unsupported_bridge' })).toBeDisabled()
-
-    await act(async () => {
-      resolveCommand?.()
-    })
-    await waitFor(() => expect(screen.queryByText('正在保存处置…')).not.toBeInTheDocument())
-  })
-
-  it('keeps the failure next to the card and allows retry when saving fails', async () => {
-    const onCommand = vi.fn(async () => {
-      throw new Error('ipc down')
-    })
-    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
-    render(
-      <FoundationBriefPanel
-        interview={state}
-        sending={false}
-        error={null}
-        onCommand={onCommand}
-      />,
-    )
-
-    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
-    fireEvent.click(acceptRisk)
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('处置保存失败，请重试。')
-    expect(acceptRisk).toBeEnabled()
-    fireEvent.click(acceptRisk)
-    await waitFor(() => expect(onCommand).toHaveBeenCalledTimes(2))
-    expect(await screen.findByRole('alert')).toHaveTextContent('处置保存失败，请重试。')
-  })
-
-  it('scrolls and focuses the first pending weak link from the footer gate control', () => {
-    const scrollIntoView = vi.fn()
-    const originalScrollIntoView = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = scrollIntoView
-    try {
-      const { state } = v3BriefLifecycleState({
-        weakLinkGate: 'needs_disposition',
-        weakLinkCount: 2,
-        dispositions: [{ weakLinkId: 'weak-v3-bridge', disposition: 'revise' }],
-      })
-      render(
-        <FoundationBriefPanel
-          interview={state}
-          sending={false}
-          error={null}
-          onCommand={vi.fn(async () => {})}
-        />,
-      )
-
-      fireEvent.click(screen.getByRole('button', { name: '定位到第一个待处置的薄弱环节' }))
-      expect(scrollIntoView).toHaveBeenCalledTimes(1)
-      const pendingCard = screen.getByRole('button', { name: '接受风险：serialization_gap' }).closest('article')
-      expect(pendingCard).not.toBeNull()
-      expect(pendingCard).toHaveFocus()
-    } finally {
-      if (originalScrollIntoView) {
-        Element.prototype.scrollIntoView = originalScrollIntoView
-      } else {
-        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
-      }
-    }
-  })
-
-  it('moves focus across disposition options with arrow keys', () => {
-    const { state } = v3BriefLifecycleState({ weakLinkGate: 'needs_disposition' })
-    render(
-      <FoundationBriefPanel
-        interview={state}
-        sending={false}
-        error={null}
-        onCommand={vi.fn(async () => {})}
-      />,
-    )
-
-    const revise = screen.getByRole('button', { name: '转回改：unsupported_bridge' })
-    const acceptRisk = screen.getByRole('button', { name: '接受风险：unsupported_bridge' })
-    const markNonBlocking = screen.getByRole('button', { name: '标记不阻塞：unsupported_bridge' })
-    revise.focus()
-    fireEvent.keyDown(revise, { key: 'ArrowRight' })
-    expect(acceptRisk).toHaveFocus()
-    fireEvent.keyDown(acceptRisk, { key: 'ArrowRight' })
-    expect(markNonBlocking).toHaveFocus()
-    fireEvent.keyDown(markNonBlocking, { key: 'ArrowRight' })
-    expect(revise).toHaveFocus()
-    fireEvent.keyDown(revise, { key: 'ArrowLeft' })
-    expect(markNonBlocking).toHaveFocus()
-  })
-
   it('keeps candidate, confirmed, and comparison tabs tied to their own panels and only confirms the visible candidate', async () => {
     const onCommand = vi.fn(async () => {})
     const { state, candidateRef } = v3BriefLifecycleState({ weakLinkGate: 'clear' })

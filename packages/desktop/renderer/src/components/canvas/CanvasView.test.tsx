@@ -57,6 +57,19 @@ const session: Session = {
   events: [],
 }
 
+vi.mock('../../hooks/useFoundationWeakLinksTab', () => ({
+  useFoundationWeakLinksTab: () => ({
+    tab: null,
+    active: false,
+    hostElement: null,
+    openTab: vi.fn(),
+    activate: vi.fn(),
+    deactivate: vi.fn(),
+    closeTab: vi.fn(),
+    registerHost: vi.fn(),
+  }),
+}))
+
 vi.mock('../../hooks/use-book', () => ({
   useBook: () => ({
     current: {

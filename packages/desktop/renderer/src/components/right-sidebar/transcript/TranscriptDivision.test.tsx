@@ -9,6 +9,7 @@ import { TranscriptDivision } from './TranscriptDivision.js'
 import { RunGateStoreProvider } from '../../../contexts/run-gate-store.js'
 import { RightSidebarProvider } from '../../../hooks/use-right-sidebar.js'
 import { WorkshopAuditTabProvider } from '../../../hooks/useWorkshopAuditTab.js'
+import { FoundationWeakLinksTabProvider } from '../../../hooks/useFoundationWeakLinksTab.js'
 
 // SP-D: the boards transcript shell renders ReviewBoardGates, which reads the
 // per-runId gate store. None of these runs are live, so an empty store provider
@@ -19,7 +20,9 @@ function render(ui: React.ReactElement) {
   return rtlRender(
     <RightSidebarProvider>
       <RunGateStoreProvider>
-        <WorkshopAuditTabProvider>{ui}</WorkshopAuditTabProvider>
+        <WorkshopAuditTabProvider>
+          <FoundationWeakLinksTabProvider>{ui}</FoundationWeakLinksTabProvider>
+        </WorkshopAuditTabProvider>
       </RunGateStoreProvider>
     </RightSidebarProvider>,
   )

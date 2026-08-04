@@ -10,6 +10,7 @@ import {
   WorkshopAuditTabProvider,
   useWorkshopAuditTab,
 } from '../../../hooks/useWorkshopAuditTab.js'
+import { FoundationWeakLinksTabProvider } from '../../../hooks/useFoundationWeakLinksTab.js'
 import { TranscriptDivision } from './TranscriptDivision.js'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -50,8 +51,10 @@ function renderDivision() {
     <RightSidebarProvider>
       <RunTabsProvider>
         <WorkshopAuditTabProvider>
-          <Driver />
-          <TranscriptDivision />
+          <FoundationWeakLinksTabProvider>
+            <Driver />
+            <TranscriptDivision />
+          </FoundationWeakLinksTabProvider>
         </WorkshopAuditTabProvider>
       </RunTabsProvider>
     </RightSidebarProvider>,

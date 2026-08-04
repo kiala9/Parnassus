@@ -31,13 +31,22 @@ import {
   IconEdit,
   IconGitBranch,
   IconInfo,
-  IconMinus,
   IconPin,
-  IconShield,
   IconSparkle,
-  IconUndo,
   IconX,
 } from '../icons'
+import {
+  makeFoundationLifecycleExpectation,
+  readFoundationBriefSynthesisV3,
+  sameBriefRef,
+  weakLinkDispositionLabel,
+  weakLinkKindLabel,
+  weakLinkPendingIds,
+  weakLinkSeverityLabel,
+  type FoundationBriefSynthesisV3,
+  type FoundationDecisionRef,
+  type FoundationDerivedClaim,
+} from './foundation-weak-links-shared'
 import { ModelMenu } from '../composer-menus/ModelMenu'
 import './AskQuestionPanel.css'
 
@@ -748,6 +757,7 @@ export interface FoundationBriefPanelProps {
   sending: boolean
   error: string | null
   onCommand: (command: IpcRequest['foundation:command']['command']) => Promise<void>
+  onOpenWeakLinks?: () => void
   onClose?: () => void
 }
 
@@ -798,168 +808,17 @@ interface FoundationDecisionValueParts {
   readonly consequence?: string
 }
 
-type FoundationDecisionRef =
-  | { readonly kind: 'anchor'; readonly key: FoundationAnchorKey }
-  | { readonly kind: 'supplemental'; readonly id: string }
 
-interface FoundationDerivedClaim {
-  readonly text: string
-  readonly decisionRefs: FoundationDecisionRef[]
-}
 
-type FoundationWeakLinkDispositionKind = 'revise' | 'accept_risk' | 'mark_non_blocking'
 
-const FOUNDATION_WEAK_LINK_OPTIONS: ReadonlyArray<{
-  readonly kind: FoundationWeakLinkDispositionKind
-  readonly label: string
-  readonly hint: string
-  readonly title: string
-}> = [{
-  kind: 'revise',
-  label: '转回改',
-  hint: '返回关联决定重新回答',
-  title: '保存处置后回到首个关联决定',
-}, {
-  kind: 'accept_risk',
-  label: '接受风险',
-  hint: '保留风险并写入 Brief',
-  title: '保留这一风险，并写入处置记录',
-}, {
-  kind: 'mark_non_blocking',
-  label: '标记不阻塞',
-  hint: '不阻止确认，交给 Architect 自由处理',
-  title: '不阻止确认；该缺口交给 Architect 自由处理',
-}]
-
-interface FoundationWeakLink {
-  readonly id: string
-  readonly kind: string
-  readonly statement: string
-  readonly decisionRefs: FoundationDecisionRef[]
-  readonly severity: string
-  readonly missingInformation?: string
-}
-
-/**
- * Kept local until older persisted Briefs have fully migrated. This gives the
- * renderer a strictly feature-detected V3 surface rather than assuming a
- * versioned session has every new field present.
- */
-interface FoundationBriefSynthesisV3 {
-  readonly projectDefinition?: FoundationDerivedClaim
-  readonly coherenceClaims: FoundationDerivedClaim[]
-  readonly serializationLogic: {
-    readonly repeatableLoop?: FoundationDerivedClaim
-    readonly escalationPath?: FoundationDerivedClaim
-    readonly oppositionPressure?: FoundationDerivedClaim
-    readonly costPropagation?: FoundationDerivedClaim
-  }
-  readonly terminalPromise?: FoundationDerivedClaim
-  readonly weakLinks: FoundationWeakLink[]
-}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readDecisionRefs(value: unknown): FoundationDecisionRef[] {
-  if (!Array.isArray(value)) return []
-  const decisionRefs: FoundationDecisionRef[] = []
-  for (const candidate of value as unknown[]) {
-    if (!isPlainRecord(candidate) || typeof candidate.kind !== 'string') continue
-    if (candidate.kind === 'anchor' && typeof candidate.key === 'string') {
-      decisionRefs.push({ kind: 'anchor', key: candidate.key as FoundationAnchorKey })
-      continue
-    }
-    if (candidate.kind === 'supplemental' && typeof candidate.id === 'string') {
-      decisionRefs.push({ kind: 'supplemental', id: candidate.id })
-    }
-  }
-  return decisionRefs
-}
 
-function readDerivedClaim(value: unknown): FoundationDerivedClaim | undefined {
-  if (!isPlainRecord(value) || typeof value.text !== 'string') return undefined
-  const text = value.text.trim()
-  if (!text) return undefined
-  return {
-    text,
-    decisionRefs: readDecisionRefs(value.decisionRefs),
-  }
-}
 
-function readWeakLink(value: unknown): FoundationWeakLink | undefined {
-  if (
-    !isPlainRecord(value)
-    || typeof value.id !== 'string'
-    || typeof value.kind !== 'string'
-    || typeof value.statement !== 'string'
-    || typeof value.severity !== 'string'
-  ) return undefined
 
-  const statement = value.statement.trim()
-  if (!statement) return undefined
-  return {
-    id: value.id,
-    kind: value.kind,
-    statement,
-    decisionRefs: readDecisionRefs(value.decisionRefs),
-    severity: value.severity,
-    ...(typeof value.missingInformation === 'string' && value.missingInformation.trim()
-      ? { missingInformation: value.missingInformation.trim() }
-      : {}),
-  }
-}
-
-function readFoundationBriefSynthesisV3(brief: unknown): FoundationBriefSynthesisV3 | undefined {
-  if (!isPlainRecord(brief) || brief.version !== 3 || !isPlainRecord(brief.synthesis)) return undefined
-  const synthesis = brief.synthesis
-  const serialization = isPlainRecord(synthesis.serializationLogic)
-    ? synthesis.serializationLogic
-    : {}
-  const projectDefinition = readDerivedClaim(synthesis.projectDefinition)
-  const coherenceClaims = Array.isArray(synthesis.coherenceClaims)
-    ? synthesis.coherenceClaims.flatMap((claim) => {
-        const parsed = readDerivedClaim(claim)
-        return parsed ? [parsed] : []
-      })
-    : []
-  const repeatableLoop = readDerivedClaim(serialization.repeatableLoop)
-  const escalationPath = readDerivedClaim(serialization.escalationPath)
-  const oppositionPressure = readDerivedClaim(serialization.oppositionPressure)
-  const costPropagation = readDerivedClaim(serialization.costPropagation)
-  const terminalPromise = readDerivedClaim(synthesis.terminalPromise)
-  const weakLinks = Array.isArray(synthesis.weakLinks)
-    ? synthesis.weakLinks.flatMap((weakLink) => {
-        const parsed = readWeakLink(weakLink)
-        return parsed ? [parsed] : []
-      })
-    : []
-
-  if (
-    !projectDefinition
-    && coherenceClaims.length === 0
-    && !repeatableLoop
-    && !escalationPath
-    && !oppositionPressure
-    && !costPropagation
-    && !terminalPromise
-    && weakLinks.length === 0
-  ) return undefined
-
-  return {
-    ...(projectDefinition ? { projectDefinition } : {}),
-    coherenceClaims,
-    serializationLogic: {
-      ...(repeatableLoop ? { repeatableLoop } : {}),
-      ...(escalationPath ? { escalationPath } : {}),
-      ...(oppositionPressure ? { oppositionPressure } : {}),
-      ...(costPropagation ? { costPropagation } : {}),
-    },
-    ...(terminalPromise ? { terminalPromise } : {}),
-    weakLinks,
-  }
-}
 
 function evidenceKindLabel(kind: FoundationEvidenceArtifact['kind']): string {
   switch (kind) {
@@ -2316,20 +2175,11 @@ export function FoundationBriefPanel({
   sending,
   error,
   onCommand,
+  onOpenWeakLinks,
   onClose,
 }: FoundationBriefPanelProps) {
   const lifecycle = interview.briefLifecycle
   const lifecycleView = lifecycle?.view
-  const sameBriefRef = (
-    left: FoundationBriefRefV1 | undefined,
-    right: FoundationBriefRefV1 | undefined,
-  ) => Boolean(
-    left
-    && right
-    && left.briefId === right.briefId
-    && left.revision === right.revision
-    && left.contentHash === right.contentHash,
-  )
   const hasReadyCandidate = lifecycleView?.phase === 'candidate'
     && lifecycleView.candidateState === 'ready'
   const hasStaleCandidate = lifecycleView?.candidateState === 'stale'
@@ -2455,13 +2305,6 @@ export function FoundationBriefPanel({
   const previewCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [preview, setPreview] = useState<FoundationBriefPreviewState | null>(null)
   const [briefPage, setBriefPage] = useState(interview.briefPage ?? 0)
-  const [weakLinkNotes, setWeakLinkNotes] = useState<Record<string, string>>({})
-  const [weakLinkPending, setWeakLinkPending] = useState<{
-    weakLinkId: string
-    disposition: FoundationWeakLinkDispositionKind
-  } | null>(null)
-  const [weakLinkErrors, setWeakLinkErrors] = useState<Record<string, string>>({})
-  const weakLinkCardRefs = useRef<Record<string, HTMLElement | null>>({})
   const v3Synthesis = readFoundationBriefSynthesisV3(brief)
   const restart = async () => {
     if (!window.confirm('将清空本轮选择，并以当前 Scratch 材料建立新的来源快照和缓存 lineage。继续吗？')) return
@@ -2718,18 +2561,10 @@ export function FoundationBriefPanel({
     setBriefPage(clamped)
     void onCommand({ kind: 'set-brief-page', page: clamped })
   }
-  const operationId = () => globalThis.crypto?.randomUUID?.()
-    ?? `foundation-operation-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  const lifecycleExpectation = (expectedBriefRef = lifecycleView?.displayBriefRef) => ({
-    expectedBasisRevision: lifecycle?.liveBasis.revision ?? 0,
-    expectedBasisFingerprint: lifecycle?.liveBasis.fingerprint ?? '',
-    expectedBriefRef: expectedBriefRef!,
-    expectedConfirmationId: lifecycleView?.activeConfirmation?.confirmationId ?? null,
-    operationId: operationId(),
-  })
+  const lifecycleExpectation = (expectedBriefRef = lifecycleView?.displayBriefRef) =>
+    makeFoundationLifecycleExpectation(lifecycle, expectedBriefRef)
   const weakLinkGate = lifecycleView?.weakLinkGate ?? { kind: 'clear' as const, weakLinkIds: [] }
-  const weakLinkGateNeedsDisposition = weakLinkGate.kind === 'needs_disposition'
-  const pendingWeakLinkIds = weakLinkGateNeedsDisposition ? weakLinkGate.weakLinkIds : []
+  const pendingWeakLinkIds = weakLinkPendingIds(lifecycleView)
   const weakLinkConfirmationBlocked = pendingWeakLinkIds.length > 0
   const canCarryForward = Boolean(
     isStaleConfirmed
@@ -2791,53 +2626,6 @@ export function FoundationBriefPanel({
       {renderDecisionChips(claim.decisionRefs)}
     </article>
   )
-  const weakLinkSeverityLabel = (severity: string) => {
-    switch (severity.toLowerCase()) {
-      case 'blocking':
-      case 'blocker':
-      case 'critical':
-        return '阻断'
-      case 'warning':
-      case 'high':
-        return '需处理'
-      case 'low':
-      case 'info':
-        return '提示'
-      default:
-        return severity
-    }
-  }
-  const weakLinkKindLabel = (kind: string) => {
-    switch (kind) {
-      case 'contradiction':
-        return '前后矛盾'
-      case 'unsupported_bridge':
-        return '支撑跳跃'
-      case 'serialization_gap':
-        return '连载缺口'
-      case 'terminal_gap':
-        return '终局缺口'
-      default:
-        return undefined
-    }
-  }
-  const weakLinkOptionIcon = (kind: FoundationWeakLinkDispositionKind) => {
-    switch (kind) {
-      case 'revise':
-        return <IconUndo size={13} aria-hidden="true" />
-      case 'accept_risk':
-        return <IconShield size={13} aria-hidden="true" />
-      case 'mark_non_blocking':
-        return <IconMinus size={13} aria-hidden="true" />
-    }
-  }
-  const weakLinkDispositionLabel = (kind: FoundationWeakLinkDispositionKind) => {
-    switch (kind) {
-      case 'revise': return '已转回改'
-      case 'accept_risk': return '已接受风险'
-      case 'mark_non_blocking': return '已交给 Architect'
-    }
-  }
   const weakLinkDispositionFor = (weakLinkId: string) => {
     const activeRef = activeArtifact?.ref
     if (!activeRef) return undefined
@@ -2846,75 +2634,12 @@ export function FoundationBriefPanel({
       .find((entry) => sameBriefRef(entry.briefRef, activeRef) && entry.weakLinkId === weakLinkId)
   }
   const weakLinkNeedsDisposition = (weakLinkId: string) => pendingWeakLinkIds.includes(weakLinkId)
-  const canDisposeWeakLink = (weakLinkId: string) => Boolean(
-    lifecycle
-    && lifecycleView?.displayBriefRef
-    && activeArtifact?.ref
-    && sameBriefRef(activeArtifact.ref, lifecycleView.displayBriefRef)
-    && weakLinkNeedsDisposition(weakLinkId)
-    && !isGenerating
-    && !viewingComparison
-    && (!canCompareReadyCandidate || briefArtifactView === 'current'),
-  )
   const weakLinkPendingCount = v3Synthesis
     ? v3Synthesis.weakLinks.filter((weakLink) => weakLinkNeedsDisposition(weakLink.id)).length
     : 0
   const weakLinkDisposedCount = v3Synthesis
     ? v3Synthesis.weakLinks.filter((weakLink) => weakLinkDispositionFor(weakLink.id)).length
     : 0
-  const moveWeakLinkOptionFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-    const options = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
-    )
-    if (options.length === 0) return
-    event.preventDefault()
-    const index = options.indexOf(document.activeElement as HTMLButtonElement)
-    let next = index
-    if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = options.length - 1
-    else if (event.key === 'ArrowRight') next = index < 0 ? 0 : (index + 1) % options.length
-    else next = index < 0 ? options.length - 1 : (index - 1 + options.length) % options.length
-    options[next]?.focus()
-  }
-  const focusFirstPendingWeakLink = () => {
-    const firstPending = v3Synthesis?.weakLinks.find((weakLink) => weakLinkNeedsDisposition(weakLink.id))
-    if (!firstPending) return
-    const card = weakLinkCardRefs.current[firstPending.id]
-    if (!card) return
-    card.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    card.focus({ preventScroll: true })
-  }
-  const disposeWeakLink = async (
-    weakLink: FoundationWeakLink,
-    disposition: FoundationWeakLinkDispositionKind,
-  ) => {
-    const expectedBriefRef = activeArtifact?.ref
-    if (!expectedBriefRef || weakLinkPending || !canDisposeWeakLink(weakLink.id)) return
-    setWeakLinkPending({ weakLinkId: weakLink.id, disposition })
-    setWeakLinkErrors((current) => {
-      if (!current[weakLink.id]) return current
-      const next = { ...current }
-      delete next[weakLink.id]
-      return next
-    })
-    try {
-      const note = weakLinkNotes[weakLink.id]?.trim()
-      await onCommand({
-        kind: 'dispose-weak-link',
-        weakLinkId: weakLink.id,
-        disposition,
-        ...(note ? { note } : {}),
-        ...lifecycleExpectation(expectedBriefRef),
-      } as unknown as IpcRequest['foundation:command']['command'])
-    } catch {
-      // The owning session hook also publishes command failures through `error`;
-      // mirror the failure next to the card so the author can retry in place.
-      setWeakLinkErrors((current) => ({ ...current, [weakLink.id]: '处置保存失败，请重试。' }))
-    } finally {
-      setWeakLinkPending(null)
-    }
-  }
   const candidateSynthesis = readFoundationBriefSynthesisV3(candidateArtifact?.brief)
   const confirmedSynthesis = readFoundationBriefSynthesisV3(confirmedArtifact?.brief)
   const comparisonCopy = (candidate: typeof candidateArtifact, synthesis: FoundationBriefSynthesisV3 | undefined) =>
@@ -3145,135 +2870,52 @@ export function FoundationBriefPanel({
                           ? `已处置 ${weakLinkDisposedCount} / ${v3Synthesis.weakLinks.length}`
                           : '不阻塞确认'}
                     </span>
-                  </div>
-                  {v3Synthesis.weakLinks.map((weakLink) => {
-                    const isSaving = weakLinkPending?.weakLinkId === weakLink.id
-                    const savingDisposition = isSaving ? weakLinkPending?.disposition : undefined
-                    const disposition = weakLinkDispositionFor(weakLink.id)
-                    const needsDisposition = weakLinkNeedsDisposition(weakLink.id)
-                    const canDispose = canDisposeWeakLink(weakLink.id)
-                    const note = weakLinkNotes[weakLink.id] ?? disposition?.note ?? ''
-                    const controlsDisabled = sending || weakLinkPending !== null || !canDispose
-                    const actionUnavailableLabel = disposition
-                      ? '处置已保存；当前 Brief 版本下不可更改。'
-                      : !needsDisposition
-                        ? '该弱链的生命周期处置已清除；确认网关不再等待此项。'
-                        : viewingComparison || !sameBriefRef(activeArtifact?.ref, lifecycleView?.displayBriefRef)
-                          ? '请切回当前候选；处置命令只能作用于生命周期当前展示的 Brief。'
-                          : '当前会话尚未提供可执行的 Brief 处置上下文。'
-                    return (
-                      <article
-                        key={weakLink.id}
-                        ref={(element) => {
-                          weakLinkCardRefs.current[weakLink.id] = element
-                        }}
-                        tabIndex={-1}
-                        className={`ask-brief-weak-link${needsDisposition ? ' is-pending' : ''}${disposition ? ' is-disposed' : ''}${isSaving ? ' is-saving' : ''}`}
-                        data-severity={weakLink.severity.toLowerCase()}
+                    {onOpenWeakLinks && (
+                      <button
+                        type="button"
+                        className="ask-brief-weak-links-open"
+                        aria-label="打开薄弱环节处置面板"
+                        onClick={onOpenWeakLinks}
                       >
-                        <div className="ask-brief-weak-link-head">
-                          <span className="ask-brief-weak-link-kind">
-                            {weakLinkKindLabel(weakLink.kind) && <em>{weakLinkKindLabel(weakLink.kind)}</em>}
-                            <span>{weakLink.kind}</span>
-                          </span>
-                          <span className="ask-brief-weak-link-head-tags">
-                            <span className="ask-brief-weak-link-severity">{weakLinkSeverityLabel(weakLink.severity)}</span>
-                            <span
-                              className={`ask-brief-weak-link-status${disposition ? ' is-done' : needsDisposition ? ' is-pending' : ''}`}
-                            >
-                              {disposition && <IconCheck size={9} aria-hidden="true" />}
-                              {disposition
-                                ? weakLinkDispositionLabel(disposition.disposition)
-                                : needsDisposition
-                                  ? '待你决定'
-                                  : '不阻塞确认'}
+                        去处置
+                        <IconChevronRight size={11} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <details className="ask-brief-weak-links-summary">
+                    <summary>逐项状态</summary>
+                    <ul className="ask-brief-weak-links-rows">
+                      {v3Synthesis.weakLinks.map((weakLink) => {
+                        const disposition = weakLinkDispositionFor(weakLink.id)
+                        const needs = weakLinkNeedsDisposition(weakLink.id)
+                        return (
+                          <li key={weakLink.id} className="ask-brief-weak-links-row">
+                            <span className="ask-brief-weak-links-row-kind" title={weakLink.kind}>
+                              {weakLinkKindLabel(weakLink.kind) ?? weakLink.kind}
                             </span>
-                          </span>
-                        </div>
-                        <FoundationClaimCopy text={weakLink.statement} />
-                        {renderDecisionChips(weakLink.decisionRefs)}
-                        {weakLink.missingInformation && (
-                          <details className="ask-brief-weak-link-missing">
-                            <summary>仍缺少的信息</summary>
-                            <p>{weakLink.missingInformation}</p>
-                          </details>
-                        )}
-                        {disposition?.note && (
-                          <p className="ask-brief-weak-link-disposition" aria-live="polite">
-                            处置说明：{disposition.note}
-                          </p>
-                        )}
-                        <div className="ask-brief-weak-link-choice">
-                          <span className={`ask-brief-weak-link-choice-label${needsDisposition ? ' is-pending' : ''}`}>
-                            {disposition
-                              ? '已选处置方式'
-                              : needsDisposition
-                                ? (
-                                  <>
-                                    请选择处置方式
-                                    <b className="ask-brief-weak-link-choice-required">必选</b>
-                                  </>
-                                )
-                                : '该弱链当前不阻止确认。'}
-                          </span>
-                          <div
-                            className="ask-brief-weak-link-actions"
-                            role="group"
-                            aria-label={`处置薄弱环节：${weakLink.kind}`}
-                            onKeyDown={moveWeakLinkOptionFocus}
-                          >
-                            {FOUNDATION_WEAK_LINK_OPTIONS.map((option) => {
-                              const selected = disposition?.disposition === option.kind
-                              const savingThis = savingDisposition === option.kind
-                              return (
-                                <button
-                                  key={option.kind}
-                                  type="button"
-                                  className={`ask-brief-weak-link-option${selected ? ' is-selected' : ''}${savingThis ? ' is-saving' : ''}`}
-                                  aria-label={`${option.label}：${weakLink.kind}`}
-                                  aria-pressed={selected}
-                                  disabled={controlsDisabled}
-                                  title={canDispose ? option.title : actionUnavailableLabel}
-                                  onClick={() => void disposeWeakLink(weakLink, option.kind)}
-                                >
-                                  <span className="ask-brief-weak-link-option-icon" aria-hidden="true">
-                                    {savingThis
-                                      ? <span className="ask-brief-weak-link-option-spinner" />
-                                      : weakLinkOptionIcon(option.kind)}
-                                  </span>
-                                  <span className="ask-brief-weak-link-option-copy">
-                                    <span className="ask-brief-weak-link-option-label">{option.label}</span>
-                                    <small>{savingThis ? '保存中…' : option.hint}</small>
-                                  </span>
-                                  <span className="ask-brief-weak-link-option-check" aria-hidden="true">
-                                    {selected && <IconCheck size={10} />}
-                                  </span>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        </div>
-                        {weakLinkErrors[weakLink.id] && (
-                          <p className="ask-brief-weak-link-error" role="alert">
-                            {weakLinkErrors[weakLink.id]}
-                          </p>
-                        )}
-                        <details className="ask-brief-weak-link-note">
-                          <summary>{note ? '处置说明' : '添加处置说明（可选）'}</summary>
-                          <textarea
-                            aria-label={`为「${weakLink.kind}」补充处置说明`}
-                            value={note}
-                            disabled={controlsDisabled}
-                            onChange={(event) => setWeakLinkNotes((current) => ({
-                              ...current,
-                              [weakLink.id]: event.target.value,
-                            }))}
-                          />
-                        </details>
-                        {isSaving && <span className="ask-brief-weak-link-saving" role="status">正在保存处置…</span>}
-                      </article>
-                    )
-                  })}
+                            <span className="ask-brief-weak-links-row-meta">
+                              <span
+                                className="ask-brief-weak-links-row-severity"
+                                data-severity={weakLink.severity.toLowerCase()}
+                              >
+                                {weakLinkSeverityLabel(weakLink.severity)}
+                              </span>
+                              <span
+                                className={`ask-brief-weak-link-status${disposition ? ' is-done' : needs ? ' is-pending' : ''}`}
+                              >
+                                {disposition && <IconCheck size={9} aria-hidden="true" />}
+                                {disposition
+                                  ? weakLinkDispositionLabel(disposition.disposition)
+                                  : needs
+                                    ? '待你决定'
+                                    : '不阻塞确认'}
+                              </span>
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </details>
                 </div>
               )}
             </section>
@@ -3479,14 +3121,14 @@ export function FoundationBriefPanel({
               {weakLinkConfirmationBlocked && <b> · {pendingWeakLinkIds.length} 待处置</b>}
             </span>
           )}
-          {weakLinkConfirmationBlocked && (
+          {weakLinkConfirmationBlocked && onOpenWeakLinks && (
             <button
               type="button"
               className="ask-footer-locate-weak-link"
-              aria-label="定位到第一个待处置的薄弱环节"
-              onClick={focusFirstPendingWeakLink}
+              aria-label="打开薄弱环节处置面板"
+              onClick={onOpenWeakLinks}
             >
-              定位待处置
+              去处置
             </button>
           )}
         </div>
