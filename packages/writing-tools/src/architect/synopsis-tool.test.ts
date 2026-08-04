@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   SYNOPSIS_HARD_MAX_CHARS,
   SYNOPSIS_HARD_MIN_CHARS,
+  SynopsisWorksetSchema,
   countSynopsisVisibleCharacters,
 } from "@muses/writing-contracts";
 import { runTool } from "../index.js";
 import {
+  createSubmitSynopsisCandidatesV3Tool,
   submitSynopsisCandidatesTool,
   submitSynopsisTool,
 } from "./synopsis-tool.js";
@@ -193,5 +195,226 @@ describe("submit_synopsis", () => {
     });
 
     expect(outcome.ok).toBe(true);
+  });
+});
+
+const V3_TEXT = [
+  "《雪尽处》得名于那场永不融化的大雪，也是沈砚追查旧案唯一能抵达的地方。",
+  "宗门正在灭口，三日内找不到真凶，他和藏匿证据的同门都会死。",
+  "旧案簿能让矛盾证词浮出残墨，却不能直接指出谁在撒谎，每次使用还会夺走一段记忆。",
+  "当最后一页提前显出沈砚的名字，他必须在忘记自己之前追到下一条线索。",
+].join("");
+
+function v3Workset() {
+  return SynopsisWorksetSchema.parse({
+    compilerVersion: "synopsis-workset@3.0.0",
+    sourceRevisionRefs: ["book:1", "draft:7:revision:3"],
+    worksetDigest: "sha256:0123456789abcdef",
+    items: [
+      {
+        ref: "ref:title",
+        kind: "book-title",
+        source: "book-metadata",
+        label: "书名",
+        text: "雪尽处",
+        visibility: "public",
+        coverageBases: ["titleExplanation"],
+        provenance: { sourceRevisionRef: "book:1", path: "book.title" },
+      },
+      {
+        ref: "ref:crisis",
+        kind: "opening-promise",
+        source: "opening-contract",
+        label: "危机",
+        text: "三日内找不到真凶，同门都会死",
+        visibility: "public",
+        coverageBases: ["crisis"],
+        provenance: {
+          sourceRevisionRef: "draft:7:revision:3",
+          path: "opening_contract.promises[crisis]",
+        },
+      },
+      {
+        ref: "ref:cheat",
+        kind: "codex",
+        source: "codex",
+        label: "旧案簿",
+        text: "显出残墨但会夺走记忆",
+        visibility: "public",
+        coverageBases: ["cheatMechanism"],
+        provenance: {
+          sourceRevisionRef: "draft:7:revision:3",
+          path: "codex_entries[casebook]",
+        },
+      },
+      {
+        ref: "ref:hook",
+        kind: "opening-promise",
+        source: "opening-contract",
+        label: "追读钩子",
+        text: "最后一页显出沈砚的名字",
+        visibility: "public",
+        coverageBases: ["hook"],
+        provenance: {
+          sourceRevisionRef: "draft:7:revision:3",
+          path: "opening_contract.promises[hook]",
+        },
+      },
+      {
+        ref: "ref:hidden",
+        kind: "codex",
+        source: "codex",
+        label: "私有答案",
+        text: "真凶身份",
+        visibility: "private",
+        coverageBases: ["hook"],
+        provenance: {
+          sourceRevisionRef: "draft:7:revision:3",
+          path: "codex_entries[secret]",
+        },
+      },
+      {
+        ref: "ref:unsupported",
+        kind: "story-frame",
+        source: "story-frame",
+        label: "气质",
+        text: "冷峻",
+        visibility: "public",
+        coverageBases: [],
+        provenance: {
+          sourceRevisionRef: "draft:7:revision:3",
+          path: "story_frame.cards[0]",
+        },
+      },
+    ],
+  });
+}
+
+function validV3Set() {
+  const coverage = () => ({
+    titleExplanation: {
+      quote: "《雪尽处》得名于那场永不融化的大雪",
+      itemRefs: ["ref:title"],
+    },
+    crisis: {
+      quote: "三日内找不到真凶，他和藏匿证据的同门都会死",
+      itemRefs: ["ref:crisis"],
+    },
+    cheatMechanism: {
+      quote: "旧案簿能让矛盾证词浮出残墨，却不能直接指出谁在撒谎",
+      itemRefs: ["ref:cheat"],
+    },
+    hook: {
+      quote: "最后一页提前显出沈砚的名字",
+      itemRefs: ["ref:hook"],
+    },
+  });
+  return {
+    schemaVersion: 3 as const,
+    worksetBinding: {
+      compilerVersion: "synopsis-workset@3.0.0",
+      sourceRevisionRefs: ["book:1", "draft:7:revision:3"],
+      worksetDigest: "sha256:0123456789abcdef",
+    },
+    candidates: [
+      { id: "A" as const, text: V3_TEXT, focusOrder: ["ref:title", "ref:crisis"], coverage: coverage() },
+      {
+        id: "B" as const,
+        text: V3_TEXT.replace("《雪尽处》得名于", "沈砚终于明白，《雪尽处》得名于"),
+        focusOrder: ["ref:crisis", "ref:cheat"],
+        coverage: coverage(),
+      },
+      {
+        id: "C" as const,
+        text: V3_TEXT.replace("宗门正在灭口", "最后一页写着他的名字，而宗门正在灭口"),
+        focusOrder: ["ref:hook", "ref:title"],
+        coverage: coverage(),
+      },
+    ],
+  };
+}
+
+describe("context-bound submit_synopsis_candidates V3", () => {
+  it("accepts a valid V3 set and stamps the exact final binding", () => {
+    const set = validV3Set();
+    set.candidates[0].text = set.candidates[0].text.replace(
+      "宗门正在灭口，三日内",
+      "宗门正在灭口，\r\n三日内",
+    );
+    set.candidates[0].coverage.crisis.quote =
+      "宗门正在灭口，\n三日内找不到真凶，他和藏匿证据的同门都会死";
+    const outcome = runTool(
+      createSubmitSynopsisCandidatesV3Tool(v3Workset()),
+      set,
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.value.worksetBinding).toEqual({
+      compilerVersion: "synopsis-workset@3.0.0",
+      sourceRevisionRefs: ["book:1", "draft:7:revision:3"],
+      worksetDigest: "sha256:0123456789abcdef",
+    });
+  });
+
+  it("rejects stale digest and fabricated refs", () => {
+    const set = validV3Set();
+    set.worksetBinding.worksetDigest = "sha256:stale";
+    set.candidates[0].coverage.crisis.itemRefs = ["ref:crisis", "ref:fabricated"];
+    const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "worksetBinding.worksetDigest" }),
+      expect.objectContaining({ path: "candidates[0].coverage.crisis.itemRefs[1]" }),
+    ]));
+  });
+
+  it("rejects coverage quotes that are not final-text substrings after shared normalization", () => {
+    const set = validV3Set();
+    set.candidates[0].coverage.hook.quote = "这是来源分析，不是候选正文原句";
+    const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates[0].coverage.hook.quote" }),
+    ]));
+  });
+
+  it("rejects hidden refs and refs unsupported for their claimed basis", () => {
+    const set = validV3Set();
+    set.candidates[0].coverage.hook.itemRefs = ["ref:hook", "ref:hidden"];
+    set.candidates[1].coverage.crisis.itemRefs = ["ref:crisis", "ref:unsupported"];
+    const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates[0].coverage.hook.itemRefs[1]" }),
+      expect.objectContaining({ path: "candidates[1].coverage.crisis.itemRefs[1]" }),
+    ]));
+  });
+
+  it("rejects a hidden focus ref even when it is also listed in coverage", () => {
+    const set = validV3Set();
+    set.candidates[0].coverage.hook.itemRefs = ["ref:hook", "ref:hidden"];
+    set.candidates[0].focusOrder = ["ref:hidden", "ref:title"];
+    const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates[0].focusOrder[0]" }),
+    ]));
+  });
+
+  it("rejects duplicate prose/focus metadata before contextual acceptance", () => {
+    const set = validV3Set();
+    set.candidates[1].text = set.candidates[0].text;
+    set.candidates[1].focusOrder = [...set.candidates[0].focusOrder];
+    const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates.1.text" }),
+      expect.objectContaining({ path: "candidates.1.focusOrder" }),
+    ]));
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ArchitectCodexEntriesSchema } from "@muses/writing-contracts";
 import { SynopsisAgent, type SynopsisInput } from "./synopsis.js";
+import { compileSynopsisWorkset } from "./synopsis-workset.js";
 import {
   makeContext,
   openingContractParams,
@@ -55,7 +56,7 @@ const GOOD_CANDIDATE_SET = {
   ],
 };
 
-function synopsisInput(): SynopsisInput {
+function synopsisInput(options: { readonly legacy?: boolean } = {}): SynopsisInput {
   const storyFrameDocument = {
     ...storyFrameDocV2,
     cards: storyFrameDocV2.cards.map((card) =>
@@ -116,16 +117,27 @@ function synopsisInput(): SynopsisInput {
       },
     },
   ]);
+  const workset = compileSynopsisWorkset({
+    bookTitle: "雪尽处",
+    currentSynopsis: "旧简介基线",
+    instruction: "突出开篇追杀，不要剧透",
+    storyFrameDocument,
+    ...(options.legacy ? {} : { openingContract: openingContractParams }),
+    openingVolume,
+    codexEntries,
+    revisionRefs: {
+      book: "book:test",
+      draft: "draft:1:revision:1",
+      synopsis: "synopsis-version:1",
+      instruction: "instruction:sha256:test",
+    },
+  });
   return {
     bookTitle: "雪尽处",
     genre: "玄幻同人",
     platform: "起点",
-    currentSynopsis: "旧简介基线",
-    instruction: "突出开篇追杀，不要剧透",
-    storyFrameDocument,
-    openingContract: openingContractParams,
-    openingVolume,
-    codexEntries,
+    ...(options.legacy ? {} : { openingContract: openingContractParams }),
+    workset,
   };
 }
 
@@ -167,13 +179,8 @@ describe("SynopsisAgent", () => {
         toolCalls: [toolCall("submit_synopsis_candidates", GOOD_CANDIDATE_SET)],
       },
     ]);
-    const {
-      openingContract: _missingOpeningContract,
-      ...legacyInput
-    } = synopsisInput();
-
     const output = await new SynopsisAgent().invoke(
-      legacyInput,
+      synopsisInput({ legacy: true }),
       makeContext(runtime),
     );
 

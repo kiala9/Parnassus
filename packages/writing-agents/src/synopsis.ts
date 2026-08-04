@@ -10,10 +10,9 @@
 import type {
   AgentName,
   ArchitectOpeningContract,
-  ArchitectCodexEntries,
   SynopsisCandidateSet,
-  StoryFrameDocumentV2,
-  VolumeMapVolumeV1,
+  SynopsisWorkset,
+  SynopsisWorksetItem,
 } from "@muses/writing-contracts";
 import type {
   AgentContext,
@@ -33,118 +32,45 @@ export interface SynopsisInput {
   readonly bookTitle: string;
   readonly genre: string;
   readonly platform: string;
-  readonly currentSynopsis?: string;
-  readonly instruction?: string;
-  readonly storyFrameDocument: StoryFrameDocumentV2;
   /**
    * Old Foundation V2 revisions predate Architect-owned opening contracts.
    * They may still request synopsis candidates for review, but the Synopsis
    * agent must not invent N or a delivery schedule on Architect's behalf.
    */
   readonly openingContract?: ArchitectOpeningContract;
-  readonly openingVolume: VolumeMapVolumeV1;
-  readonly codexEntries: ArchitectCodexEntries;
+  /** Frozen, host-owned public material for this one provider invocation. */
+  readonly workset: SynopsisWorkset;
 }
 
-type PublicSynopsisCodexEntry = Readonly<Record<string, unknown>>;
-
-function compactPublicSynopsisCodex(
-  entries: ArchitectCodexEntries,
-  contract?: ArchitectOpeningContract,
-): readonly PublicSynopsisCodexEntry[] {
-  const referencedIds = new Set(
-    entries
-      .filter((entry) =>
-        contract?.promises.some((promise) =>
-          promise.architectureRefs.some((reference) => reference.includes(entry.id)),
-        ) ?? false,
-      )
-      .map((entry) => entry.id),
-  );
-  return entries.flatMap((entry): PublicSynopsisCodexEntry[] => {
-    if (
-      !referencedIds.has(entry.id)
-      && entry.kind !== "cheat"
-      && !(entry.kind === "character" && entry.data.role === "protagonist")
-    ) {
-      return [];
-    }
-    const base = {
-      kind: entry.kind,
-      name: entry.name,
-      ...(entry.description?.trim()
-        ? { description: entry.description.trim() }
-        : {}),
-    };
-    switch (entry.kind) {
-      case "character":
-        return [{
-          ...base,
-          role: entry.data.role,
-          ...(entry.data.motivation?.surface.trim()
-            ? { surfaceMotivation: entry.data.motivation.surface.trim() }
-            : {}),
-          ...(entry.data.weaknesses && entry.data.weaknesses.length > 0
-            ? { weaknesses: entry.data.weaknesses }
-            : {}),
-        }];
-      case "world_rule":
-        return [{
-          ...base,
-          ruleType: entry.data.ruleType,
-          scope: entry.data.scope,
-          constraints: entry.data.constraints,
-          ...(entry.data.raw?.trim() ? { raw: entry.data.raw.trim() } : {}),
-        }];
-      case "cheat":
-        return [{
-          ...base,
-          cheatType: entry.data.cheatType,
-          abilities: entry.data.abilities,
-          usageConstraints: entry.data.usageConstraints,
-          ...(entry.data.sideEffects && entry.data.sideEffects.length > 0
-            ? { sideEffects: entry.data.sideEffects }
-            : {}),
-        }];
-      case "glossary":
-        return [{ ...base, fields: entry.data.fields }];
-      case "secret":
-        return [];
-    }
-  });
+function worksetItems(
+  workset: SynopsisWorkset,
+  source: SynopsisWorksetItem["source"],
+): readonly SynopsisWorksetItem[] {
+  return workset.items.filter((item) => item.source === source);
 }
 
 export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet> {
   override readonly name: AgentName = "synopsis";
 
   protected override buildUserMessage(input: SynopsisInput): string {
-    const openingStoryFrame = input.storyFrameDocument.cards.filter(
-      (card) => card.id !== "ending_objective",
-    );
-    const openingVolume = {
-      id: input.openingVolume.id,
-      title: input.openingVolume.title,
-      theme: input.openingVolume.theme,
-      emotionalArc: input.openingVolume.emotionalArc,
-      objective: input.openingVolume.objective,
-      keyResults: input.openingVolume.keyResults,
-    };
-    const publicCodex = compactPublicSynopsisCodex(
-      input.codexEntries,
-      input.openingContract,
-    );
+    const openingStoryFrame = worksetItems(input.workset, "story-frame");
+    const openingVolume = worksetItems(input.workset, "opening-volume");
+    const publicCodex = worksetItems(input.workset, "codex");
+    const currentSynopsis = worksetItems(input.workset, "synopsis").at(-1)?.text;
+    const instruction = worksetItems(input.workset, "instruction").at(-1)?.text;
+    const openingPromises = worksetItems(input.workset, "opening-contract");
     const openingContractSection = input.openingContract
       ? [
           `## 当前 Architect revision 的开篇契约（第 1-${input.openingContract.endChapter} 章）`,
           "所有公开承诺必须来自这里；presentation 可以不同，但不得更改事实、强度或兑现期限。",
-          JSON.stringify(input.openingContract, null, 2),
+          JSON.stringify(openingPromises, null, 2),
         ]
       : [
           "## 旧版 Architect revision（尚无显式 openingContract）",
           "这是历史稿兼容预览。只能使用下方 Story Frame、第一卷和可公开 Codex 中已经成立的事实；不得自行设定 N、兑现章数或新增承诺。正式定稿前必须由 Architect 回修补齐开篇契约。",
         ];
     return [
-      `请为《${input.bookTitle}》${input.currentSynopsis?.trim() ? "修订" : "生成"} A/B/C 三个可直接上架的中文网文简介候选。`,
+      `请为《${input.bookTitle}》${currentSynopsis ? "修订" : "生成"} A/B/C 三个可直接上架的中文网文简介候选。`,
       "",
       "## 书籍元信息",
       `- 书名：${input.bookTitle}`,
@@ -164,18 +90,18 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
       "## 可公开 Codex 摘要",
       "secret 条目、隐藏动机与未知信息已被系统剔除。不要推测或补写被剔除内容。",
       publicCodex.length > 0 ? JSON.stringify(publicCodex, null, 2) : "(无可公开条目)",
-      ...(input.currentSynopsis?.trim()
+      ...(currentSynopsis
         ? [
             "",
             "## 当前简介（本次修订基线）",
-            input.currentSynopsis.trim(),
+            currentSynopsis,
           ]
         : []),
-      ...(input.instruction?.trim()
+      ...(instruction
         ? [
             "",
             "## 作者本次要求",
-            input.instruction.trim(),
+            instruction,
           ]
         : []),
       "",

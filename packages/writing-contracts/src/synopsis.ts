@@ -20,6 +20,21 @@ function normalizeSynopsisVisibleText(text: string): string {
     .replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}]/gu, "");
 }
 
+/**
+ * Shared comparison normalization for host-compiled Workset text, model quotes,
+ * and final candidate prose. Unlike the visible-character counter, this keeps
+ * word boundaries while making Unicode form, line endings, and formatting-only
+ * code points irrelevant.
+ */
+export function normalizeSynopsisComparisonText(text: string): string {
+  return text
+    .normalize("NFC")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\p{Default_Ignorable_Code_Point}]/gu, "")
+    .replace(/[\p{White_Space}]+/gu, " ")
+    .trim();
+}
+
 export function countSynopsisVisibleCharacters(text: string): number {
   return Array.from(normalizeSynopsisVisibleText(text)).length;
 }
@@ -161,6 +176,138 @@ export const SynopsisWorksetBindingSchema = z
   })
   .strict();
 export type SynopsisWorksetBinding = z.infer<typeof SynopsisWorksetBindingSchema>;
+
+export const SynopsisCoverageBasisSchema = z.enum([
+  "titleExplanation",
+  "crisis",
+  "cheatMechanism",
+  "hook",
+]);
+export type SynopsisCoverageBasis = z.infer<typeof SynopsisCoverageBasisSchema>;
+
+export const SynopsisWorksetItemKindSchema = z.enum([
+  "book-title",
+  "title-rationale",
+  "opening-promise",
+  "story-frame",
+  "opening-volume",
+  "codex",
+  "current-synopsis",
+  "author-instruction",
+]);
+export type SynopsisWorksetItemKind = z.infer<typeof SynopsisWorksetItemKindSchema>;
+
+export const SynopsisWorksetSourceSchema = z.enum([
+  "book-metadata",
+  "opening-contract",
+  "story-frame",
+  "opening-volume",
+  "codex",
+  "synopsis",
+  "instruction",
+]);
+export type SynopsisWorksetSource = z.infer<typeof SynopsisWorksetSourceSchema>;
+
+export const SynopsisWorksetVisibilitySchema = z.enum(["public", "private"]);
+export type SynopsisWorksetVisibility = z.infer<
+  typeof SynopsisWorksetVisibilitySchema
+>;
+
+export const SynopsisWorksetItemSchema = z
+  .object({
+    ref: SynopsisWorksetItemRefSchema,
+    kind: SynopsisWorksetItemKindSchema,
+    source: SynopsisWorksetSourceSchema,
+    label: z.string().refine(
+      (value) => countSynopsisVisibleCharacters(value) > 0,
+      "workset item labels must contain a visible character",
+    ),
+    text: z.string().refine(
+      (value) => countSynopsisVisibleCharacters(value) > 0,
+      "workset item text must contain a visible character",
+    ),
+    visibility: SynopsisWorksetVisibilitySchema,
+    coverageBases: z.array(SynopsisCoverageBasisSchema),
+    provenance: z
+      .object({
+        sourceRevisionRef: SynopsisWorksetItemRefSchema,
+        path: z.string().refine(
+          (value) => countSynopsisVisibleCharacters(value) > 0,
+          "workset provenance paths must contain a visible character",
+        ),
+      })
+      .strict(),
+  })
+  .strict()
+  .superRefine((item, ctx) => {
+    const seen = new Set<SynopsisCoverageBasis>();
+    for (let index = 0; index < item.coverageBases.length; index += 1) {
+      const basis = item.coverageBases[index]!;
+      if (seen.has(basis)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "coverageBases must not contain duplicates",
+          path: ["coverageBases", index],
+        });
+      }
+      seen.add(basis);
+    }
+  });
+type MutableSynopsisWorksetItem = z.infer<typeof SynopsisWorksetItemSchema>;
+export type SynopsisWorksetItem = Readonly<
+  Omit<MutableSynopsisWorksetItem, "coverageBases" | "provenance"> & {
+    readonly coverageBases: readonly SynopsisCoverageBasis[];
+    readonly provenance: Readonly<MutableSynopsisWorksetItem["provenance"]>;
+  }
+>;
+
+export const SynopsisWorksetSchema = z
+  .object({
+    compilerVersion: SynopsisWorksetBindingSchema.shape.compilerVersion,
+    sourceRevisionRefs: SynopsisWorksetBindingSchema.shape.sourceRevisionRefs,
+    worksetDigest: SynopsisWorksetBindingSchema.shape.worksetDigest,
+    items: z.array(SynopsisWorksetItemSchema).min(1),
+  })
+  .strict()
+  .superRefine((workset, ctx) => {
+    const sourceRefs = new Set(workset.sourceRevisionRefs);
+    const itemRefs = new Set<string>();
+    for (let index = 0; index < workset.items.length; index += 1) {
+      const item = workset.items[index]!;
+      if (itemRefs.has(item.ref)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `duplicate workset item ref ${item.ref}`,
+          path: ["items", index, "ref"],
+        });
+      }
+      itemRefs.add(item.ref);
+      if (!sourceRefs.has(item.provenance.sourceRevisionRef)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "item provenance must reference sourceRevisionRefs",
+          path: ["items", index, "provenance", "sourceRevisionRef"],
+        });
+      }
+    }
+  });
+type MutableSynopsisWorkset = z.infer<typeof SynopsisWorksetSchema>;
+export type SynopsisWorkset = Readonly<
+  Omit<MutableSynopsisWorkset, "sourceRevisionRefs" | "items"> & {
+    readonly sourceRevisionRefs: readonly string[];
+    readonly items: readonly SynopsisWorksetItem[];
+  }
+>;
+
+export function synopsisWorksetBinding(
+  workset: SynopsisWorkset,
+): SynopsisWorksetBinding {
+  return {
+    compilerVersion: workset.compilerVersion,
+    sourceRevisionRefs: [...workset.sourceRevisionRefs],
+    worksetDigest: workset.worksetDigest,
+  };
+}
 
 /** One V3 coverage proof points at workset items instead of copying source text. */
 export const SynopsisCoverageEntrySchema = z

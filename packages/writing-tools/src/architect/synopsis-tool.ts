@@ -1,9 +1,19 @@
 import {
+  SYNOPSIS_HARD_MAX_CHARS,
+  SYNOPSIS_HARD_MIN_CHARS,
+  SynopsisCandidateSetV3Schema,
   SynopsisCandidateSetSchema,
   SynopsisSubmissionSchema,
+  countSynopsisVisibleCharacters,
+  normalizeSynopsisComparisonText,
+  synopsisWorksetBinding,
   type SynopsisCandidate,
   type SynopsisCandidateSet,
+  type SynopsisCandidateSetV3,
+  type SynopsisCandidateV3,
+  type SynopsisCoverageBasis,
   type SynopsisSubmission,
+  type SynopsisWorkset,
 } from "@muses/writing-contracts";
 import { defineTool, type ToolError } from "../define-tool.js";
 
@@ -189,3 +199,211 @@ export const submitSynopsisCandidatesTool = defineTool({
     };
   },
 });
+
+function validateV3Binding(
+  set: SynopsisCandidateSetV3,
+  workset: SynopsisWorkset,
+): ToolError[] {
+  const expected = synopsisWorksetBinding(workset);
+  const got = set.worksetBinding;
+  const errors: ToolError[] = [];
+  if (got.compilerVersion !== expected.compilerVersion) {
+    errors.push({
+      path: "worksetBinding.compilerVersion",
+      expected: expected.compilerVersion,
+      got: got.compilerVersion,
+      fix: "逐字复制本次调用提供的 compilerVersion；不要沿用旧候选 metadata",
+    });
+  }
+  if (got.worksetDigest !== expected.worksetDigest) {
+    errors.push({
+      path: "worksetBinding.worksetDigest",
+      expected: expected.worksetDigest,
+      got: got.worksetDigest,
+      fix: "逐字复制本次调用提供的 worksetDigest；不要猜测或重算",
+    });
+  }
+  if (JSON.stringify(got.sourceRevisionRefs) !== JSON.stringify(expected.sourceRevisionRefs)) {
+    errors.push({
+      path: "worksetBinding.sourceRevisionRefs",
+      expected: JSON.stringify(expected.sourceRevisionRefs),
+      got: JSON.stringify(got.sourceRevisionRefs),
+      fix: "按原顺序逐字复制本次 Workset 的 sourceRevisionRefs",
+    });
+  }
+  return errors;
+}
+
+function validateV3Candidate(
+  candidate: SynopsisCandidateV3,
+  index: number,
+  workset: SynopsisWorkset,
+): ToolError[] {
+  const prefix = `candidates[${index}].`;
+  const errors: ToolError[] = [];
+  const normalizedText = normalizeSynopsisComparisonText(candidate.text);
+  const visibleLength = countSynopsisVisibleCharacters(candidate.text);
+  if (visibleLength < SYNOPSIS_HARD_MIN_CHARS || visibleLength > SYNOPSIS_HARD_MAX_CHARS) {
+    errors.push({
+      path: `${prefix}text`,
+      expected: `${SYNOPSIS_HARD_MIN_CHARS}-${SYNOPSIS_HARD_MAX_CHARS} 个可见字符`,
+      got: `${visibleLength} 个可见字符`,
+      fix: "保留具体处境、危机、能力作用和可追读动作，并删除远端剧透",
+    });
+  }
+  const metaHits = INTERNAL_META_PATTERNS
+    .filter(({ pattern }) => pattern.test(candidate.text))
+    .map(({ label }) => label);
+  if (metaHits.length > 0) {
+    errors.push({
+      path: `${prefix}text`,
+      expected: "可直接上架、只呈现故事内信息的网文简介",
+      got: `出现${metaHits.join("、")}`,
+      fix: "改写成主角正在面对的具体局面；不要泄露策划字段、卷纲或终局",
+    });
+  }
+
+  const itemByRef = new Map(workset.items.map((item) => [item.ref, item] as const));
+  const coverageRefSet = new Set<string>();
+  for (const [basis, coverage] of Object.entries(candidate.coverage) as Array<
+    [SynopsisCoverageBasis, SynopsisCandidateV3["coverage"][SynopsisCoverageBasis]]
+  >) {
+    const normalizedQuote = normalizeSynopsisComparisonText(coverage.quote);
+    if (!normalizedText.includes(normalizedQuote)) {
+      errors.push({
+        path: `${prefix}coverage.${basis}.quote`,
+        expected: "按共享 Unicode/空白规范化后仍是该候选 text 的连续原句",
+        got: coverage.quote,
+        fix: "从该候选最终 text 中逐字复制连续片段，不要改写或引用来源正文",
+      });
+    }
+    for (let refIndex = 0; refIndex < coverage.itemRefs.length; refIndex += 1) {
+      const ref = coverage.itemRefs[refIndex]!;
+      coverageRefSet.add(ref);
+      const item = itemByRef.get(ref);
+      if (!item) {
+        errors.push({
+          path: `${prefix}coverage.${basis}.itemRefs[${refIndex}]`,
+          expected: "本次冻结 Workset 中存在的 item ref",
+          got: ref,
+          fix: "只从本次 Workset items 复制 ref；不得自行创建或沿用旧 ref",
+        });
+        continue;
+      }
+      if (item.visibility !== "public") {
+        errors.push({
+          path: `${prefix}coverage.${basis}.itemRefs[${refIndex}]`,
+          expected: "visibility=public 的 Workset item ref",
+          got: `${ref} (${item.visibility})`,
+          fix: "改用本次 Workset 中公开且支持该要素的 item",
+        });
+        continue;
+      }
+      if (!item.coverageBases.includes(basis)) {
+        errors.push({
+          path: `${prefix}coverage.${basis}.itemRefs[${refIndex}]`,
+          expected: `coverageBases 包含 ${basis} 的公开 item ref`,
+          got: `${ref} supports [${item.coverageBases.join(", ")}]`,
+          fix: "选择明确映射到该 coverage 要素的 Workset item",
+        });
+      }
+    }
+  }
+
+  for (let focusIndex = 0; focusIndex < candidate.focusOrder.length; focusIndex += 1) {
+    const ref = candidate.focusOrder[focusIndex]!;
+    const item = itemByRef.get(ref);
+    if (!item) {
+      errors.push({
+        path: `${prefix}focusOrder[${focusIndex}]`,
+        expected: "本次冻结 Workset 中存在的 item ref",
+        got: ref,
+        fix: "只使用本次 Workset items 中的 ref",
+      });
+    } else if (item.visibility !== "public") {
+      errors.push({
+        path: `${prefix}focusOrder[${focusIndex}]`,
+        expected: "visibility=public 的 Workset item ref",
+        got: `${ref} (${item.visibility})`,
+        fix: "从 focusOrder 移除私有来源",
+      });
+    } else if (!coverageRefSet.has(ref)) {
+      errors.push({
+        path: `${prefix}focusOrder[${focusIndex}]`,
+        expected: "同时被该候选 coverage 支持的公开 item ref",
+        got: ref,
+        fix: "focusOrder 只能重排该候选已引用的合法 coverage refs",
+      });
+    }
+  }
+  return errors;
+}
+
+function normalizeV3Candidate(candidate: SynopsisCandidateV3): SynopsisCandidateV3 {
+  return {
+    ...candidate,
+    text: normalizeSynopsisText(candidate.text),
+    focusOrder: [...candidate.focusOrder],
+    coverage: {
+      titleExplanation: {
+        quote: normalizeSynopsisComparisonText(candidate.coverage.titleExplanation.quote),
+        itemRefs: [...candidate.coverage.titleExplanation.itemRefs],
+      },
+      crisis: {
+        quote: normalizeSynopsisComparisonText(candidate.coverage.crisis.quote),
+        itemRefs: [...candidate.coverage.crisis.itemRefs],
+      },
+      cheatMechanism: {
+        quote: normalizeSynopsisComparisonText(candidate.coverage.cheatMechanism.quote),
+        itemRefs: [...candidate.coverage.cheatMechanism.itemRefs],
+      },
+      hook: {
+        quote: normalizeSynopsisComparisonText(candidate.coverage.hook.quote),
+        itemRefs: [...candidate.coverage.hook.itemRefs],
+      },
+    },
+  };
+}
+
+/**
+ * Context-bound V3 validator. The host supplies the exact immutable Workset;
+ * the model can only bind to and cite those refs. The legacy V2 export above is
+ * intentionally unchanged until the separate prompt/agent migration.
+ */
+export function createSubmitSynopsisCandidatesV3Tool(workset: SynopsisWorkset) {
+  return defineTool({
+    name: "submit_synopsis_candidates",
+    description:
+      "提交绑定到本次冻结 Workset 的 A/B/C 三个简介候选及逐字 coverage 证据。",
+    params: SynopsisCandidateSetV3Schema,
+    handler: (set) => {
+      const errors = [
+        ...validateV3Binding(set, workset),
+        ...set.candidates.flatMap((candidate, index) =>
+          validateV3Candidate(candidate, index, workset)
+        ),
+      ];
+      if (errors.length > 0) {
+        return {
+          ok: false as const,
+          errors: errors.slice(0, 12),
+          totalErrors: errors.length,
+        };
+      }
+      const normalized: SynopsisCandidateSetV3 = {
+        schemaVersion: 3,
+        worksetBinding: synopsisWorksetBinding(workset),
+        candidates: set.candidates.map(normalizeV3Candidate) as [
+          SynopsisCandidateV3,
+          SynopsisCandidateV3,
+          SynopsisCandidateV3,
+        ],
+      };
+      return {
+        ok: true as const,
+        value: normalized,
+        accepted: "synopsis_candidates_v3",
+      };
+    },
+  });
+}

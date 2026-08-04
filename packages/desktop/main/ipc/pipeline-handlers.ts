@@ -54,6 +54,7 @@ import {
   FoundationDraftV2Schema,
   StoryFrameDocumentV2Schema,
   SynopsisCandidateSetSchema,
+  normalizeSynopsisComparisonText,
   StatePatchProposalSchema,
   ContinuityAuditReviewSchema,
   ContinuityPatchContextSchema,
@@ -122,6 +123,8 @@ import {
   buildResumePrefill,
   isReviseMode,
   trimSectionForResume,
+  compileSynopsisWorkset,
+  preflightSynopsisWorkset,
   tryCompleteCodexEntriesSection,
   tryCompletePendingHooksSection,
   tryCompleteStoryFrameSection,
@@ -4554,7 +4557,14 @@ async function runSynopsisRevision(
       if (!isFoundationV2Content(content)) {
         throw new Error('Synopsis revision requires a Foundation V2 draft')
       }
-      const currentSynopsis = content.synopsis?.trim() ?? ''
+      const synopsisSnapshot = new SynopsisStore(summary.path).read('pre-bible')
+      const hasIndependentSynopsis = synopsisSnapshot.state.activeVersion > 0
+      if (hasIndependentSynopsis && synopsisSnapshot.text.trim().length === 0) {
+        throw new Error('A non-empty synopsis is required to revise the active synopsis')
+      }
+      const currentSynopsis = hasIndependentSynopsis
+        ? synopsisSnapshot.text.trim()
+        : content.synopsis?.trim() ?? ''
       const parsedStoryFrame = parseStoryFrameDocumentV2(content.story_frame)
       if ('incomplete' in parsedStoryFrame.document) {
         throw new Error('Synopsis revision requires a complete Story Frame')
@@ -4564,24 +4574,42 @@ async function runSynopsisRevision(
       if (!openingVolume) {
         throw new Error('Synopsis revision requires at least one volume')
       }
+      const instruction = input.instruction?.trim() ?? ''
+      const openingContract = content.opening_contract !== undefined
+        ? ArchitectOpeningContractSchema.parse(content.opening_contract)
+        : undefined
+      const workset = compileSynopsisWorkset({
+        bookTitle: summary.bookTitle,
+        ...(currentSynopsis ? { currentSynopsis } : {}),
+        ...(instruction ? { instruction } : {}),
+        storyFrameDocument: parsedStoryFrame.document,
+        ...(openingContract ? { openingContract } : {}),
+        openingVolume,
+        codexEntries: content.codex_entries,
+        revisionRefs: {
+          book: synopsisBookMetadataRevisionRef(summary),
+          draft: `draft:${input.draftIndex}:revision:${activeRevision}`,
+          ...(hasIndependentSynopsis
+            ? {
+                synopsis:
+                  `synopsis:${summary.bookId}:version:${synopsisSnapshot.state.activeVersion}`,
+              }
+            : {}),
+          ...(instruction
+            ? {
+                instruction:
+                  `instruction:sha256:${hashString(normalizeSynopsisComparisonText(instruction))}`,
+              }
+            : {}),
+        },
+      })
+      preflightSynopsisWorkset(workset)
       const synopsisInput: SynopsisInput = {
         bookTitle: summary.bookTitle,
         genre: summary.genre,
         platform: summary.platform,
-        ...(currentSynopsis ? { currentSynopsis } : {}),
-        ...(input.instruction?.trim()
-          ? { instruction: input.instruction.trim() }
-          : {}),
-        storyFrameDocument: parsedStoryFrame.document,
-        ...(content.opening_contract !== undefined
-          ? {
-              openingContract: ArchitectOpeningContractSchema.parse(
-                content.opening_contract,
-              ),
-            }
-          : {}),
-        openingVolume,
-        codexEntries: content.codex_entries,
+        ...(openingContract ? { openingContract } : {}),
+        workset,
       }
       return SynopsisCandidateSetSchema.parse(
         await pipeline.generateSynopsis(synopsisInput, signal),
@@ -4592,16 +4620,44 @@ async function runSynopsisRevision(
 }
 
 interface SynopsisBookContext {
+  readonly bookId: string
   readonly bookTitle: string
   readonly genre: string
   readonly platform: string
   readonly currentSynopsis?: string
+  readonly synopsisVersion: number
+  readonly draftIndex: number
+  readonly draftRevision: number
+}
+
+function synopsisBookMetadataRevisionRef(book: Pick<
+  SynopsisBookContext,
+  'bookId' | 'bookTitle' | 'genre' | 'platform'
+>): string {
+  const metadataDigest = hashString(JSON.stringify({
+    bookTitle: normalizeSynopsisComparisonText(book.bookTitle),
+    genre: normalizeSynopsisComparisonText(book.genre),
+    platform: normalizeSynopsisComparisonText(book.platform),
+  }))
+  return `book:${book.bookId}:metadata:sha256:${metadataDigest}`
+}
+
+function synopsisDraftRevision(draft: BookBibleDraft): number {
+  if (draft.activeRevision !== undefined) return draft.activeRevision
+  return draft.revisions?.reduce(
+    (latest, revision) => Math.max(latest, revision.version),
+    1,
+  ) ?? 1
 }
 
 function buildSynopsisInputFromArchitectContent(
   book: SynopsisBookContext,
   content: FoundationDraftV2,
 ): SynopsisInput {
+  const currentSynopsis = book.currentSynopsis?.trim() ?? ''
+  if (book.synopsisVersion > 0 && currentSynopsis.length === 0) {
+    throw new Error('A non-empty synopsis is required when an active synopsis version exists')
+  }
   const parsedStoryFrame = parseStoryFrameDocumentV2(content.story_frame)
   if ('incomplete' in parsedStoryFrame.document) {
     throw new Error('Synopsis generation requires a complete Story Frame')
@@ -4611,17 +4667,31 @@ function buildSynopsisInputFromArchitectContent(
   if (!openingVolume) {
     throw new Error('Synopsis generation requires at least one volume')
   }
+  const openingContract = ArchitectOpeningContractSchema.parse(content.opening_contract)
+  const workset = compileSynopsisWorkset({
+    bookTitle: book.bookTitle,
+    ...(currentSynopsis
+      ? { currentSynopsis }
+      : {}),
+    storyFrameDocument: parsedStoryFrame.document,
+    openingContract,
+    openingVolume,
+    codexEntries: content.codex_entries,
+    revisionRefs: {
+      book: synopsisBookMetadataRevisionRef(book),
+      draft: `draft:${book.draftIndex}:revision:${book.draftRevision}`,
+      ...(book.synopsisVersion > 0
+        ? { synopsis: `synopsis:${book.bookId}:version:${book.synopsisVersion}` }
+        : {}),
+    },
+  })
+  preflightSynopsisWorkset(workset)
   return {
     bookTitle: book.bookTitle,
     genre: book.genre,
     platform: book.platform,
-    ...(book.currentSynopsis?.trim()
-      ? { currentSynopsis: book.currentSynopsis.trim() }
-      : {}),
-    storyFrameDocument: parsedStoryFrame.document,
-    openingContract: ArchitectOpeningContractSchema.parse(content.opening_contract),
-    openingVolume,
-    codexEntries: content.codex_entries,
+    openingContract,
+    workset,
   }
 }
 
@@ -4753,12 +4823,16 @@ async function runStreamingArchitectCycle(
         architectOutput = await completeArchitectOutputWithSynopsis(
           pipeline,
           {
+            bookId: summary.bookId,
             bookTitle: summary.bookTitle,
             genre: summary.genre,
             platform: summary.platform,
             ...(summary.synopsis?.trim()
               ? { currentSynopsis: summary.synopsis.trim() }
-              : {}),
+                : {}),
+            synopsisVersion: summary.synopsisVersion ?? 0,
+            draftIndex,
+            draftRevision: synopsisDraftRevision(draft),
           },
           structuralOutput,
           callbacks,
@@ -4980,12 +5054,16 @@ async function runResumingArchitectCycle(
         architectOutput = await completeArchitectOutputWithSynopsis(
           pipeline,
           {
+            bookId: summary.bookId,
             bookTitle: summary.bookTitle,
             genre: summary.genre,
             platform: summary.platform,
             ...(summary.synopsis?.trim()
               ? { currentSynopsis: summary.synopsis.trim() }
-              : {}),
+                : {}),
+            synopsisVersion: summary.synopsisVersion ?? 0,
+            draftIndex,
+            draftRevision: synopsisDraftRevision(draft),
           },
           structuralOutput,
           callbacks,

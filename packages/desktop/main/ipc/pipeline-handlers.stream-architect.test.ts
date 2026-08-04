@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -148,6 +148,27 @@ function makeBookSummary(
     ...(foundationVersion !== undefined ? { foundationVersion } : {}),
     ...(foundationContract !== undefined ? { foundationContract } : {}),
   }
+}
+
+function writeSynopsisSnapshot(root: string, versions: readonly string[]): void {
+  const createdAt = '2026-06-14T00:00:00.000Z'
+  mkdirSync(join(root, '.swarm'), { recursive: true })
+  writeFileSync(join(root, '.swarm', 'book.json'), `${JSON.stringify({
+    synopsis: versions.at(-1) ?? '',
+    createdAt,
+    synopsisState: {
+      schemaVersion: 1,
+      phase: 'pre-bible',
+      activeVersion: versions.length,
+      versions: versions.map((text, index) => ({
+        version: index + 1,
+        text,
+        source: 'author',
+        createdAt,
+      })),
+      pendingProposals: [],
+    },
+  }, null, 2)}\n`, 'utf-8')
 }
 
 function makeFoundationContract(): NonNullable<BookSummary['foundationContract']> {
@@ -434,13 +455,17 @@ function registerWithBook(
   pipeline: ReturnType<typeof makePipeline>,
   foundationVersion?: 1 | 2,
   foundationContract?: BookSummary['foundationContract'],
+  summaryOverrides: Partial<BookSummary> = {},
 ): void {
   handlers.clear()
   fakeBroadcast.mockReset()
   registerPipelineHandlers(fakeIpcMain, {
     requireActiveBook: () => ({
       pipeline: pipeline as never,
-      summary: makeBookSummary(bookId, root, foundationVersion, foundationContract),
+      summary: {
+        ...makeBookSummary(bookId, root, foundationVersion, foundationContract),
+        ...summaryOverrides,
+      },
       codexStore: fakeCodexStore,
       codexProposalStore: fakeCodexProposalStore,
       outlineSnapshotStore: fakeOutlineSnapshotStore,
@@ -718,10 +743,20 @@ describe('pipeline:stream-architect-cycle', () => {
       async (input) => {
         expect(input).toEqual(expect.objectContaining({
           bookTitle: 'Test Book',
-          storyFrameDocument: architectOutput.storyFrameDocument,
-          openingVolume: expect.objectContaining({ id: 'V001', title: '第1卷' }),
-          codexEntries: architectOutput.codexEntries,
+          workset: expect.objectContaining({
+            compilerVersion: 'synopsis-workset@3.0.0',
+            sourceRevisionRefs: [
+              expect.stringMatching(/^book:book-1:metadata:sha256:[a-f0-9]{16}$/),
+              'draft:1:revision:1',
+            ],
+            worksetDigest: expect.stringMatching(/^sha256:[a-f0-9]{16}$/),
+            items: expect.arrayContaining([
+              expect.objectContaining({ source: 'story-frame', visibility: 'public' }),
+              expect.objectContaining({ source: 'opening-volume', visibility: 'public' }),
+            ]),
+          }),
         }))
+        expect(Object.isFrozen((input as { workset: unknown }).workset)).toBe(true)
         return independentSynopsis
       },
     )
@@ -740,8 +775,51 @@ describe('pipeline:stream-architect-cycle', () => {
     )
   })
 
-  it('returns an explicit synopsis-only AI proposal without mutating the draft revision', async () => {
+  it('blocks a bare-title initial Workset before calling the Synopsis provider', async () => {
+    const output = completeV2Output()
+    const openingContract = {
+      ...output.openingContract,
+      promises: output.openingContract.promises.map((promise) =>
+        promise.kind === 'title-explanation'
+          ? { ...promise, claim: '   ' }
+          : promise,
+      ),
+    }
+    const invalidOutput: ArchitectOutputV2 = {
+      ...output,
+      openingContract,
+      draft: { ...output.draft, opening_contract: openingContract },
+    }
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      emitCompleteV2Output(callbacks, invalidOutput)
+      return invalidOutput
+    })
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('blocks a blank nonzero active synopsis on the shared initial/resume path', async () => {
+    const output = completeV2Output()
+    const pipeline = makePipeline(async (_input, callbacks) => {
+      emitCompleteV2Output(callbacks, output)
+      return output
+    })
+    registerWithBook('book-1', tmp, pipeline, 2, undefined, {
+      synopsis: '   ',
+      synopsisVersion: 1,
+    })
+
+    await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
+
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('uses the independent active synopsis and actual draft revision for an explicit proposal', async () => {
     const current = completeV2Output()
+    const activeSynopsis = '作者独立保存的第二版简介，必须覆盖陈旧 Bible 草稿中的简介。'
     const proposalText = '《城门之外》来自一座会抹去居民姓名的封闭城邦。主角必须在连续失踪案吞掉盟友之前找出改写名单的人；他手中的残印能短暂复原被篡改的记录，却会在每次使用时暴露位置。当名单提前出现他的名字，他必须决定公开真相还是保住仅剩的身份，而答案为何早在多年以前就被写下，仍藏在城门背后。'
     const proposal = synopsisCandidateSetFor({
       text: proposalText,
@@ -755,10 +833,26 @@ describe('pipeline:stream-architect-cycle', () => {
     const pipeline = makePipeline(undefined, async (input) => {
       expect(input).toEqual(expect.objectContaining({
         bookTitle: 'Test Book',
-        currentSynopsis: current.synopsis,
-        storyFrameDocument: current.storyFrameDocument,
-        openingVolume: expect.objectContaining({ id: 'V001', title: '第1卷' }),
-        codexEntries: current.codexEntries,
+        workset: expect.objectContaining({
+          sourceRevisionRefs: expect.arrayContaining([
+            expect.stringMatching(/^book:book-1:metadata:sha256:[a-f0-9]{16}$/),
+            'draft:1:revision:3',
+            'synopsis:book-1:version:2',
+            expect.stringMatching(/^instruction:sha256:[a-f0-9]{16}$/),
+          ]),
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              kind: 'current-synopsis',
+              text: activeSynopsis,
+              visibility: 'public',
+            }),
+            expect.objectContaining({
+              kind: 'author-instruction',
+              text: 'Must：突出追杀；Avoid：不要剧透。',
+              visibility: 'public',
+            }),
+          ]),
+        }),
       }))
       expect(input).not.toEqual(expect.objectContaining({
         brief: expect.anything(),
@@ -773,13 +867,23 @@ describe('pipeline:stream-architect-cycle', () => {
       auditReport: mockReview(),
       status: 'audited',
       createdAt: '2026-06-14T00:00:00.000Z',
+      activeRevision: 3,
+      revisions: [{
+        version: 3,
+        label: 'Revision 3',
+        content: current.draft,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'manual',
+      }],
     })
+    writeSynopsisSnapshot(tmp, ['第一版简介', activeSynopsis])
     registerWithBook('book-1', tmp, pipeline, 2)
 
     const result = await handlers.get('pipeline:revise-book-synopsis')!(null, {
       bookId: 'book-1',
       draftIndex: 1,
-      baseRevision: 1,
+      baseRevision: 3,
+      instruction: 'Must：突出追杀；Avoid：不要剧透。',
     })
 
     expect(result).toEqual(proposal)
@@ -791,25 +895,71 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(current.draft)
   })
 
-  it('generates a synopsis preview for an old V2 revision with no synopsis or opening contract', async () => {
+  it('preserves a blank independent active synopsis and never falls back to the draft', async () => {
+    const current = completeV2Output()
+    const pipeline = makePipeline()
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    writeSynopsisSnapshot(tmp, [''])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await expect(handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+    })).rejects.toThrow(/non-empty synopsis/)
+
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('changes the book-metadata source ref when mutable metadata changes', async () => {
+    const current = completeV2Output()
+    const metadataRefs: string[] = []
+    const pipeline = makePipeline(undefined, async (input) => {
+      const refs = (input as {
+        workset: { sourceRevisionRefs: readonly string[] }
+      }).workset.sourceRevisionRefs
+      const metadataRef = refs.find((ref) => ref.startsWith('book:book-1:metadata:'))
+      if (!metadataRef) throw new Error('missing book metadata ref')
+      metadataRefs.push(metadataRef)
+      return synopsisCandidateSetFor(synopsisSubmissionFor(current))
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    writeSynopsisSnapshot(tmp, [])
+
+    registerWithBook('book-1', tmp, pipeline, 2, undefined, { bookTitle: 'Title A' })
+    await handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1', draftIndex: 1, baseRevision: 1,
+    })
+    registerWithBook('book-1', tmp, pipeline, 2, undefined, { bookTitle: 'Title B' })
+    await handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1', draftIndex: 1, baseRevision: 1,
+    })
+
+    expect(metadataRefs).toHaveLength(2)
+    expect(metadataRefs[0]).toMatch(/^book:book-1:metadata:sha256:[a-f0-9]{16}$/)
+    expect(metadataRefs[1]).not.toBe(metadataRefs[0])
+  })
+
+  it('rejects an old V2 revision with a missing legal basis before calling Synopsis', async () => {
     const current = completeV2Output()
     const {
       synopsis: _missingSynopsis,
       opening_contract: _missingOpeningContract,
       ...legacyDraft
     } = current.draft
-    const proposed = synopsisCandidateSetFor(synopsisSubmissionFor(completeV2Output()))
-    const pipeline = makePipeline(undefined, async (input) => {
-      expect(input).toEqual(expect.not.objectContaining({
-        currentSynopsis: expect.anything(),
-        openingContract: expect.anything(),
-      }))
-      expect(input).toEqual(expect.objectContaining({
-        storyFrameDocument: current.storyFrameDocument,
-        openingVolume: expect.objectContaining({ id: 'V001' }),
-      }))
-      return proposed
-    })
+    const pipeline = makePipeline()
     bookBibleDraftStore.write(tmp, {
       index: 1,
       architectOutput: legacyDraft,
@@ -817,15 +967,19 @@ describe('pipeline:stream-architect-cycle', () => {
       status: 'audited',
       createdAt: '2026-06-14T00:00:00.000Z',
     })
+    writeSynopsisSnapshot(tmp, [])
     registerWithBook('book-1', tmp, pipeline, 2)
 
-    const result = await handlers.get('pipeline:revise-book-synopsis')!(null, {
+    await expect(handlers.get('pipeline:revise-book-synopsis')!(null, {
       bookId: 'book-1',
       draftIndex: 1,
       baseRevision: 1,
+    })).rejects.toMatchObject({
+      code: 'SYNOPSIS_WORKSET_MISSING_BASES',
+      missingBases: ['titleExplanation', 'cheatMechanism'],
     })
 
-    expect(result).toEqual(proposed)
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
     expect(pipeline.streamArchitect).not.toHaveBeenCalled()
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(legacyDraft)
   })
@@ -1401,18 +1555,27 @@ describe('pipeline:stream-architect-cycle', () => {
 
   it('V2 resume drops half JSON and derives state from the canonical prefill', async () => {
     const output = completeV2Output()
+    const emptyDraft: BookBibleDraftContentV2 = {
+      schemaVersion: 2,
+      story_frame: '',
+      volume_map: '',
+      codex_entries: [],
+      pending_hooks: '',
+    }
     bookBibleDraftStore.write(tmp, {
       index: 1,
-      architectOutput: {
-        schemaVersion: 2,
-        story_frame: '',
-        volume_map: '',
-        codex_entries: [],
-        pending_hooks: '',
-      },
+      architectOutput: emptyDraft,
       auditReport: null,
       status: 'generating',
       createdAt: '2026-06-14T00:00:00.000Z',
+      activeRevision: 3,
+      revisions: [{
+        version: 3,
+        label: 'Resumable revision 3',
+        content: emptyDraft,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
     })
     bookBibleDraftStore.createProgress(tmp, 1, 'run-old', 2)
     bookBibleDraftStore.updateProgress(tmp, 1, {
@@ -1455,6 +1618,11 @@ describe('pipeline:stream-architect-cycle', () => {
       })
       callbacks.onSectionComplete({ field: 'pendingHooks', content: output.pendingHooks })
       return output
+    }, async (input) => {
+      expect((input as {
+        workset: { sourceRevisionRefs: readonly string[] }
+      }).workset.sourceRevisionRefs).toContain('draft:1:revision:3')
+      return synopsisCandidateSetFor(synopsisSubmissionFor(output))
     })
     registerWithBook('book-1', tmp, pipeline, 2)
 
@@ -1465,6 +1633,61 @@ describe('pipeline:stream-architect-cycle', () => {
 
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).toEqual(output.draft)
     expect(bookBibleDraftStore.readProgress(tmp, 1)).toBeNull()
+  })
+
+  it('blocks a bare-title resume Workset before calling the Synopsis provider', async () => {
+    const output = completeV2Output()
+    const openingContract = {
+      ...output.openingContract,
+      promises: output.openingContract.promises.map((promise) =>
+        promise.kind === 'title-explanation'
+          ? { ...promise, claim: '   ' }
+          : promise,
+      ),
+    }
+    const invalidOutput: ArchitectOutputV2 = {
+      ...output,
+      openingContract,
+      draft: { ...output.draft, opening_contract: openingContract },
+    }
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: invalidOutput.draft,
+      auditReport: null,
+      status: 'generating',
+      createdAt: '2026-06-14T00:00:00.000Z',
+    })
+    bookBibleDraftStore.createProgress(tmp, 1, 'run-old', 2)
+    bookBibleDraftStore.updateProgress(tmp, 1, {
+      openingContract,
+      sections: {
+        storyFrame: {
+          status: 'complete', content: output.storyFrame,
+          completedAt: '2026-06-14T00:00:00Z',
+        },
+        volumeMap: {
+          status: 'complete', content: output.volumeMap,
+          completedAt: '2026-06-14T00:00:01Z',
+        },
+        codexEntries: {
+          status: 'complete', content: JSON.stringify(output.codexEntries, null, 2),
+          completedAt: '2026-06-14T00:00:02Z',
+        },
+        pendingHooks: {
+          status: 'complete', content: output.pendingHooks,
+          completedAt: '2026-06-14T00:00:03Z',
+        },
+      },
+      stalled: true,
+    })
+    const pipeline = makePipeline(async () => invalidOutput)
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:resume-architect')!(null, {
+      bookId: 'book-1', draftIndex: 1,
+    })
+
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
   })
 
   /**

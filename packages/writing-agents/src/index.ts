@@ -22,6 +22,7 @@ export * from "./architect-tool-capability.js";
 export * from "./architect-section-complete.js";
 export * from "./architect.js";
 export * from "./synopsis.js";
+export * from "./synopsis-workset.js";
 export * from "./architect-v2-validation.js";
 export * from "./planner.js";
 export * from "./composer.js";
