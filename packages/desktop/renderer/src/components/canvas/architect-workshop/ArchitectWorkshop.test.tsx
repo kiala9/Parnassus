@@ -258,6 +258,46 @@ function makeV2Draft(): BookBibleDraftWithDiff {
   }
 }
 
+function makeV3SynopsisCandidates(
+  boundSynopsisVersion?: number,
+  draftIndex = 1,
+  draftRevision = 2,
+) {
+  const candidate = (id: 'A' | 'B' | 'C', index: number) => {
+    const ref = `ref:${index}`
+    return {
+      id,
+      text: `AI 候选 ${id}`,
+      focusOrder: [ref],
+      coverage: {
+        titleExplanation: { quote: `书名证据 ${id}`, itemRefs: [ref] },
+        crisis: { quote: `危机证据 ${id}`, itemRefs: [ref] },
+        cheatMechanism: { quote: `能力证据 ${id}`, itemRefs: [ref] },
+        hook: { quote: `钩子证据 ${id}`, itemRefs: [ref] },
+      },
+    }
+  }
+  return {
+    schemaVersion: 3 as const,
+    worksetBinding: {
+      compilerVersion: 'synopsis-workset@3.0.0',
+      sourceRevisionRefs: [
+        'book:book-1:metadata:sha256:test',
+        `draft:${draftIndex}:revision:${draftRevision}`,
+        ...(boundSynopsisVersion === undefined
+          ? []
+          : [`synopsis:book-1:version:${boundSynopsisVersion}`]),
+      ],
+      worksetDigest: `sha256:v3:${boundSynopsisVersion ?? 0}`,
+    },
+    candidates: [candidate('A', 0), candidate('B', 1), candidate('C', 2)] as [
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+    ],
+  }
+}
+
 const INVALID_CODEX_ORIGINAL_SOURCE = JSON.stringify([
   {
     id: 'codex:hook:hidden-door',
@@ -1844,23 +1884,12 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(pipeline.discardWorkingSidecar).not.toHaveBeenCalled()
   })
 
-  it('accepts an AI candidate directly into SynopsisStore provenance without mutating the draft', async () => {
-    const coverage = {
-      titleExplanation: '书名证据',
-      crisis: '危机证据',
-      cheatMechanism: '能力证据',
-      hook: '钩子证据',
-    }
+  it.each(['B', 'C'] as const)(
+    'accepts V3 candidate %s as exact SynopsisStore text without mutating or auditing the draft',
+    async (candidateId) => {
     const draft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
-      synopsisCandidates: {
-        schemaVersion: 2,
-        candidates: [
-          { id: 'A', presentation: 'scene', text: 'AI 候选 A', coverage },
-          { id: 'B', presentation: 'progression', text: 'AI 候选 B', coverage },
-          { id: 'C', presentation: 'reaction', text: 'AI 候选 C', coverage },
-        ],
-      },
+      synopsisCandidates: makeV3SynopsisCandidates(),
     }
     installMusesMocks(draft)
     const pipeline = window.muses!.pipeline
@@ -1875,20 +1904,199 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await within(container).findByRole('region', { name: 'AI 简介修订提案' })
+    await userEvent.click(within(container).getByRole('tab', { name: candidateId }))
     await userEvent.click(within(container).getByRole('button', { name: '采用' }))
 
     await waitFor(() => {
       expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
         bookId: 'book-1',
-        text: 'AI 候选 A',
+        text: `AI 候选 ${candidateId}`,
         expectedVersion: 0,
         source: 'synopsis',
         draftIndex: 1,
         draftRevision: 2,
+        candidateProvenance: {
+          schemaVersion: 3,
+          candidateId,
+          worksetBinding: makeV3SynopsisCandidates().worksetBinding,
+        },
       })
     })
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
     expect(pipeline.reauditDraft).not.toHaveBeenCalled()
+    },
+  )
+
+  it('retains the selected V3 candidate after an OCC save failure', async () => {
+    const draft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      synopsisCandidates: makeV3SynopsisCandidates(),
+    }
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    vi.mocked(pipeline.saveAuthorSynopsis).mockRejectedValueOnce(
+      new Error('Synopsis OCC conflict: expected v0, found v1'),
+    )
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    await within(container).findByRole('region', { name: 'AI 简介修订提案' })
+    const candidateC = within(container).getByRole('tab', { name: 'C' })
+    await userEvent.click(candidateC)
+    await userEvent.click(within(container).getByRole('button', { name: '采用' }))
+
+    expect(await within(container).findByRole('alert')).toHaveTextContent('OCC conflict')
+    expect(within(container).getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(within(container).getByRole('tab', { name: 'C' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(container).getByText('AI 候选 C')).toBeTruthy()
+  })
+
+  it('does not present or accept a revision-1 candidate set from revision 2', async () => {
+    const draft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      synopsisCandidates: makeV3SynopsisCandidates(undefined, 1, 1),
+    }
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    await within(container).findByTestId('story-frame-v2-board')
+    expect(within(container).queryByRole('region', { name: 'AI 简介修订提案' })).toBeNull()
+    expect(within(container).queryByRole('button', { name: '采用' })).toBeNull()
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('discards a deferred AI response after the independent synopsis version changes', async () => {
+    installMusesMocks({
+      ...makeV2Draft(),
+      synopsisCandidates: makeV3SynopsisCandidates(),
+    })
+    const pipeline = window.muses!.pipeline
+    let resolveCandidates!: (value: ReturnType<typeof makeV3SynopsisCandidates>) => void
+    const pendingCandidates = new Promise<ReturnType<typeof makeV3SynopsisCandidates>>(
+      (resolve) => { resolveCandidates = resolve },
+    )
+    pipeline.reviseBookSynopsis = vi.fn(() => pendingCandidates)
+    const view = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    await userEvent.click(await within(view.container).findByRole('button', { name: '重生成' }))
+    await waitFor(() => expect(pipeline.reviseBookSynopsis).toHaveBeenCalledTimes(1))
+    view.rerender(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        canonicalSynopsis="并发保存后的新简介"
+        synopsisVersion={1}
+      />,
+    ))
+    await act(async () => {})
+    await act(async () => { resolveCandidates(makeV3SynopsisCandidates()) })
+
+    expect(await within(view.container).findByRole('alert')).toHaveTextContent(
+      '简介候选生成期间上下文已变化',
+    )
+    expect(within(view.container).queryByRole('region', { name: 'AI 简介修订提案' })).toBeNull()
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('discards a deferred AI response after switching the viewed draft revision', async () => {
+    const draft = makeV2Draft()
+    const activeRevision = draft.revisions?.[0]
+    if (!activeRevision) throw new Error('Expected active V2 revision')
+    draft.revisions = [
+      { ...activeRevision, version: 1, label: '历史稿' },
+      { ...activeRevision, version: 2, label: '当前稿' },
+    ]
+    draft.synopsisCandidates = makeV3SynopsisCandidates()
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    let resolveCandidates!: (value: ReturnType<typeof makeV3SynopsisCandidates>) => void
+    const pendingCandidates = new Promise<ReturnType<typeof makeV3SynopsisCandidates>>(
+      (resolve) => { resolveCandidates = resolve },
+    )
+    pipeline.reviseBookSynopsis = vi.fn(() => pendingCandidates)
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    await userEvent.click(await within(container).findByRole('button', { name: '重生成' }))
+    await waitFor(() => expect(pipeline.reviseBookSynopsis).toHaveBeenCalledTimes(1))
+    fireEvent.click(within(container).getByRole('tab', { name: /草稿 1/ }))
+    const drawer = await within(container).findByLabelText('当前稿子版本')
+    await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
+    await act(async () => { resolveCandidates(makeV3SynopsisCandidates()) })
+
+    expect(await within(container).findByRole('alert')).toHaveTextContent(
+      '简介候选生成期间上下文已变化',
+    )
+    expect(within(container).queryByRole('region', { name: 'AI 简介修订提案' })).toBeNull()
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('does not revive an accepted persisted candidate set after reload', async () => {
+    const staleDraft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      synopsisCandidates: makeV3SynopsisCandidates(),
+    }
+    installMusesMocks(staleDraft)
+    const first = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+    await within(first.container).findByRole('region', { name: 'AI 简介修订提案' })
+    await userEvent.click(within(first.container).getByRole('button', { name: '采用' }))
+    await waitFor(() => {
+      expect(within(first.container).queryByRole('region', { name: 'AI 简介修订提案' }))
+        .toBeNull()
+    })
+    first.unmount()
+
+    const reloaded = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        canonicalSynopsis="AI 候选 A"
+        synopsisPhase="pre-bible"
+        synopsisVersion={1}
+        synopsisSource="synopsis"
+      />,
+    ))
+    await within(reloaded.container).findByTestId('story-frame-v2-board')
+
+    expect(within(reloaded.container).queryByRole('region', { name: 'AI 简介修订提案' }))
+      .toBeNull()
+    expect(within(reloaded.container).getByText('AI 候选 A')).toBeTruthy()
   })
 })
 

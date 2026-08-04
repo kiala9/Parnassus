@@ -132,6 +132,66 @@ describe('StoryFrameV2Board', () => {
     expect(onCandidateSelect).toHaveBeenCalledWith('B')
   })
 
+  it('renders V3 as neutral A/B/C candidates with quote evidence and no fixed presentation taxonomy', () => {
+    const onCandidateSelect = vi.fn()
+    const candidate = (id: 'A' | 'B' | 'C', index: number) => {
+      const ref = `ref:${index}`
+      return {
+        id,
+        text: `V3 简介 ${id}`,
+        focusOrder: [ref],
+        coverage: {
+          titleExplanation: { quote: `V3 书名证据 ${id}`, itemRefs: [ref] },
+          crisis: { quote: `V3 危机证据 ${id}`, itemRefs: [ref] },
+          cheatMechanism: { quote: `V3 机制证据 ${id}`, itemRefs: [ref] },
+          hook: { quote: `V3 钩子证据 ${id}`, itemRefs: [ref] },
+        },
+      }
+    }
+    const candidates = {
+      schemaVersion: 3 as const,
+      worksetBinding: {
+        compilerVersion: 'synopsis-workset@3.0.0',
+        sourceRevisionRefs: ['book:1', 'draft:1:revision:1'],
+        worksetDigest: 'sha256:v3',
+      },
+      candidates: [candidate('A', 0), candidate('B', 1), candidate('C', 2)] as [
+        ReturnType<typeof candidate>,
+        ReturnType<typeof candidate>,
+        ReturnType<typeof candidate>,
+      ],
+    }
+
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        synopsisProposal={candidates.candidates[1]}
+        synopsisCandidateSet={candidates}
+        synopsisCandidateId="B"
+        onSynopsisProposalAccept={() => {}}
+        onSynopsisCandidateSelect={onCandidateSelect}
+      />,
+    )
+
+    expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toHaveTextContent('候选 B')
+    expect(screen.queryByText('事件切入')).toBeNull()
+    expect(screen.queryByText('成长路径')).toBeNull()
+    expect(screen.queryByText('反应反差')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'A' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'B' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'C' })).toBeTruthy()
+    const evidence = screen.getByRole('complementary', { name: '候选四要素覆盖证据' })
+    expect(within(evidence).getByText('V3 书名证据 B')).toBeTruthy()
+    expect(within(evidence).getByText('V3 危机证据 B')).toBeTruthy()
+    expect(within(evidence).getByText('V3 机制证据 B')).toBeTruthy()
+    expect(within(evidence).getByText('V3 钩子证据 B')).toBeTruthy()
+    expect(evidence.textContent).not.toContain('ref:')
+
+    fireEvent.click(screen.getByRole('tab', { name: 'C' }))
+    expect(onCandidateSelect).toHaveBeenCalledWith('C')
+  })
+
   it('offers AI generation instead of revision when a compatible V2 draft has no synopsis', () => {
     const onGenerate = vi.fn()
     render(

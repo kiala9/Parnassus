@@ -53,7 +53,9 @@ import {
   FoundationDraftV1Schema,
   FoundationDraftV2Schema,
   StoryFrameDocumentV2Schema,
-  SynopsisCandidateSetSchema,
+  SynopsisCandidateSetReadSchema,
+  SynopsisCandidateSetV3Schema,
+  synopsisWorksetBinding,
   normalizeSynopsisComparisonText,
   StatePatchProposalSchema,
   ContinuityAuditReviewSchema,
@@ -94,7 +96,9 @@ import type {
   FoundationDraft,
   FoundationDraftV1,
   FoundationDraftV2,
-  SynopsisCandidateSet,
+  SynopsisCandidateSetRead,
+  SynopsisCandidateSetV3,
+  SynopsisWorksetBinding,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -2998,7 +3002,11 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:save-author-synopsis'],
     ): Promise<IpcResponse['pipeline:save-author-synopsis']> => {
       const current = requireActiveBookForHandler(input.bookId)
-      const saved = new SynopsisStore(current.summary.path).appendVersion({
+      const synopsisStore = new SynopsisStore(current.summary.path)
+      if (input.source === 'synopsis') {
+        assertSynopsisCandidateSaveProvenance(current.summary, input, synopsisStore)
+      }
+      const saved = synopsisStore.appendVersion({
         text: input.text,
         expectedVersion: input.expectedVersion,
         source: input.source,
@@ -3010,6 +3018,23 @@ export function registerPipelineHandlers(
             }
           : {}),
       })
+
+      let candidateCleanupPending = false
+      if (input.source === 'synopsis') {
+        try {
+          candidateCleanupPending = bookBibleDraftStore.consumeSynopsisCandidates(
+            current.summary.path,
+            input.draftIndex,
+            {
+              draftRevision: input.draftRevision,
+              acceptedText: input.text,
+            },
+          ) === 'retained'
+        } catch (error) {
+          candidateCleanupPending = true
+          console.warn('Saved synopsis candidate cleanup pending:', error)
+        }
+      }
 
       bookManager.refreshMetadataFromDisk?.(input.bookId)
       broadcastForHandler(null, 'event:book-changed', null)
@@ -3024,6 +3049,7 @@ export function registerPipelineHandlers(
           ...proposal,
           stale: proposal.baseVersion !== saved.state.activeVersion,
         })),
+        ...(candidateCleanupPending ? { candidateCleanupPending: true } : {}),
       }
     },
   )
@@ -4515,7 +4541,7 @@ interface ArchitectSectionCheckpoint {
 interface ArchitectSectionCallbacks {
   readonly onSectionComplete: (checkpoint: ArchitectSectionCheckpoint) => void
   readonly onOpeningContractComplete?: (contract: ArchitectOpeningContract) => void
-  readonly onSynopsisComplete?: (set: SynopsisCandidateSet) => void
+  readonly onSynopsisComplete?: (set: SynopsisCandidateSetV3) => void
   readonly onPartialUpdate: (
     field: ArchitectField,
     buffer: string,
@@ -4610,10 +4636,45 @@ async function runSynopsisRevision(
         platform: summary.platform,
         ...(openingContract ? { openingContract } : {}),
         workset,
+        outputSchemaVersion: 3,
       }
-      return SynopsisCandidateSetSchema.parse(
+      const candidateSet = SynopsisCandidateSetV3Schema.parse(
         await pipeline.generateSynopsis(synopsisInput, signal),
       )
+      if (!synopsisBindingMatchesWorkset(candidateSet, workset)) {
+        throw new Error('Synopsis provider returned a mismatched Workset binding')
+      }
+
+      const latest = requireCurrent(input.bookId)
+      if (
+        latest.summary.path !== summary.path
+        || synopsisBookMetadataRevisionRef(latest.summary)
+          !== synopsisBookMetadataRevisionRef(summary)
+      ) {
+        throw new Error('Synopsis provider response stale: active book context changed')
+      }
+      const latestDraft = bookBibleDraftStore.read(latest.summary.path, input.draftIndex)
+      if (!latestDraft) throw new Error(`Draft ${input.draftIndex} not found`)
+      const latestRevision = synopsisDraftRevision(latestDraft)
+      if (latestRevision !== activeRevision) {
+        throw new Error(
+          `Synopsis provider response stale: expected draft revision ${activeRevision}, current ${latestRevision}`,
+        )
+      }
+      const latestSynopsis = new SynopsisStore(latest.summary.path).read('pre-bible')
+      if (
+        latestSynopsis.state.activeVersion !== synopsisSnapshot.state.activeVersion
+        || latestSynopsis.text !== synopsisSnapshot.text
+      ) {
+        throw new Error('Synopsis provider response stale: active synopsis context changed')
+      }
+
+      bookBibleDraftStore.registerSynopsisCandidates(latest.summary.path, input.draftIndex, {
+        expectedRevision: activeRevision,
+        expectedBinding: synopsisWorksetBinding(workset),
+        candidateSet,
+      })
+      return candidateSet
     },
     options,
   )
@@ -4692,6 +4753,107 @@ function buildSynopsisInputFromArchitectContent(
     platform: book.platform,
     openingContract,
     workset,
+    outputSchemaVersion: 3,
+  }
+}
+
+function synopsisBindingMatchesWorkset(
+  candidateSet: SynopsisCandidateSetV3,
+  workset: SynopsisInput['workset'],
+): boolean {
+  return synopsisBindingsEqual(candidateSet.worksetBinding, synopsisWorksetBinding(workset))
+}
+
+function synopsisBindingsEqual(
+  actual: SynopsisWorksetBinding,
+  expected: SynopsisWorksetBinding,
+): boolean {
+  return actual.compilerVersion === expected.compilerVersion
+    && actual.worksetDigest === expected.worksetDigest
+    && actual.sourceRevisionRefs.length === expected.sourceRevisionRefs.length
+    && actual.sourceRevisionRefs.every(
+      (ref, index) => ref === expected.sourceRevisionRefs[index],
+    )
+}
+
+function assertSynopsisCandidateSaveProvenance(
+  summary: {
+    readonly path: string
+    readonly bookId: string
+    readonly bookTitle: string
+    readonly genre: string
+    readonly platform: string
+  },
+  input: Extract<
+    IpcRequest['pipeline:save-author-synopsis'],
+    { readonly source: 'synopsis' }
+  >,
+  synopsisStore: SynopsisStore,
+): void {
+  const synopsisSnapshot = synopsisStore.read('pre-bible')
+  if (synopsisSnapshot.state.activeVersion !== input.expectedVersion) {
+    throw new Error(
+      `Synopsis candidate stale: expected synopsis version ${input.expectedVersion}, current ${synopsisSnapshot.state.activeVersion}`,
+    )
+  }
+
+  const draft = bookBibleDraftStore.read(summary.path, input.draftIndex)
+  if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+  const activeRevision = synopsisDraftRevision(draft)
+  if (activeRevision !== input.draftRevision) {
+    throw new Error(
+      `Synopsis candidate stale: expected draft revision ${input.draftRevision}, current ${activeRevision}`,
+    )
+  }
+
+  const candidateSet = draft.synopsisCandidates
+  if (!candidateSet) throw new Error('Synopsis candidate stale: candidate set is no longer active')
+  if (candidateSet.schemaVersion !== input.candidateProvenance.schemaVersion) {
+    throw new Error('Synopsis candidate stale: candidate schema changed')
+  }
+  const candidate = candidateSet.candidates.find(
+    (item) => item.id === input.candidateProvenance.candidateId,
+  )
+  if (!candidate || candidate.text !== input.text) {
+    throw new Error('Synopsis candidate stale: selected candidate text changed')
+  }
+
+  if (candidateSet.schemaVersion === 2) {
+    if (input.draftRevision !== 1 || input.expectedVersion !== 0) {
+      throw new Error('Synopsis candidate stale: legacy V2 provenance is no longer current')
+    }
+    return
+  }
+  if (input.candidateProvenance.schemaVersion !== 3) {
+    throw new Error('Synopsis candidate stale: missing V3 provenance')
+  }
+  if (!synopsisBindingsEqual(
+    candidateSet.worksetBinding,
+    input.candidateProvenance.worksetBinding,
+  )) {
+    throw new Error('Synopsis candidate stale: Workset binding changed')
+  }
+
+  const refs = candidateSet.worksetBinding.sourceRevisionRefs
+  const expectedBookRef = synopsisBookMetadataRevisionRef(summary)
+  const expectedDraftRef = `draft:${input.draftIndex}:revision:${input.draftRevision}`
+  const bookRefs = refs.filter((ref) => ref.startsWith('book:'))
+  const draftRefs = refs.filter((ref) => ref.startsWith('draft:'))
+  const synopsisPrefix = `synopsis:${input.bookId}:version:`
+  const synopsisRefs = refs.filter((ref) => ref.startsWith('synopsis:'))
+  const expectedSynopsisRef = input.expectedVersion > 0
+    ? `${synopsisPrefix}${input.expectedVersion}`
+    : null
+  if (
+    bookRefs.length !== 1
+    || bookRefs[0] !== expectedBookRef
+    || draftRefs.length !== 1
+    || draftRefs[0] !== expectedDraftRef
+    || (expectedSynopsisRef === null
+      ? synopsisRefs.length !== 0
+      : synopsisRefs.length !== 1 || synopsisRefs[0] !== expectedSynopsisRef)
+  ) {
+    throw new Error('Synopsis candidate stale: Workset context no longer matches the book')
   }
 }
 
@@ -4701,19 +4863,32 @@ async function completeArchitectOutputWithSynopsis(
   output: RequiredArchitectOutput,
   callbacks: ArchitectSectionCallbacks,
   signal: AbortSignal,
-  existingCandidateSet?: SynopsisCandidateSet,
+  existingCandidateSet?: SynopsisCandidateSetRead,
 ): Promise<RequiredArchitectOutput> {
   if (!isFoundationV2Content(output.content)) return output
 
-  const candidateSet = existingCandidateSet
-    ? SynopsisCandidateSetSchema.parse(existingCandidateSet)
-    : SynopsisCandidateSetSchema.parse(
-        await pipeline.generateSynopsis(
-          buildSynopsisInputFromArchitectContent(book, output.content),
-          signal,
-        ),
+  const synopsisInput = buildSynopsisInputFromArchitectContent(book, output.content)
+  const persistedCandidateSet = existingCandidateSet === undefined
+    ? undefined
+    : SynopsisCandidateSetReadSchema.parse(existingCandidateSet)
+  const reusableCandidateSet = persistedCandidateSet?.schemaVersion === 3
+    && synopsisBindingMatchesWorkset(persistedCandidateSet, synopsisInput.workset)
+    ? persistedCandidateSet
+    : undefined
+  const generatedCandidateSet = reusableCandidateSet
+    ? undefined
+    : SynopsisCandidateSetV3Schema.parse(
+        await pipeline.generateSynopsis(synopsisInput, signal),
       )
-  if (!existingCandidateSet) {
+  if (
+    generatedCandidateSet
+    && !synopsisBindingMatchesWorkset(generatedCandidateSet, synopsisInput.workset)
+  ) {
+    throw new Error('Synopsis provider returned a mismatched Workset binding')
+  }
+  const candidateSet = reusableCandidateSet ?? generatedCandidateSet
+  if (!candidateSet) throw new Error('Synopsis candidate generation did not return a set')
+  if (!reusableCandidateSet) {
     callbacks.onSynopsisComplete?.(candidateSet)
   }
   const selected = candidateSet.candidates[0]
@@ -5069,7 +5244,6 @@ async function runResumingArchitectCycle(
           callbacks,
           signal,
           'schemaVersion' in progress
-            && !progress.stalled
             && ARCHITECT_FIELDS_V2.every(
               (field) => progress.sections[field].status === 'complete',
             )
@@ -5314,7 +5488,7 @@ function buildArchitectProgressCallbacks(
         activeField: null,
         rawPartial: '',
         trimmedPartial: '',
-        synopsisCandidateSet: SynopsisCandidateSetSchema.parse(candidateSet),
+        synopsisCandidateSet: SynopsisCandidateSetV3Schema.parse(candidateSet),
       })
     },
     onSectionComplete: (checkpoint) => {

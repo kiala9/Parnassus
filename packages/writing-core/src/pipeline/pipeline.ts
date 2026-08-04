@@ -40,6 +40,7 @@ import type {
   RuntimeStateDelta,
   SliceProvenance,
   StatePatchProposal,
+  SynopsisCandidateSetV3,
   TemporalFact,
   SourceKind,
   RepairLevel,
@@ -57,6 +58,7 @@ import {
   isBlankBook,
   emptyRuntimeState,
   RuntimeStateSchema,
+  SynopsisCandidateSetV3Schema,
   StatePatchProposalSchema,
   validateContinuityInterval,
 } from "@muses/writing-contracts";
@@ -6486,7 +6488,7 @@ export class Pipeline {
   async generateSynopsis(
     input: unknown,
     signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<SynopsisCandidateSetV3> {
     this.assertNoFrozenTransaction('generateSynopsis');
     const phase = this.sm.phase();
     if (phase !== 'idle' && phase !== 'completed') {
@@ -6522,7 +6524,7 @@ export class Pipeline {
     };
 
     try {
-      return await handler.invoke(input, ctx);
+      return SynopsisCandidateSetV3Schema.parse(await handler.invoke(input, ctx));
     } catch (error) {
       if (isAbortError(error)) {
         throw new PipelineAbortError(error);

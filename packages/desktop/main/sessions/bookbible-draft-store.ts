@@ -5,14 +5,17 @@ import type {
   BookBibleFormatReport,
   FoundationDraft,
   StoryFrameSemanticTarget,
-  SynopsisCandidateSet,
+  SynopsisCandidateSetRead,
+  SynopsisCandidateSetV3,
   SynopsisSubmission,
+  SynopsisWorksetBinding,
 } from '@muses/writing-contracts'
 import {
   ArchitectOpeningContractSchema,
   FoundationDraftV2Schema,
   StoryFrameSemanticTargetSchema,
-  SynopsisCandidateSetSchema,
+  SynopsisCandidateSetReadSchema,
+  SynopsisCandidateSetV3Schema,
   SynopsisSubmissionSchema,
 } from '@muses/writing-contracts'
 import type {
@@ -83,7 +86,7 @@ export interface DraftProgressV2 extends DraftProgressBase {
   schemaVersion: 2
   /** Legacy one-candidate checkpoint; read-only compatibility. */
   synopsisSubmission?: SynopsisSubmission
-  synopsisCandidateSet?: SynopsisCandidateSet
+  synopsisCandidateSet?: SynopsisCandidateSetRead
   openingContract?: ArchitectOpeningContract
   sections: Record<
     'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks',
@@ -329,7 +332,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   const architectOutput = parseDraftContent(candidate.architectOutput)
   const synopsisCandidates = candidate.synopsisCandidates === undefined
     ? undefined
-    : SynopsisCandidateSetSchema.parse(candidate.synopsisCandidates)
+    : SynopsisCandidateSetReadSchema.parse(candidate.synopsisCandidates)
   const baseContent = editableContent(architectOutput)
   const rawResponse = candidate.rawResponse
     ?? (!isFoundationV2Content(architectOutput) ? architectOutput.rawResponse : undefined)
@@ -544,7 +547,7 @@ function parseDraftProgress(raw: unknown): DraftProgress {
       : SynopsisSubmissionSchema.parse(progress.synopsisSubmission)
     const synopsisCandidateSet = progress.synopsisCandidateSet === undefined
       ? undefined
-      : SynopsisCandidateSetSchema.parse(progress.synopsisCandidateSet)
+      : SynopsisCandidateSetReadSchema.parse(progress.synopsisCandidateSet)
     const openingContract = progress.openingContract === undefined
       ? undefined
       : ArchitectOpeningContractSchema.parse(progress.openingContract)
@@ -837,6 +840,105 @@ export class BookBibleDraftStore {
   }
 
   /**
+   * Register a freshly generated V3 candidate set for the exact active Bible
+   * revision and frozen Workset. All guards run before the canonical draft is
+   * written, so a stale or mismatched response cannot replace an older set.
+   */
+  registerSynopsisCandidates(
+    bookRoot: string,
+    index: number,
+    input: {
+      readonly expectedRevision: number
+      readonly expectedBinding: SynopsisWorksetBinding
+      readonly candidateSet: SynopsisCandidateSetV3
+    },
+  ): BookBibleDraft {
+    const candidateSet = SynopsisCandidateSetV3Schema.parse(input.candidateSet)
+    const bindingsMatch =
+      candidateSet.worksetBinding.compilerVersion === input.expectedBinding.compilerVersion
+      && candidateSet.worksetBinding.worksetDigest === input.expectedBinding.worksetDigest
+      && candidateSet.worksetBinding.sourceRevisionRefs.length
+        === input.expectedBinding.sourceRevisionRefs.length
+      && candidateSet.worksetBinding.sourceRevisionRefs.every(
+        (ref, refIndex) => ref === input.expectedBinding.sourceRevisionRefs[refIndex],
+      )
+    if (!bindingsMatch) {
+      throw new Error('Synopsis candidate registration rejected: Workset binding mismatch')
+    }
+
+    const draft = this.readStoredDraft(bookRoot, index)
+    if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
+    const activeRevision = draft.activeRevision
+      ?? draft.revisions?.reduce(
+        (latest, revision) => Math.max(latest, revision.version),
+        1,
+      )
+      ?? 1
+    if (activeRevision !== input.expectedRevision) {
+      throw new Error(
+        `Synopsis candidate registration stale: expected draft revision ${input.expectedRevision}, current ${activeRevision}`,
+      )
+    }
+
+    return this.write(bookRoot, { ...draft, synopsisCandidates: candidateSet })
+  }
+
+  /**
+   * Consume a transient Synopsis review artifact after the independent synopsis
+   * OCC append has succeeded. The revision/text guards prevent a late accept
+   * from deleting a newer candidate set for the same draft.
+   */
+  consumeSynopsisCandidates(
+    bookRoot: string,
+    index: number,
+    input: {
+      readonly draftRevision: number
+      readonly acceptedText: string
+    },
+  ): 'absent' | 'consumed' | 'retained' {
+    const stored = this.readStoredDraft(bookRoot, index)
+    if (!stored) return 'absent'
+    const progress = this.readProgress(bookRoot, index)
+    const progressCandidates = progress && 'schemaVersion' in progress
+      ? progress.synopsisCandidateSet
+      : undefined
+    const draftCandidates = stored.synopsisCandidates
+    if (!draftCandidates && !progressCandidates) return 'absent'
+
+    const activeRevision = stored.activeRevision
+      ?? stored.revisions?.reduce(
+        (latest, revision) => Math.max(latest, revision.version),
+        1,
+      )
+      ?? 1
+    const matchesAcceptedText = (set: SynopsisCandidateSetRead): boolean =>
+      set.candidates.some((candidate) => candidate.text === input.acceptedText)
+    if (
+      activeRevision !== input.draftRevision
+      || (draftCandidates && !matchesAcceptedText(draftCandidates))
+      || (progressCandidates && !matchesAcceptedText(progressCandidates))
+    ) {
+      return 'retained'
+    }
+
+    if (progress && 'schemaVersion' in progress && progressCandidates) {
+      const { synopsisCandidateSet: _consumed, ...rest } = progress
+      this.atomicWriteJson(
+        this.progressPathFor(bookRoot, index),
+        parseDraftProgress({
+          ...rest,
+          updatedAt: new Date().toISOString(),
+        }),
+      )
+    }
+    if (draftCandidates) {
+      const { synopsisCandidates: _consumed, ...rest } = stored
+      this.write(bookRoot, rest)
+    }
+    return 'consumed'
+  }
+
+  /**
    * Plan, but do not write, the draft-side half of an explicit foundation
    * upgrade. The caller must put these records in the same BookTransaction as
    * the book.json foundationVersion update.
@@ -965,11 +1067,12 @@ export class BookBibleDraftStore {
   appendRevision(bookRoot: string, index: number, revision: DraftRevision): void {
     const draft = this.read(bookRoot, index)
     if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
+    const { synopsisCandidates: _droppedCandidates, ...draftWithoutCandidates } = draft
     const content = editableContent(parseDraftContent(revision.content))
     assertSameFoundationVersion(editableContent(draft.architectOutput), content)
     const nextRevision = { ...revision, content }
     const updated: BookBibleDraft = {
-      ...draft,
+      ...draftWithoutCandidates,
       revisions: [...(draft.revisions ?? []), nextRevision],
       activeRevision: nextRevision.version,
       architectOutput: attachRawResponse(content, draft.rawResponse),
@@ -980,6 +1083,17 @@ export class BookBibleDraftStore {
         finalRevision: draft.finalRevision,
         status: draft.status,
       }),
+    }
+    const progress = this.readProgress(bookRoot, index)
+    if (progress && 'schemaVersion' in progress && progress.synopsisCandidateSet) {
+      const { synopsisCandidateSet: _droppedProgressCandidates, ...rest } = progress
+      this.atomicWriteJson(
+        this.progressPathFor(bookRoot, index),
+        parseDraftProgress({
+          ...rest,
+          updatedAt: new Date().toISOString(),
+        }),
+      )
     }
     this.write(bookRoot, updated)
   }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { SynopsisCandidateSetRead } from '@muses/writing-contracts'
 import { BookBibleDraftStore, type BookBibleDraft, normalizeBookBibleDraft } from './bookbible-draft-store'
 
 const makeDraft = (i: number, overrides: Partial<BookBibleDraft> = {}): BookBibleDraft => ({
@@ -86,6 +87,75 @@ const openingContractFixture = {
       targetStatus: 'established' as const,
     },
   ],
+}
+
+const v2CandidateSet: Extract<SynopsisCandidateSetRead, { schemaVersion: 2 }> = {
+  schemaVersion: 2 as const,
+  candidates: [
+    {
+      id: 'A' as const,
+      presentation: 'scene' as const,
+      text: 'V2 candidate A',
+      coverage: {
+        titleExplanation: 'title A',
+        crisis: 'crisis A',
+        cheatMechanism: 'cheat A',
+        hook: 'hook A',
+      },
+    },
+    {
+      id: 'B' as const,
+      presentation: 'progression' as const,
+      text: 'V2 candidate B',
+      coverage: {
+        titleExplanation: 'title B',
+        crisis: 'crisis B',
+        cheatMechanism: 'cheat B',
+        hook: 'hook B',
+      },
+    },
+    {
+      id: 'C' as const,
+      presentation: 'reaction' as const,
+      text: 'V2 candidate C',
+      coverage: {
+        titleExplanation: 'title C',
+        crisis: 'crisis C',
+        cheatMechanism: 'cheat C',
+        hook: 'hook C',
+      },
+    },
+  ],
+}
+
+function v3CandidateSet(digest = 'sha256:workset') {
+  const candidate = (id: 'A' | 'B' | 'C', index: number) => {
+    const focusRef = `ref:${index}:focus`
+    return {
+      id,
+      text: `V3 candidate ${id}`,
+      focusOrder: [focusRef],
+      coverage: {
+        titleExplanation: { quote: `title ${id}`, itemRefs: [focusRef] },
+        crisis: { quote: `crisis ${id}`, itemRefs: [focusRef] },
+        cheatMechanism: { quote: `cheat ${id}`, itemRefs: [focusRef] },
+        hook: { quote: `hook ${id}`, itemRefs: [focusRef] },
+      },
+    }
+  }
+  return {
+    schemaVersion: 3 as const,
+    worksetBinding: {
+      compilerVersion: 'synopsis-workset@3.0.0',
+      sourceRevisionRefs: ['book:1', 'draft:1:revision:1'],
+      worksetDigest: digest,
+    },
+    candidates: [candidate('A', 0), candidate('B', 1), candidate('C', 2)] as [
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+    ],
+  }
 }
 
 function writeRawWorkingSidecar(
@@ -894,6 +964,156 @@ describe('BookBibleDraftStore', () => {
       store.write(tmp, makeDraft(1))
       store.markFinal(tmp, 1)
       expect(store.listStrict(tmp)).toEqual(store.list(tmp))
+    })
+  })
+
+  describe('Synopsis V2/V3 persistence and consumption', () => {
+    it('reads persisted V2 and V3 candidate artifacts through the compatibility union', () => {
+      store.write(tmp, makeV2Draft(1, { synopsisCandidates: v2CandidateSet }))
+      store.write(tmp, makeV2Draft(2, { synopsisCandidates: v3CandidateSet() }))
+
+      expect(store.read(tmp, 1)?.synopsisCandidates).toEqual(v2CandidateSet)
+      expect(store.read(tmp, 2)?.synopsisCandidates).toEqual(v3CandidateSet())
+    })
+
+    it.each([
+      ['V2', { ...v2CandidateSet, candidates: v2CandidateSet.candidates.slice(0, 2) }],
+      ['V3', {
+        ...v3CandidateSet(),
+        candidates: [
+          v3CandidateSet().candidates[0],
+          v3CandidateSet().candidates[0],
+          v3CandidateSet().candidates[2],
+        ],
+      }],
+    ])('fails closed on a malformed persisted %s candidate artifact', (_label, malformed) => {
+      expect(() => normalizeBookBibleDraft({
+        ...makeV2Draft(1),
+        synopsisCandidates: malformed,
+      })).toThrow()
+    })
+
+    it('folds a strict V3 checkpoint, projects candidate A, and retains the full set', () => {
+      const candidates = v3CandidateSet('sha256:folded')
+      store.write(tmp, makeV2Draft(1, { status: 'generating' }))
+      store.createProgress(tmp, 1, 'run-v3', 2)
+      store.updateProgress(tmp, 1, {
+        openingContract: openingContractFixture,
+        synopsisCandidateSet: candidates,
+        sections: {
+          storyFrame: { status: 'complete', content: 'Frame V3' },
+          volumeMap: { status: 'complete', content: 'Map V3' },
+          codexEntries: { status: 'complete', content: '[]' },
+          pendingHooks: { status: 'complete', content: 'Hooks V3' },
+        },
+      })
+
+      store.foldProgress(tmp, 1)
+
+      const folded = store.read(tmp, 1)
+      expect(folded?.architectOutput).toEqual(expect.objectContaining({
+        schemaVersion: 2,
+        synopsis: 'V3 candidate A',
+      }))
+      expect(folded?.synopsisCandidates).toEqual(candidates)
+      expect(store.readProgress(tmp, 1)).toBeNull()
+    })
+
+    it('registers V3 candidates only for the exact active revision and Workset binding', () => {
+      const oldCandidates = v3CandidateSet('sha256:old')
+      const nextCandidates = v3CandidateSet('sha256:next')
+      store.write(tmp, makeV2Draft(1, {
+        activeRevision: 1,
+        revisions: [{
+          version: 1,
+          label: 'Revision 1',
+          content: makeV2Draft(1).architectOutput as never,
+          createdAt: '2026-08-04T00:00:00.000Z',
+          source: 'architect',
+        }],
+        synopsisCandidates: oldCandidates,
+      }))
+
+      expect(() => store.registerSynopsisCandidates(tmp, 1, {
+        expectedRevision: 2,
+        expectedBinding: nextCandidates.worksetBinding,
+        candidateSet: nextCandidates,
+      })).toThrow(/stale/i)
+      expect(store.read(tmp, 1)?.synopsisCandidates).toEqual(oldCandidates)
+
+      expect(() => store.registerSynopsisCandidates(tmp, 1, {
+        expectedRevision: 1,
+        expectedBinding: {
+          ...nextCandidates.worksetBinding,
+          sourceRevisionRefs: [...nextCandidates.worksetBinding.sourceRevisionRefs].reverse(),
+        },
+        candidateSet: nextCandidates,
+      })).toThrow(/binding mismatch/i)
+      expect(store.read(tmp, 1)?.synopsisCandidates).toEqual(oldCandidates)
+
+      const registered = store.registerSynopsisCandidates(tmp, 1, {
+        expectedRevision: 1,
+        expectedBinding: nextCandidates.worksetBinding,
+        candidateSet: nextCandidates,
+      })
+      expect(registered.synopsisCandidates).toEqual(nextCandidates)
+      expect(registered.revisions).toHaveLength(1)
+    })
+
+    it('consumes only the matching draft revision and accepted candidate text', () => {
+      store.write(tmp, makeV2Draft(1, {
+        activeRevision: 2,
+        revisions: [{
+          version: 2,
+          label: 'Revision 2',
+          content: makeV2Draft(1).architectOutput as never,
+          createdAt: '2026-08-04T00:00:00.000Z',
+          source: 'architect',
+        }],
+        synopsisCandidates: v3CandidateSet(),
+      }))
+
+      expect(store.consumeSynopsisCandidates(tmp, 1, {
+        draftRevision: 1,
+        acceptedText: 'V3 candidate B',
+      })).toBe('retained')
+      expect(store.read(tmp, 1)?.synopsisCandidates).toBeDefined()
+
+      expect(store.consumeSynopsisCandidates(tmp, 1, {
+        draftRevision: 2,
+        acceptedText: 'not a candidate',
+      })).toBe('retained')
+      expect(store.read(tmp, 1)?.synopsisCandidates).toBeDefined()
+
+      expect(store.consumeSynopsisCandidates(tmp, 1, {
+        draftRevision: 2,
+        acceptedText: 'V3 candidate B',
+      })).toBe('consumed')
+      expect(store.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
+    })
+
+    it('drops transient draft and progress candidates when a new Bible revision is appended', () => {
+      const candidates = v3CandidateSet('sha256:revision-1')
+      store.write(tmp, makeV2Draft(1, { synopsisCandidates: candidates }))
+      store.createProgress(tmp, 1, 'run-v3-revision', 2)
+      store.updateProgress(tmp, 1, { synopsisCandidateSet: candidates })
+      const current = store.read(tmp, 1)!
+
+      store.appendRevision(tmp, 1, {
+        version: 2,
+        label: 'Revision 2',
+        content: current.architectOutput as never,
+        createdAt: '2026-08-04T01:00:00.000Z',
+        source: 'manual',
+        baseRevision: 1,
+      })
+
+      expect(store.read(tmp, 1)).toMatchObject({ activeRevision: 2 })
+      expect(store.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
+      const progress = store.readProgress(tmp, 1)
+      expect(progress && 'schemaVersion' in progress
+        ? progress.synopsisCandidateSet
+        : undefined).toBeUndefined()
     })
   })
 

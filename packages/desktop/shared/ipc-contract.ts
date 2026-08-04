@@ -57,12 +57,15 @@ import type {
   FoundationDraft,
   FoundationDraftV1,
   FoundationDraftV2,
-  SynopsisCandidateSet,
+  SynopsisCandidateSetRead,
+  SynopsisCandidateSetV3,
+  SynopsisCandidateId,
   SynopsisPhase,
   SynopsisProposal,
   SynopsisSubmission,
   SynopsisVersion,
   SynopsisVersionSource,
+  SynopsisWorksetBinding,
 } from '@muses/writing-contracts'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
@@ -407,6 +410,8 @@ export interface SynopsisStateView {
   activeVersion: number
   versions: SynopsisVersion[]
   proposals: Array<SynopsisProposal & { stale: boolean }>
+  /** The synopsis save succeeded, but its transient draft candidate artifact remains. */
+  candidateCleanupPending?: boolean
 }
 
 export type WorkshopSynopsisSaveInput =
@@ -423,6 +428,16 @@ export type WorkshopSynopsisSaveInput =
       source: 'synopsis'
       draftIndex: number
       draftRevision: number
+      candidateProvenance:
+        | {
+            schemaVersion: 2
+            candidateId: SynopsisCandidateId
+          }
+        | {
+            schemaVersion: 3
+            candidateId: SynopsisCandidateId
+            worksetBinding: SynopsisWorksetBinding
+          }
     }
 
 export type ChapterTagLite =
@@ -763,10 +778,10 @@ export interface BookBibleDraft {
   stalled?: boolean
   /**
    * Transient A/B/C review material produced by the standalone Synopsis Agent.
-   * Cleared once a revision is finalized; it is not part of canonical synopsis
-   * history.
+   * Cleared after a candidate is accepted (or the revision is finalized); it is
+   * not part of canonical synopsis history.
    */
-  synopsisCandidates?: SynopsisCandidateSet
+  synopsisCandidates?: SynopsisCandidateSetRead
 }
 
 // Add near the BookBibleDraft definitions:
@@ -1804,7 +1819,7 @@ export interface IpcResponse {
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:stream-architect-cycle': { draftIndex: number }
-  'pipeline:revise-book-synopsis': SynopsisCandidateSet
+  'pipeline:revise-book-synopsis': SynopsisCandidateSetV3
   'pipeline:save-author-synopsis': SynopsisStateView
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void

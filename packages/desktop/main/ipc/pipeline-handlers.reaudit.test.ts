@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ContractViolationError,
+  hashString,
   type ChapterContentVersionStore,
   type CodexStore,
   type CodexProposalStore,
@@ -21,6 +22,7 @@ import {
   type OutlineSnapshotStore,
   Pipeline,
 } from '@muses/writing-core'
+import { normalizeSynopsisComparisonText } from '@muses/writing-contracts'
 import {
   encodeStoryFrameDocumentV2,
   serializeHookDocument,
@@ -73,6 +75,46 @@ const fakeCodexProposalStore = {} as CodexProposalStore
 const fakeOutlineSnapshotStore = {} as OutlineSnapshotStore
 const fakeChapterContentVersionStore = {} as ChapterContentVersionStore
 const fakeEditProposalStore = {} as EditProposalStore
+
+function synopsisCandidatesV3(bookId: string, synopsisVersion = 0) {
+  const candidate = (id: 'A' | 'B' | 'C', index: number) => {
+    const ref = `ref:${index}`
+    return {
+      id,
+      text: `AI candidate ${id}`,
+      focusOrder: [ref],
+      coverage: {
+        titleExplanation: { quote: `title ${id}`, itemRefs: [ref] },
+        crisis: { quote: `crisis ${id}`, itemRefs: [ref] },
+        cheatMechanism: { quote: `cheat ${id}`, itemRefs: [ref] },
+        hook: { quote: `hook ${id}`, itemRefs: [ref] },
+      },
+    }
+  }
+  return {
+    schemaVersion: 3 as const,
+    worksetBinding: {
+      compilerVersion: 'synopsis-workset@3.0.0',
+      sourceRevisionRefs: [
+        `book:${bookId}:metadata:sha256:${hashString(JSON.stringify({
+          bookTitle: normalizeSynopsisComparisonText('Test Book'),
+          genre: normalizeSynopsisComparisonText('fantasy'),
+          platform: normalizeSynopsisComparisonText('test'),
+        }))}`,
+        'draft:1:revision:1',
+        ...(synopsisVersion > 0
+          ? [`synopsis:${bookId}:version:${synopsisVersion}`]
+          : []),
+      ],
+      worksetDigest: 'sha256:test',
+    },
+    candidates: [candidate('A', 0), candidate('B', 1), candidate('C', 2)] as [
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+    ],
+  }
+}
 
 const electronState = vi.hoisted(() => ({
   ipcMain: {
@@ -1226,6 +1268,204 @@ describe('revision-aware BookBible draft IPC handlers', () => {
       text: '作者亲自保存的新简介',
       state: { activeVersion: 2 },
     })
+  })
+
+  it('consumes the accepted draft candidate only after the SynopsisStore OCC append succeeds', async () => {
+    mkdirSync(join(tmpRoot, '.swarm'), { recursive: true })
+    writeFileSync(join(tmpRoot, '.swarm', 'book.json'), JSON.stringify({
+      bookId,
+      bookTitle: '候选消费测试',
+      createdAt: '2026-08-04T00:00:00.000Z',
+    }))
+    const baseContent = editedContent({ roles: '初始角色' })
+    const candidates = synopsisCandidatesV3(bookId)
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-08-04T00:00:00.000Z',
+        source: 'architect',
+      }],
+      synopsisCandidates: candidates,
+    }))
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const appendSpy = vi.spyOn(SynopsisStore.prototype, 'appendVersion')
+    const consumeSpy = vi.spyOn(bookBibleDraftStore, 'consumeSynopsisCandidates')
+
+    const result = await handlers.get('pipeline:save-author-synopsis')!({}, {
+      bookId,
+      text: 'AI candidate B',
+      expectedVersion: 0,
+      source: 'synopsis',
+      draftIndex: 1,
+      draftRevision: 1,
+      candidateProvenance: {
+        schemaVersion: 3,
+        candidateId: 'B',
+        worksetBinding: candidates.worksetBinding,
+      },
+    })
+
+    expect(result).toMatchObject({ text: 'AI candidate B', activeVersion: 1 })
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toBeUndefined()
+    expect(appendSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      consumeSpy.mock.invocationCallOrder[0]!,
+    )
+    appendSpy.mockRestore()
+    consumeSpy.mockRestore()
+  })
+
+  it('keeps the saved synopsis and reports replay suppression when candidate cleanup fails', async () => {
+    mkdirSync(join(tmpRoot, '.swarm'), { recursive: true })
+    writeFileSync(join(tmpRoot, '.swarm', 'book.json'), JSON.stringify({
+      bookId,
+      bookTitle: '候选清理失败测试',
+      createdAt: '2026-08-04T00:00:00.000Z',
+    }))
+    const baseContent = editedContent({ roles: '初始角色' })
+    const candidates = synopsisCandidatesV3(bookId)
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-08-04T00:00:00.000Z',
+        source: 'architect',
+      }],
+      synopsisCandidates: candidates,
+    }))
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const appendSpy = vi.spyOn(SynopsisStore.prototype, 'appendVersion')
+    const consumeSpy = vi.spyOn(bookBibleDraftStore, 'consumeSynopsisCandidates')
+      .mockImplementationOnce(() => {
+        throw new Error('injected candidate cleanup failure')
+      })
+
+    const result = await handlers.get('pipeline:save-author-synopsis')!({}, {
+      bookId,
+      text: 'AI candidate C',
+      expectedVersion: 0,
+      source: 'synopsis',
+      draftIndex: 1,
+      draftRevision: 1,
+      candidateProvenance: {
+        schemaVersion: 3,
+        candidateId: 'C',
+        worksetBinding: candidates.worksetBinding,
+      },
+    })
+
+    expect(result).toMatchObject({
+      text: 'AI candidate C',
+      activeVersion: 1,
+      candidateCleanupPending: true,
+    })
+    expect(new SynopsisStore(tmpRoot).read('pre-bible')).toMatchObject({
+      text: 'AI candidate C',
+      state: { activeVersion: 1 },
+    })
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toBeDefined()
+    expect(appendSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      consumeSpy.mock.invocationCallOrder[0]!,
+    )
+    appendSpy.mockRestore()
+    consumeSpy.mockRestore()
+  })
+
+  it('rejects forged candidate binding before appending to SynopsisStore', async () => {
+    mkdirSync(join(tmpRoot, '.swarm'), { recursive: true })
+    writeFileSync(join(tmpRoot, '.swarm', 'book.json'), JSON.stringify({
+      bookId,
+      bookTitle: '伪造候选绑定测试',
+      createdAt: '2026-08-04T00:00:00.000Z',
+    }))
+    const baseContent = editedContent({ roles: '初始角色' })
+    const candidates = synopsisCandidatesV3(bookId)
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-08-04T00:00:00.000Z',
+        source: 'architect',
+      }],
+      synopsisCandidates: candidates,
+    }))
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const appendSpy = vi.spyOn(SynopsisStore.prototype, 'appendVersion')
+
+    await expect(handlers.get('pipeline:save-author-synopsis')!({}, {
+      bookId,
+      text: 'AI candidate B',
+      expectedVersion: 0,
+      source: 'synopsis',
+      draftIndex: 1,
+      draftRevision: 1,
+      candidateProvenance: {
+        schemaVersion: 3,
+        candidateId: 'B',
+        worksetBinding: {
+          ...candidates.worksetBinding,
+          worksetDigest: 'sha256:forged',
+        },
+      },
+    })).rejects.toThrow(/binding changed/i)
+
+    expect(appendSpy).not.toHaveBeenCalled()
+    expect(new SynopsisStore(tmpRoot).read('pre-bible').state.activeVersion).toBe(0)
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toEqual(candidates)
+    appendSpy.mockRestore()
+  })
+
+  it('retains candidates and skips cleanup when the synopsis OCC append conflicts', async () => {
+    mkdirSync(join(tmpRoot, '.swarm'), { recursive: true })
+    writeFileSync(join(tmpRoot, '.swarm', 'book.json'), JSON.stringify({
+      bookId,
+      bookTitle: '候选 OCC 测试',
+      createdAt: '2026-08-04T00:00:00.000Z',
+    }))
+    const baseContent = editedContent({ roles: '初始角色' })
+    const candidates = synopsisCandidatesV3(bookId)
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      synopsisCandidates: candidates,
+    }))
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const consumeSpy = vi.spyOn(bookBibleDraftStore, 'consumeSynopsisCandidates')
+    const appendSpy = vi.spyOn(SynopsisStore.prototype, 'appendVersion')
+      .mockImplementationOnce(() => {
+        throw new Error('Synopsis OCC conflict: expected v0, found v1')
+      })
+
+    await expect(handlers.get('pipeline:save-author-synopsis')!({}, {
+      bookId,
+      text: 'AI candidate A',
+      expectedVersion: 0,
+      source: 'synopsis',
+      draftIndex: 1,
+      draftRevision: 1,
+      candidateProvenance: {
+        schemaVersion: 3,
+        candidateId: 'A',
+        worksetBinding: candidates.worksetBinding,
+      },
+    })).rejects.toThrow(/conflict/i)
+
+    expect(consumeSpy).not.toHaveBeenCalled()
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toBeDefined()
+    appendSpy.mockRestore()
+    consumeSpy.mockRestore()
   })
 
   it('autosaves manual edits to the working sidecar and explicit save commits a new revision', async () => {

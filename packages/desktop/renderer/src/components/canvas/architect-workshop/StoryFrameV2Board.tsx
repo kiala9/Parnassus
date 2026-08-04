@@ -19,7 +19,7 @@ import {
 } from 'react'
 import type {
   SynopsisCandidateId,
-  SynopsisCandidateSet,
+  SynopsisCandidateSetRead,
   SynopsisSubmission,
   StoryFrameCard,
   StoryFrameCardId,
@@ -198,8 +198,8 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisVersion?: number
   readonly synopsisAgentValidated?: boolean
   readonly synopsisReadOnly?: boolean
-  readonly synopsisProposal?: SynopsisSubmission | null
-  readonly synopsisCandidateSet?: SynopsisCandidateSet | null
+  readonly synopsisProposal?: SynopsisReviewCandidate | null
+  readonly synopsisCandidateSet?: SynopsisCandidateSetRead | null
   readonly synopsisCandidateId?: SynopsisCandidateId
   readonly synopsisAiBusy?: boolean
   readonly onSynopsisChange?: (value: string) => void
@@ -232,6 +232,10 @@ export interface SynopsisCoverageStatus {
   readonly cheatMechanism: boolean
   readonly hook: boolean
 }
+
+type SynopsisReviewCandidate =
+  | SynopsisSubmission
+  | SynopsisCandidateSetRead['candidates'][number]
 
 const SYNOPSIS_COVERAGE_LABELS: ReadonlyArray<{
   key: keyof SynopsisCoverageStatus
@@ -275,8 +279,8 @@ function SynopsisPanel(props: {
   agentValidated: boolean
   editing: boolean
   readOnly: boolean
-  proposal?: SynopsisSubmission | null
-  candidateSet?: SynopsisCandidateSet | null
+  proposal?: SynopsisReviewCandidate | null
+  candidateSet?: SynopsisCandidateSetRead | null
   candidateId?: SynopsisCandidateId
   aiBusy?: boolean
   onChange?: (value: string) => void
@@ -309,6 +313,13 @@ function SynopsisPanel(props: {
   )
   const titleId = `${props.idPrefix}-sf-card-title-synopsis`
   const [proposalView, setProposalView] = useState<RxView>('new')
+  const proposalCoverageText = useCallback((
+    key: keyof SynopsisCoverageStatus,
+  ): string => {
+    if (!props.proposal) return ''
+    const evidence = props.proposal.coverage[key]
+    return typeof evidence === 'string' ? evidence : evidence.quote
+  }, [props.proposal])
 
   useEffect(() => {
     setProposalView('new')
@@ -321,7 +332,7 @@ function SynopsisPanel(props: {
       'synopsis-candidate',
       candidateId,
       props.proposal.text.length,
-      props.proposal.coverage.hook.length,
+      proposalCoverageText('hook').length,
     ].join(':')
     return {
       slot: {
@@ -355,11 +366,12 @@ function SynopsisPanel(props: {
     props.onProposalDismiss,
     props.proposal,
     props.text,
+    proposalCoverageText,
   ])
   const proposalTrace = useWorkshopRewriteTrace(proposalTarget)
   const proposalLabel = props.proposal
     ? `候选 ${props.candidateId ?? 'A'}${
-      props.candidateSet
+      props.candidateSet?.schemaVersion === 2
         ? ` · ${SYNOPSIS_PRESENTATION_LABELS[
           props.candidateSet.candidates.find(
             (candidate) => candidate.id === props.candidateId,
@@ -432,7 +444,9 @@ function SynopsisPanel(props: {
                     onClick={() => props.onCandidateSelect?.(candidate.id)}
                   >
                     <b>{candidate.id}</b>
-                    <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
+                    {props.candidateSet?.schemaVersion === 2 && 'presentation' in candidate ? (
+                      <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -475,7 +489,7 @@ function SynopsisPanel(props: {
                 {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
                   <div key={key}>
                     <dt><span aria-hidden="true">✓</span>{label}</dt>
-                    <dd>{props.proposal?.coverage[key].trim() || '已覆盖'}</dd>
+                    <dd>{proposalCoverageText(key).trim() || '已覆盖'}</dd>
                   </div>
                 ))}
               </dl>

@@ -11,6 +11,45 @@ import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
 
+const synopsisV3Result = {
+  schemaVersion: 3 as const,
+  worksetBinding: {
+    compilerVersion: "synopsis-workset@3.0.0",
+    sourceRevisionRefs: ["book:book-g", "draft:1:revision:1"],
+    worksetDigest: "sha256:workset",
+  },
+  candidates: (["A", "B", "C"] as const).map((id, index) => ({
+    id,
+    text: `Synopsis candidate ${id}`,
+    focusOrder: [`ref:${index}:title`],
+    coverage: {
+      titleExplanation: { quote: `title ${id}`, itemRefs: [`ref:${index}:title`] },
+      crisis: { quote: `crisis ${id}`, itemRefs: [`ref:${index}:crisis`] },
+      cheatMechanism: { quote: `cheat ${id}`, itemRefs: [`ref:${index}:cheat`] },
+      hook: { quote: `hook ${id}`, itemRefs: [`ref:${index}:hook`] },
+    },
+  })) as [
+    {
+      id: "A";
+      text: string;
+      focusOrder: string[];
+      coverage: Record<string, { quote: string; itemRefs: string[] }>;
+    },
+    {
+      id: "B";
+      text: string;
+      focusOrder: string[];
+      coverage: Record<string, { quote: string; itemRefs: string[] }>;
+    },
+    {
+      id: "C";
+      text: string;
+      focusOrder: string[];
+      coverage: Record<string, { quote: string; itemRefs: string[] }>;
+    },
+  ],
+};
+
 function blockedError(): Error {
   return Object.assign(new Error("book generation blocked: migration incomplete"), {
     code: "generation_blocked" as const,
@@ -56,7 +95,7 @@ function makePipeline(options?: {
     invoke: architectInvoke,
     invokeStreaming: architectStreaming,
   } as never);
-  const synopsisInvoke = vi.fn(async (input: unknown) => input);
+  const synopsisInvoke = vi.fn(async () => synopsisV3Result);
   registry.register({ name: "synopsis", invoke: synopsisInvoke } as never);
   const plannerInvoke = vi.fn(async () => ({ memo: "plan" }));
   registry.register({ name: "planner", invoke: plannerInvoke } as never);
@@ -198,7 +237,7 @@ describe("Pipeline generationReadinessGuard", () => {
     const { pipeline, synopsisInvoke, architectInvoke, architectStreaming } = makePipeline();
     const input = { bookTitle: "Synopsis only" };
 
-    await expect(pipeline.generateSynopsis(input)).resolves.toEqual(input);
+    await expect(pipeline.generateSynopsis(input)).resolves.toEqual(synopsisV3Result);
 
     expect(synopsisInvoke).toHaveBeenCalledWith(
       input,
@@ -213,6 +252,16 @@ describe("Pipeline generationReadinessGuard", () => {
     );
     expect(architectInvoke).not.toHaveBeenCalled();
     expect(architectStreaming).not.toHaveBeenCalled();
+  });
+
+  it("generateSynopsis fails closed when the registered agent returns V2", async () => {
+    const { pipeline, synopsisInvoke } = makePipeline();
+    synopsisInvoke.mockResolvedValueOnce({
+      schemaVersion: 2,
+      candidates: [],
+    });
+
+    await expect(pipeline.generateSynopsis({ bookTitle: "legacy" })).rejects.toThrow();
   });
 
   it("generateSynopsis rejects before synopsis invoke when host blocked", async () => {
