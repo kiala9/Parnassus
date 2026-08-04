@@ -2823,7 +2823,24 @@ export function FoundationBriefPanel({
               aria-labelledby={canCompareReadyCandidate ? activeBriefTabId : `${previewId}-structured-synthesis`}
             >
               <div className="ask-brief-synthesis-head">
-                <span id={`${previewId}-structured-synthesis`}>结构化闭环 · Structured Synthesis</span>
+                <div className="ask-brief-synthesis-head-start">
+                  <span id={`${previewId}-structured-synthesis`}>结构化闭环 · Structured Synthesis</span>
+                  {v3Synthesis.weakLinks.length > 0 && onOpenWeakLinks && (
+                    <button
+                      type="button"
+                      className={`ask-brief-weak-links-open${weakLinkPendingCount > 0 ? ' is-pending' : weakLinkDisposedCount > 0 ? ' is-done' : ''}`}
+                      aria-label="打开薄弱环节处置面板"
+                      onClick={onOpenWeakLinks}
+                    >
+                      {weakLinkPendingCount > 0
+                        ? `薄弱环节 · ${weakLinkPendingCount} 项待处置`
+                        : weakLinkDisposedCount > 0
+                          ? `薄弱环节 · 已处置 ${weakLinkDisposedCount} / ${v3Synthesis.weakLinks.length}`
+                          : '薄弱环节'}
+                      <IconChevronRight size={11} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
                 <small>每项可悬停或聚焦关联决定，查看原始方案与证据。</small>
               </div>
               {renderClaimCard('项目定义', v3Synthesis.projectDefinition, 'is-project-definition')}
@@ -2846,78 +2863,6 @@ export function FoundationBriefPanel({
                 </div>
               )}
               {renderClaimCard('终局承诺', v3Synthesis.terminalPromise, 'is-terminal-promise')}
-              {v3Synthesis.weakLinks.length > 0 && (
-                <div className="ask-brief-weak-links" aria-label="薄弱环节与处置">
-                  <div className="ask-brief-weak-links-head">
-                    <div className="ask-brief-weak-links-title">
-                      <span className="ask-brief-synthesis-subhead">
-                        {weakLinkPendingCount > 0 ? `薄弱环节 · ${weakLinkPendingCount} 项待处置` : '薄弱环节'}
-                      </span>
-                      <small>
-                        {weakLinkPendingCount > 0
-                          ? '确认 Foundation Brief 前，请逐项选择处理方式。'
-                          : weakLinkDisposedCount > 0
-                            ? '全部处置已保存。'
-                            : '当前弱链不阻止确认。'}
-                      </small>
-                    </div>
-                    <span
-                      className={`ask-brief-weak-links-count${weakLinkPendingCount > 0 ? ' is-pending' : ' is-done'}`}
-                    >
-                      {weakLinkPendingCount > 0
-                        ? `待处置 ${weakLinkPendingCount}`
-                        : weakLinkDisposedCount > 0
-                          ? `已处置 ${weakLinkDisposedCount} / ${v3Synthesis.weakLinks.length}`
-                          : '不阻塞确认'}
-                    </span>
-                    {onOpenWeakLinks && (
-                      <button
-                        type="button"
-                        className="ask-brief-weak-links-open"
-                        aria-label="打开薄弱环节处置面板"
-                        onClick={onOpenWeakLinks}
-                      >
-                        去处置
-                        <IconChevronRight size={11} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                  <details className="ask-brief-weak-links-summary">
-                    <summary>逐项状态</summary>
-                    <ul className="ask-brief-weak-links-rows">
-                      {v3Synthesis.weakLinks.map((weakLink) => {
-                        const disposition = weakLinkDispositionFor(weakLink.id)
-                        const needs = weakLinkNeedsDisposition(weakLink.id)
-                        return (
-                          <li key={weakLink.id} className="ask-brief-weak-links-row">
-                            <span className="ask-brief-weak-links-row-kind" title={weakLink.kind}>
-                              {weakLinkKindLabel(weakLink.kind) ?? weakLink.kind}
-                            </span>
-                            <span className="ask-brief-weak-links-row-meta">
-                              <span
-                                className="ask-brief-weak-links-row-severity"
-                                data-severity={weakLink.severity.toLowerCase()}
-                              >
-                                {weakLinkSeverityLabel(weakLink.severity)}
-                              </span>
-                              <span
-                                className={`ask-brief-weak-link-status${disposition ? ' is-done' : needs ? ' is-pending' : ''}`}
-                              >
-                                {disposition && <IconCheck size={9} aria-hidden="true" />}
-                                {disposition
-                                  ? weakLinkDispositionLabel(disposition.disposition)
-                                  : needs
-                                    ? '待你决定'
-                                    : '不阻塞确认'}
-                              </span>
-                            </span>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </details>
-                </div>
-              )}
             </section>
           )}
 

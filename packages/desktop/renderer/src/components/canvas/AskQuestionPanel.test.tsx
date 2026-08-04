@@ -1946,14 +1946,13 @@ describe('FoundationBriefPanel', () => {
 
     expect(screen.getByRole('button', { name: '先处置 1 个薄弱环节' })).toBeDisabled()
     expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
-    expect(screen.getByText('待处置 1')).toBeInTheDocument()
     const entries = screen.getAllByRole('button', { name: '打开薄弱环节处置面板' })
     expect(entries).toHaveLength(2)
     fireEvent.click(entries[0]!)
     expect(onOpenWeakLinks).toHaveBeenCalledTimes(1)
   })
 
-  it('lists per-item status rows in the compact weak-link summary with human labels only', () => {
+  it('retires the per-item weak-link block into a single synthesis-head entry', () => {
     const { state } = v3BriefLifecycleState({
       weakLinkGate: 'needs_disposition',
       weakLinkCount: 2,
@@ -1965,20 +1964,21 @@ describe('FoundationBriefPanel', () => {
         sending={false}
         error={null}
         onCommand={vi.fn(async () => {})}
+        onOpenWeakLinks={vi.fn()}
       />,
     )
 
-    expect(screen.getByText('逐项状态')).toBeInTheDocument()
-    expect(screen.getByText('支撑跳跃')).toBeInTheDocument()
-    expect(screen.getByText('已转回改')).toBeInTheDocument()
-    expect(screen.getByText('连载缺口')).toBeInTheDocument()
-    expect(screen.getByText('待你决定')).toBeInTheDocument()
-    // Variable-style raw kinds are no longer user-visible text.
+    // One pending out of two → the head entry carries the pending count.
+    expect(screen.getByText('薄弱环节 · 1 项待处置')).toBeInTheDocument()
+    // The retired block leaves nothing per-item behind in the Brief panel.
+    expect(screen.queryByText('逐项状态')).not.toBeInTheDocument()
+    expect(screen.queryByText('已转回改')).not.toBeInTheDocument()
+    expect(screen.queryByText('待你决定')).not.toBeInTheDocument()
     expect(screen.queryByText('serialization_gap')).not.toBeInTheDocument()
     expect(screen.queryByText('unsupported_bridge')).not.toBeInTheDocument()
   })
 
-  it('shows the all-disposed summary state and releases the confirmation gate', () => {
+  it('shows the all-disposed state in the head entry and releases the confirmation gate', () => {
     const { state } = v3BriefLifecycleState({
       weakLinkGate: 'clear',
       weakLinkCount: 2,
@@ -1996,12 +1996,11 @@ describe('FoundationBriefPanel', () => {
         sending={false}
         error={null}
         onCommand={vi.fn(async () => {})}
+        onOpenWeakLinks={vi.fn()}
       />,
     )
 
-    expect(screen.getByText('已处置 2 / 2')).toBeInTheDocument()
-    expect(screen.getByText('已接受风险')).toBeInTheDocument()
-    expect(screen.getByText('已交给 Architect')).toBeInTheDocument()
+    expect(screen.getByText('薄弱环节 · 已处置 2 / 2')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '确认 Foundation Brief' })).toBeEnabled()
   })
   it('keeps candidate, confirmed, and comparison tabs tied to their own panels and only confirms the visible candidate', async () => {
