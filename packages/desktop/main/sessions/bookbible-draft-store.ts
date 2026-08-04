@@ -30,6 +30,7 @@ import type {
   MarkerIssueStates,
   MarkerResult,
   SectionStatus,
+  SynopsisGenerationState,
   WorkingSidecar,
   WorkshopSectionId,
 } from '../../shared/ipc-contract.js'
@@ -324,6 +325,31 @@ interface StatusSource {
   status: DraftStatus
 }
 
+export function normalizeSynopsisGenerationState(raw: unknown): SynopsisGenerationState {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('Synopsis generation state must be an object')
+  }
+  const candidate = raw as { status?: unknown; message?: unknown }
+  switch (candidate.status) {
+    case 'pending':
+    case 'generating':
+    case 'ready':
+      return { status: candidate.status }
+    case 'error': {
+      if (typeof candidate.message !== 'string') {
+        throw new Error('Synopsis generation error requires a message')
+      }
+      const message = candidate.message.trim()
+      if (message.length === 0 || message.length > 300) {
+        throw new Error('Synopsis generation error message must contain 1-300 characters')
+      }
+      return { status: 'error', message }
+    }
+    default:
+      throw new Error('Synopsis generation status is invalid')
+  }
+}
+
 export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   if (typeof raw !== 'object' || raw === null) {
     throw new Error('BookBible draft must be an object')
@@ -333,6 +359,9 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   const synopsisCandidates = candidate.synopsisCandidates === undefined
     ? undefined
     : SynopsisCandidateSetReadSchema.parse(candidate.synopsisCandidates)
+  const synopsisGeneration = candidate.synopsisGeneration === undefined
+    ? undefined
+    : normalizeSynopsisGenerationState(candidate.synopsisGeneration)
   const baseContent = editableContent(architectOutput)
   const rawResponse = candidate.rawResponse
     ?? (!isFoundationV2Content(architectOutput) ? architectOutput.rawResponse : undefined)
@@ -366,6 +395,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
       activeRevision: activeRev.version,
       architectOutput: attachRawResponse(activeRev.content, rawResponse),
       ...(synopsisCandidates ? { synopsisCandidates } : {}),
+      ...(synopsisGeneration ? { synopsisGeneration } : {}),
       ...(rawResponse !== undefined ? { rawResponse } : {}),
       auditReport: activeRev.auditReport ?? null,
       status: deriveStatus({
@@ -391,6 +421,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
     ...candidate,
     architectOutput,
     ...(synopsisCandidates ? { synopsisCandidates } : {}),
+    ...(synopsisGeneration ? { synopsisGeneration } : {}),
     ...(rawResponse !== undefined ? { rawResponse } : {}),
     revisions: [revision],
     activeRevision: 1,
@@ -837,6 +868,17 @@ export class BookBibleDraftStore {
     if (!existing) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
     const updated: BookBibleDraft = this.withActiveRevisionPatch({ ...existing, ...patch, index }, patch)
     return this.write(bookRoot, updated)
+  }
+
+  updateSynopsisGeneration(
+    bookRoot: string,
+    index: number,
+    state: SynopsisGenerationState,
+  ): BookBibleDraft {
+    const normalized = normalizeSynopsisGenerationState(state)
+    const existing = this.readStoredDraft(bookRoot, index)
+    if (!existing) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
+    return this.write(bookRoot, { ...existing, synopsisGeneration: normalized })
   }
 
   /**

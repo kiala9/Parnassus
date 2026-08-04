@@ -125,6 +125,8 @@ interface SynopsisGenerationContext {
   readonly synopsisVersion: number
 }
 
+const SYNOPSIS_GENERATION_ERROR_MESSAGE = '简介生成失败，设定稿已保留。请重试。'
+
 interface FrozenSynopsisCandidateContext extends SynopsisGenerationContext {
   readonly schemaVersion: 2 | 3
   readonly worksetBinding?: SynopsisWorksetBinding
@@ -881,31 +883,62 @@ function ArchitectWorkshopBody({
     if (loading) return
     if (state.mode !== 'idle') return
     const newestIndex = drafts.length > 0 ? drafts[drafts.length - 1]!.index : null
-    dispatch({ type: 'DRAFTS_LOADED', finalIndex, newestIndex })
+    const newerGeneratingIndex = finalIndex === null
+      ? undefined
+      : [...drafts].reverse().find(
+          (draft) => draft.status === 'generating' && draft.index > finalIndex,
+        )?.index
+    dispatch({
+      type: 'DRAFTS_LOADED',
+      finalIndex: newerGeneratingIndex === undefined ? finalIndex : null,
+      newestIndex: newerGeneratingIndex ?? newestIndex,
+    })
   }, [loading, drafts, finalIndex, state.mode])
 
   useEffect(() => {
     if (state.mode !== 'bootstrapping') return
     let cancelled = false
-    window.muses?.pipeline.streamArchitectCycle(bookId)
-      .then((r) => {
-        if (!cancelled && r && r.draftIndex !== -1) {
-          dispatch({ type: 'BOOTSTRAP_OK', draftIndex: r.draftIndex })
-          void verifyAndOpenAudit(r.draftIndex)
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          const msg = e instanceof Error ? e.message : String(e)
-          if (!msg.toLowerCase().includes('aborted') && !msg.startsWith('PipelineAbortError:')) {
-            dispatch({ type: 'BOOTSTRAP_FAIL', error: msg })
-          } else {
-            dispatch({ type: 'BOOTSTRAP_FAIL', error: '' })
+    void (async () => {
+      try {
+        const pipeline = window.muses?.pipeline
+        if (!pipeline) throw new Error('Architect 生成通道不可用')
+        // Re-check durable state immediately before starting. A previous run may
+        // have stalled after the hook's first list snapshot; only a genuinely
+        // empty workspace is allowed to create another draft.
+        const latest = await pipeline.listBookBibleDrafts(bookId)
+        const latestFinalIndex = latest.finalIndex
+        const newerGeneratingIndex = latestFinalIndex === null
+          ? undefined
+          : [...latest.drafts].reverse().find(
+              (draft) => draft.status === 'generating' && draft.index > latestFinalIndex,
+            )?.index
+        const existingIndex = newerGeneratingIndex
+          ?? latest.finalIndex
+          ?? latest.drafts[latest.drafts.length - 1]?.index
+        if (existingIndex !== undefined) {
+          if (!cancelled) {
+            await refresh()
+            dispatch({ type: 'BOOTSTRAP_OK', draftIndex: existingIndex })
           }
+          return
         }
-      })
+        const result = await pipeline.streamArchitectCycle(bookId)
+        if (!cancelled && result.draftIndex !== -1) {
+          dispatch({ type: 'BOOTSTRAP_OK', draftIndex: result.draftIndex })
+          void verifyAndOpenAudit(result.draftIndex)
+        }
+      } catch (e) {
+        if (cancelled) return
+        const msg = e instanceof Error ? e.message : String(e)
+        if (!msg.toLowerCase().includes('aborted') && !msg.startsWith('PipelineAbortError:')) {
+          dispatch({ type: 'BOOTSTRAP_FAIL', error: msg })
+        } else {
+          dispatch({ type: 'BOOTSTRAP_FAIL', error: '' })
+        }
+      }
+    })()
     return () => { cancelled = true }
-  }, [state.mode, bookId, verifyAndOpenAudit])
+  }, [state.mode, bookId, refresh, verifyAndOpenAudit])
 
   const activeIndex = 'activeIndex' in state ? state.activeIndex : null
   const activeIndexRef = useRef(activeIndex)
@@ -1183,6 +1216,7 @@ function ArchitectWorkshopBody({
       if (state.mode === 'running' || state.mode === 'bootstrapping') {
         dispatch({ type: 'SELECT_DRAFT', index: p.index })
       }
+      void refresh()
       // Stalled rebroadcasts reuse draft-created; force-hydrate the selected
       // generating draft even when the index did not change.
       if (activeIndex === p.index || state.mode === 'running' || state.mode === 'bootstrapping') {
@@ -1190,13 +1224,28 @@ function ArchitectWorkshopBody({
         invalidateDraft(index)
         void openDraft(index, { force: true }).then(
           (draft) => {
-            applyActiveDraftIfCurrent(index, draft)
+            if (
+              draft
+              && (activeIndexRef.current === index
+                || state.mode === 'running'
+                || state.mode === 'bootstrapping')
+            ) {
+              setActiveDraft(draft)
+            }
           },
           (err: unknown) => {
             console.warn('[ArchitectWorkshop] draft-created refresh failed', err)
           },
         )
       }
+    })
+    const offSynopsisStatus = window.muses?.events.onBookBibleSynopsisStatus?.((p) => {
+      if (p.bookId !== bookId) return
+      setActiveDraft((prev) => (
+        prev && prev.index === p.index
+          ? { ...prev, synopsisGeneration: p.state }
+          : prev
+      ))
     })
     const offSection = window.muses?.events.onBookBibleSectionCompleted((p) => {
       if (p.bookId !== bookId) return
@@ -1292,9 +1341,9 @@ function ArchitectWorkshopBody({
     })
     return () => {
       offEnded?.(); offCreated?.(); offSection?.(); offProgress?.()
-      offOperation?.(); offDone?.()
+      offSynopsisStatus?.(); offOperation?.(); offDone?.()
     }
-  }, [activeIndex, applyActiveDraftIfCurrent, bookId, invalidateDraft, markerDispatch, openDraft, state.mode])
+  }, [activeIndex, applyActiveDraftIfCurrent, bookId, invalidateDraft, markerDispatch, openDraft, refresh, state.mode])
 
   const handleRetry = async () => {
     if (synopsisEdit !== null && synopsisEdit.text !== synopsisEdit.base) {
@@ -1903,8 +1952,7 @@ function ArchitectWorkshopBody({
     isSaving
   const isReauditing = state.mode === 'running' && state.submode === 'reaudit'
   const isEditing = editState.mode === 'working'
-  const errorMsg = synopsisAiError
-    ?? foundationUpgradeError
+  const errorMsg = foundationUpgradeError
     ?? (state.mode === 'viewing' ? state.error : null)
     ?? (state.mode === 'idle-error' ? state.error : null)
     ?? (editState.mode === 'working' ? editState.error : null)
@@ -2008,6 +2056,14 @@ function ArchitectWorkshopBody({
     : null
   const currentSynopsisGenerationContextRef = useRef(currentSynopsisGenerationContext)
   currentSynopsisGenerationContextRef.current = currentSynopsisGenerationContext
+  const synopsisGenerationBusy =
+    synopsisAiBusy
+    || activeBookBibleRun?.stage === 'synopsis'
+    || activeDraft?.synopsisGeneration?.status === 'generating'
+  const synopsisGenerationError = synopsisAiError
+    ?? (activeDraft?.synopsisGeneration?.status === 'error'
+      ? activeDraft.synopsisGeneration.message
+      : null)
 
   useEffect(() => {
     const persistedCandidates = activeDraft?.synopsisCandidates
@@ -2094,8 +2150,8 @@ function ArchitectWorkshopBody({
       setSynopsisCandidateSet(candidates)
       setSynopsisCandidateContext(freezeSynopsisCandidateContext(requestContext, candidates))
       setSelectedSynopsisCandidateId('A')
-    } catch (error) {
-      setSynopsisAiError(error instanceof Error ? error.message : String(error))
+    } catch {
+      setSynopsisAiError(SYNOPSIS_GENERATION_ERROR_MESSAGE)
     } finally {
       setSynopsisAiBusy(false)
     }
@@ -2191,6 +2247,72 @@ function ArchitectWorkshopBody({
     synopsisReadOnly,
     viewerRevision,
     viewedEditable,
+  ])
+
+  const handleRetrySynopsis = useCallback(async () => {
+    if (!activeDraft || synopsisGenerationBusy) return
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) {
+      setSynopsisAiError('简介重试通道不可用：preload bridge missing')
+      return
+    }
+    const requestContext: SynopsisGenerationContext = {
+      bookId,
+      draftIndex: activeDraft.index,
+      draftRevision: viewerRevision,
+      synopsisVersion: independentSynopsis.version,
+    }
+    setSynopsisAiBusy(true)
+    setSynopsisAiError(null)
+    setActiveDraft((prev) => prev && prev.index === requestContext.draftIndex
+      ? { ...prev, synopsisGeneration: { status: 'generating' } }
+      : prev)
+    try {
+      const candidates = await pipeline.retryBookSynopsis({
+        bookId: requestContext.bookId,
+        draftIndex: requestContext.draftIndex,
+      })
+      const currentContext = currentSynopsisGenerationContextRef.current
+      if (
+        !currentContext
+        || !synopsisContextsEqual(currentContext, requestContext)
+        || !synopsisCandidateBindingMatchesContext(
+          requestContext.bookId,
+          candidates,
+          requestContext.draftIndex,
+          requestContext.draftRevision,
+          requestContext.synopsisVersion,
+        )
+      ) {
+        setSynopsisAiError('简介候选生成期间上下文已变化，请在当前版本重试。')
+        return
+      }
+      setSynopsisCandidateSet(candidates)
+      setSynopsisCandidateContext(freezeSynopsisCandidateContext(requestContext, candidates))
+      setSelectedSynopsisCandidateId('A')
+      setActiveDraft((prev) => prev && prev.index === requestContext.draftIndex
+        ? { ...prev, synopsisGeneration: { status: 'ready' }, synopsisCandidates: candidates }
+        : prev)
+    } catch {
+      setSynopsisAiError(SYNOPSIS_GENERATION_ERROR_MESSAGE)
+      setActiveDraft((prev) => prev && prev.index === requestContext.draftIndex
+        ? {
+            ...prev,
+            synopsisGeneration: {
+              status: 'error',
+              message: SYNOPSIS_GENERATION_ERROR_MESSAGE,
+            },
+          }
+        : prev)
+    } finally {
+      setSynopsisAiBusy(false)
+    }
+  }, [
+    activeDraft,
+    bookId,
+    independentSynopsis.version,
+    synopsisGenerationBusy,
+    viewerRevision,
   ])
   // V2 anomaly axis: roles/bookRules have no slide on V2 drafts. They are
   // bypass-selected into the Codex rail diagnostics slot (never railIssues),
@@ -2760,6 +2882,30 @@ function ArchitectWorkshopBody({
         </div>
       )}
 
+      {state.mode === 'bootstrapping' && activeDraft === null && (
+        <main
+          className="aw-bootstrap-shell"
+          role="status"
+          aria-live="polite"
+          aria-label={activeIndex === null ? '正在创建第一份设定稿' : `正在载入设定稿 ${activeIndex}`}
+        >
+          <div className="aw-bootstrap-shell-head">
+            <div>
+              <strong>{activeIndex === null ? '正在搭建设定稿' : `正在载入设定稿 #${activeIndex}`}</strong>
+              <span>结构会在生成过程中逐段出现</span>
+            </div>
+            {activeBookBibleRun
+              ? <ArchitectRunControl state={activeBookBibleRun} />
+              : <span className="aw-spinner" aria-hidden="true" />}
+          </div>
+          <div className="aw-bootstrap-shell-lines" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+        </main>
+      )}
+
       {isSaving && state.mode !== 'running' && (
         <div className="aw-status">
           <span className="aw-spinner" aria-hidden />
@@ -2862,11 +3008,15 @@ function ArchitectWorkshopBody({
                               synopsisCandidateSet={synopsisCandidateSet}
                               synopsisCandidateId={selectedSynopsisCandidateId}
                               onSynopsisCandidateSelect={setSelectedSynopsisCandidateId}
-                              synopsisAiBusy={synopsisAiBusy}
+                              synopsisAiBusy={synopsisGenerationBusy}
+                              synopsisAiError={synopsisGenerationError}
                               {...(canReviseSynopsisWithAi
                                 ? { onSynopsisAiRevise: handleReviseSynopsisWithAi }
                                 : {})}
                               onSynopsisProposalAccept={handleAcceptSynopsisProposal}
+                              {...(activeDraft.synopsisGeneration?.status === 'error'
+                                ? { onSynopsisAiRetry: handleRetrySynopsis }
+                                : {})}
                               onSynopsisProposalDismiss={() => setSynopsisCandidateSet(null)}
                               onSynopsisChange={(value) => {
                                 if (

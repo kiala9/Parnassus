@@ -1065,6 +1065,7 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
       readBookBibleDraft: vi.fn(async () => draft),
       readWorkingSidecar: vi.fn(async () => null),
       streamArchitectCycle: vi.fn(),
+      retryBookSynopsis: vi.fn(),
       resumeArchitect: vi.fn(),
       discardGeneratingDraft: vi.fn(),
       saveManualBookBibleEdit: vi.fn(),
@@ -1217,6 +1218,175 @@ afterEach(() => {
   cleanup()
   window.muses = originalMuses
   vi.restoreAllMocks()
+})
+
+describe('ArchitectWorkshop bootstrap and Synopsis observability', () => {
+  it('renders a full-page loading shell before the first draft-created event', async () => {
+    installMusesMocksBootstrap()
+    window.muses!.pipeline.streamArchitectCycle = vi.fn(
+      () => new Promise<{ draftIndex: number }>(() => {}),
+    )
+
+    const { container } = renderWorkshop()
+
+    expect(await screen.findByRole('status', { name: '正在创建第一份设定稿' }))
+      .toBeInTheDocument()
+    expect(container.querySelector('.aw-bootstrap-shell-lines')).not.toBeNull()
+    expect(container.querySelector('.aw-body')).toBeNull()
+  })
+
+  it('binds draft-created during bootstrap and force-reads the progressive viewer without leaving the run', async () => {
+    installMusesMocksBootstrap()
+    const progressiveDraft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      status: 'generating',
+      auditReport: null,
+      stalled: false,
+      synopsisGeneration: { status: 'pending' },
+      sectionProgress: {
+        storyFrame: 'complete',
+        volumeMap: 'partial',
+        codexEntries: 'empty',
+        pendingHooks: 'empty',
+      },
+    }
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => progressiveDraft)
+    window.muses!.pipeline.streamArchitectCycle = vi.fn(
+      () => new Promise<{ draftIndex: number }>(() => {}),
+    )
+    const { container } = renderWorkshop()
+    await waitFor(() => expect(window.muses!.pipeline.streamArchitectCycle).toHaveBeenCalledTimes(1))
+    const created = vi.mocked(window.muses!.events.onBookBibleDraftCreated).mock.calls.at(-1)?.[0]
+    if (!created) throw new Error('missing draft-created listener')
+
+    act(() => created({ bookId: 'book-1', index: 1 }))
+
+    await within(container).findByTestId('story-frame-v2-board')
+    expect(container.querySelector('.aw-body')).not.toBeNull()
+    expect(container.querySelector('.aw-bootstrap-shell')).toBeNull()
+    expect(window.muses!.pipeline.readBookBibleDraft).toHaveBeenCalledWith('book-1', 1)
+  })
+
+  it('routes a stale zero-draft snapshot to the existing stalled draft and exposes resume', async () => {
+    installMusesMocksBootstrap()
+    const stalled: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      index: 2,
+      status: 'generating',
+      auditReport: null,
+      stalled: true,
+      synopsisGeneration: { status: 'pending' },
+    }
+    vi.mocked(window.muses!.pipeline.listBookBibleDrafts)
+      .mockReset()
+      .mockResolvedValueOnce({ drafts: [], finalIndex: null, nextIndex: 1 })
+      .mockResolvedValue({
+        drafts: [
+          {
+            index: 1,
+            status: 'final',
+            createdAt: '2026-06-14T00:00:00.000Z',
+          },
+          {
+            index: 2,
+            status: 'generating',
+            createdAt: stalled.createdAt,
+          },
+        ],
+        finalIndex: 1,
+        nextIndex: 3,
+      })
+    window.muses!.pipeline.readBookBibleDraft = vi.fn(async () => stalled)
+
+    renderWorkshop()
+
+    expect(await screen.findByRole('button', { name: /继续生成/ })).toBeInTheDocument()
+    expect(window.muses!.pipeline.streamArchitectCycle).not.toHaveBeenCalled()
+  })
+
+  it('renders the existing Synopsis skeleton when the host enters the Synopsis stage', async () => {
+    installMusesMocks({
+      ...makeV2Draft(),
+      synopsisGeneration: { status: 'pending' },
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+      />,
+    ))
+    await within(container).findByTestId('story-frame-v2-board')
+    const statusListener = vi.mocked(
+      window.muses!.events.onBookBibleSynopsisStatus,
+    ).mock.calls.at(-1)?.[0]
+    if (!statusListener) throw new Error('missing Synopsis status listener')
+
+    act(() => statusListener({
+      bookId: 'book-1',
+      index: 1,
+      state: { status: 'generating' },
+    }))
+
+    expect(await within(container).findByRole('status', { name: '正在生成作品简介' }))
+      .toBeInTheDocument()
+  })
+
+  it('keeps old Synopsis candidates through retry failure and replaces them only on success', async () => {
+    const oldCandidates = makeV3SynopsisCandidates()
+    const draft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      synopsisCandidates: oldCandidates,
+      synopsisGeneration: {
+        status: 'error',
+        message: '简介生成失败，设定稿已保留。请重试。',
+      },
+    }
+    installMusesMocks(draft)
+    const retry = vi.mocked(window.muses!.pipeline.retryBookSynopsis)
+    retry.mockRejectedValueOnce(new Error('provider secret'))
+    const nextCandidates = makeV3SynopsisCandidates()
+    nextCandidates.candidates[0] = {
+      ...nextCandidates.candidates[0],
+      text: '重试成功的新候选 A',
+    }
+    retry.mockResolvedValueOnce(nextCandidates)
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+      />,
+    ))
+
+    await within(container).findByText('AI 候选 A')
+    await userEvent.click(within(container).getByRole('button', { name: '只重试简介' }))
+    expect(await within(container).findByRole('alert')).toHaveTextContent('设定稿已保留')
+    expect(within(container).getByText('AI 候选 A')).toBeInTheDocument()
+    expect(window.muses!.pipeline.streamArchitectCycle).not.toHaveBeenCalled()
+    expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
+
+    await userEvent.click(within(container).getByRole('button', { name: '只重试简介' }))
+    expect(await within(container).findByText('重试成功的新候选 A')).toBeInTheDocument()
+    expect(retry).toHaveBeenCalledTimes(2)
+    expect(within(container).queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps bootstrap and Synopsis loading motion static under reduced motion', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { dirname, join } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const componentDir = dirname(fileURLToPath(import.meta.url))
+    const p1Css = readFileSync(join(componentDir, '..', '..', '..', 'styles', 'p1-additions.css'), 'utf8')
+    const storyCss = readFileSync(join(componentDir, 'story-frame-v2.css'), 'utf8')
+
+    expect(p1Css).toMatch(
+      /@media\s*\(prefers-reduced-motion:reduce\)[\s\S]*?\.aw-bootstrap-shell-lines span[^}]*animation:none/,
+    )
+    expect(storyCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.sf-v2-synopsis-skeleton > span[^}]*animation:\s*none/,
+    )
+  })
 })
 
 describe('ArchitectWorkshop explicit V1 → V2 upgrade', () => {

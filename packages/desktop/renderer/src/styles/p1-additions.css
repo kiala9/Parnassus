@@ -2155,6 +2155,30 @@
 /* ── Phase 2: Audit panel improvements ── */
 
 /* ── Phase 2: Bootstrap error recovery ── */
+.aw-bootstrap-shell{
+  flex:1;min-height:0;margin:10px 16px 12px;padding:22px 24px;
+  display:flex;flex-direction:column;gap:24px;
+  border:1px solid var(--border-subtle);border-radius:var(--r-md);
+  background:var(--surface-1);color:var(--text-2);
+}
+.aw-bootstrap-shell-head{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:20px;
+}
+.aw-bootstrap-shell-head>div{display:flex;flex-direction:column;gap:6px;min-width:0}
+.aw-bootstrap-shell-head strong{font:600 14px/1.35 var(--font-serif);color:var(--text-1)}
+.aw-bootstrap-shell-head span{font:400 11px/1.5 var(--font-sans);color:var(--text-3)}
+.aw-bootstrap-shell-lines{display:grid;gap:14px;width:min(100%,75ch)}
+.aw-bootstrap-shell-lines span{
+  display:block;height:10px;border-radius:2px;
+  background:color-mix(in srgb,var(--text-3) 13%,transparent);
+  animation:aw-bootstrap-breathe 1.8s ease-in-out infinite;
+}
+.aw-bootstrap-shell-lines span:nth-child(2){width:84%;animation-delay:.12s}
+.aw-bootstrap-shell-lines span:nth-child(3){width:62%;animation-delay:.24s}
+@keyframes aw-bootstrap-breathe{0%,100%{opacity:.42}50%{opacity:.82}}
+@media (prefers-reduced-motion:reduce){
+  .aw-bootstrap-shell-lines span,.aw-bootstrap-shell .aw-spinner{animation:none}
+}
 .aw-bootstrap-error{
   display:flex;flex-direction:column;gap:16px;
   padding:24px 28px;flex:1;

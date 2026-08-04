@@ -53,6 +53,36 @@ const sampleDoc: StoryFrameDocumentV2 = {
   ],
 }
 
+function makeV3Candidates() {
+  const candidate = (id: 'A' | 'B' | 'C', index: number) => {
+    const ref = `ref:${index}`
+    return {
+      id,
+      text: `V3 简介 ${id}`,
+      focusOrder: [ref],
+      coverage: {
+        titleExplanation: { quote: `V3 书名证据 ${id}`, itemRefs: [ref] },
+        crisis: { quote: `V3 危机证据 ${id}`, itemRefs: [ref] },
+        cheatMechanism: { quote: `V3 机制证据 ${id}`, itemRefs: [ref] },
+        hook: { quote: `V3 钩子证据 ${id}`, itemRefs: [ref] },
+      },
+    }
+  }
+  return {
+    schemaVersion: 3 as const,
+    worksetBinding: {
+      compilerVersion: 'synopsis-workset@3.0.0',
+      sourceRevisionRefs: ['book:1', 'draft:1:revision:1'],
+      worksetDigest: 'sha256:v3',
+    },
+    candidates: [candidate('A', 0), candidate('B', 1), candidate('C', 2)] as [
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+      ReturnType<typeof candidate>,
+    ],
+  }
+}
+
 describe('StoryFrameV2Board', () => {
   it('shows synopsis provenance, coverage, and an explicit AI proposal decision', () => {
     const onRevise = vi.fn()
@@ -246,6 +276,44 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByText('当前简介保留显示')).toBeTruthy()
     expect(screen.queryByRole('status', { name: '正在生成作品简介' })).toBeNull()
     expect(screen.getByRole('button', { name: '修订中…' })).toBeDisabled()
+  })
+
+  it('keeps previous candidates visible beside a safe retryable Synopsis error', () => {
+    const onRetry = vi.fn()
+    const candidates = makeV3Candidates()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="旧简介仍然可见"
+        synopsisProposal={candidates.candidates[0]}
+        synopsisCandidateSet={candidates}
+        synopsisCandidateId="A"
+        synopsisAiError="简介生成失败，设定稿已保留。请重试。"
+        onSynopsisAiRetry={onRetry}
+        onSynopsisProposalAccept={() => {}}
+      />,
+    )
+
+    expect(screen.getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(screen.getByText(candidates.candidates[0].text)).toBeTruthy()
+    expect(screen.getByRole('alert')).toHaveTextContent('设定稿已保留')
+    fireEvent.click(screen.getByRole('button', { name: '只重试简介' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the Synopsis retry while its retry-only request is running', () => {
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis=""
+        synopsisAiBusy
+        synopsisAiError="简介生成失败，设定稿已保留。请重试。"
+        onSynopsisAiRetry={() => {}}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '重试中…' })).toBeDisabled()
+    expect(screen.getByRole('status', { name: '正在生成作品简介' })).toBeTruthy()
   })
 
   it('shares the Story Frame section edit state without a synopsis-only toggle', () => {

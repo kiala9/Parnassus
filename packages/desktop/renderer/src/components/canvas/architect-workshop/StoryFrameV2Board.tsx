@@ -202,8 +202,10 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisCandidateSet?: SynopsisCandidateSetRead | null
   readonly synopsisCandidateId?: SynopsisCandidateId
   readonly synopsisAiBusy?: boolean
+  readonly synopsisAiError?: string | null
   readonly onSynopsisChange?: (value: string) => void
   readonly onSynopsisAiRevise?: () => void
+  readonly onSynopsisAiRetry?: () => void
   readonly onSynopsisProposalAccept?: () => void
   readonly onSynopsisProposalDismiss?: () => void
   readonly onSynopsisCandidateSelect?: (id: SynopsisCandidateId) => void
@@ -283,8 +285,10 @@ function SynopsisPanel(props: {
   candidateSet?: SynopsisCandidateSetRead | null
   candidateId?: SynopsisCandidateId
   aiBusy?: boolean
+  aiError?: string | null
   onChange?: (value: string) => void
   onAiRevise?: () => void
+  onAiRetry?: () => void
   onProposalAccept?: () => void
   onProposalDismiss?: () => void
   onCandidateSelect?: (id: SynopsisCandidateId) => void
@@ -522,6 +526,17 @@ function SynopsisPanel(props: {
           {props.text.trim() || '尚无简介。可由作者补写，或在 Architect 定稿后交给简介 Agent 生成候选。'}
         </p>
       )}
+
+      {props.aiError ? (
+        <div className="sf-v2-synopsis-error" role="alert">
+          <span>{props.aiError}</span>
+          {props.onAiRetry ? (
+            <button type="button" disabled={props.aiBusy} onClick={props.onAiRetry}>
+              {props.aiBusy ? '重试中…' : '只重试简介'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {!props.proposal && isGeneratingEmptySynopsis ? (
         <footer
@@ -1115,8 +1130,10 @@ export function StoryFrameV2Board({
   synopsisCandidateSet = null,
   synopsisCandidateId = 'A',
   synopsisAiBusy = false,
+  synopsisAiError = null,
   onSynopsisChange,
   onSynopsisAiRevise,
+  onSynopsisAiRetry,
   onSynopsisProposalAccept,
   onSynopsisProposalDismiss,
   onSynopsisCandidateSelect,
@@ -1442,10 +1459,12 @@ export function StoryFrameV2Board({
                 candidateSet={synopsisCandidateSet}
                 candidateId={synopsisCandidateId}
                 aiBusy={synopsisAiBusy}
+                aiError={synopsisAiError}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
                 {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
                 {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
                 {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
+                {...(onSynopsisAiRetry ? { onAiRetry: onSynopsisAiRetry } : {})}
                 {...(onSynopsisProposalAccept
                   ? { onProposalAccept: onSynopsisProposalAccept }
                   : {})}

@@ -2996,6 +2996,26 @@ export function registerPipelineHandlers(
   )
 
   handlerIpcMain.handle(
+    'pipeline:retry-book-synopsis',
+    async (
+      _event,
+      input: IpcRequest['pipeline:retry-book-synopsis'],
+    ): Promise<IpcResponse['pipeline:retry-book-synopsis']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+      return runSynopsisRevision({
+        bookId: input.bookId,
+        draftIndex: input.draftIndex,
+        baseRevision: synopsisDraftRevision(draft),
+      }, {
+        requireActiveBook: requireActiveBookForHandler,
+        broadcast: broadcastForHandler,
+      })
+    },
+  )
+
+  handlerIpcMain.handle(
     'pipeline:save-author-synopsis',
     async (
       _event,
@@ -4555,17 +4575,35 @@ interface ArchitectSectionCallbacks {
   }) => void
 }
 
+const SYNOPSIS_GENERATION_ERROR_MESSAGE = '简介生成失败，设定稿已保留。请重试。'
+
+function publishSynopsisGenerationState(
+  bookRoot: string,
+  bookId: string,
+  draftIndex: number,
+  state: import('../../shared/ipc-contract.js').SynopsisGenerationState,
+  broadcaster: typeof broadcast,
+): void {
+  const updated = bookBibleDraftStore.updateSynopsisGeneration(bookRoot, draftIndex, state)
+  broadcaster(null, 'event:bookbible-synopsis-status', {
+    bookId,
+    index: draftIndex,
+    state: updated.synopsisGeneration ?? state,
+  })
+}
+
 async function runSynopsisRevision(
   input: IpcRequest['pipeline:revise-book-synopsis'],
   options: BookBibleRunOptions = {},
 ): Promise<IpcResponse['pipeline:revise-book-synopsis']> {
   const requireCurrent = options.requireActiveBook ?? requireActiveBook
+  const broadcaster = options.broadcast ?? broadcast
 
   return runWithActiveRun(
     input.bookId,
     'bookbible-revise',
     input.draftIndex,
-    async (_runId, signal) => {
+    async (runId, signal) => {
       const current = requireCurrent(input.bookId)
       const { summary, pipeline } = current
       const draft = bookBibleDraftStore.read(summary.path, input.draftIndex)
@@ -4604,6 +4642,7 @@ async function runSynopsisRevision(
       const openingContract = content.opening_contract !== undefined
         ? ArchitectOpeningContractSchema.parse(content.opening_contract)
         : undefined
+      const bookMetadataRevision = synopsisBookMetadataRevisionRef(summary)
       const workset = compileSynopsisWorkset({
         bookTitle: summary.bookTitle,
         ...(currentSynopsis ? { currentSynopsis } : {}),
@@ -4613,7 +4652,7 @@ async function runSynopsisRevision(
         openingVolume,
         codexEntries: content.codex_entries,
         revisionRefs: {
-          book: synopsisBookMetadataRevisionRef(summary),
+          book: bookMetadataRevision,
           draft: `draft:${input.draftIndex}:revision:${activeRevision}`,
           ...(hasIndependentSynopsis
             ? {
@@ -4638,43 +4677,96 @@ async function runSynopsisRevision(
         workset,
         outputSchemaVersion: 3,
       }
-      const candidateSet = SynopsisCandidateSetV3Schema.parse(
-        await pipeline.generateSynopsis(synopsisInput, signal),
+      publishSynopsisGenerationState(
+        summary.path,
+        input.bookId,
+        input.draftIndex,
+        { status: 'generating' },
+        broadcaster,
       )
-      if (!synopsisBindingMatchesWorkset(candidateSet, workset)) {
-        throw new Error('Synopsis provider returned a mismatched Workset binding')
-      }
-
-      const latest = requireCurrent(input.bookId)
-      if (
-        latest.summary.path !== summary.path
-        || synopsisBookMetadataRevisionRef(latest.summary)
-          !== synopsisBookMetadataRevisionRef(summary)
-      ) {
-        throw new Error('Synopsis provider response stale: active book context changed')
-      }
-      const latestDraft = bookBibleDraftStore.read(latest.summary.path, input.draftIndex)
-      if (!latestDraft) throw new Error(`Draft ${input.draftIndex} not found`)
-      const latestRevision = synopsisDraftRevision(latestDraft)
-      if (latestRevision !== activeRevision) {
-        throw new Error(
-          `Synopsis provider response stale: expected draft revision ${activeRevision}, current ${latestRevision}`,
-        )
-      }
-      const latestSynopsis = new SynopsisStore(latest.summary.path).read('pre-bible')
-      if (
-        latestSynopsis.state.activeVersion !== synopsisSnapshot.state.activeVersion
-        || latestSynopsis.text !== synopsisSnapshot.text
-      ) {
-        throw new Error('Synopsis provider response stale: active synopsis context changed')
-      }
-
-      bookBibleDraftStore.registerSynopsisCandidates(latest.summary.path, input.draftIndex, {
-        expectedRevision: activeRevision,
-        expectedBinding: synopsisWorksetBinding(workset),
-        candidateSet,
+      broadcaster(null, 'event:bookbible-run-stage', {
+        runId,
+        bookId: input.bookId,
+        stage: 'synopsis',
       })
-      return candidateSet
+      try {
+        const candidateSet = SynopsisCandidateSetV3Schema.parse(
+          await pipeline.generateSynopsis(synopsisInput, signal),
+        )
+        if (!synopsisBindingMatchesWorkset(candidateSet, workset)) {
+          throw new Error('Synopsis provider returned a mismatched Workset binding')
+        }
+
+        const latest = requireCurrent(input.bookId)
+        if (
+          latest.summary.path !== summary.path
+          || synopsisBookMetadataRevisionRef(latest.summary)
+            !== bookMetadataRevision
+        ) {
+          throw new Error('Synopsis provider response stale: active book context changed')
+        }
+        const latestDraft = bookBibleDraftStore.read(latest.summary.path, input.draftIndex)
+        if (!latestDraft) throw new Error(`Draft ${input.draftIndex} not found`)
+        const latestRevision = synopsisDraftRevision(latestDraft)
+        if (latestRevision !== activeRevision) {
+          throw new Error(
+            `Synopsis provider response stale: expected draft revision ${activeRevision}, current ${latestRevision}`,
+          )
+        }
+        const latestSynopsis = new SynopsisStore(latest.summary.path).read('pre-bible')
+        if (
+          latestSynopsis.state.activeVersion !== synopsisSnapshot.state.activeVersion
+          || latestSynopsis.text !== synopsisSnapshot.text
+        ) {
+          throw new Error('Synopsis provider response stale: active synopsis context changed')
+        }
+
+        bookBibleDraftStore.registerSynopsisCandidates(latest.summary.path, input.draftIndex, {
+          expectedRevision: activeRevision,
+          expectedBinding: synopsisWorksetBinding(workset),
+          candidateSet,
+        })
+        publishSynopsisGenerationState(
+          latest.summary.path,
+          input.bookId,
+          input.draftIndex,
+          { status: 'ready' },
+          broadcaster,
+        )
+        return candidateSet
+      } catch (error) {
+        let ownsGenerationLifecycle = activeRun?.runId === runId
+        if (ownsGenerationLifecycle) {
+          try {
+            const latest = requireCurrent(input.bookId)
+            const latestDraft = latest.summary.path === summary.path
+              && synopsisBookMetadataRevisionRef(latest.summary) === bookMetadataRevision
+              ? bookBibleDraftStore.read(latest.summary.path, input.draftIndex)
+              : null
+            const latestSynopsis = latestDraft
+              ? new SynopsisStore(latest.summary.path).read('pre-bible')
+              : null
+            ownsGenerationLifecycle = latestDraft !== null
+              && synopsisDraftRevision(latestDraft) === activeRevision
+              && latestDraft.synopsisGeneration?.status === 'generating'
+              && latestSynopsis !== null
+              && latestSynopsis.state.activeVersion === synopsisSnapshot.state.activeVersion
+              && latestSynopsis.text === synopsisSnapshot.text
+          } catch {
+            ownsGenerationLifecycle = false
+          }
+        }
+        if (ownsGenerationLifecycle) {
+          publishSynopsisGenerationState(
+            summary.path,
+            input.bookId,
+            input.draftIndex,
+            { status: 'error', message: SYNOPSIS_GENERATION_ERROR_MESSAGE },
+            broadcaster,
+          )
+        }
+        throw error
+      }
     },
     options,
   )
@@ -4939,6 +5031,9 @@ async function runStreamingArchitectCycle(
       auditReport: null,
       status: 'generating',
       createdAt: nowIso(),
+      ...(foundationVersion === 2
+        ? { synopsisGeneration: { status: 'pending' } as const }
+        : {}),
     }
     bookBibleDraftStore.write(summary.path, draft)
     bookBibleDraftStore.createProgress(
@@ -4995,6 +5090,20 @@ async function runStreamingArchitectCycle(
         )
       }
       try {
+        if (foundationVersion === 2) {
+          publishSynopsisGenerationState(
+            summary.path,
+            bookId,
+            draftIndex,
+            { status: 'generating' },
+            broadcaster,
+          )
+          broadcaster(null, 'event:bookbible-run-stage', {
+            runId,
+            bookId,
+            stage: 'synopsis',
+          })
+        }
         architectOutput = await completeArchitectOutputWithSynopsis(
           pipeline,
           {
@@ -5013,12 +5122,30 @@ async function runStreamingArchitectCycle(
           callbacks,
           signal,
         )
+        if (foundationVersion === 2) {
+          publishSynopsisGenerationState(
+            summary.path,
+            bookId,
+            draftIndex,
+            { status: 'ready' },
+            broadcaster,
+          )
+        }
       } catch (synopsisError) {
         // Synopsis is an independently routed review artifact. A provider
         // failure leaves Section 0 pending; it must not invalidate or stall the
         // already completed Architect revision.
         architectOutput = structuralOutput
-        console.warn('Synopsis candidate generation pending:', synopsisError)
+        if (foundationVersion === 2) {
+          publishSynopsisGenerationState(
+            summary.path,
+            bookId,
+            draftIndex,
+            { status: 'error', message: SYNOPSIS_GENERATION_ERROR_MESSAGE },
+            broadcaster,
+          )
+        }
+        console.warn('Synopsis candidate generation failed; Architect structure retained:', synopsisError)
       }
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)
@@ -5226,6 +5353,20 @@ async function runResumingArchitectCycle(
         )
       }
       try {
+        if (foundationVersion === 2) {
+          publishSynopsisGenerationState(
+            summary.path,
+            bookId,
+            draftIndex,
+            { status: 'generating' },
+            broadcaster,
+          )
+          broadcaster(null, 'event:bookbible-run-stage', {
+            runId,
+            bookId,
+            stage: 'synopsis',
+          })
+        }
         architectOutput = await completeArchitectOutputWithSynopsis(
           pipeline,
           {
@@ -5250,9 +5391,27 @@ async function runResumingArchitectCycle(
             ? progress.synopsisCandidateSet
             : undefined,
         )
+        if (foundationVersion === 2) {
+          publishSynopsisGenerationState(
+            summary.path,
+            bookId,
+            draftIndex,
+            { status: 'ready' },
+            broadcaster,
+          )
+        }
       } catch (synopsisError) {
         architectOutput = structuralOutput
-        console.warn('Synopsis candidate generation pending:', synopsisError)
+        if (foundationVersion === 2) {
+          publishSynopsisGenerationState(
+            summary.path,
+            bookId,
+            draftIndex,
+            { status: 'error', message: SYNOPSIS_GENERATION_ERROR_MESSAGE },
+            broadcaster,
+          )
+        }
+        console.warn('Synopsis candidate generation failed; Architect structure retained:', synopsisError)
       }
     } catch (error) {
       markGeneratingDraftStalledAndRefresh(summary.path, bookId, draftIndex, broadcaster)

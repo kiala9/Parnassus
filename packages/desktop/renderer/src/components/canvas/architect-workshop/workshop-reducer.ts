@@ -5,7 +5,7 @@ export type EditableField = WorkshopSectionId
 export type WorkshopState =
   | { mode: 'idle'; error: null }
   | { mode: 'idle-error'; error: string }
-  | { mode: 'bootstrapping' }
+  | { mode: 'bootstrapping'; activeIndex?: number }
   | { mode: 'viewing'; activeIndex: number; error: string | null }
   | {
       mode: 'running'
@@ -59,6 +59,9 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
 
     case 'BOOTSTRAP_FAIL':
       if (state.mode !== 'bootstrapping') return state
+      if (state.activeIndex !== undefined) {
+        return { mode: 'viewing', activeIndex: state.activeIndex, error: action.error }
+      }
       return { mode: 'idle-error', error: action.error }
 
     case 'RETRY_BOOTSTRAP':
@@ -68,6 +71,8 @@ export function workshopReducer(state: WorkshopState, action: WorkshopAction): W
     case 'SELECT_DRAFT': {
       switch (state.mode) {
         case 'viewing':
+          return { ...state, activeIndex: action.index }
+        case 'bootstrapping':
           return { ...state, activeIndex: action.index }
         case 'running':
           return { ...state, activeIndex: action.index }

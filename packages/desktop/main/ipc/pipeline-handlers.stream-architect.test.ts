@@ -883,6 +883,17 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toEqual(
       independentSynopsis,
     )
+    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisGeneration).toEqual({ status: 'ready' })
+    expect(fakeBroadcast).toHaveBeenCalledWith(
+      null,
+      'event:bookbible-run-stage',
+      expect.objectContaining({ bookId: 'book-1', stage: 'synopsis' }),
+    )
+    expect(fakeBroadcast).toHaveBeenCalledWith(null, 'event:bookbible-synopsis-status', {
+      bookId: 'book-1',
+      index: 1,
+      state: { status: 'ready' },
+    })
     expect(bookBibleDraftStore.read(tmp, 1)?.architectOutput).not.toEqual(
       expect.objectContaining({ synopsis: architectOutput.synopsis }),
     )
@@ -912,6 +923,22 @@ describe('pipeline:stream-architect-cycle', () => {
     await handlers.get('pipeline:stream-architect-cycle')!(null, { bookId: 'book-1' })
 
     expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
+    expect(pipeline.streamArchitect).toHaveBeenCalledTimes(1)
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledTimes(1)
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      architectOutput: expect.objectContaining({
+        schemaVersion: 2,
+        story_frame: invalidOutput.draft.story_frame,
+        volume_map: invalidOutput.draft.volume_map,
+        codex_entries: invalidOutput.draft.codex_entries,
+        pending_hooks: invalidOutput.draft.pending_hooks,
+      }),
+      status: 'audited',
+      synopsisGeneration: {
+        status: 'error',
+        message: '简介生成失败，设定稿已保留。请重试。',
+      },
+    }))
   })
 
   it('blocks a blank nonzero active synopsis on the shared initial/resume path', async () => {
@@ -1037,6 +1064,112 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(bookBibleDraftStore.read(tmp, 1)?.revisions).toHaveLength(1)
   })
 
+  it('retries only Synopsis against one frozen current Workset and persists ready state', async () => {
+    const current = completeV2Output()
+    const oldCandidates = synopsisCandidateSetFor(
+      synopsisSubmissionFor(current),
+      worksetForOutput(current),
+    )
+    let nextCandidates: ReturnType<typeof synopsisCandidateSetFor> | undefined
+    const pipeline = makePipeline(undefined, async (input) => {
+      const workset = (input as { workset: SynopsisWorkset }).workset
+      expect(Object.isFrozen(workset)).toBe(true)
+      nextCandidates = synopsisCandidateSetFor({
+        ...synopsisSubmissionFor(current),
+        text: '只重试 Synopsis 后的新候选。',
+      }, workset)
+      return nextCandidates
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      synopsisCandidates: oldCandidates,
+      synopsisGeneration: {
+        status: 'error',
+        message: '简介生成失败，设定稿已保留。请重试。',
+      },
+    })
+    writeSynopsisSnapshot(tmp, [])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    const result = await handlers.get('pipeline:retry-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })
+
+    expect(result).toEqual(nextCandidates)
+    expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
+    expect(pipeline.streamArchitect).not.toHaveBeenCalled()
+    expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      architectOutput: current.draft,
+      synopsisCandidates: nextCandidates,
+      synopsisGeneration: { status: 'ready' },
+    }))
+    const synopsisStates = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:bookbible-synopsis-status')
+      .map((call) => call[2])
+    expect(synopsisStates).toEqual([
+      { bookId: 'book-1', index: 1, state: { status: 'generating' } },
+      { bookId: 'book-1', index: 1, state: { status: 'ready' } },
+    ])
+  })
+
+  it('keeps Architect structure and previous candidates when retry-only Synopsis fails', async () => {
+    const current = completeV2Output()
+    const oldCandidates = synopsisCandidateSetFor(
+      synopsisSubmissionFor(current),
+      worksetForOutput(current),
+    )
+    const pipeline = makePipeline(undefined, async () => {
+      throw new Error('provider secret: unavailable')
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      synopsisCandidates: oldCandidates,
+      synopsisGeneration: { status: 'ready' },
+    })
+    writeSynopsisSnapshot(tmp, [])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await expect(handlers.get('pipeline:retry-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+    })).rejects.toThrow('provider secret')
+
+    expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
+    expect(pipeline.streamArchitect).not.toHaveBeenCalled()
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      architectOutput: current.draft,
+      synopsisCandidates: oldCandidates,
+      synopsisGeneration: {
+        status: 'error',
+        message: '简介生成失败，设定稿已保留。请重试。',
+      },
+    }))
+    const synopsisStates = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:bookbible-synopsis-status')
+      .map((call) => call[2])
+    expect(synopsisStates).toEqual([
+      { bookId: 'book-1', index: 1, state: { status: 'generating' } },
+      {
+        bookId: 'book-1',
+        index: 1,
+        state: {
+          status: 'error',
+          message: '简介生成失败，设定稿已保留。请重试。',
+        },
+      },
+    ])
+  })
+
   it('fails closed when an explicit Synopsis producer returns a legacy V2 set', async () => {
     const current = completeV2Output()
     const pipeline = makePipeline(undefined, async () =>
@@ -1138,13 +1271,89 @@ describe('pipeline:stream-architect-cycle', () => {
     }) as Promise<unknown>
     await providerStarted
     writeSynopsisSnapshot(tmp, ['A newer independently saved synopsis'])
+    bookBibleDraftStore.updateSynopsisGeneration(tmp, 1, { status: 'ready' })
     providerResolve(synopsisCandidateSetFor(
       synopsisSubmissionFor(current),
       submittedWorkset!,
     ))
 
     await expect(pending).rejects.toThrow(/active synopsis context changed/)
-    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toEqual(oldCandidates)
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      synopsisCandidates: oldCandidates,
+      synopsisGeneration: { status: 'ready' },
+    }))
+    const synopsisStates = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:bookbible-synopsis-status')
+      .map((call) => call[2])
+    expect(synopsisStates).toEqual([
+      { bookId: 'book-1', index: 1, state: { status: 'generating' } },
+    ])
+  })
+
+  it('does not publish a stale error after the active draft revision changes', async () => {
+    const current = completeV2Output()
+    const oldCandidates = synopsisCandidateSetFor(
+      synopsisSubmissionFor(current),
+      worksetForOutput(current),
+    )
+    let submittedWorkset: SynopsisWorkset | undefined
+    let providerStartedResolve!: () => void
+    const providerStarted = new Promise<void>((resolve) => {
+      providerStartedResolve = resolve
+    })
+    let providerResolve!: (value: SynopsisCandidateSetV3) => void
+    const providerResult = new Promise<SynopsisCandidateSetV3>((resolve) => {
+      providerResolve = resolve
+    })
+    const pipeline = makePipeline(undefined, async (input) => {
+      submittedWorkset = (input as { workset: SynopsisWorkset }).workset
+      providerStartedResolve()
+      return providerResult
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      synopsisCandidates: oldCandidates,
+    })
+    writeSynopsisSnapshot(tmp, [])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    const pending = handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+    }) as Promise<unknown>
+    await providerStarted
+    const latestDraft = bookBibleDraftStore.read(tmp, 1)!
+    bookBibleDraftStore.appendRevision(tmp, 1, {
+      version: 2,
+      label: 'Concurrent revision',
+      content: latestDraft.architectOutput as never,
+      createdAt: '2026-08-05T00:00:00.000Z',
+      source: 'manual',
+      baseRevision: 1,
+    })
+    bookBibleDraftStore.updateSynopsisGeneration(tmp, 1, { status: 'ready' })
+    providerResolve(synopsisCandidateSetFor(
+      synopsisSubmissionFor(current),
+      submittedWorkset!,
+    ))
+
+    await expect(pending).rejects.toThrow(/expected draft revision 1, current 2/)
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      activeRevision: 2,
+      synopsisGeneration: { status: 'ready' },
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
+    const synopsisStates = fakeBroadcast.mock.calls
+      .filter((call) => call[1] === 'event:bookbible-synopsis-status')
+      .map((call) => call[2])
+    expect(synopsisStates).toEqual([
+      { bookId: 'book-1', index: 1, state: { status: 'generating' } },
+    ])
   })
 
   it('preserves a blank independent active synopsis and never falls back to the draft', async () => {
@@ -2033,6 +2242,15 @@ describe('pipeline:stream-architect-cycle', () => {
     })
 
     expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
+    expect(pipeline.streamArchitect).toHaveBeenCalledTimes(1)
+    expect(pipeline.invokeFoundationReviewer).toHaveBeenCalledTimes(1)
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      status: 'audited',
+      synopsisGeneration: {
+        status: 'error',
+        message: '简介生成失败，设定稿已保留。请重试。',
+      },
+    }))
   })
 
   /**

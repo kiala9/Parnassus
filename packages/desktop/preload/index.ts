@@ -172,6 +172,10 @@ const api = {
       input: IpcRequest['pipeline:revise-book-synopsis'],
     ): Promise<IpcResponse['pipeline:revise-book-synopsis']> =>
       ipcRenderer.invoke('pipeline:revise-book-synopsis', input),
+    retryBookSynopsis: (
+      input: IpcRequest['pipeline:retry-book-synopsis'],
+    ): Promise<IpcResponse['pipeline:retry-book-synopsis']> =>
+      ipcRenderer.invoke('pipeline:retry-book-synopsis', input),
     saveAuthorSynopsis: (
       input: IpcRequest['pipeline:save-author-synopsis'],
     ): Promise<IpcResponse['pipeline:save-author-synopsis']> =>
@@ -1108,6 +1112,9 @@ const api = {
     onBookBibleRunStage: (
       cb: (p: RendererEvents['event:bookbible-run-stage']) => void,
     ): (() => void) => subscribe('event:bookbible-run-stage', cb),
+    onBookBibleSynopsisStatus: (
+      cb: (p: RendererEvents['event:bookbible-synopsis-status']) => void,
+    ): (() => void) => subscribe('event:bookbible-synopsis-status', cb),
     onBookBibleMarkerUpdated: (
       cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
     ): (() => void) => subscribe('event:bookbible-marker-updated', cb),

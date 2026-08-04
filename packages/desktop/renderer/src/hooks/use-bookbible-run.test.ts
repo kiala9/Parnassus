@@ -125,6 +125,23 @@ describe('useBookBibleRun', () => {
     expect(result.current?.status).toBe('running')
   })
 
+  it('exposes the Synopsis stage without restoring the Architect quiet phase', async () => {
+    const { handlers } = installMocks([RUNNING_STATUS])
+    const { result } = renderHook(() => useBookBibleRun())
+    await waitFor(() => expect(result.current?.stage).toBe('architect'))
+
+    act(() => {
+      handlers.runStage?.({
+        runId: 'run-bb-1',
+        bookId: 'bk1',
+        stage: 'synopsis',
+      })
+    })
+
+    await waitFor(() => expect(result.current?.stage).toBe('synopsis'))
+    expect(result.current?.quietRemainingMs).toBeGreaterThanOrEqual(0)
+  })
+
   it('ignores a stage event from a different run', async () => {
     const { handlers } = installMocks([RUNNING_STATUS])
     const { result } = renderHook(() => useBookBibleRun())

@@ -17,7 +17,7 @@ export interface BookBibleRunState {
   quietRemainingMs: number
   bookId: string
   draftIndex: number | null
-  stage: 'architect' | 'reviewer' | null
+  stage: 'architect' | 'synopsis' | 'reviewer' | null
   logTail: string[]
   error: { message: string; phase: string } | null
 }
@@ -191,14 +191,12 @@ export function useBookBibleRun(): BookBibleRunState | null {
       })
     })
     const offRunStage = window.muses?.events.onBookBibleRunStage((p) => {
-      // The only signal that foundation review has begun: draft-created fires at
-      // architect start and draft-audited only after review ends. Without it the
-      // Architect quiet ring keeps showing (and draining) through the whole
-      // review phase.
+      // Host-authored hand-offs for Synopsis generation and Foundation review.
+      // Without these the Architect quiet ring keeps showing through later phases.
       setState((prev) => {
         if (prev === null || prev.status !== 'running') return prev
         if (p.runId !== prev.runId) return prev
-        return { ...prev, stage: 'reviewer' }
+        return { ...prev, stage: p.stage === 'synopsis' ? 'synopsis' : 'reviewer' }
       })
     })
     const offStream = window.muses?.events.onPipelineStream((p) => {

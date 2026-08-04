@@ -755,6 +755,12 @@ export type DraftStatus =
 
 export type SectionStatus = 'empty' | 'partial' | 'complete'
 
+export type SynopsisGenerationState =
+  | { status: 'pending' }
+  | { status: 'generating' }
+  | { status: 'ready' }
+  | { status: 'error'; message: string }
+
 export interface BookBibleDraft {
   index: number
   revisions?: DraftRevision[]
@@ -782,6 +788,8 @@ export interface BookBibleDraft {
    * not part of canonical synopsis history.
    */
   synopsisCandidates?: SynopsisCandidateSetRead
+  /** Durable, renderer-safe lifecycle for the independent Synopsis Agent. */
+  synopsisGeneration?: SynopsisGenerationState
 }
 
 // Add near the BookBibleDraft definitions:
@@ -1290,6 +1298,10 @@ export interface IpcRequest {
     draftIndex: number
     baseRevision: number
     instruction?: string
+  }
+  'pipeline:retry-book-synopsis': {
+    bookId: string
+    draftIndex: number
   }
   'pipeline:save-author-synopsis': WorkshopSynopsisSaveInput
   'pipeline:resume-architect': { bookId: string; draftIndex: number }
@@ -1820,6 +1832,7 @@ export interface IpcResponse {
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:stream-architect-cycle': { draftIndex: number }
   'pipeline:revise-book-synopsis': SynopsisCandidateSetV3
+  'pipeline:retry-book-synopsis': SynopsisCandidateSetV3
   'pipeline:save-author-synopsis': SynopsisStateView
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
@@ -2211,7 +2224,13 @@ export interface RendererEvents {
   'event:bookbible-run-stage': {
     runId: string
     bookId: string
-    stage: 'reviewing'
+    stage: 'synopsis' | 'reviewing'
+  }
+  /** Durable Synopsis state changed; payload is safe to render verbatim. */
+  'event:bookbible-synopsis-status': {
+    bookId: string
+    index: number
+    state: SynopsisGenerationState
   }
   /** A revision was renamed or purged — the picker must re-read the draft. */
   'event:bookbible-revisions-changed': {

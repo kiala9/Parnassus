@@ -968,6 +968,51 @@ describe('BookBibleDraftStore', () => {
   })
 
   describe('Synopsis V2/V3 persistence and consumption', () => {
+    it.each([
+      { status: 'pending' as const },
+      { status: 'generating' as const },
+      { status: 'ready' as const },
+      { status: 'error' as const, message: '简介生成失败，设定稿已保留。请重试。' },
+    ])('persists and reloads Synopsis generation state $status', (synopsisGeneration) => {
+      store.write(tmp, makeV2Draft(1, { synopsisGeneration }))
+
+      expect(store.read(tmp, 1)?.synopsisGeneration).toEqual(synopsisGeneration)
+    })
+
+    it('updates only Synopsis lifecycle while preserving the current candidates and draft body', () => {
+      const candidates = v3CandidateSet('sha256:preserved')
+      const original = makeV2Draft(1, {
+        synopsisCandidates: candidates,
+        synopsisGeneration: { status: 'ready' },
+      })
+      store.write(tmp, original)
+
+      store.updateSynopsisGeneration(tmp, 1, {
+        status: 'error',
+        message: '简介生成失败，设定稿已保留。请重试。',
+      })
+
+      expect(store.read(tmp, 1)).toEqual(expect.objectContaining({
+        architectOutput: original.architectOutput,
+        synopsisCandidates: candidates,
+        synopsisGeneration: {
+          status: 'error',
+          message: '简介生成失败，设定稿已保留。请重试。',
+        },
+      }))
+    })
+
+    it.each([
+      { status: 'unknown' },
+      { status: 'error', message: '' },
+      { status: 'error', message: 42 },
+    ])('fails closed on malformed Synopsis generation state %#', (synopsisGeneration) => {
+      expect(() => normalizeBookBibleDraft({
+        ...makeV2Draft(1),
+        synopsisGeneration,
+      })).toThrow(/Synopsis generation/i)
+    })
+
     it('reads persisted V2 and V3 candidate artifacts through the compatibility union', () => {
       store.write(tmp, makeV2Draft(1, { synopsisCandidates: v2CandidateSet }))
       store.write(tmp, makeV2Draft(2, { synopsisCandidates: v3CandidateSet() }))

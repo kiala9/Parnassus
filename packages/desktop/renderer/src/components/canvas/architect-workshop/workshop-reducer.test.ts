@@ -71,6 +71,23 @@ describe('workshopReducer', () => {
         expect(s.error).toBe('Network error')
       }
     })
+
+    it('draft-created binds the progressive draft without leaving bootstrapping', () => {
+      const s = reduce(bootstrapping, { type: 'SELECT_DRAFT', index: 4 })
+
+      expect(s).toEqual({ mode: 'bootstrapping', activeIndex: 4 })
+    })
+
+    it('BOOTSTRAP_FAIL after draft-created keeps the bound draft visible for recovery', () => {
+      const bound = reduce(bootstrapping, { type: 'SELECT_DRAFT', index: 4 })
+      const failed = reduce(bound, { type: 'BOOTSTRAP_FAIL', error: 'provider stopped' })
+
+      expect(failed).toEqual({
+        mode: 'viewing',
+        activeIndex: 4,
+        error: 'provider stopped',
+      })
+    })
   })
 
   describe('idle-error recovery', () => {

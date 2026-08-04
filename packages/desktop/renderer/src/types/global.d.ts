@@ -123,6 +123,9 @@ declare global {
         reviseBookSynopsis: (
           input: IpcRequest['pipeline:revise-book-synopsis'],
         ) => Promise<IpcResponse['pipeline:revise-book-synopsis']>
+        retryBookSynopsis: (
+          input: IpcRequest['pipeline:retry-book-synopsis'],
+        ) => Promise<IpcResponse['pipeline:retry-book-synopsis']>
         saveAuthorSynopsis: (
           input: IpcRequest['pipeline:save-author-synopsis'],
         ) => Promise<IpcResponse['pipeline:save-author-synopsis']>
@@ -654,6 +657,7 @@ declare global {
         onBookBibleSectionProgress: (cb: (p: RendererEvents['event:bookbible-section-progress']) => void) => () => void
         onBookBibleRevisionsChanged: (cb: (p: RendererEvents['event:bookbible-revisions-changed']) => void) => () => void
         onBookBibleRunStage: (cb: (p: RendererEvents['event:bookbible-run-stage']) => void) => () => void
+        onBookBibleSynopsisStatus: (cb: (p: RendererEvents['event:bookbible-synopsis-status']) => void) => () => void
         onBookBibleMarkerUpdated: (
           cb: (p: RendererEvents['event:bookbible-marker-updated']) => void,
         ) => () => void
