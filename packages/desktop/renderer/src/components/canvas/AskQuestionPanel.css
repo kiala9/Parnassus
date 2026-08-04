@@ -2324,12 +2324,25 @@ button.ask-brief-decision-chip[aria-expanded="true"] {
   min-height: 26px;
   padding: 0 11px;
   font-size: 9.5px;
+  border-color: color-mix(in srgb, var(--status-warn) 55%, var(--glass-border));
+  background: color-mix(in srgb, var(--status-warn) 14%, var(--glass-bg));
+  -webkit-backdrop-filter: var(--glass-filter-control);
+  backdrop-filter: var(--glass-filter-control);
   box-shadow: var(--shadow-sm);
   animation: ask-wl-fab-in .28s ease-out, ask-wl-fab-pulse 2.4s ease-in-out .6s infinite;
 }
 
 .ask-brief-weak-links-fab > .ask-brief-weak-links-open:hover {
   animation-play-state: running, paused;
+  background: color-mix(in srgb, var(--status-warn) 20%, var(--glass-bg));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ask-brief-weak-links-fab > .ask-brief-weak-links-open {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--status-warn-soft);
+  }
 }
 
 @keyframes ask-wl-fab-in {
