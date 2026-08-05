@@ -437,6 +437,13 @@
   white-space: pre-wrap;
 }
 
+/* The evidence board owns the second column only while reviewing an AI
+ * candidate. The settled viewer uses the complete manuscript measure. */
+.sf-v2-synopsis[data-mode='view'] > .sf-v2-synopsis-copy {
+  width: 100%;
+  max-width: none;
+}
+
 .sf-v2-synopsis-evidence dt {
   display: flex;
   align-items: center;

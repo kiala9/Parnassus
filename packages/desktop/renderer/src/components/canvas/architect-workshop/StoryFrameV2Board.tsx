@@ -357,6 +357,11 @@ function SynopsisPanel(props: {
   const isGeneratingEmptySynopsis = Boolean(
     props.aiBusy && !hasSynopsis && !props.proposal,
   )
+  const synopsisMode = props.proposal
+    ? 'review'
+    : props.editing && !props.readOnly
+      ? 'edit'
+      : 'view'
   const titleId = `${props.idPrefix}-sf-card-title-synopsis`
   const [proposalView, setProposalView] = useState<RxView>('new')
   const proposalLength = props.proposal && props.candidateSet?.schemaVersion === 3
@@ -445,6 +450,7 @@ function SynopsisPanel(props: {
       data-sf-section-id="synopsis"
       data-empty={hasSynopsis || props.proposal || isGeneratingEmptySynopsis ? 'false' : 'true'}
       data-loading={isGeneratingEmptySynopsis ? 'true' : 'false'}
+      data-mode={synopsisMode}
       id={`${props.idPrefix}-sf-card-anchor-synopsis`}
       aria-labelledby={titleId}
     >

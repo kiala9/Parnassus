@@ -182,6 +182,7 @@ describe('StoryFrameV2Board', () => {
     )
 
     expect(screen.getByRole('heading', { name: '作品简介' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: '作品简介' })).toHaveAttribute('data-mode', 'review')
     expect(screen.getByText('Architect')).toBeTruthy()
     expect(screen.getByText('v3')).toBeTruthy()
     expect(screen.getByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
@@ -457,6 +458,9 @@ describe('StoryFrameV2Board', () => {
       />,
     )
 
+    const synopsis = screen.getByRole('region', { name: '作品简介' })
+    expect(synopsis).toHaveAttribute('data-mode', 'view')
+    expect(synopsis.querySelector(':scope > .sf-v2-synopsis-copy')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
     expect(screen.queryByRole('button', { name: '编辑简介' })).toBeNull()
     expect(screen.queryByRole('button', { name: '结束编辑' })).toBeNull()
@@ -470,6 +474,7 @@ describe('StoryFrameV2Board', () => {
     )
 
     const editor = screen.getByRole('textbox', { name: '作品简介正文' })
+    expect(screen.getByRole('region', { name: '作品简介' })).toHaveAttribute('data-mode', 'edit')
     expect(editor.classList.contains('sf-v2-synopsis-editor')).toBe(true)
     fireEvent.change(editor, { target: { value: '共用 Section 编辑态' } })
     expect(onSynopsisChange).toHaveBeenCalledWith('共用 Section 编辑态')
@@ -1162,6 +1167,9 @@ describe('StoryFrameV2Board', () => {
     const cssPath = join(dirname(fileURLToPath(import.meta.url)), 'story-frame-v2.css')
     const cssText = readFileSync(cssPath, 'utf8')
 
+    expect(cssText).toMatch(
+      /\.sf-v2-synopsis\[data-mode='view'\]\s*>\s*\.sf-v2-synopsis-copy\s*\{[^}]*width:\s*100%[^}]*max-width:\s*none/s,
+    )
     expect(cssText).toMatch(
       /@container\s+draft-viewer\s*\(\s*min-width:\s*760px\s*\)/,
     )
