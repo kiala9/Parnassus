@@ -369,6 +369,8 @@ function SynopsisPanel(props: {
   const focusLabels = selectedV3Candidate
     ? synopsisFocusLabels(selectedV3Candidate, props.candidateWorkset)
     : []
+  const selectedDirectionTitle = selectedV3Candidate?.directionTitle?.trim()
+    || (focusLabels.length > 0 ? `旧候选 · ${focusLabels.join(' → ')}` : '旧候选 · 未命名')
   const proposalCoverageText = useCallback((
     key: keyof SynopsisCoverageStatus,
   ): string => {
@@ -431,14 +433,8 @@ function SynopsisPanel(props: {
   const proposalLabel = props.proposal
     ? `候选 ${props.candidateId ?? 'A'}${
       props.candidateSet?.schemaVersion === 2
-        ? ` · ${SYNOPSIS_PRESENTATION_LABELS[
-          props.candidateSet.candidates.find(
-            (candidate) => candidate.id === props.candidateId,
-          )?.presentation ?? props.candidateSet.candidates[0]!.presentation
-        ]}`
-        : focusLabels.length > 0
-          ? ` · ${focusLabels.join(' → ')}`
-          : ' · 动态焦点'
+        ? ' · 旧协议候选'
+        : ` · ${selectedDirectionTitle}`
     }`
     : ''
 
@@ -474,8 +470,8 @@ function SynopsisPanel(props: {
                 disabled={props.aiBusy}
               >
                 {props.aiBusy
-                  ? hasSynopsis ? '修订中…' : '生成中…'
-                  : hasSynopsis ? 'AI 修订' : 'AI 生成'}
+                  ? hasSynopsis ? '润色中…' : '生成中…'
+                  : hasSynopsis ? 'AI 润色' : 'AI 生成'}
               </button>
             ) : null}
           </div>
@@ -486,7 +482,7 @@ function SynopsisPanel(props: {
         <div
           className="sf-v2-synopsis-proposal"
           role="region"
-          aria-label="AI 简介修订提案"
+          aria-label="AI 简介润色提案"
           data-stale={props.candidateStale ? 'true' : 'false'}
         >
           {props.candidateStale ? (
@@ -511,6 +507,13 @@ function SynopsisPanel(props: {
                     && 'focusOrder' in candidate
                     ? synopsisFocusLabels(candidate, props.candidateWorkset)
                     : []
+                  const candidateDirection = props.candidateSet?.schemaVersion === 3
+                    && 'directionTitle' in candidate
+                    ? candidate.directionTitle?.trim()
+                      || (candidateFocus.length > 0
+                        ? `旧候选 · ${candidateFocus.join(' → ')}`
+                        : '旧候选 · 未命名')
+                    : '旧协议候选'
                   return (
                     <button
                       key={candidate.id}
@@ -523,9 +526,9 @@ function SynopsisPanel(props: {
                     >
                       <b>{candidate.id}</b>
                       {props.candidateSet?.schemaVersion === 2 && 'presentation' in candidate ? (
-                        <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
+                        <span>旧协议候选</span>
                       ) : props.candidateSet?.schemaVersion === 3 ? (
-                        <span>{candidateFocus.join(' → ') || '证据焦点缺失'}</span>
+                        <span>{candidateDirection}</span>
                       ) : null}
                     </button>
                   )
@@ -708,14 +711,6 @@ function SynopsisPanel(props: {
     </section>
   )
 }
-
-const SYNOPSIS_PRESENTATION_LABELS = {
-  scene: '事件切入',
-  progression: '成长路径',
-  reaction: '反应反差',
-  interface: '能力界面',
-  compact: '极简高概念',
-} as const
 
 export function isStoryFramePartialDocument(
   doc: StoryFrameBoardDocument,

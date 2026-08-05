@@ -402,6 +402,7 @@ function synopsisCandidateSetFor(
   }
   const candidate = (id: 'A' | 'B' | 'C', index: number) => ({
     id,
+    directionTitle: ({ A: '危机逼近', B: '代价反噬', C: '名字先现' } as const)[id],
     text: index === 0 ? submission.text : `${submission.text} ${id} 版。`,
     focusOrder: [refAt(index)],
     coverage: {
@@ -1088,6 +1089,79 @@ describe('pipeline:stream-architect-cycle', () => {
     })
     expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
     expect(bookBibleDraftStore.read(tmp, 1)?.revisions).toHaveLength(1)
+  })
+
+  it('uses an unsaved manual synopsis as the authoritative V3 polish baseline', async () => {
+    const current = completeV2Output()
+    const storedSynopsis = '已经保存的旧简介。'
+    const manualIntent = '作者手改后的简介：保留祭炉追杀与未完成神胎，不要改成另一条故事线。'
+    let proposal: ReturnType<typeof synopsisCandidateSetFor> | undefined
+    const pipeline = makePipeline(undefined, async (input) => {
+      const workset = (input as { workset: SynopsisWorkset }).workset
+      expect(workset.sourceRevisionRefs).toEqual(expect.arrayContaining([
+        expect.stringMatching(/^synopsis:book-1:intent:sha256:[a-f0-9]{16}$/),
+      ]))
+      expect(workset.sourceRevisionRefs).not.toContain('synopsis:book-1:version:2')
+      expect(workset.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'current-synopsis',
+          text: manualIntent,
+          visibility: 'public',
+        }),
+      ]))
+      proposal = synopsisCandidateSetFor(
+        synopsisSubmissionFor(current),
+        workset,
+      )
+      return proposal
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:00:00.000Z',
+      activeRevision: 3,
+      revisions: [{
+        version: 3,
+        label: 'Revision 3',
+        content: current.draft,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'manual',
+      }],
+    })
+    writeSynopsisSnapshot(tmp, ['第一版简介', storedSynopsis])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    const result = await handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 3,
+      intentText: manualIntent,
+    })
+
+    expect(result).toEqual({
+      candidateSet: proposal,
+      workset: expect.objectContaining({
+        worksetDigest: proposal!.worksetBinding.worksetDigest,
+      }),
+    })
+
+    const selected = proposal!.candidates[0]
+    const saved = await handlers.get('pipeline:save-author-synopsis')!(null, {
+      bookId: 'book-1',
+      text: selected.text,
+      expectedVersion: 2,
+      source: 'synopsis',
+      draftIndex: 1,
+      draftRevision: 3,
+      candidateProvenance: {
+        schemaVersion: 3,
+        candidateId: selected.id,
+        worksetBinding: proposal!.worksetBinding,
+      },
+    })
+    expect(saved).toMatchObject({ text: selected.text, activeVersion: 3 })
   })
 
   it('retries only Synopsis against one frozen current Workset and persists ready state', async () => {

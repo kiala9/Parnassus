@@ -125,6 +125,8 @@ interface SynopsisGenerationContext {
   readonly draftIndex: number
   readonly draftRevision: number
   readonly synopsisVersion: number
+  /** Exact unsaved author text used as this run's intent baseline. */
+  readonly intentText: string | null
 }
 
 const SYNOPSIS_GENERATION_ERROR_MESSAGE = '简介生成失败，设定稿已保留。请重试。'
@@ -147,6 +149,7 @@ function synopsisPreflightBasesFromError(error: unknown): readonly SynopsisCover
 
 interface FrozenSynopsisCandidateContext extends SynopsisGenerationContext {
   readonly schemaVersion: 2 | 3
+  readonly origin: 'persisted' | 'transient'
   readonly worksetBinding?: SynopsisWorksetBinding
 }
 
@@ -170,6 +173,7 @@ function synopsisContextsEqual(
     && actual.draftIndex === expected.draftIndex
     && actual.draftRevision === expected.draftRevision
     && actual.synopsisVersion === expected.synopsisVersion
+    && actual.intentText === expected.intentText
 }
 
 function synopsisCandidateBindingMatchesContext(
@@ -198,17 +202,19 @@ function synopsisCandidateBindingMatchesContext(
 function freezeSynopsisCandidateContext(
   context: SynopsisGenerationContext,
   candidateSet: SynopsisCandidateSetRead,
+  origin: FrozenSynopsisCandidateContext['origin'],
 ): FrozenSynopsisCandidateContext {
   return candidateSet.schemaVersion === 3
     ? {
         ...context,
+        origin,
         schemaVersion: 3,
         worksetBinding: {
           ...candidateSet.worksetBinding,
           sourceRevisionRefs: [...candidateSet.worksetBinding.sourceRevisionRefs],
         },
       }
-    : { ...context, schemaVersion: 2 }
+    : { ...context, origin, schemaVersion: 2 }
 }
 
 export function shouldPresentSynopsisCandidateSet(
@@ -2083,6 +2089,7 @@ function ArchitectWorkshopBody({
         draftIndex: activeDraft.index,
         draftRevision: viewerRevision,
         synopsisVersion: independentSynopsis.version,
+        intentText: synopsisEditDirty ? displayedSynopsis : null,
       }
     : null
   const currentSynopsisGenerationContextRef = useRef(currentSynopsisGenerationContext)
@@ -2104,12 +2111,20 @@ function ArchitectWorkshopBody({
   const synopsisCandidateStale = Boolean(
     synopsisCandidateSet
       && currentSynopsisGenerationContext
-      && !shouldPresentSynopsisCandidateSet(
-        bookId,
-        synopsisCandidateSet,
-        independentSynopsis.version,
-        currentSynopsisGenerationContext.draftIndex,
-        currentSynopsisGenerationContext.draftRevision,
+      && (
+        !synopsisCandidateContext
+        || !synopsisContextsEqual(
+          currentSynopsisGenerationContext,
+          synopsisCandidateContext,
+        )
+        || (synopsisCandidateContext.origin === 'persisted'
+          && !shouldPresentSynopsisCandidateSet(
+            bookId,
+            synopsisCandidateSet,
+            independentSynopsis.version,
+            currentSynopsisGenerationContext.draftIndex,
+            currentSynopsisGenerationContext.draftRevision,
+          ))
       ),
   )
 
@@ -2139,10 +2154,11 @@ function ArchitectWorkshopBody({
     )
     setSynopsisCandidateContext(
       available && persistedCandidates && currentSynopsisGenerationContext
-        ? freezeSynopsisCandidateContext(
-            currentSynopsisGenerationContext,
-            persistedCandidates,
-          )
+          ? freezeSynopsisCandidateContext(
+              currentSynopsisGenerationContext,
+              persistedCandidates,
+              'persisted',
+            )
         : null,
     )
     setSelectedSynopsisCandidateId('A')
@@ -2166,7 +2182,7 @@ function ArchitectWorkshopBody({
     !synopsisReadOnly
     && activeDraft !== null
     && activeDraft.status !== 'generating'
-    && editState.mode === 'viewing'
+    && (editState.mode === 'viewing' || editState.mode === 'working')
 
   const handleReviseSynopsisWithAi = useCallback(async () => {
     if (
@@ -2176,7 +2192,7 @@ function ArchitectWorkshopBody({
     ) return
     const pipeline = window.muses?.pipeline
     if (!pipeline) {
-      setSynopsisAiError('AI 修订通道不可用：preload bridge missing')
+      setSynopsisAiError('AI 润色通道不可用：preload bridge missing')
       return
     }
     const requestContext: SynopsisGenerationContext = {
@@ -2184,6 +2200,7 @@ function ArchitectWorkshopBody({
       draftIndex: activeDraft.index,
       draftRevision: viewerRevision,
       synopsisVersion: independentSynopsis.version,
+      intentText: synopsisEditDirty ? displayedSynopsis : null,
     }
     setSynopsisAiBusy(true)
     setSynopsisAiError(null)
@@ -2193,26 +2210,31 @@ function ArchitectWorkshopBody({
         bookId: requestContext.bookId,
         draftIndex: requestContext.draftIndex,
         baseRevision: requestContext.draftRevision,
+        ...(requestContext.intentText !== null
+          ? { intentText: requestContext.intentText }
+          : {}),
       })
       const candidates = result.candidateSet
       const currentContext = currentSynopsisGenerationContextRef.current
       if (
         !currentContext
         || !synopsisContextsEqual(currentContext, requestContext)
-        || !synopsisCandidateBindingMatchesContext(
-          requestContext.bookId,
-          candidates,
-          requestContext.draftIndex,
-          requestContext.draftRevision,
-          requestContext.synopsisVersion,
-        )
+        || !synopsisBindingsEqual(candidates.worksetBinding, {
+          compilerVersion: result.workset.compilerVersion,
+          sourceRevisionRefs: [...result.workset.sourceRevisionRefs],
+          worksetDigest: result.workset.worksetDigest,
+        })
       ) {
         setSynopsisAiError('简介候选生成期间上下文已变化，请在当前版本重试。')
         return
       }
       setSynopsisCandidateSet(candidates)
       setSynopsisCandidateWorkset(result.workset)
-      setSynopsisCandidateContext(freezeSynopsisCandidateContext(requestContext, candidates))
+      setSynopsisCandidateContext(freezeSynopsisCandidateContext(
+        requestContext,
+        candidates,
+        'transient',
+      ))
       setSelectedSynopsisCandidateId('A')
     } catch (error) {
       const missingBases = synopsisPreflightBasesFromError(error)
@@ -2227,6 +2249,8 @@ function ArchitectWorkshopBody({
     activeDraft,
     bookId,
     canReviseSynopsisWithAi,
+    displayedSynopsis,
+    synopsisEditDirty,
     independentSynopsis.version,
     synopsisAiBusy,
     viewerRevision,
@@ -2256,13 +2280,14 @@ function ArchitectWorkshopBody({
           )))
     const candidateMatchesCurrentContext = currentContext !== null
       && synopsisContextsEqual(currentContext, synopsisCandidateContext)
-      && shouldPresentSynopsisCandidateSet(
-        synopsisCandidateContext.bookId,
-        synopsisCandidateSet,
-        currentContext.synopsisVersion,
-        currentContext.draftIndex,
-        currentContext.draftRevision,
-      )
+      && (synopsisCandidateContext.origin === 'transient'
+        || shouldPresentSynopsisCandidateSet(
+          synopsisCandidateContext.bookId,
+          synopsisCandidateSet,
+          currentContext.synopsisVersion,
+          currentContext.draftIndex,
+          currentContext.draftRevision,
+        ))
     if (!candidateMatchesFrozenContext || !candidateMatchesCurrentContext) {
       setSynopsisAiError('简介候选已过期，请在当前草稿版本重新生成。')
       return
@@ -2295,6 +2320,7 @@ function ArchitectWorkshopBody({
             },
       })
       applySavedSynopsis(saved)
+      setSynopsisEdit(null)
       setSynopsisCandidateSet(null)
       setSynopsisCandidateContext(null)
       setSynopsisCandidateWorkset(null)
@@ -2329,6 +2355,7 @@ function ArchitectWorkshopBody({
       draftIndex: activeDraft.index,
       draftRevision: viewerRevision,
       synopsisVersion: independentSynopsis.version,
+      intentText: null,
     }
     setSynopsisAiBusy(true)
     setSynopsisAiError(null)
@@ -2359,7 +2386,11 @@ function ArchitectWorkshopBody({
       }
       setSynopsisCandidateSet(candidates)
       setSynopsisCandidateWorkset(result.workset)
-      setSynopsisCandidateContext(freezeSynopsisCandidateContext(requestContext, candidates))
+      setSynopsisCandidateContext(freezeSynopsisCandidateContext(
+        requestContext,
+        candidates,
+        'transient',
+      ))
       setSelectedSynopsisCandidateId('A')
       setActiveDraft((prev) => prev && prev.index === requestContext.draftIndex
         ? {
@@ -3119,7 +3150,12 @@ function ArchitectWorkshopBody({
                               onSynopsisPreflightFix={handleSynopsisPreflightFix}
                               onSynopsisProposalAccept={handleAcceptSynopsisProposal}
                               {...(activeDraft.synopsisGeneration?.status === 'error'
-                                ? { onSynopsisAiRetry: handleRetrySynopsis }
+                                ? {
+                                    onSynopsisAiRetry: canReviseSynopsisWithAi
+                                      && synopsisEditDirty
+                                      ? handleReviseSynopsisWithAi
+                                      : handleRetrySynopsis,
+                                  }
                                 : {})}
                               onSynopsisProposalDismiss={() => {
                                 setSynopsisCandidateSet(null)

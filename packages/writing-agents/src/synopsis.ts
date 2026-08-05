@@ -264,8 +264,9 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
   }
 
   private buildV3UserMessage(input: SynopsisInput): string {
+    const currentSynopsis = worksetItems(input.workset, "synopsis").at(-1)?.text;
     return [
-      `请为《${input.bookTitle}》生成 A/B/C 三个可直接上架的中文网文简介候选。`,
+      `请为《${input.bookTitle}》${currentSynopsis ? "润色" : "生成"} A/B/C 三个可直接上架的中文网文简介候选。`,
       "",
       "## 书籍元信息",
       `- 书名：${input.bookTitle}`,
@@ -278,7 +279,15 @@ export class SynopsisAgent extends BaseAgent<SynopsisInput, SynopsisCandidateSet
       "## 本次冻结的公开 Workset items",
       "只能取用下列 item 的公开事实；coverage 与 focusOrder 只复制其中的 ref。",
       JSON.stringify(input.workset.items, null, 2),
+      ...(currentSynopsis
+        ? [
+            "",
+            "## 本轮润色基准",
+            "Workset 中的 current-synopsis 是作者当前稿。先理解它已经选择的故事中心、情绪方向、信息保留与追读承诺，再挑最相符的三个润色方向；不要把润色做成另起炉灶。",
+          ]
+        : []),
       "",
+      "directionTitle 必须按每版真实改法动态命名，不得使用旧的固定方向标签。",
       "在同一次正常调用内静默完成起草、共享 Writer 自检、Synopsis 自检、重写和最终 metadata 重建，然后只调用一次 submit_synopsis_candidates。",
     ].join("\n");
   }

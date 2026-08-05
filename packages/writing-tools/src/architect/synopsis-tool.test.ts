@@ -317,15 +317,23 @@ function validV3Set() {
       worksetDigest: "sha256:0123456789abcdef",
     },
     candidates: [
-      { id: "A" as const, text: V3_TEXT, focusOrder: ["ref:title", "ref:crisis"], coverage: coverage() },
+      {
+        id: "A" as const,
+        directionTitle: "祭炉迫近",
+        text: V3_TEXT,
+        focusOrder: ["ref:title", "ref:crisis"],
+        coverage: coverage(),
+      },
       {
         id: "B" as const,
+        directionTitle: "证词反咬",
         text: V3_TEXT.replace("《雪尽处》得名于", "沈砚终于明白，《雪尽处》得名于"),
         focusOrder: ["ref:crisis", "ref:cheat"],
         coverage: coverage(),
       },
       {
         id: "C" as const,
+        directionTitle: "名字先现",
         text: V3_TEXT.replace("宗门正在灭口", "最后一页写着他的名字，而宗门正在灭口"),
         focusOrder: ["ref:hook", "ref:title"],
         coverage: coverage(),
@@ -473,6 +481,26 @@ describe("context-bound submit_synopsis_candidates V3", () => {
     expect(outcome.errors).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "candidates.1.text" }),
       expect.objectContaining({ path: "candidates.1.focusOrder" }),
+    ]));
+  });
+
+  it("requires model-authored dynamic direction titles for new V3 submissions", () => {
+    const missing = validV3Set();
+    Reflect.deleteProperty(missing.candidates[0], "directionTitle");
+    const missingOutcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), missing);
+    expect(missingOutcome.ok).toBe(false);
+    if (missingOutcome.ok) return;
+    expect(missingOutcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates[0].directionTitle" }),
+    ]));
+
+    const fixed = validV3Set();
+    fixed.candidates[0].directionTitle = "事件切入";
+    const fixedOutcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), fixed);
+    expect(fixedOutcome.ok).toBe(false);
+    if (fixedOutcome.ok) return;
+    expect(fixedOutcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates[0].directionTitle" }),
     ]));
   });
 });

@@ -31,6 +31,7 @@ function validV3CandidateSet() {
     candidates: [
       {
         id: "A" as const,
+        directionTitle: "雪夜逼近",
         text: "候选甲把雪夜危机推到主角面前。",
         focusOrder: ["title:1", "crisis:1"],
         coverage: {
@@ -42,6 +43,7 @@ function validV3CandidateSet() {
       },
       {
         id: "B" as const,
+        directionTitle: "失忆追查",
         text: "候选乙从失忆代价切入主角的追查。",
         focusOrder: ["crisis:2", "cheat:2"],
         coverage: {
@@ -53,6 +55,7 @@ function validV3CandidateSet() {
       },
       {
         id: "C" as const,
+        directionTitle: "名字先现",
         text: "候选丙把最后一页的名字留成追读悬念。",
         focusOrder: ["hook:3", "title:3"],
         coverage: {
@@ -249,6 +252,18 @@ describe("synopsis contracts", () => {
     const invalid = validV3CandidateSet();
     invalid.candidates[1].focusOrder = [...invalid.candidates[0].focusOrder];
     expect(SynopsisCandidateSetV3Schema.safeParse(invalid).success).toBe(false);
+  });
+
+  it("rejects duplicate V3 direction titles but reads early V3 artifacts without them", () => {
+    const duplicate = validV3CandidateSet();
+    duplicate.candidates[1].directionTitle = duplicate.candidates[0].directionTitle;
+    expect(SynopsisCandidateSetV3Schema.safeParse(duplicate).success).toBe(false);
+
+    const legacy = validV3CandidateSet();
+    for (const candidate of legacy.candidates) {
+      Reflect.deleteProperty(candidate, "directionTitle");
+    }
+    expect(SynopsisCandidateSetV3Schema.safeParse(legacy).success).toBe(true);
   });
 
   it("rejects a V3 focus ref outside the candidate coverage union", () => {

@@ -1311,6 +1311,8 @@ export interface IpcRequest {
     bookId: string
     draftIndex: number
     baseRevision: number
+    /** Unsaved author edit used as the authoritative intent baseline for this run. */
+    intentText?: string
     instruction?: string
   }
   'pipeline:retry-book-synopsis': {

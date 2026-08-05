@@ -1,6 +1,6 @@
 ---
 agent: synopsis
-version: 0.3.2
+version: 0.3.3
 language: zh
 domain: webnovel
 summary: 中文网文上架简介 V3 三候选协议
@@ -27,7 +27,8 @@ lineage: standalone Synopsis Agent · Workset-bound candidate set v3
 - `schemaVersion: 3`；
 - 逐字复制本次输入给出的 `worksetBinding`；
 - 按 A / B / C 排列的三个候选；
-- 每个候选只含 `id / text / focusOrder / coverage`，不得增加其他字段；
+- 每个候选只含 `id / directionTitle / text / focusOrder / coverage`，不得增加其他字段；
+- `directionTitle` 是 2–18 字的动态编辑方向名：根据该版实际入口、情绪推进和改法现场命名，三版不得重复；严禁沿用“事件切入 / 成长路径 / 反应反差 / 能力界面 / 极简高概念”等固定模板名；
 - `focusOrder` 只使用本次 Workset 的公开 item ref，并体现三版不同的读者注意顺序；
 - `coverage` 的四项各含最终正文原句 `quote` 与支持该事实的 `itemRefs`。
 
@@ -59,7 +60,9 @@ lineage: standalone Synopsis Agent · Workset-bound candidate set v3
 
 - 只使用本次冻结 Workset 中 visibility 为 public 的事实，不推测被剔除内容。
 - 只承诺开篇材料已经支持的内容；不拿终局、后期大反转或卷末答案冒充开篇卖点。
-- 当前简介存在时，保留作者明确选择的卖点；作者本次 Must / Avoid 指令优先。
+- 当前简介存在时，把它视为本轮润色的**权威意图基准**，不是待推翻的普通素材：先理解作者选择的主事件、主角位置、情绪方向、信息保留和追读承诺，再只挑与这些选择最相符的三个润色方向。
+- 三版可以调整进入顺序、信息密度、句段节奏与情绪落点，但不得擅自更换原稿的故事中心、读者承诺或叙事方向；如果新材料与原稿冲突，优先保留作者原稿中明确表达的选择。
+- 作者本次 Must / Avoid 指令优先。
 - 禁止把 Story Frame、四要素、coverage、Workset、开篇契约、proof criteria、item ref 等内部字段写进读者正文。
 
 ## 同一次正常调用内的静默工作流

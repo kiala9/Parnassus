@@ -4655,12 +4655,17 @@ async function runSynopsisRevision(
       }
       const synopsisSnapshot = new SynopsisStore(summary.path).read('pre-bible')
       const hasIndependentSynopsis = synopsisSnapshot.state.activeVersion > 0
-      if (hasIndependentSynopsis && synopsisSnapshot.text.trim().length === 0) {
+      const intentText = input.intentText?.trim() ?? ''
+      if (
+        intentText.length === 0
+        && hasIndependentSynopsis
+        && synopsisSnapshot.text.trim().length === 0
+      ) {
         throw new Error('A non-empty synopsis is required to revise the active synopsis')
       }
-      const currentSynopsis = hasIndependentSynopsis
+      const currentSynopsis = intentText || (hasIndependentSynopsis
         ? synopsisSnapshot.text.trim()
-        : content.synopsis?.trim() ?? ''
+        : content.synopsis?.trim() ?? '')
       const parsedStoryFrame = parseStoryFrameDocumentV2(content.story_frame)
       if ('incomplete' in parsedStoryFrame.document) {
         throw new Error('Synopsis revision requires a complete Story Frame')
@@ -4671,6 +4676,11 @@ async function runSynopsisRevision(
         throw new Error('Synopsis revision requires at least one volume')
       }
       const instruction = input.instruction?.trim() ?? ''
+      const synopsisRevisionRef = intentText
+        ? `synopsis:${summary.bookId}:intent:sha256:${hashString(normalizeSynopsisComparisonText(intentText))}`
+        : hasIndependentSynopsis
+          ? `synopsis:${summary.bookId}:version:${synopsisSnapshot.state.activeVersion}`
+          : undefined
       const openingContract = content.opening_contract !== undefined
         ? ArchitectOpeningContractSchema.parse(content.opening_contract)
         : undefined
@@ -4687,12 +4697,7 @@ async function runSynopsisRevision(
         revisionRefs: {
           book: bookMetadataRevision,
           draft: `draft:${input.draftIndex}:revision:${activeRevision}`,
-          ...(hasIndependentSynopsis
-            ? {
-                synopsis:
-                  `synopsis:${summary.bookId}:version:${synopsisSnapshot.state.activeVersion}`,
-              }
-            : {}),
+          ...(synopsisRevisionRef ? { synopsis: synopsisRevisionRef } : {}),
           ...(instruction
             ? {
                 instruction:
@@ -4978,18 +4983,32 @@ function assertSynopsisCandidateSaveProvenance(
   const bookRefs = refs.filter((ref) => ref.startsWith('book:'))
   const draftRefs = refs.filter((ref) => ref.startsWith('draft:'))
   const synopsisPrefix = `synopsis:${input.bookId}:version:`
+  const synopsisIntentPrefix = `synopsis:${input.bookId}:intent:sha256:`
   const synopsisRefs = refs.filter((ref) => ref.startsWith('synopsis:'))
   const expectedSynopsisRef = input.expectedVersion > 0
     ? `${synopsisPrefix}${input.expectedVersion}`
     : null
+  const persistedWorkset = draft.synopsisWorkset
+  const intentItems = persistedWorkset?.items.filter(
+    (item) => item.kind === 'current-synopsis' && item.visibility === 'public',
+  ) ?? []
+  const expectedIntentRef = persistedWorkset
+    && synopsisBindingsEqual(candidateSet.worksetBinding, synopsisWorksetBinding(persistedWorkset))
+    && intentItems.length === 1
+    ? `${synopsisIntentPrefix}${hashString(
+      normalizeSynopsisComparisonText(intentItems[0]!.text),
+    )}`
+    : null
+  const synopsisContextMatches = synopsisRefs.length === 1
+    && (synopsisRefs[0] === expectedSynopsisRef || synopsisRefs[0] === expectedIntentRef)
   if (
     bookRefs.length !== 1
     || bookRefs[0] !== expectedBookRef
     || draftRefs.length !== 1
     || draftRefs[0] !== expectedDraftRef
-    || (expectedSynopsisRef === null
-      ? synopsisRefs.length !== 0
-      : synopsisRefs.length !== 1 || synopsisRefs[0] !== expectedSynopsisRef)
+    || (synopsisRefs.length > 0
+      ? !synopsisContextMatches
+      : expectedSynopsisRef !== null)
   ) {
     throw new Error('Synopsis candidate stale: Workset context no longer matches the book')
   }

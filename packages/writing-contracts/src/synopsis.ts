@@ -348,6 +348,21 @@ function synopsisProseKey(text: string): string {
 export const SynopsisCandidateV3Schema = z
   .object({
     id: SynopsisCandidateIdSchema,
+    /**
+     * Model-authored editorial direction for this exact candidate. Optional on
+     * read so persisted early-V3 artifacts remain loadable; current generation
+     * tools require it before accepting a new candidate set.
+     */
+    directionTitle: z
+      .string()
+      .refine(
+        (value) => {
+          const count = countSynopsisVisibleCharacters(value);
+          return count >= 2 && count <= 18;
+        },
+        "directionTitle must contain 2-18 visible characters",
+      )
+      .optional(),
     text: z
       .string()
       .refine(
@@ -379,6 +394,7 @@ export const SynopsisCandidateSetV3Schema = z
     const expectedIds = ["A", "B", "C"] as const;
     const prose = new Set<string>();
     const focusPaths = new Set<string>();
+    const directionTitles = new Set<string>();
     for (let index = 0; index < set.candidates.length; index += 1) {
       const candidate = set.candidates[index]!;
       if (candidate.id !== expectedIds[index]) {
@@ -398,6 +414,18 @@ export const SynopsisCandidateSetV3Schema = z
         });
       }
       prose.add(proseKey);
+
+      if (candidate.directionTitle !== undefined) {
+        const directionTitle = normalizeSynopsisVisibleText(candidate.directionTitle);
+        if (directionTitles.has(directionTitle)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "all present directionTitle values must be different",
+            path: ["candidates", index, "directionTitle"],
+          });
+        }
+        directionTitles.add(directionTitle);
+      }
 
       const focusPath = JSON.stringify(candidate.focusOrder);
       if (focusPaths.has(focusPath)) {

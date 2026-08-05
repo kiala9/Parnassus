@@ -100,7 +100,7 @@ describe("loadPrompt", () => {
     // 0.0.2: Foundation V2 (four SECTION + codex_entries + Story Frame sentinel-v2)
     // 0.1.0: output protocol replaced by four submit_* tool calls
     ["architect", "0.1.0"],
-    ["synopsis", "0.3.2"],
+    ["synopsis", "0.3.3"],
     ["planner", "0.0.1"],
     ["writer", "0.1.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
@@ -164,12 +164,15 @@ describe("loadPrompt", () => {
       agent: "synopsis",
       language: "zh",
       domain: "webnovel",
-      version: "0.3.2",
+      version: "0.3.3",
     });
 
     expect(loaded.frontmatter.agent).toBe("synopsis");
     expect(loaded.systemPrompt).toContain("submit_synopsis");
     expect(loaded.systemPrompt).toContain("schemaVersion: 3");
+    expect(loaded.systemPrompt).toContain("directionTitle");
+    expect(loaded.systemPrompt).toContain("权威意图基准");
+    expect(loaded.systemPrompt).toContain("最相符的三个润色方向");
     expect(loaded.systemPrompt).toMatch(/四项[\s\S]*正文硬内容/);
     expect(loaded.systemPrompt).toMatch(/解释书名[\s\S]*渲染危机[\s\S]*解释能力[\s\S]*形成钩子/);
     expect(loaded.systemPrompt).toMatch(/140–240[\s\S]*80–320/);
@@ -207,7 +210,7 @@ describe("loadPrompt", () => {
       agent: "synopsis",
       language: "zh",
       domain: "webnovel",
-      version: "0.3.2",
+      version: "0.3.3",
     });
     const writer = writerLoaded.systemPrompt;
     const synopsis = synopsisLoaded.systemPrompt;

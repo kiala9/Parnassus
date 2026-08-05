@@ -66,6 +66,14 @@ const SYNOPSIS_AI_STYLE_PATTERNS: ReadonlyArray<{
   },
 ];
 
+const LEGACY_SYNOPSIS_DIRECTION_TITLES = new Set([
+  "事件切入",
+  "成长路径",
+  "反应反差",
+  "能力界面",
+  "极简高概念",
+]);
+
 function normalizeEvidence(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
@@ -263,6 +271,22 @@ function validateV3Candidate(
   const prefix = `candidates[${index}].`;
   const errors: ToolError[] = [];
   const normalizedText = normalizeSynopsisText(candidate.text);
+  const directionTitle = candidate.directionTitle?.trim() ?? "";
+  if (directionTitle.length === 0) {
+    errors.push({
+      path: `${prefix}directionTitle`,
+      expected: "根据该候选实际润色方向生成的 2-18 字动态标题",
+      got: "缺失",
+      fix: "概括这一版真实的叙事入口与情绪推进，不得沿用固定模板标题",
+    });
+  } else if (LEGACY_SYNOPSIS_DIRECTION_TITLES.has(directionTitle)) {
+    errors.push({
+      path: `${prefix}directionTitle`,
+      expected: "针对该候选正文与作者原稿意图生成的独有方向标题",
+      got: directionTitle,
+      fix: "不要使用事件切入、成长路径、反应反差等旧模板名；概括本版真实编辑动作",
+    });
+  }
   const visibleLength = countSynopsisVisibleCharacters(candidate.text);
   if (visibleLength < SYNOPSIS_HARD_MIN_CHARS || visibleLength > SYNOPSIS_HARD_MAX_CHARS) {
     errors.push({
@@ -376,6 +400,9 @@ function validateV3Candidate(
 function normalizeV3Candidate(candidate: SynopsisCandidateV3): SynopsisCandidateV3 {
   return {
     ...candidate,
+    ...(candidate.directionTitle !== undefined
+      ? { directionTitle: candidate.directionTitle.trim() }
+      : {}),
     text: normalizeSynopsisText(candidate.text),
     focusOrder: [...candidate.focusOrder],
     coverage: {
@@ -408,7 +435,7 @@ export function createSubmitSynopsisCandidatesV3Tool(workset: SynopsisWorkset) {
   return defineTool({
     name: "submit_synopsis_candidates",
     description:
-      "提交绑定到本次冻结 Workset 的 A/B/C 三个简介候选及逐字 coverage 证据。",
+      "提交绑定到本次冻结 Workset 的 A/B/C 三个简介候选、动态方向标题及逐字 coverage 证据。",
     params: SynopsisCandidateSetV3Schema,
     handler: (set) => {
       const errors = [

@@ -58,6 +58,7 @@ function makeV3Candidates() {
     const ref = `ref:${index}`
     return {
       id,
+      directionTitle: ({ A: '雪夜逼近', B: '代价反噬', C: '名字先现' } as const)[id],
       text: `V3 简介 ${id}。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
       focusOrder: [ref],
       coverage: {
@@ -183,18 +184,18 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByRole('heading', { name: '作品简介' })).toBeTruthy()
     expect(screen.getByText('Architect')).toBeTruthy()
     expect(screen.getByText('v3')).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
     expect(screen.getByText('提案简介')).toBeTruthy()
     expect(document.querySelector('.sf-v2-synopsis-compare')).toBeNull()
     expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toBeTruthy()
-    expect(screen.getByText('候选 A · 事件切入')).toBeTruthy()
+    expect(screen.getByText('候选 A · 旧协议候选')).toBeTruthy()
     const evidence = screen.getByRole('complementary', { name: '候选四要素覆盖证据' })
     expect(within(evidence).getByText('Agent 门禁 · 4/4')).toBeTruthy()
     expect(within(evidence).getByText('解释书名的证据')).toBeTruthy()
     expect(within(evidence).getByText('危机证据')).toBeTruthy()
     expect(within(evidence).getByText('金手指证据')).toBeTruthy()
     expect(within(evidence).getByText('钩子证据')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'B成长路径' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'B旧协议候选' }))
     fireEvent.click(screen.getByRole('button', { name: '看原文' }))
     expect(screen.getByText('当前简介')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重生成' }))
@@ -212,6 +213,7 @@ describe('StoryFrameV2Board', () => {
       const ref = `ref:${index}`
       return {
         id,
+        directionTitle: ({ A: '雪夜逼近', B: '代价反噬', C: '名字先现' } as const)[id],
         text: `V3 简介 ${id}。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
         focusOrder: [ref],
         coverage: {
@@ -249,13 +251,13 @@ describe('StoryFrameV2Board', () => {
       />,
     )
 
-    expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toHaveTextContent('候选 B')
+    expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toHaveTextContent('候选 B · 代价反噬')
     expect(screen.queryByText('事件切入')).toBeNull()
     expect(screen.queryByText('成长路径')).toBeNull()
     expect(screen.queryByText('反应反差')).toBeNull()
-    expect(screen.getByRole('tab', { name: /^A/ })).toHaveTextContent('主题与情绪承诺')
-    expect(screen.getByRole('tab', { name: /^B/ })).toHaveTextContent('核心冲突与代价')
-    expect(screen.getByRole('tab', { name: /^C/ })).toHaveTextContent('前台与暗线')
+    expect(screen.getByRole('tab', { name: /^A/ })).toHaveTextContent('雪夜逼近')
+    expect(screen.getByRole('tab', { name: /^B/ })).toHaveTextContent('代价反噬')
+    expect(screen.getByRole('tab', { name: /^C/ })).toHaveTextContent('名字先现')
     const evidence = screen.getByRole('complementary', { name: '候选四要素覆盖证据' })
     expect(within(evidence).getByText('V3 书名证据 B')).toBeTruthy()
     expect(within(evidence).getByText('V3 危机证据 B')).toBeTruthy()
@@ -401,7 +403,7 @@ describe('StoryFrameV2Board', () => {
 
     expect(screen.getByText('当前简介保留显示')).toBeTruthy()
     expect(screen.queryByRole('status', { name: '正在生成作品简介' })).toBeNull()
-    expect(screen.getByRole('button', { name: '修订中…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '润色中…' })).toBeDisabled()
   })
 
   it('keeps previous candidates visible beside a safe retryable Synopsis error', () => {
@@ -420,7 +422,7 @@ describe('StoryFrameV2Board', () => {
       />,
     )
 
-    expect(screen.getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
     expect(screen.getByText(candidates.candidates[0].text)).toBeTruthy()
     expect(screen.getAllByRole('alert').some((alert) =>
       alert.textContent?.includes('设定稿已保留')

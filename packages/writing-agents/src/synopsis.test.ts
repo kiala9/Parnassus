@@ -196,10 +196,12 @@ function goodV3CandidateSet(input: SynopsisInput): SynopsisCandidateSetV3 {
   };
   const candidate = (
     id: "A" | "B" | "C",
+    directionTitle: string,
     text: string,
     focusOrder: readonly string[],
   ) => ({
     id,
+    directionTitle,
     text,
     focusOrder: [...focusOrder],
     coverage: {
@@ -225,13 +227,13 @@ function goodV3CandidateSet(input: SynopsisInput): SynopsisCandidateSetV3 {
     schemaVersion: 3,
     worksetBinding: synopsisWorksetBinding(input.workset),
     candidates: [
-      candidate("A", GOOD_TEXT, [
+      candidate("A", "祭炉迫近", GOOD_TEXT, [
         refs.titleExplanation,
         refs.crisis,
         refs.cheatMechanism,
         refs.hook,
       ]),
-      candidate("B", GOOD_TEXT.replace(
+      candidate("B", "证词反咬", GOOD_TEXT.replace(
         "理工科毕业生沈砚睁开眼",
         "“最后一页为什么是我的名字？”\n\n理工科毕业生沈砚睁开眼",
       ), [
@@ -240,7 +242,7 @@ function goodV3CandidateSet(input: SynopsisInput): SynopsisCandidateSetV3 {
         refs.cheatMechanism,
         refs.hook,
       ]),
-      candidate("C", GOOD_TEXT.replace(
+      candidate("C", "名字先现", GOOD_TEXT.replace(
         "理工科毕业生",
         "只剩三天自救时间的理工科毕业生",
       ), [
@@ -379,6 +381,20 @@ describe("SynopsisAgent", () => {
     expect(output).toEqual(GOOD_CANDIDATE_SET);
     expect(runtime.requests).toHaveLength(1);
     expect(runtime.requests[0]!.tools).toBeUndefined();
+  });
+
+  it("treats the current synopsis as authoritative intent and asks for three closest dynamic directions", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const runtime = scriptedRuntime([
+      { toolCalls: [toolCall("submit_synopsis_candidates", goodV3CandidateSet(input))] },
+    ]);
+
+    await new SynopsisAgent().invoke(input, makeContext(runtime));
+
+    const userMessage = runtime.requests[0]!.messages[1]!.content;
+    expect(userMessage).toContain("作者当前稿");
+    expect(userMessage).toContain("最相符的三个润色方向");
+    expect(userMessage).toContain("directionTitle");
   });
 
   it("runs one V3 creative request and returns metadata from the final tool result", async () => {
