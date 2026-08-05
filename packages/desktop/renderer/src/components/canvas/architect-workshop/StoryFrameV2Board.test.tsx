@@ -58,7 +58,7 @@ function makeV3Candidates() {
     const ref = `ref:${index}`
     return {
       id,
-      text: `V3 简介 ${id}`,
+      text: `V3 简介 ${id}。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
       focusOrder: [ref],
       coverage: {
         titleExplanation: { quote: `V3 书名证据 ${id}`, itemRefs: [ref] },
@@ -80,6 +80,50 @@ function makeV3Candidates() {
       ReturnType<typeof candidate>,
       ReturnType<typeof candidate>,
     ],
+  }
+}
+
+function makeV3Workset() {
+  return {
+    compilerVersion: 'synopsis-workset@3.0.0',
+    sourceRevisionRefs: ['book:1', 'draft:1:revision:1'],
+    worksetDigest: 'sha256:v3',
+    items: [
+      {
+        ref: 'ref:0',
+        kind: 'story-frame' as const,
+        source: 'story-frame' as const,
+        label: 'Story Frame: theme_tone',
+        text: JSON.stringify({ theme: '成长', emotionalPromise: '找回主动权' }),
+      },
+      {
+        ref: 'ref:1',
+        kind: 'story-frame' as const,
+        source: 'story-frame' as const,
+        label: 'Story Frame: conflict_stakes',
+        text: JSON.stringify({ coreConflict: '灭门旧案', stakes: '同门会死' }),
+      },
+      {
+        ref: 'ref:2',
+        kind: 'story-frame' as const,
+        source: 'story-frame' as const,
+        label: 'Story Frame: stage_layers',
+        text: JSON.stringify({ frontstage: '查案', backstage: '朝堂夺权' }),
+      },
+    ].map((item, index) => ({
+      ...item,
+      visibility: 'public' as const,
+      coverageBases: [
+        'titleExplanation' as const,
+        'crisis' as const,
+        'cheatMechanism' as const,
+        'hook' as const,
+      ],
+      provenance: {
+        sourceRevisionRef: 'draft:1:revision:1',
+        path: `story_frame.cards[${index}]`,
+      },
+    })),
   }
 }
 
@@ -168,7 +212,7 @@ describe('StoryFrameV2Board', () => {
       const ref = `ref:${index}`
       return {
         id,
-        text: `V3 简介 ${id}`,
+        text: `V3 简介 ${id}。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
         focusOrder: [ref],
         coverage: {
           titleExplanation: { quote: `V3 书名证据 ${id}`, itemRefs: [ref] },
@@ -198,6 +242,7 @@ describe('StoryFrameV2Board', () => {
         synopsis="当前简介"
         synopsisProposal={candidates.candidates[1]}
         synopsisCandidateSet={candidates}
+        synopsisCandidateWorkset={makeV3Workset()}
         synopsisCandidateId="B"
         onSynopsisProposalAccept={() => {}}
         onSynopsisCandidateSelect={onCandidateSelect}
@@ -208,18 +253,99 @@ describe('StoryFrameV2Board', () => {
     expect(screen.queryByText('事件切入')).toBeNull()
     expect(screen.queryByText('成长路径')).toBeNull()
     expect(screen.queryByText('反应反差')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'A' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'B' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'C' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /^A/ })).toHaveTextContent('主题与情绪承诺')
+    expect(screen.getByRole('tab', { name: /^B/ })).toHaveTextContent('核心冲突与代价')
+    expect(screen.getByRole('tab', { name: /^C/ })).toHaveTextContent('前台与暗线')
     const evidence = screen.getByRole('complementary', { name: '候选四要素覆盖证据' })
     expect(within(evidence).getByText('V3 书名证据 B')).toBeTruthy()
     expect(within(evidence).getByText('V3 危机证据 B')).toBeTruthy()
     expect(within(evidence).getByText('V3 机制证据 B')).toBeTruthy()
     expect(within(evidence).getByText('V3 钩子证据 B')).toBeTruthy()
     expect(evidence.textContent).not.toContain('ref:')
+    expect(within(evidence).getAllByText('1 项来源证据')).toHaveLength(4)
+    fireEvent.click(within(evidence).getAllByText('1 项来源证据')[0]!)
+    expect(within(evidence).getAllByText('灭门旧案 · 同门会死')).not.toHaveLength(0)
 
-    fireEvent.click(screen.getByRole('tab', { name: 'C' }))
+    fireEvent.click(screen.getByRole('tab', { name: /^C/ }))
     expect(onCandidateSelect).toHaveBeenCalledWith('C')
+  })
+
+  it('keeps stale V3 candidates visible, blocks acceptance, and offers regeneration', () => {
+    const candidates = makeV3Candidates()
+    const onRegenerate = vi.fn()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        synopsisProposal={candidates.candidates[0]}
+        synopsisCandidateSet={candidates}
+        synopsisCandidateWorkset={makeV3Workset()}
+        synopsisCandidateId="A"
+        synopsisCandidateStale
+        onSynopsisProposalAccept={() => {}}
+        onSynopsisCandidateRegenerate={onRegenerate}
+      />,
+    )
+
+    expect(screen.getByText(/旧候选已过期/)).toBeTruthy()
+    expect(screen.getByText(candidates.candidates[0].text)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '按当前材料重新生成' }))
+    expect(onRegenerate).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows V3 length state and enforces only the 80–320 hard boundary', () => {
+    const candidates = makeV3Candidates()
+    candidates.candidates[0] = {
+      ...candidates.candidates[0],
+      text: '甲'.repeat(150),
+    }
+    const view = render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        synopsisProposal={candidates.candidates[0]}
+        synopsisCandidateSet={candidates}
+        synopsisCandidateId="A"
+        onSynopsisProposalAccept={() => {}}
+      />,
+    )
+
+    expect(screen.getByText('150 字 · 140–240 理想区间')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '采用' })).toBeEnabled()
+
+    const tooLong = makeV3Candidates()
+    tooLong.candidates[0] = { ...tooLong.candidates[0], text: '乙'.repeat(321) }
+    view.rerender(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        synopsisProposal={tooLong.candidates[0]}
+        synopsisCandidateSet={tooLong}
+        synopsisCandidateId="A"
+        onSynopsisProposalAccept={() => {}}
+      />,
+    )
+    expect(screen.getByText('321 字 · 80–320 硬边界')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
+  })
+
+  it('renders actionable preflight bases and returns to Architect structure', () => {
+    const onFix = vi.fn()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        synopsisAiError="生成前缺少依据：机制 / 外挂、追读钩子。"
+        synopsisPreflightMissingBases={['cheatMechanism', 'hook']}
+        onSynopsisPreflightFix={onFix}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '金手指' }))
+    fireEvent.click(screen.getByRole('button', { name: '返回 Architect 补充结构' }))
+    expect(onFix).toHaveBeenNthCalledWith(1, 'cheatMechanism')
+    expect(onFix).toHaveBeenNthCalledWith(2)
   })
 
   it('offers AI generation instead of revision when a compatible V2 draft has no synopsis', () => {
@@ -296,7 +422,9 @@ describe('StoryFrameV2Board', () => {
 
     expect(screen.getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
     expect(screen.getByText(candidates.candidates[0].text)).toBeTruthy()
-    expect(screen.getByRole('alert')).toHaveTextContent('设定稿已保留')
+    expect(screen.getAllByRole('alert').some((alert) =>
+      alert.textContent?.includes('设定稿已保留')
+    )).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '只重试简介' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
   })

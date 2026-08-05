@@ -52,6 +52,18 @@ function sourceInput(
         },
       },
     ]),
+    pendingHooks: [{
+      id: "H001",
+      description: "名单提前写有沈砚的名字",
+      type: "mystery",
+      status: "planted",
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: "揭示名单为何预知下一名死者",
+      payoffTiming: "near-term",
+      coreHook: true,
+      notes: "",
+    }],
     revisionRefs: {
       book: "book:book-1",
       draft: "draft:7:revision:3",
@@ -109,6 +121,7 @@ describe("compileSynopsisWorkset", () => {
       "opening-volume",
       "codex",
       "codex",
+      "pending-hooks",
       "synopsis",
       "instruction",
     ]);
@@ -254,6 +267,28 @@ describe("compileSynopsisWorkset", () => {
 
     expect(publicText).toContain("LONG_PUBLIC");
     expect(publicText).not.toContain("SHORT_SECRET");
+  });
+
+  it("withholds a promise basis when any architecture ref cannot be resolved", () => {
+    const openingContract = {
+      ...openingContractParams,
+      promises: openingContractParams.promises.map((promise) =>
+        promise.kind === "title-explanation"
+          ? { ...promise, architectureRefs: ["story_frame.cards.missing.theme"] }
+          : promise,
+      ),
+    };
+    const workset = compileSynopsisWorkset(sourceInput({
+      titleRationale: undefined,
+      openingContract,
+    }));
+
+    expect(workset.items.find((item) =>
+      item.kind === "opening-promise" && item.label.includes("title-explanation")
+    )?.coverageBases).toEqual([]);
+    expect(() => preflightSynopsisWorkset(workset)).toThrow(
+      expect.objectContaining({ missingBases: ["titleExplanation"] }),
+    );
   });
 });
 

@@ -55,6 +55,7 @@ import {
   StoryFrameDocumentV2Schema,
   SynopsisCandidateSetReadSchema,
   SynopsisCandidateSetV3Schema,
+  SynopsisWorksetSchema,
   synopsisWorksetBinding,
   normalizeSynopsisComparisonText,
   StatePatchProposalSchema,
@@ -99,6 +100,7 @@ import type {
   SynopsisCandidateSetRead,
   SynopsisCandidateSetV3,
   SynopsisWorksetBinding,
+  SynopsisWorkset,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -129,12 +131,14 @@ import {
   trimSectionForResume,
   compileSynopsisWorkset,
   preflightSynopsisWorkset,
+  SynopsisWorksetPreflightError,
   tryCompleteCodexEntriesSection,
   tryCompletePendingHooksSection,
   tryCompleteStoryFrameSection,
   tryCompleteVolumeMapSection,
 } from '@muses/writing-agents'
 import {
+  parseHookDocument,
   parseStoryFrameDocumentV2,
   parseVolumeMapDocument,
 } from '@muses/writing-formats'
@@ -4561,7 +4565,10 @@ interface ArchitectSectionCheckpoint {
 interface ArchitectSectionCallbacks {
   readonly onSectionComplete: (checkpoint: ArchitectSectionCheckpoint) => void
   readonly onOpeningContractComplete?: (contract: ArchitectOpeningContract) => void
-  readonly onSynopsisComplete?: (set: SynopsisCandidateSetV3) => void
+  readonly onSynopsisComplete?: (
+    set: SynopsisCandidateSetV3,
+    workset: SynopsisWorkset,
+  ) => void
   readonly onPartialUpdate: (
     field: ArchitectField,
     buffer: string,
@@ -4590,6 +4597,31 @@ function publishSynopsisGenerationState(
     index: draftIndex,
     state: updated.synopsisGeneration ?? state,
   })
+}
+
+const SYNOPSIS_BASIS_LABELS = {
+  titleExplanation: '书名成立',
+  crisis: '具体危机',
+  cheatMechanism: '能力／核心玩法',
+  hook: '追读钩子',
+} as const
+
+function synopsisGenerationFailureState(
+  error: unknown,
+): import('../../shared/ipc-contract.js').SynopsisGenerationState {
+  if (error instanceof SynopsisWorksetPreflightError) {
+    return {
+      status: 'error',
+      code: 'preflight-missing-bases',
+      missingBases: [...error.missingBases],
+      message: `生成前缺少依据：${error.missingBases.map((basis) => SYNOPSIS_BASIS_LABELS[basis]).join('、')}。请返回 Architect 补充结构。`,
+    }
+  }
+  return {
+    status: 'error',
+    code: 'generation-failed',
+    message: SYNOPSIS_GENERATION_ERROR_MESSAGE,
+  }
 }
 
 async function runSynopsisRevision(
@@ -4651,6 +4683,7 @@ async function runSynopsisRevision(
         ...(openingContract ? { openingContract } : {}),
         openingVolume,
         codexEntries: content.codex_entries,
+        pendingHooks: parseHookDocument(content.pending_hooks).document,
         revisionRefs: {
           book: bookMetadataRevision,
           draft: `draft:${input.draftIndex}:revision:${activeRevision}`,
@@ -4668,7 +4701,18 @@ async function runSynopsisRevision(
             : {}),
         },
       })
-      preflightSynopsisWorkset(workset)
+      try {
+        preflightSynopsisWorkset(workset)
+      } catch (error) {
+        publishSynopsisGenerationState(
+          summary.path,
+          input.bookId,
+          input.draftIndex,
+          synopsisGenerationFailureState(error),
+          broadcaster,
+        )
+        throw error
+      }
       const synopsisInput: SynopsisInput = {
         bookTitle: summary.bookTitle,
         genre: summary.genre,
@@ -4725,6 +4769,7 @@ async function runSynopsisRevision(
           expectedRevision: activeRevision,
           expectedBinding: synopsisWorksetBinding(workset),
           candidateSet,
+          workset,
         })
         publishSynopsisGenerationState(
           latest.summary.path,
@@ -4733,7 +4778,7 @@ async function runSynopsisRevision(
           { status: 'ready' },
           broadcaster,
         )
-        return candidateSet
+        return { candidateSet, workset }
       } catch (error) {
         let ownsGenerationLifecycle = activeRun?.runId === runId
         if (ownsGenerationLifecycle) {
@@ -4761,7 +4806,7 @@ async function runSynopsisRevision(
             summary.path,
             input.bookId,
             input.draftIndex,
-            { status: 'error', message: SYNOPSIS_GENERATION_ERROR_MESSAGE },
+            synopsisGenerationFailureState(error),
             broadcaster,
           )
         }
@@ -4830,6 +4875,7 @@ function buildSynopsisInputFromArchitectContent(
     openingContract,
     openingVolume,
     codexEntries: content.codex_entries,
+    pendingHooks: parseHookDocument(content.pending_hooks).document,
     revisionRefs: {
       book: synopsisBookMetadataRevisionRef(book),
       draft: `draft:${book.draftIndex}:revision:${book.draftRevision}`,
@@ -4980,9 +5026,7 @@ async function completeArchitectOutputWithSynopsis(
   }
   const candidateSet = reusableCandidateSet ?? generatedCandidateSet
   if (!candidateSet) throw new Error('Synopsis candidate generation did not return a set')
-  if (!reusableCandidateSet) {
-    callbacks.onSynopsisComplete?.(candidateSet)
-  }
+  callbacks.onSynopsisComplete?.(candidateSet, synopsisInput.workset)
   const selected = candidateSet.candidates[0]
   return {
     rawResponse: output.rawResponse,
@@ -5141,7 +5185,7 @@ async function runStreamingArchitectCycle(
             summary.path,
             bookId,
             draftIndex,
-            { status: 'error', message: SYNOPSIS_GENERATION_ERROR_MESSAGE },
+            synopsisGenerationFailureState(synopsisError),
             broadcaster,
           )
         }
@@ -5638,7 +5682,7 @@ function buildArchitectProgressCallbacks(
         openingContract: ArchitectOpeningContractSchema.parse(contract),
       })
     },
-    onSynopsisComplete: (candidateSet) => {
+    onSynopsisComplete: (candidateSet, workset) => {
       const progress = bookBibleDraftStore.readProgress(bookRoot, draftIndex)
       if (!progress || !('schemaVersion' in progress)) {
         throw new Error('Synopsis checkpoint is only valid for a Foundation V2 draft')
@@ -5648,6 +5692,7 @@ function buildArchitectProgressCallbacks(
         rawPartial: '',
         trimmedPartial: '',
         synopsisCandidateSet: SynopsisCandidateSetV3Schema.parse(candidateSet),
+        synopsisWorkset: SynopsisWorksetSchema.parse(workset),
       })
     },
     onSectionComplete: (checkpoint) => {

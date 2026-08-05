@@ -158,6 +158,32 @@ function v3CandidateSet(digest = 'sha256:workset') {
   }
 }
 
+function v3Workset(digest = 'sha256:workset') {
+  return {
+    compilerVersion: 'synopsis-workset@3.0.0',
+    sourceRevisionRefs: ['book:1', 'draft:1:revision:1'],
+    worksetDigest: digest,
+    items: [0, 1, 2].map((index) => ({
+      ref: `ref:${index}:focus`,
+      kind: 'story-frame' as const,
+      source: 'story-frame' as const,
+      label: `焦点 ${index + 1}`,
+      text: `公开依据 ${index + 1}`,
+      visibility: 'public' as const,
+      coverageBases: [
+        'titleExplanation' as const,
+        'crisis' as const,
+        'cheatMechanism' as const,
+        'hook' as const,
+      ],
+      provenance: {
+        sourceRevisionRef: 'draft:1:revision:1',
+        path: `story_frame.cards[${index}]`,
+      },
+    })),
+  }
+}
+
 function writeRawWorkingSidecar(
   bookRoot: string,
   index: number,
@@ -1045,6 +1071,7 @@ describe('BookBibleDraftStore', () => {
       store.updateProgress(tmp, 1, {
         openingContract: openingContractFixture,
         synopsisCandidateSet: candidates,
+        synopsisWorkset: v3Workset('sha256:folded'),
         sections: {
           storyFrame: { status: 'complete', content: 'Frame V3' },
           volumeMap: { status: 'complete', content: 'Map V3' },
@@ -1061,6 +1088,7 @@ describe('BookBibleDraftStore', () => {
         synopsis: 'V3 candidate A',
       }))
       expect(folded?.synopsisCandidates).toEqual(candidates)
+      expect(folded?.synopsisWorkset).toEqual(v3Workset('sha256:folded'))
       expect(store.readProgress(tmp, 1)).toBeNull()
     })
 
@@ -1083,6 +1111,7 @@ describe('BookBibleDraftStore', () => {
         expectedRevision: 2,
         expectedBinding: nextCandidates.worksetBinding,
         candidateSet: nextCandidates,
+        workset: v3Workset('sha256:next'),
       })).toThrow(/stale/i)
       expect(store.read(tmp, 1)?.synopsisCandidates).toEqual(oldCandidates)
 
@@ -1093,6 +1122,7 @@ describe('BookBibleDraftStore', () => {
           sourceRevisionRefs: [...nextCandidates.worksetBinding.sourceRevisionRefs].reverse(),
         },
         candidateSet: nextCandidates,
+        workset: v3Workset('sha256:next'),
       })).toThrow(/binding mismatch/i)
       expect(store.read(tmp, 1)?.synopsisCandidates).toEqual(oldCandidates)
 
@@ -1100,8 +1130,10 @@ describe('BookBibleDraftStore', () => {
         expectedRevision: 1,
         expectedBinding: nextCandidates.worksetBinding,
         candidateSet: nextCandidates,
+        workset: v3Workset('sha256:next'),
       })
       expect(registered.synopsisCandidates).toEqual(nextCandidates)
+      expect(registered.synopsisWorkset).toEqual(v3Workset('sha256:next'))
       expect(registered.revisions).toHaveLength(1)
     })
 

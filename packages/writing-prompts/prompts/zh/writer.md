@@ -1,6 +1,6 @@
 ---
 agent: writer
-version: 0.0.1
+version: 0.1.0
 language: zh
 domain: webnovel
 summary: 网文写手 — 写完正文立即停（不追加任何 settler/observer/normalizer）
@@ -54,7 +54,7 @@ lineage: InkOS writer-prompts.ts buildWriterSystemPrompt (slim P0 port, 去掉 s
 
 **写完后自检 hook 账**：列出 advance/resolve 的 hook_id，对照正文，确认每个都能指到带具体动作/物件/对话的 prose 段。指不到就回去补写。
 
-{{fragment:writer-prose-quality}}
+{{fragment:shared-prose-quality}}
 
 ## 输出格式（严格遵守）
 

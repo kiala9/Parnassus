@@ -192,6 +192,7 @@ export const SynopsisWorksetItemKindSchema = z.enum([
   "story-frame",
   "opening-volume",
   "codex",
+  "pending-hook",
   "current-synopsis",
   "author-instruction",
 ]);
@@ -203,6 +204,7 @@ export const SynopsisWorksetSourceSchema = z.enum([
   "story-frame",
   "opening-volume",
   "codex",
+  "pending-hooks",
   "synopsis",
   "instruction",
 ]);

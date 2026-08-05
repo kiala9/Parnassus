@@ -60,12 +60,14 @@ import type {
   SynopsisCandidateSetRead,
   SynopsisCandidateSetV3,
   SynopsisCandidateId,
+  SynopsisCoverageBasis,
   SynopsisPhase,
   SynopsisProposal,
   SynopsisSubmission,
   SynopsisVersion,
   SynopsisVersionSource,
   SynopsisWorksetBinding,
+  SynopsisWorkset,
 } from '@muses/writing-contracts'
 import type { DraftAppliedEdit } from '@muses/writing-core'
 import type {
@@ -759,7 +761,17 @@ export type SynopsisGenerationState =
   | { status: 'pending' }
   | { status: 'generating' }
   | { status: 'ready' }
-  | { status: 'error'; message: string }
+  | {
+      status: 'error'
+      message: string
+      code?: 'generation-failed' | 'preflight-missing-bases'
+      missingBases?: SynopsisCoverageBasis[]
+    }
+
+export interface SynopsisCandidateGenerationView {
+  candidateSet: SynopsisCandidateSetV3
+  workset: SynopsisWorkset
+}
 
 export interface BookBibleDraft {
   index: number
@@ -788,6 +800,8 @@ export interface BookBibleDraft {
    * not part of canonical synopsis history.
    */
   synopsisCandidates?: SynopsisCandidateSetRead
+  /** Exact host-owned evidence snapshot used to validate/present V3 candidates. */
+  synopsisWorkset?: SynopsisWorkset
   /** Durable, renderer-safe lifecycle for the independent Synopsis Agent. */
   synopsisGeneration?: SynopsisGenerationState
 }
@@ -1831,8 +1845,8 @@ export interface IpcResponse {
   // P3-1: BookBible workshop
   'pipeline:bootstrap-architect-cycle': { draftIndex: number }
   'pipeline:stream-architect-cycle': { draftIndex: number }
-  'pipeline:revise-book-synopsis': SynopsisCandidateSetV3
-  'pipeline:retry-book-synopsis': SynopsisCandidateSetV3
+  'pipeline:revise-book-synopsis': SynopsisCandidateGenerationView
+  'pipeline:retry-book-synopsis': SynopsisCandidateGenerationView
   'pipeline:save-author-synopsis': SynopsisStateView
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void

@@ -13,6 +13,7 @@ import {
 } from '@muses/writing-core'
 import {
   encodeStoryFrameDocumentV2,
+  parseHookDocument,
   parseVolumeMapDocument,
   serializeHookDocument,
   serializeVolumeMapDocument,
@@ -29,7 +30,11 @@ import type {
   SynopsisSubmission,
   SynopsisWorkset,
 } from '@muses/writing-contracts'
-import { normalizeSynopsisComparisonText, synopsisWorksetBinding } from '@muses/writing-contracts'
+import {
+  ArchitectCodexEntriesSchema,
+  normalizeSynopsisComparisonText,
+  synopsisWorksetBinding,
+} from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
 import type {
   BookBibleDraftContentV1,
@@ -321,13 +326,26 @@ function completeV2Output(): ArchitectOutputV2 {
       },
     ],
   }
+  const codexEntries = ArchitectCodexEntriesSchema.parse([{
+    id: 'residual-seal',
+    kind: 'cheat' as const,
+    name: '残印',
+    description: '能复原被抹去的记录，但会暴露持有者的位置',
+    data: {
+      cheatType: 'acquired' as const,
+      maxLevel: 1,
+      abilities: ['复原记录'],
+      usageConstraints: ['每次使用都会暴露位置'],
+      sideEffects: ['追兵会锁定主角'],
+    },
+  }])
   const draft: BookBibleDraftContentV2 = {
     schemaVersion: 2,
     synopsis: synopsisSubmission.text,
     opening_contract: openingContract,
     story_frame: storyFrame,
     volume_map: legacy.volumeMap,
-    codex_entries: [],
+    codex_entries: codexEntries,
     pending_hooks: legacy.pendingHooks,
   }
   return {
@@ -337,7 +355,7 @@ function completeV2Output(): ArchitectOutputV2 {
     storyFrame,
     volumeMap: legacy.volumeMap,
     pendingHooks: legacy.pendingHooks,
-    codexEntries: [],
+    codexEntries,
     storyFrameDocument,
     openingContract,
     draft,
@@ -443,6 +461,7 @@ function worksetForOutput(
     openingContract: output.openingContract,
     openingVolume,
     codexEntries: output.codexEntries,
+    pendingHooks: parseHookDocument(output.pendingHooks).document,
     revisionRefs: {
       book: `book:book-1:metadata:sha256:${metadataDigest}`,
       draft: `draft:1:revision:${options.draftRevision ?? 1}`,
@@ -849,7 +868,7 @@ describe('pipeline:stream-architect-cycle', () => {
           bookTitle: 'Test Book',
           outputSchemaVersion: 3,
           workset: expect.objectContaining({
-            compilerVersion: 'synopsis-workset@3.0.0',
+            compilerVersion: 'synopsis-workset@3.1.0',
             sourceRevisionRefs: [
               expect.stringMatching(/^book:book-1:metadata:sha256:[a-f0-9]{16}$/),
               'draft:1:revision:1',
@@ -935,8 +954,10 @@ describe('pipeline:stream-architect-cycle', () => {
       }),
       status: 'audited',
       synopsisGeneration: {
+        code: 'preflight-missing-bases',
         status: 'error',
-        message: '简介生成失败，设定稿已保留。请重试。',
+        message: '生成前缺少依据：书名成立。请返回 Architect 补充结构。',
+        missingBases: ['titleExplanation'],
       },
     }))
   })
@@ -1032,7 +1053,12 @@ describe('pipeline:stream-architect-cycle', () => {
       instruction: 'Must：突出追杀；Avoid：不要剧透。',
     })
 
-    expect(result).toEqual(proposal)
+    expect(result).toEqual({
+      candidateSet: proposal,
+      workset: expect.objectContaining({
+        worksetDigest: proposal!.worksetBinding.worksetDigest,
+      }),
+    })
     expect(pipeline.generateSynopsis).toHaveBeenCalledWith(
       expect.anything(),
       expect.any(AbortSignal),
@@ -1100,7 +1126,12 @@ describe('pipeline:stream-architect-cycle', () => {
       draftIndex: 1,
     })
 
-    expect(result).toEqual(nextCandidates)
+    expect(result).toEqual({
+      candidateSet: nextCandidates,
+      workset: expect.objectContaining({
+        worksetDigest: nextCandidates!.worksetBinding.worksetDigest,
+      }),
+    })
     expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
     expect(pipeline.streamArchitect).not.toHaveBeenCalled()
     expect(pipeline.invokeFoundationReviewer).not.toHaveBeenCalled()
@@ -1151,6 +1182,7 @@ describe('pipeline:stream-architect-cycle', () => {
       synopsisCandidates: oldCandidates,
       synopsisGeneration: {
         status: 'error',
+        code: 'generation-failed',
         message: '简介生成失败，设定稿已保留。请重试。',
       },
     }))
@@ -1164,6 +1196,7 @@ describe('pipeline:stream-architect-cycle', () => {
         index: 1,
         state: {
           status: 'error',
+          code: 'generation-failed',
           message: '简介生成失败，设定稿已保留。请重试。',
         },
       },
@@ -1440,7 +1473,7 @@ describe('pipeline:stream-architect-cycle', () => {
       baseRevision: 1,
     })).rejects.toMatchObject({
       code: 'SYNOPSIS_WORKSET_MISSING_BASES',
-      missingBases: ['titleExplanation', 'cheatMechanism'],
+      missingBases: ['titleExplanation'],
     })
 
     expect(pipeline.generateSynopsis).not.toHaveBeenCalled()

@@ -5,7 +5,6 @@ import {
   SynopsisCandidateSetSchema,
   SynopsisSubmissionSchema,
   countSynopsisVisibleCharacters,
-  normalizeSynopsisComparisonText,
   synopsisWorksetBinding,
   type SynopsisCandidate,
   type SynopsisCandidateSet,
@@ -241,7 +240,7 @@ function validateV3Candidate(
 ): ToolError[] {
   const prefix = `candidates[${index}].`;
   const errors: ToolError[] = [];
-  const normalizedText = normalizeSynopsisComparisonText(candidate.text);
+  const normalizedText = normalizeSynopsisText(candidate.text);
   const visibleLength = countSynopsisVisibleCharacters(candidate.text);
   if (visibleLength < SYNOPSIS_HARD_MIN_CHARS || visibleLength > SYNOPSIS_HARD_MAX_CHARS) {
     errors.push({
@@ -268,11 +267,10 @@ function validateV3Candidate(
   for (const [basis, coverage] of Object.entries(candidate.coverage) as Array<
     [SynopsisCoverageBasis, SynopsisCandidateV3["coverage"][SynopsisCoverageBasis]]
   >) {
-    const normalizedQuote = normalizeSynopsisComparisonText(coverage.quote);
-    if (!normalizedText.includes(normalizedQuote)) {
+    if (!normalizedText.includes(coverage.quote)) {
       errors.push({
         path: `${prefix}coverage.${basis}.quote`,
-        expected: "按共享 Unicode/空白规范化后仍是该候选 text 的连续原句",
+        expected: "逐字出现在规范化后候选 text 中的连续原句",
         got: coverage.quote,
         fix: "从该候选最终 text 中逐字复制连续片段，不要改写或引用来源正文",
       });
@@ -346,19 +344,19 @@ function normalizeV3Candidate(candidate: SynopsisCandidateV3): SynopsisCandidate
     focusOrder: [...candidate.focusOrder],
     coverage: {
       titleExplanation: {
-        quote: normalizeSynopsisComparisonText(candidate.coverage.titleExplanation.quote),
+        quote: candidate.coverage.titleExplanation.quote,
         itemRefs: [...candidate.coverage.titleExplanation.itemRefs],
       },
       crisis: {
-        quote: normalizeSynopsisComparisonText(candidate.coverage.crisis.quote),
+        quote: candidate.coverage.crisis.quote,
         itemRefs: [...candidate.coverage.crisis.itemRefs],
       },
       cheatMechanism: {
-        quote: normalizeSynopsisComparisonText(candidate.coverage.cheatMechanism.quote),
+        quote: candidate.coverage.cheatMechanism.quote,
         itemRefs: [...candidate.coverage.cheatMechanism.itemRefs],
       },
       hook: {
-        quote: normalizeSynopsisComparisonText(candidate.coverage.hook.quote),
+        quote: candidate.coverage.hook.quote,
         itemRefs: [...candidate.coverage.hook.itemRefs],
       },
     },

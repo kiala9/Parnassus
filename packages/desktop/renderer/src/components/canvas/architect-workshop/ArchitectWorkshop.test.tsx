@@ -267,7 +267,7 @@ function makeV3SynopsisCandidates(
     const ref = `ref:${index}`
     return {
       id,
-      text: `AI 候选 ${id}`,
+      text: `AI 候选 ${id}。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
       focusOrder: [ref],
       coverage: {
         titleExplanation: { quote: `书名证据 ${id}`, itemRefs: [ref] },
@@ -295,6 +295,43 @@ function makeV3SynopsisCandidates(
       ReturnType<typeof candidate>,
       ReturnType<typeof candidate>,
     ],
+  }
+}
+
+function makeV3SynopsisWorkset(
+  candidateSet = makeV3SynopsisCandidates(),
+) {
+  return {
+    compilerVersion: candidateSet.worksetBinding.compilerVersion,
+    sourceRevisionRefs: [...candidateSet.worksetBinding.sourceRevisionRefs],
+    worksetDigest: candidateSet.worksetBinding.worksetDigest,
+    items: [0, 1, 2].map((index) => ({
+      ref: `ref:${index}`,
+      kind: 'story-frame' as const,
+      source: 'story-frame' as const,
+      label: `Story Frame: ${['theme_tone', 'conflict_stakes', 'stage_layers'][index]}`,
+      text: `公开依据 ${index + 1}`,
+      visibility: 'public' as const,
+      coverageBases: [
+        'titleExplanation' as const,
+        'crisis' as const,
+        'cheatMechanism' as const,
+        'hook' as const,
+      ],
+      provenance: {
+        sourceRevisionRef: candidateSet.worksetBinding.sourceRevisionRefs.at(-1)!,
+        path: `story_frame.cards[${index}]`,
+      },
+    })),
+  }
+}
+
+function makeV3SynopsisGenerationView(
+  candidateSet = makeV3SynopsisCandidates(),
+) {
+  return {
+    candidateSet,
+    workset: makeV3SynopsisWorkset(candidateSet),
   }
 }
 
@@ -1348,9 +1385,9 @@ describe('ArchitectWorkshop bootstrap and Synopsis observability', () => {
     const nextCandidates = makeV3SynopsisCandidates()
     nextCandidates.candidates[0] = {
       ...nextCandidates.candidates[0],
-      text: '重试成功的新候选 A',
+      text: `重试成功的新候选 A。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
     }
-    retry.mockResolvedValueOnce(nextCandidates)
+    retry.mockResolvedValueOnce(makeV3SynopsisGenerationView(nextCandidates))
     const { container } = render(withAuditProviders(
       <ArchitectWorkshop
         bookId="book-1"
@@ -1359,15 +1396,15 @@ describe('ArchitectWorkshop bootstrap and Synopsis observability', () => {
       />,
     ))
 
-    await within(container).findByText('AI 候选 A')
+    await within(container).findByText(/AI 候选 A/)
     await userEvent.click(within(container).getByRole('button', { name: '只重试简介' }))
     expect(await within(container).findByRole('alert')).toHaveTextContent('设定稿已保留')
-    expect(within(container).getByText('AI 候选 A')).toBeInTheDocument()
+    expect(within(container).getByText(/AI 候选 A/)).toBeInTheDocument()
     expect(window.muses!.pipeline.streamArchitectCycle).not.toHaveBeenCalled()
     expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
 
     await userEvent.click(within(container).getByRole('button', { name: '只重试简介' }))
-    expect(await within(container).findByText('重试成功的新候选 A')).toBeInTheDocument()
+    expect(await within(container).findByText(/重试成功的新候选 A/)).toBeInTheDocument()
     expect(retry).toHaveBeenCalledTimes(2)
     expect(within(container).queryByRole('alert')).toBeNull()
   })
@@ -2060,6 +2097,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     const draft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
       synopsisCandidates: makeV3SynopsisCandidates(),
+      synopsisWorkset: makeV3SynopsisWorkset(),
     }
     installMusesMocks(draft)
     const pipeline = window.muses!.pipeline
@@ -2074,13 +2112,14 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await within(container).findByRole('region', { name: 'AI 简介修订提案' })
-    await userEvent.click(within(container).getByRole('tab', { name: candidateId }))
+    const candidateTabs = within(container).getByRole('tablist', { name: '简介候选' })
+    await userEvent.click(within(candidateTabs).getByRole('tab', { name: new RegExp(`^${candidateId}`) }))
     await userEvent.click(within(container).getByRole('button', { name: '采用' }))
 
     await waitFor(() => {
       expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
         bookId: 'book-1',
-        text: `AI 候选 ${candidateId}`,
+        text: makeV3SynopsisCandidates().candidates.find((candidate) => candidate.id === candidateId)!.text,
         expectedVersion: 0,
         source: 'synopsis',
         draftIndex: 1,
@@ -2101,6 +2140,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     const draft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
       synopsisCandidates: makeV3SynopsisCandidates(),
+      synopsisWorkset: makeV3SynopsisWorkset(),
     }
     installMusesMocks(draft)
     const pipeline = window.muses!.pipeline
@@ -2117,17 +2157,18 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await within(container).findByRole('region', { name: 'AI 简介修订提案' })
-    const candidateC = within(container).getByRole('tab', { name: 'C' })
+    const candidateTabs = within(container).getByRole('tablist', { name: '简介候选' })
+    const candidateC = within(candidateTabs).getByRole('tab', { name: /^C/ })
     await userEvent.click(candidateC)
     await userEvent.click(within(container).getByRole('button', { name: '采用' }))
 
-    expect(await within(container).findByRole('alert')).toHaveTextContent('OCC conflict')
+    expect(await within(container).findByText(/OCC conflict/)).toBeTruthy()
     expect(within(container).getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
-    expect(within(container).getByRole('tab', { name: 'C' })).toHaveAttribute('aria-selected', 'true')
-    expect(within(container).getByText('AI 候选 C')).toBeTruthy()
+    expect(within(candidateTabs).getByRole('tab', { name: /^C/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(container).getByText(/AI 候选 C/)).toBeTruthy()
   })
 
-  it('does not present or accept a revision-1 candidate set from revision 2', async () => {
+  it('keeps a revision-1 candidate set visible but disables acceptance from revision 2', async () => {
     const draft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
       synopsisCandidates: makeV3SynopsisCandidates(undefined, 1, 1),
@@ -2144,8 +2185,9 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await within(container).findByTestId('story-frame-v2-board')
-    expect(within(container).queryByRole('region', { name: 'AI 简介修订提案' })).toBeNull()
-    expect(within(container).queryByRole('button', { name: '采用' })).toBeNull()
+    expect(await within(container).findByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(within(container).getByText(/旧候选已过期/)).toBeTruthy()
+    expect(within(container).getByRole('button', { name: '采用' })).toBeDisabled()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
   })
 
@@ -2155,8 +2197,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       synopsisCandidates: makeV3SynopsisCandidates(),
     })
     const pipeline = window.muses!.pipeline
-    let resolveCandidates!: (value: ReturnType<typeof makeV3SynopsisCandidates>) => void
-    const pendingCandidates = new Promise<ReturnType<typeof makeV3SynopsisCandidates>>(
+    let resolveCandidates!: (value: ReturnType<typeof makeV3SynopsisGenerationView>) => void
+    const pendingCandidates = new Promise<ReturnType<typeof makeV3SynopsisGenerationView>>(
       (resolve) => { resolveCandidates = resolve },
     )
     pipeline.reviseBookSynopsis = vi.fn(() => pendingCandidates)
@@ -2181,12 +2223,11 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       />,
     ))
     await act(async () => {})
-    await act(async () => { resolveCandidates(makeV3SynopsisCandidates()) })
+    await act(async () => { resolveCandidates(makeV3SynopsisGenerationView()) })
 
-    expect(await within(view.container).findByRole('alert')).toHaveTextContent(
-      '简介候选生成期间上下文已变化',
-    )
-    expect(within(view.container).queryByRole('region', { name: 'AI 简介修订提案' })).toBeNull()
+    expect(await within(view.container).findByText(/简介候选生成期间上下文已变化/)).toBeTruthy()
+    expect(within(view.container).getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(within(view.container).getByText(/旧候选已过期/)).toBeTruthy()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
   })
 
@@ -2201,8 +2242,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     draft.synopsisCandidates = makeV3SynopsisCandidates()
     installMusesMocks(draft)
     const pipeline = window.muses!.pipeline
-    let resolveCandidates!: (value: ReturnType<typeof makeV3SynopsisCandidates>) => void
-    const pendingCandidates = new Promise<ReturnType<typeof makeV3SynopsisCandidates>>(
+    let resolveCandidates!: (value: ReturnType<typeof makeV3SynopsisGenerationView>) => void
+    const pendingCandidates = new Promise<ReturnType<typeof makeV3SynopsisGenerationView>>(
       (resolve) => { resolveCandidates = resolve },
     )
     pipeline.reviseBookSynopsis = vi.fn(() => pendingCandidates)
@@ -2220,16 +2261,16 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     fireEvent.click(within(container).getByRole('tab', { name: /草稿 1/ }))
     const drawer = await within(container).findByLabelText('当前稿子版本')
     await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
-    await act(async () => { resolveCandidates(makeV3SynopsisCandidates()) })
+    await act(async () => { resolveCandidates(makeV3SynopsisGenerationView()) })
 
-    expect(await within(container).findByRole('alert')).toHaveTextContent(
-      '简介候选生成期间上下文已变化',
-    )
-    expect(within(container).queryByRole('region', { name: 'AI 简介修订提案' })).toBeNull()
+    expect(await within(container).findByText(/简介候选生成期间上下文已变化/)).toBeTruthy()
+    expect(within(container).getByRole('region', { name: 'AI 简介修订提案' })).toBeTruthy()
+    expect(within(container).getByText(/旧候选已过期/)).toBeTruthy()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
   })
 
   it('does not revive an accepted persisted candidate set after reload', async () => {
+    const acceptedSynopsis = makeV3SynopsisCandidates().candidates[0].text
     const staleDraft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
       synopsisCandidates: makeV3SynopsisCandidates(),
@@ -2256,7 +2297,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
         bookId="book-1"
         bookTitle="Test Book"
         foundationVersion={2}
-        canonicalSynopsis="AI 候选 A"
+        canonicalSynopsis={acceptedSynopsis}
         synopsisPhase="pre-bible"
         synopsisVersion={1}
         synopsisSource="synopsis"
@@ -2266,7 +2307,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     expect(within(reloaded.container).queryByRole('region', { name: 'AI 简介修订提案' }))
       .toBeNull()
-    expect(within(reloaded.container).getByText('AI 候选 A')).toBeTruthy()
+    expect(within(reloaded.container).getByText(acceptedSynopsis)).toBeTruthy()
   })
 })
 

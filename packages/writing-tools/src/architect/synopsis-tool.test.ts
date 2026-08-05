@@ -369,7 +369,7 @@ describe("context-bound submit_synopsis_candidates V3", () => {
     ]));
   });
 
-  it("rejects coverage quotes that are not final-text substrings after shared normalization", () => {
+  it("rejects coverage quotes that are not exact final-text substrings", () => {
     const set = validV3Set();
     set.candidates[0].coverage.hook.quote = "这是来源分析，不是候选正文原句";
     const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
@@ -377,6 +377,23 @@ describe("context-bound submit_synopsis_candidates V3", () => {
     if (outcome.ok) return;
     expect(outcome.errors).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "candidates[0].coverage.hook.quote" }),
+    ]));
+  });
+
+  it("rejects whitespace-normalized evidence when the exact line break is absent", () => {
+    const set = validV3Set();
+    set.candidates[0].text = set.candidates[0].text.replace(
+      "宗门正在灭口，三日内",
+      "宗门正在灭口，\n三日内",
+    );
+    set.candidates[0].coverage.crisis.quote =
+      "宗门正在灭口，三日内找不到真凶，他和藏匿证据的同门都会死";
+
+    const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "candidates[0].coverage.crisis.quote" }),
     ]));
   });
 

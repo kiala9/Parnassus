@@ -8,6 +8,7 @@ import type {
   SynopsisCandidateSetRead,
   SynopsisCandidateSetV3,
   SynopsisSubmission,
+  SynopsisWorkset,
   SynopsisWorksetBinding,
 } from '@muses/writing-contracts'
 import {
@@ -17,6 +18,7 @@ import {
   SynopsisCandidateSetReadSchema,
   SynopsisCandidateSetV3Schema,
   SynopsisSubmissionSchema,
+  SynopsisWorksetSchema,
 } from '@muses/writing-contracts'
 import type {
   BookBibleDraft,
@@ -88,6 +90,7 @@ export interface DraftProgressV2 extends DraftProgressBase {
   /** Legacy one-candidate checkpoint; read-only compatibility. */
   synopsisSubmission?: SynopsisSubmission
   synopsisCandidateSet?: SynopsisCandidateSetRead
+  synopsisWorkset?: SynopsisWorkset
   openingContract?: ArchitectOpeningContract
   sections: Record<
     'storyFrame' | 'volumeMap' | 'codexEntries' | 'pendingHooks',
@@ -127,6 +130,7 @@ type DraftProgressPatch = Partial<Omit<DraftProgressBase, 'runId' | 'draftIndex'
   semanticCheckpoints?: DraftProgressV2['semanticCheckpoints']
   synopsisSubmission?: DraftProgressV2['synopsisSubmission']
   synopsisCandidateSet?: DraftProgressV2['synopsisCandidateSet']
+  synopsisWorkset?: DraftProgressV2['synopsisWorkset']
   openingContract?: DraftProgressV2['openingContract']
 }
 
@@ -329,7 +333,12 @@ export function normalizeSynopsisGenerationState(raw: unknown): SynopsisGenerati
   if (typeof raw !== 'object' || raw === null) {
     throw new Error('Synopsis generation state must be an object')
   }
-  const candidate = raw as { status?: unknown; message?: unknown }
+  const candidate = raw as {
+    status?: unknown
+    message?: unknown
+    code?: unknown
+    missingBases?: unknown
+  }
   switch (candidate.status) {
     case 'pending':
     case 'generating':
@@ -343,7 +352,26 @@ export function normalizeSynopsisGenerationState(raw: unknown): SynopsisGenerati
       if (message.length === 0 || message.length > 300) {
         throw new Error('Synopsis generation error message must contain 1-300 characters')
       }
-      return { status: 'error', message }
+      const code = candidate.code === 'generation-failed'
+        || candidate.code === 'preflight-missing-bases'
+        ? candidate.code
+        : undefined
+      const missingBases = Array.isArray(candidate.missingBases)
+        ? candidate.missingBases.filter((basis): basis is import('@muses/writing-contracts').SynopsisCoverageBasis =>
+            basis === 'titleExplanation'
+            || basis === 'crisis'
+            || basis === 'cheatMechanism'
+            || basis === 'hook')
+        : undefined
+      if (code === 'preflight-missing-bases' && (!missingBases || missingBases.length === 0)) {
+        throw new Error('Synopsis preflight error requires missingBases')
+      }
+      return {
+        status: 'error',
+        message,
+        ...(code ? { code } : {}),
+        ...(missingBases && missingBases.length > 0 ? { missingBases } : {}),
+      }
     }
     default:
       throw new Error('Synopsis generation status is invalid')
@@ -359,6 +387,9 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   const synopsisCandidates = candidate.synopsisCandidates === undefined
     ? undefined
     : SynopsisCandidateSetReadSchema.parse(candidate.synopsisCandidates)
+  const synopsisWorkset = candidate.synopsisWorkset === undefined
+    ? undefined
+    : SynopsisWorksetSchema.parse(candidate.synopsisWorkset)
   const synopsisGeneration = candidate.synopsisGeneration === undefined
     ? undefined
     : normalizeSynopsisGenerationState(candidate.synopsisGeneration)
@@ -395,6 +426,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
       activeRevision: activeRev.version,
       architectOutput: attachRawResponse(activeRev.content, rawResponse),
       ...(synopsisCandidates ? { synopsisCandidates } : {}),
+      ...(synopsisWorkset ? { synopsisWorkset } : {}),
       ...(synopsisGeneration ? { synopsisGeneration } : {}),
       ...(rawResponse !== undefined ? { rawResponse } : {}),
       auditReport: activeRev.auditReport ?? null,
@@ -421,6 +453,7 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
     ...candidate,
     architectOutput,
     ...(synopsisCandidates ? { synopsisCandidates } : {}),
+    ...(synopsisWorkset ? { synopsisWorkset } : {}),
     ...(synopsisGeneration ? { synopsisGeneration } : {}),
     ...(rawResponse !== undefined ? { rawResponse } : {}),
     revisions: [revision],
@@ -579,6 +612,9 @@ function parseDraftProgress(raw: unknown): DraftProgress {
     const synopsisCandidateSet = progress.synopsisCandidateSet === undefined
       ? undefined
       : SynopsisCandidateSetReadSchema.parse(progress.synopsisCandidateSet)
+    const synopsisWorkset = progress.synopsisWorkset === undefined
+      ? undefined
+      : SynopsisWorksetSchema.parse(progress.synopsisWorkset)
     const openingContract = progress.openingContract === undefined
       ? undefined
       : ArchitectOpeningContractSchema.parse(progress.openingContract)
@@ -589,6 +625,7 @@ function parseDraftProgress(raw: unknown): DraftProgress {
       activeField: progress.activeField as DraftProgressV2['activeField'],
       ...(synopsisSubmission !== undefined ? { synopsisSubmission } : {}),
       ...(synopsisCandidateSet !== undefined ? { synopsisCandidateSet } : {}),
+      ...(synopsisWorkset !== undefined ? { synopsisWorkset } : {}),
       ...(openingContract !== undefined ? { openingContract } : {}),
       ...(semanticCheckpoints !== undefined
         ? { semanticCheckpoints }
@@ -893,9 +930,11 @@ export class BookBibleDraftStore {
       readonly expectedRevision: number
       readonly expectedBinding: SynopsisWorksetBinding
       readonly candidateSet: SynopsisCandidateSetV3
+      readonly workset: SynopsisWorkset
     },
   ): BookBibleDraft {
     const candidateSet = SynopsisCandidateSetV3Schema.parse(input.candidateSet)
+    const workset = SynopsisWorksetSchema.parse(input.workset)
     const bindingsMatch =
       candidateSet.worksetBinding.compilerVersion === input.expectedBinding.compilerVersion
       && candidateSet.worksetBinding.worksetDigest === input.expectedBinding.worksetDigest
@@ -906,6 +945,16 @@ export class BookBibleDraftStore {
       )
     if (!bindingsMatch) {
       throw new Error('Synopsis candidate registration rejected: Workset binding mismatch')
+    }
+    const worksetBindingMatches =
+      workset.compilerVersion === input.expectedBinding.compilerVersion
+      && workset.worksetDigest === input.expectedBinding.worksetDigest
+      && workset.sourceRevisionRefs.length === input.expectedBinding.sourceRevisionRefs.length
+      && workset.sourceRevisionRefs.every(
+        (ref, refIndex) => ref === input.expectedBinding.sourceRevisionRefs[refIndex],
+      )
+    if (!worksetBindingMatches) {
+      throw new Error('Synopsis candidate registration rejected: Workset snapshot mismatch')
     }
 
     const draft = this.readStoredDraft(bookRoot, index)
@@ -922,7 +971,11 @@ export class BookBibleDraftStore {
       )
     }
 
-    return this.write(bookRoot, { ...draft, synopsisCandidates: candidateSet })
+    return this.write(bookRoot, {
+      ...draft,
+      synopsisCandidates: candidateSet,
+      synopsisWorkset: workset,
+    })
   }
 
   /**
@@ -964,7 +1017,11 @@ export class BookBibleDraftStore {
     }
 
     if (progress && 'schemaVersion' in progress && progressCandidates) {
-      const { synopsisCandidateSet: _consumed, ...rest } = progress
+      const {
+        synopsisCandidateSet: _consumed,
+        synopsisWorkset: _consumedWorkset,
+        ...rest
+      } = progress
       this.atomicWriteJson(
         this.progressPathFor(bookRoot, index),
         parseDraftProgress({
@@ -974,7 +1031,11 @@ export class BookBibleDraftStore {
       )
     }
     if (draftCandidates) {
-      const { synopsisCandidates: _consumed, ...rest } = stored
+      const {
+        synopsisCandidates: _consumed,
+        synopsisWorkset: _consumedWorkset,
+        ...rest
+      } = stored
       this.write(bookRoot, rest)
     }
     return 'consumed'
@@ -1109,7 +1170,11 @@ export class BookBibleDraftStore {
   appendRevision(bookRoot: string, index: number, revision: DraftRevision): void {
     const draft = this.read(bookRoot, index)
     if (!draft) throw new Error(`BookBibleDraftStore: draft ${index} not found`)
-    const { synopsisCandidates: _droppedCandidates, ...draftWithoutCandidates } = draft
+    const {
+      synopsisCandidates: _droppedCandidates,
+      synopsisWorkset: _droppedWorkset,
+      ...draftWithoutCandidates
+    } = draft
     const content = editableContent(parseDraftContent(revision.content))
     assertSameFoundationVersion(editableContent(draft.architectOutput), content)
     const nextRevision = { ...revision, content }
@@ -1128,7 +1193,11 @@ export class BookBibleDraftStore {
     }
     const progress = this.readProgress(bookRoot, index)
     if (progress && 'schemaVersion' in progress && progress.synopsisCandidateSet) {
-      const { synopsisCandidateSet: _droppedProgressCandidates, ...rest } = progress
+      const {
+        synopsisCandidateSet: _droppedProgressCandidates,
+        synopsisWorkset: _droppedProgressWorkset,
+        ...rest
+      } = progress
       this.atomicWriteJson(
         this.progressPathFor(bookRoot, index),
         parseDraftProgress({
@@ -1706,6 +1775,9 @@ export class BookBibleDraftStore {
         architectOutput,
         ...(progress.synopsisCandidateSet
           ? { synopsisCandidates: progress.synopsisCandidateSet }
+          : {}),
+        ...(progress.synopsisWorkset
+          ? { synopsisWorkset: progress.synopsisWorkset }
           : {}),
         status: 'pending',
       })

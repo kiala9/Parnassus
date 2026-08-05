@@ -145,6 +145,18 @@ function synopsisInput(
     ...(options.legacy ? {} : { openingContract: openingContractParams }),
     openingVolume,
     codexEntries,
+    pendingHooks: [{
+      id: "H001",
+      description: "门派高层与旧案真凶之间的关系",
+      type: "mystery",
+      status: "planted",
+      startChapter: 1,
+      lastAdvancedChapter: 1,
+      expectedPayoff: "揭开高层与真凶的交易",
+      payoffTiming: "mid-arc",
+      coreHook: true,
+      notes: "",
+    }],
     revisionRefs: {
       book: "book:test",
       draft: "draft:1:revision:1",
@@ -266,7 +278,7 @@ function extractSharedProseQualityFragment(prompt: string): string {
 
 describe("SynopsisAgent", () => {
   it("assembles the exact same canonical prose-quality bytes as Writer", () => {
-    const canonicalFragment = loadPromptFragment("zh", "writer-prose-quality");
+    const canonicalFragment = loadPromptFragment("zh", "shared-prose-quality");
     const writerPrompt = new WriterPromptProbe().systemPrompt();
     const synopsisPrompt = new SynopsisPromptProbe().systemPrompt();
     const writerFragment = extractSharedProseQualityFragment(writerPrompt);

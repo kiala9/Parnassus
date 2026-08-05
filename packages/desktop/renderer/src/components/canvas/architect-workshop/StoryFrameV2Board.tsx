@@ -20,7 +20,9 @@ import {
 import type {
   SynopsisCandidateId,
   SynopsisCandidateSetRead,
+  SynopsisCoverageBasis,
   SynopsisSubmission,
+  SynopsisWorkset,
   StoryFrameCard,
   StoryFrameCardId,
   StoryFrameDocumentV2,
@@ -28,6 +30,11 @@ import type {
   StoryFrameSemanticTarget,
 } from '@muses/writing-contracts'
 import {
+  countSynopsisVisibleCharacters,
+  SYNOPSIS_HARD_MAX_CHARS,
+  SYNOPSIS_HARD_MIN_CHARS,
+  SYNOPSIS_TARGET_MAX_CHARS,
+  SYNOPSIS_TARGET_MIN_CHARS,
   STORY_FRAME_CARD_ORDER,
 } from '@muses/writing-contracts'
 import { centerElementLocally } from './local-scroll.js'
@@ -39,6 +46,10 @@ import {
   useWorkshopRewriteTrace,
 } from './SectionAnnotationEditor.js'
 import type { SectionRewriteTarget } from './useSectionRewrite.js'
+import {
+  synopsisCoverageSources,
+  synopsisFocusLabels,
+} from './synopsis-evidence-presentation.js'
 import './story-frame-v2.css'
 
 /** Locate nearest Workshop section canvas (only allowed scroll owner). */
@@ -200,12 +211,17 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisReadOnly?: boolean
   readonly synopsisProposal?: SynopsisReviewCandidate | null
   readonly synopsisCandidateSet?: SynopsisCandidateSetRead | null
+  readonly synopsisCandidateWorkset?: SynopsisWorkset | null
   readonly synopsisCandidateId?: SynopsisCandidateId
+  readonly synopsisCandidateStale?: boolean
+  readonly synopsisPreflightMissingBases?: readonly SynopsisCoverageBasis[]
   readonly synopsisAiBusy?: boolean
   readonly synopsisAiError?: string | null
   readonly onSynopsisChange?: (value: string) => void
   readonly onSynopsisAiRevise?: () => void
   readonly onSynopsisAiRetry?: () => void
+  readonly onSynopsisCandidateRegenerate?: () => void
+  readonly onSynopsisPreflightFix?: (basis?: SynopsisCoverageBasis) => void
   readonly onSynopsisProposalAccept?: () => void
   readonly onSynopsisProposalDismiss?: () => void
   readonly onSynopsisCandidateSelect?: (id: SynopsisCandidateId) => void
@@ -238,6 +254,27 @@ export interface SynopsisCoverageStatus {
 type SynopsisReviewCandidate =
   | SynopsisSubmission
   | SynopsisCandidateSetRead['candidates'][number]
+
+export interface SynopsisLengthState {
+  readonly count: number
+  readonly tone: 'ideal' | 'soft' | 'hard'
+  readonly label: string
+}
+
+export function synopsisLengthState(text: string): SynopsisLengthState {
+  const count = countSynopsisVisibleCharacters(text)
+  if (count < SYNOPSIS_HARD_MIN_CHARS || count > SYNOPSIS_HARD_MAX_CHARS) {
+    return { count, tone: 'hard', label: `${SYNOPSIS_HARD_MIN_CHARS}–${SYNOPSIS_HARD_MAX_CHARS} 硬边界` }
+  }
+  if (count >= SYNOPSIS_TARGET_MIN_CHARS && count <= SYNOPSIS_TARGET_MAX_CHARS) {
+    return { count, tone: 'ideal', label: `${SYNOPSIS_TARGET_MIN_CHARS}–${SYNOPSIS_TARGET_MAX_CHARS} 理想区间` }
+  }
+  return {
+    count,
+    tone: 'soft',
+    label: count < SYNOPSIS_TARGET_MIN_CHARS ? '可用，但略短' : '可用，但略长',
+  }
+}
 
 const SYNOPSIS_COVERAGE_LABELS: ReadonlyArray<{
   key: keyof SynopsisCoverageStatus
@@ -283,12 +320,17 @@ function SynopsisPanel(props: {
   readOnly: boolean
   proposal?: SynopsisReviewCandidate | null
   candidateSet?: SynopsisCandidateSetRead | null
+  candidateWorkset?: SynopsisWorkset | null
   candidateId?: SynopsisCandidateId
+  candidateStale?: boolean
+  preflightMissingBases?: readonly SynopsisCoverageBasis[]
   aiBusy?: boolean
   aiError?: string | null
   onChange?: (value: string) => void
   onAiRevise?: () => void
   onAiRetry?: () => void
+  onCandidateRegenerate?: () => void
+  onPreflightFix?: (basis?: SynopsisCoverageBasis) => void
   onProposalAccept?: () => void
   onProposalDismiss?: () => void
   onCandidateSelect?: (id: SynopsisCandidateId) => void
@@ -317,6 +359,16 @@ function SynopsisPanel(props: {
   )
   const titleId = `${props.idPrefix}-sf-card-title-synopsis`
   const [proposalView, setProposalView] = useState<RxView>('new')
+  const proposalLength = props.proposal && props.candidateSet?.schemaVersion === 3
+    ? synopsisLengthState(props.proposal.text)
+    : null
+  const selectedV3Candidate = props.candidateSet?.schemaVersion === 3
+    ? props.candidateSet.candidates.find((candidate) => candidate.id === props.candidateId)
+      ?? props.candidateSet.candidates[0]
+    : null
+  const focusLabels = selectedV3Candidate
+    ? synopsisFocusLabels(selectedV3Candidate, props.candidateWorkset)
+    : []
   const proposalCoverageText = useCallback((
     key: keyof SynopsisCoverageStatus,
   ): string => {
@@ -348,7 +400,10 @@ function SynopsisPanel(props: {
         terminalStatus: 'complete',
         changes: [],
         view: proposalView,
-        charCount: Math.max(props.text.length, props.proposal.text.length),
+        charCount: Math.max(
+          countSynopsisVisibleCharacters(props.text),
+          countSynopsisVisibleCharacters(props.proposal.text),
+        ),
         candidate: props.proposal.text,
         originalText: props.text.trim() || '（原稿为空）',
         anchor: { matchQuality: 'none' },
@@ -381,7 +436,9 @@ function SynopsisPanel(props: {
             (candidate) => candidate.id === props.candidateId,
           )?.presentation ?? props.candidateSet.candidates[0]!.presentation
         ]}`
-        : ''
+        : focusLabels.length > 0
+          ? ` · ${focusLabels.join(' → ')}`
+          : ' · 动态焦点'
     }`
     : ''
 
@@ -430,7 +487,18 @@ function SynopsisPanel(props: {
           className="sf-v2-synopsis-proposal"
           role="region"
           aria-label="AI 简介修订提案"
+          data-stale={props.candidateStale ? 'true' : 'false'}
         >
+          {props.candidateStale ? (
+            <div className="sf-v2-synopsis-stale" role="status">
+              <span><strong>旧候选已过期</strong> · 当前 Architect 材料已经变化，旧稿仅供对照。</span>
+              {props.onCandidateRegenerate ? (
+                <button type="button" disabled={props.aiBusy} onClick={props.onCandidateRegenerate}>
+                  {props.aiBusy ? '生成中…' : '按当前材料重新生成'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="sf-v2-synopsis-review-controls">
             {props.candidateSet ? (
               <div
@@ -438,22 +506,40 @@ function SynopsisPanel(props: {
                 role="tablist"
                 aria-label="简介候选"
               >
-                {props.candidateSet.candidates.map((candidate) => (
-                  <button
-                    key={candidate.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={props.candidateId === candidate.id}
-                    data-active={props.candidateId === candidate.id ? 'true' : 'false'}
-                    onClick={() => props.onCandidateSelect?.(candidate.id)}
-                  >
-                    <b>{candidate.id}</b>
-                    {props.candidateSet?.schemaVersion === 2 && 'presentation' in candidate ? (
-                      <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
-                    ) : null}
-                  </button>
-                ))}
+                {props.candidateSet.candidates.map((candidate) => {
+                  const candidateFocus = props.candidateSet?.schemaVersion === 3
+                    && 'focusOrder' in candidate
+                    ? synopsisFocusLabels(candidate, props.candidateWorkset)
+                    : []
+                  return (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={props.candidateId === candidate.id}
+                      data-active={props.candidateId === candidate.id ? 'true' : 'false'}
+                      onClick={() => props.onCandidateSelect?.(candidate.id)}
+                      title={candidateFocus.length > 0 ? candidateFocus.join(' → ') : undefined}
+                    >
+                      <b>{candidate.id}</b>
+                      {props.candidateSet?.schemaVersion === 2 && 'presentation' in candidate ? (
+                        <span>{SYNOPSIS_PRESENTATION_LABELS[candidate.presentation]}</span>
+                      ) : props.candidateSet?.schemaVersion === 3 ? (
+                        <span>{candidateFocus.join(' → ') || '证据焦点缺失'}</span>
+                      ) : null}
+                    </button>
+                  )
+                })}
               </div>
+            ) : null}
+            {proposalLength ? (
+              <span
+                className="sf-v2-synopsis-length"
+                data-tone={proposalLength.tone}
+                title={`简介目标 ${SYNOPSIS_TARGET_MIN_CHARS}–${SYNOPSIS_TARGET_MAX_CHARS} 字，硬边界 ${SYNOPSIS_HARD_MIN_CHARS}–${SYNOPSIS_HARD_MAX_CHARS} 字`}
+              >
+                {proposalLength.count} 字 · {proposalLength.label}
+              </span>
             ) : null}
             <RedactionToolbar
               phase="done"
@@ -465,6 +551,14 @@ function SynopsisPanel(props: {
               onReject={proposalTarget.onRestore}
               onStop={proposalTarget.onStop}
               onRetry={proposalTarget.onRetry}
+              acceptDisabled={Boolean(
+                props.candidateStale || proposalLength?.tone === 'hard',
+              )}
+              error={props.candidateStale
+                ? '候选已过期，请按当前材料重新生成'
+                : proposalLength?.tone === 'hard'
+                  ? `简介必须在 ${SYNOPSIS_HARD_MIN_CHARS}–${SYNOPSIS_HARD_MAX_CHARS} 字之间`
+                  : undefined}
               ariaLabel="AI 简介候选"
               acceptLabel="采用"
               retryLabel="重生成"
@@ -490,12 +584,41 @@ function SynopsisPanel(props: {
                 <strong>Agent 门禁 · 4/4</strong>
               </header>
               <dl>
-                {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => (
-                  <div key={key}>
-                    <dt><span aria-hidden="true">✓</span>{label}</dt>
-                    <dd>{proposalCoverageText(key).trim() || '已覆盖'}</dd>
-                  </div>
-                ))}
+                {SYNOPSIS_COVERAGE_LABELS.map(({ key, label }) => {
+                  const sources = selectedV3Candidate
+                    ? synopsisCoverageSources(
+                        selectedV3Candidate,
+                        key,
+                        props.candidateWorkset,
+                      )
+                    : []
+                  return (
+                    <div key={key}>
+                      <dt><span aria-hidden="true">✓</span>{label}</dt>
+                      <dd>
+                        <p>{proposalCoverageText(key).trim() || '已覆盖'}</p>
+                        {selectedV3Candidate ? (
+                          <details className="sf-v2-synopsis-evidence-sources">
+                            <summary>
+                              {sources.length > 0
+                                ? `${sources.length} 项来源证据`
+                                : '来源快照不可用'}
+                            </summary>
+                            {sources.map((source) => (
+                              <article key={source.ref}>
+                                <header>
+                                  <strong>{source.label}</strong>
+                                  <span>{source.typeLabel} · {source.sourceLabel}</span>
+                                </header>
+                                <p>{source.text}</p>
+                              </article>
+                            ))}
+                          </details>
+                        ) : null}
+                      </dd>
+                    </div>
+                  )
+                })}
               </dl>
             </aside>
           </div>
@@ -529,8 +652,28 @@ function SynopsisPanel(props: {
 
       {props.aiError ? (
         <div className="sf-v2-synopsis-error" role="alert">
-          <span>{props.aiError}</span>
-          {props.onAiRetry ? (
+          <span>
+            {props.aiError}
+            {props.preflightMissingBases && props.preflightMissingBases.length > 0 ? (
+              <span className="sf-v2-synopsis-preflight-bases">
+                {props.preflightMissingBases.map((basis) => (
+                  <button
+                    key={basis}
+                    type="button"
+                    onClick={() => props.onPreflightFix?.(basis)}
+                  >
+                    {SYNOPSIS_COVERAGE_LABELS.find((item) => item.key === basis)?.label ?? basis}
+                  </button>
+                ))}
+              </span>
+            ) : null}
+          </span>
+          {props.preflightMissingBases && props.preflightMissingBases.length > 0
+            && props.onPreflightFix ? (
+              <button type="button" onClick={() => props.onPreflightFix?.()}>
+                返回 Architect 补充结构
+              </button>
+            ) : props.onAiRetry ? (
             <button type="button" disabled={props.aiBusy} onClick={props.onAiRetry}>
               {props.aiBusy ? '重试中…' : '只重试简介'}
             </button>
@@ -1128,12 +1271,17 @@ export function StoryFrameV2Board({
   synopsisReadOnly = false,
   synopsisProposal = null,
   synopsisCandidateSet = null,
+  synopsisCandidateWorkset = null,
   synopsisCandidateId = 'A',
+  synopsisCandidateStale = false,
+  synopsisPreflightMissingBases = [],
   synopsisAiBusy = false,
   synopsisAiError = null,
   onSynopsisChange,
   onSynopsisAiRevise,
   onSynopsisAiRetry,
+  onSynopsisCandidateRegenerate,
+  onSynopsisPreflightFix,
   onSynopsisProposalAccept,
   onSynopsisProposalDismiss,
   onSynopsisCandidateSelect,
@@ -1457,7 +1605,10 @@ export function StoryFrameV2Board({
                 readOnly={synopsisReadOnly}
                 proposal={synopsisProposal}
                 candidateSet={synopsisCandidateSet}
+                candidateWorkset={synopsisCandidateWorkset}
                 candidateId={synopsisCandidateId}
+                candidateStale={synopsisCandidateStale}
+                preflightMissingBases={synopsisPreflightMissingBases}
                 aiBusy={synopsisAiBusy}
                 aiError={synopsisAiError}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
@@ -1465,6 +1616,12 @@ export function StoryFrameV2Board({
                 {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
                 {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
                 {...(onSynopsisAiRetry ? { onAiRetry: onSynopsisAiRetry } : {})}
+                {...(onSynopsisCandidateRegenerate
+                  ? { onCandidateRegenerate: onSynopsisCandidateRegenerate }
+                  : {})}
+                {...(onSynopsisPreflightFix
+                  ? { onPreflightFix: onSynopsisPreflightFix }
+                  : {})}
                 {...(onSynopsisProposalAccept
                   ? { onProposalAccept: onSynopsisProposalAccept }
                   : {})}

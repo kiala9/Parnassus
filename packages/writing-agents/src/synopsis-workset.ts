@@ -3,6 +3,7 @@ import {
   normalizeSynopsisComparisonText,
   type ArchitectCodexEntries,
   type ArchitectOpeningContract,
+  type HookDocumentV1,
   type SynopsisCoverageBasis,
   type SynopsisWorkset,
   type SynopsisWorksetItem,
@@ -11,7 +12,7 @@ import {
 } from "@muses/writing-contracts";
 import { hashString } from "@muses/writing-core";
 
-export const SYNOPSIS_WORKSET_COMPILER_VERSION = "synopsis-workset@3.0.0";
+export const SYNOPSIS_WORKSET_COMPILER_VERSION = "synopsis-workset@3.1.0";
 
 export interface SynopsisWorksetRevisionRefs {
   readonly book: string;
@@ -29,6 +30,7 @@ export interface SynopsisWorksetSourceInput {
   readonly openingContract?: ArchitectOpeningContract;
   readonly openingVolume: VolumeMapVolumeV1;
   readonly codexEntries: ArchitectCodexEntries;
+  readonly pendingHooks?: readonly HookDocumentV1[];
   readonly revisionRefs: SynopsisWorksetRevisionRefs;
 }
 
@@ -108,6 +110,70 @@ function sourceRevisionRef(
 
 function compareStableText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+interface ArchitectureSource {
+  readonly item: SynopsisWorksetItem;
+  readonly matches: (reference: string) => boolean;
+  readonly disclosable: boolean;
+}
+
+function normalizedArchitectureRef(reference: string): string {
+  return normalizeSynopsisComparisonText(reference).replace(/\s+/g, "");
+}
+
+function storyFrameReferenceMatches(
+  reference: string,
+  card: StoryFrameDocumentV2["cards"][number],
+  index: number,
+): boolean {
+  const ref = normalizedArchitectureRef(reference);
+  if (!ref.startsWith("story_frame")) return false;
+  const cardPrefixes = [
+    `story_frame.cards[${index}]`,
+    `story_frame.cards.${card.id}`,
+    `story_frame.${card.id}`,
+  ];
+  const prefix = cardPrefixes.find((candidate) =>
+    ref === candidate || ref.startsWith(`${candidate}.`)
+  );
+  if (!prefix) return false;
+  if (ref === prefix) return true;
+  const field = ref.slice(prefix.length + 1).split(".")[0];
+  return Object.keys(card).includes(field ?? "");
+}
+
+function openingVolumeReferenceMatches(
+  reference: string,
+  volume: VolumeMapVolumeV1,
+): boolean {
+  const ref = normalizedArchitectureRef(reference);
+  if (!ref.startsWith("volume_map")) return false;
+  return ref === "volume_map"
+    || ref.includes("volumes[0]")
+    || ref.includes(`volumes.${volume.id}`)
+    || ref.includes(`volumes[id=${JSON.stringify(volume.id)}]`)
+    || Object.keys(volume).some((field) => field !== "id" && ref.endsWith(`.${field}`));
+}
+
+function codexReferenceMatches(
+  reference: string,
+  entry: ArchitectCodexEntries[number],
+  entryIndex: number,
+): boolean {
+  const ref = normalizedArchitectureRef(reference);
+  return ref === entry.id
+    || ref === `codex_entries.${entry.id}`
+    || ref === `codex_entries[${entryIndex}]`
+    || ref === `codex_entries[${JSON.stringify(entry.id)}]`
+    || (ref === "codex_entries.cheat" && entry.kind === "cheat");
+}
+
+function pendingHookReferenceMatches(reference: string, hook: HookDocumentV1): boolean {
+  const ref = normalizedArchitectureRef(reference);
+  return ref === `pending_hooks.${hook.id}`
+    || ref === `pending_hooks[${JSON.stringify(hook.id)}]`
+    || ref === `pending_hooks[id=${JSON.stringify(hook.id)}]`;
 }
 
 function makeItem(
@@ -207,20 +273,12 @@ function compactPublicCodexEntry(
 function publicCodexItems(
   input: SynopsisWorksetSourceInput,
 ): readonly SynopsisWorksetItem[] {
-  const referencesCodexEntry = (
-    reference: string,
-    entryId: string,
-    entryIndex: number,
-  ): boolean => reference === entryId
-    || reference === `codex_entries.${entryId}`
-    || reference === `codex_entries[${entryIndex}]`
-    || reference === `codex_entries[${JSON.stringify(entryId)}]`;
   const referencedIds = new Set(
     input.codexEntries
       .filter((entry, entryIndex) =>
         input.openingContract?.promises.some((promise) =>
           promise.architectureRefs.some((reference) =>
-            referencesCodexEntry(reference, entry.id, entryIndex),
+            codexReferenceMatches(reference, entry, entryIndex),
           ),
         ) ?? false,
       )
@@ -273,6 +331,7 @@ export function compileSynopsisWorkset(
     .filter((ref) => ref.length > 0)
     .sort();
   const items: SynopsisWorksetItem[] = [];
+  const architectureSources: ArchitectureSource[] = [];
   const push = (item: SynopsisWorksetItem | undefined): void => {
     if (item) items.push(item);
   };
@@ -295,29 +354,8 @@ export function compileSynopsisWorkset(
     }, input.revisionRefs));
   }
 
-  for (const promise of [...(input.openingContract?.promises ?? [])].sort(
-    (left, right) =>
-      (OPENING_PROMISE_ORDER[left.kind] ?? Number.MAX_SAFE_INTEGER)
-        - (OPENING_PROMISE_ORDER[right.kind] ?? Number.MAX_SAFE_INTEGER)
-      || compareStableText(left.id, right.id),
-  )) {
-    const publicClaim = normalizeSynopsisComparisonText(promise.claim);
-    if (publicClaim.length === 0) continue;
-    push(makeItem({
-      kind: "opening-promise",
-      source: "opening-contract",
-      label: `开篇承诺: ${promise.kind}`,
-      path: `opening_contract.promises[id=${JSON.stringify(promise.id)}]`,
-      text: {
-        claim: publicClaim,
-        kind: promise.kind,
-      },
-      coverageBases: promiseBasis(promise.kind),
-    }, input.revisionRefs));
-  }
-
-  input.storyFrameDocument.cards.slice(0, 3).forEach((card, index) => {
-    push(makeItem({
+  input.storyFrameDocument.cards.forEach((card, index) => {
+    const item = makeItem({
       kind: "story-frame",
       source: "story-frame",
       label: `Story Frame: ${card.id}`,
@@ -328,10 +366,17 @@ export function compileSynopsisWorkset(
         : card.id === "stage_layers"
           ? ["hook"]
           : [],
-    }, input.revisionRefs));
+    }, input.revisionRefs);
+    if (item) {
+      architectureSources.push({
+        item,
+        matches: (reference) => storyFrameReferenceMatches(reference, card, index),
+        disclosable: index < 3,
+      });
+    }
   });
 
-  push(makeItem({
+  const openingVolumeItem = makeItem({
     kind: "opening-volume",
     source: "opening-volume",
     label: `开篇卷: ${input.openingVolume.title}`,
@@ -345,9 +390,113 @@ export function compileSynopsisWorkset(
       title: input.openingVolume.title,
     },
     coverageBases: ["crisis", "hook"],
-  }, input.revisionRefs));
+  }, input.revisionRefs);
+  if (openingVolumeItem) {
+    architectureSources.push({
+      item: openingVolumeItem,
+      matches: (reference) => openingVolumeReferenceMatches(reference, input.openingVolume),
+      disclosable: true,
+    });
+  }
 
-  items.push(...publicCodexItems(input));
+  const publicCodex = publicCodexItems(input);
+  for (const item of publicCodex) {
+    const entryIndex = input.codexEntries.findIndex((entry) =>
+      item.provenance.path.includes(JSON.stringify(entry.id))
+    );
+    const entry = input.codexEntries[entryIndex];
+    if (entry) {
+      architectureSources.push({
+        item,
+        matches: (reference) => codexReferenceMatches(reference, entry, entryIndex),
+        disclosable: true,
+      });
+    }
+  }
+
+  const referencedHookIds = new Set(
+    (input.openingContract?.promises ?? []).flatMap((promise) =>
+      (input.pendingHooks ?? [])
+        .filter((hook) => promise.architectureRefs.some((reference) =>
+          pendingHookReferenceMatches(reference, hook)
+        ))
+        .map((hook) => hook.id)
+    ),
+  );
+  for (const hook of [...(input.pendingHooks ?? [])]
+    .filter((item) => referencedHookIds.has(item.id))
+    .sort((left, right) => compareStableText(left.id, right.id))) {
+    const item = makeItem({
+      kind: "pending-hook",
+      source: "pending-hooks",
+      label: `伏笔: ${hook.description}`,
+      path: `pending_hooks[id=${JSON.stringify(hook.id)}]`,
+      text: {
+        description: hook.description,
+        expectedPayoff: hook.expectedPayoff,
+        id: hook.id,
+        payoffTiming: hook.payoffTiming,
+      },
+      coverageBases: ["hook"],
+    }, input.revisionRefs);
+    if (item) {
+      architectureSources.push({
+        item,
+        matches: (reference) => pendingHookReferenceMatches(reference, hook),
+        disclosable: true,
+      });
+    }
+  }
+
+  const sortedPromises = [...(input.openingContract?.promises ?? [])].sort(
+    (left, right) =>
+      (OPENING_PROMISE_ORDER[left.kind] ?? Number.MAX_SAFE_INTEGER)
+        - (OPENING_PROMISE_ORDER[right.kind] ?? Number.MAX_SAFE_INTEGER)
+      || compareStableText(left.id, right.id),
+  );
+  const resolvedPromises = sortedPromises.filter((promise) =>
+    normalizeSynopsisComparisonText(promise.claim).length > 0
+    && promise.architectureRefs.every((reference) =>
+      architectureSources.some((source) => source.matches(reference))
+    )
+  );
+  for (const promise of sortedPromises) {
+    const publicClaim = normalizeSynopsisComparisonText(promise.claim);
+    if (publicClaim.length === 0) continue;
+    const resolved = resolvedPromises.includes(promise);
+    push(makeItem({
+      kind: "opening-promise",
+      source: "opening-contract",
+      label: `开篇承诺: ${promise.kind}`,
+      path: `opening_contract.promises[id=${JSON.stringify(promise.id)}]`,
+      text: {
+        claim: publicClaim,
+        kind: promise.kind,
+      },
+      coverageBases: resolved ? promiseBasis(promise.kind) : [],
+    }, input.revisionRefs));
+  }
+
+  const basesByItemRef = new Map<string, Set<SynopsisCoverageBasis>>();
+  for (const promise of resolvedPromises) {
+    for (const reference of promise.architectureRefs) {
+      for (const source of architectureSources) {
+        if (!source.matches(reference)) continue;
+        const bases = basesByItemRef.get(source.item.ref) ?? new Set<SynopsisCoverageBasis>();
+        for (const basis of promiseBasis(promise.kind)) bases.add(basis);
+        basesByItemRef.set(source.item.ref, bases);
+      }
+    }
+  }
+  for (const source of architectureSources) {
+    if (!source.disclosable) continue;
+    const dynamicBases = basesByItemRef.get(source.item.ref) ?? new Set<SynopsisCoverageBasis>();
+    const coverageBases = [...new Set([
+      ...source.item.coverageBases,
+      ...dynamicBases,
+    ])];
+    items.push({ ...source.item, coverageBases });
+  }
 
   if (input.currentSynopsis !== undefined) {
     push(makeItem({
