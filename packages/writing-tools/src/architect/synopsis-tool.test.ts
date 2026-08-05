@@ -397,6 +397,47 @@ describe("context-bound submit_synopsis_candidates V3", () => {
     ]));
   });
 
+  it("rejects deterministic AI-flavor patterns before a V3 candidate reaches review", () => {
+    const cases = [
+      {
+        text: V3_TEXT.replace(
+          "旧案簿能让矛盾证词浮出残墨",
+          "这不是弑神宣言，而是把神拖回可质询的程序——旧案簿能让矛盾证词浮出残墨",
+        ),
+        labels: ["不是……而是", "破折号"],
+      },
+      {
+        text: V3_TEXT.replace(
+          "宗门正在灭口",
+          "这里没有答案，只有一条冷硬反馈：宗门正在灭口",
+        ),
+        labels: ["没有……只有"],
+      },
+      {
+        text: V3_TEXT.replace(
+          "宗门正在灭口",
+          "当前处境的核心风险是宗门正在灭口",
+        ),
+        labels: ["分析报告式术语"],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const set = validV3Set();
+      set.candidates[0].text = testCase.text;
+      const outcome = runTool(createSubmitSynopsisCandidatesV3Tool(v3Workset()), set);
+
+      expect(outcome.ok).toBe(false);
+      if (outcome.ok) continue;
+      const styleError = outcome.errors.find((error) => error.path === "candidates[0].text");
+      expect(styleError?.got).toEqual(expect.stringContaining(testCase.labels[0]!));
+      for (const label of testCase.labels) {
+        expect(styleError?.got).toContain(label);
+      }
+      expect(styleError?.fix).toContain("不要只替换连接词");
+    }
+  });
+
   it("rejects hidden refs and refs unsupported for their claimed basis", () => {
     const set = validV3Set();
     set.candidates[0].coverage.hook.itemRefs = ["ref:hook", "ref:hidden"];

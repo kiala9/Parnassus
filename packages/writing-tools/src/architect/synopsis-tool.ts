@@ -44,6 +44,28 @@ const INTERNAL_META_PATTERNS: ReadonlyArray<{
   },
 ];
 
+const SYNOPSIS_AI_STYLE_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly label: string;
+}> = [
+  {
+    pattern: /不是[^。！？\n]{0,48}(?:(?:，|,)?而是|(?:，|,)\s*是)/,
+    label: "“不是……而是……”式对照句",
+  },
+  {
+    pattern: /没有[^。！？\n]{0,36}(?:，|,)?只有/,
+    label: "“没有……只有……”式口号句",
+  },
+  {
+    pattern: /—/,
+    label: "破折号",
+  },
+  {
+    pattern: /核心动机|信息边界|信息落差|核心风险|利益最大化|当前处境/,
+    label: "分析报告式术语",
+  },
+];
+
 function normalizeEvidence(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
@@ -259,6 +281,20 @@ function validateV3Candidate(
       expected: "可直接上架、只呈现故事内信息的网文简介",
       got: `出现${metaHits.join("、")}`,
       fix: "改写成主角正在面对的具体局面；不要泄露策划字段、卷纲或终局",
+    });
+  }
+  const styleHits = SYNOPSIS_AI_STYLE_PATTERNS.flatMap(({ pattern, label }) => {
+    const match = normalizedText.match(pattern);
+    return match?.[0] ? [{ label, excerpt: match[0] }] : [];
+  });
+  if (styleHits.length > 0) {
+    errors.push({
+      path: `${prefix}text`,
+      expected: "不含可判定 AI 套路句、破折号或分析报告术语的自然中文简介",
+      got: styleHits
+        .map(({ label, excerpt }) => `${label}：“${excerpt}”`)
+        .join("；"),
+      fix: "重写命中句，用具体动作、处境、选择或代价承载信息；不要只替换连接词",
     });
   }
 

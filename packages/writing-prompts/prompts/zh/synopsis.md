@@ -1,6 +1,6 @@
 ---
 agent: synopsis
-version: 0.3.1
+version: 0.3.2
 language: zh
 domain: webnovel
 summary: 中文网文上架简介 V3 三候选协议
@@ -18,6 +18,7 @@ lineage: standalone Synopsis Agent · Workset-bound candidate set v3
 - 情绪必须从**具体事实 → 角色选择 → 选择的代价 → 尚未解决的问题**中挣得；问题可以用陈述句留下，不必硬凹问号。
 - 禁止新增 `emotionalAngle` 或任何自由发挥的情绪标签。情绪运动只能落在最终正文与已绑定的事实引用里。
 - A / B / C 要有真正不同的故事入口、注意顺序与情绪运动，不能只换同义词、句序或最后一句。
+- 提交前逐字扫描共享 Writer 规则中的硬禁句、破折号和分析报告术语；命中后必须重写整句，不能只替换连接词。提交工具会再次执行同一组确定性检查。
 
 ## 唯一交付
 

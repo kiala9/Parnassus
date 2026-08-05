@@ -477,6 +477,36 @@ describe("SynopsisAgent", () => {
     expect(onAgentDelta).not.toHaveBeenCalled();
   });
 
+  it("feeds deterministic AI-flavor violations into the single V3 repair", async () => {
+    const input = synopsisInput({ outputSchemaVersion: 3 });
+    const submission = goodV3CandidateSet(input);
+    const invalid = {
+      ...submission,
+      candidates: submission.candidates.map((candidate, index) => index === 0
+        ? {
+            ...candidate,
+            text: candidate.text.replace(
+              "他唯一的依仗",
+              "这不是弑神宣言，而是把神拖回可质询的程序——他唯一的依仗",
+            ),
+          }
+        : candidate),
+    };
+    const runtime = scriptedRuntime([
+      { toolCalls: [toolCall("submit_synopsis_candidates", invalid)] },
+      { toolCalls: [toolCall("submit_synopsis_candidates", submission)] },
+    ]);
+
+    const output = await new SynopsisAgent().invoke(input, makeContext(runtime));
+
+    expect(output).toEqual(submission);
+    expect(runtime.requests).toHaveLength(2);
+    const repairMessage = runtime.requests[1]!.messages.at(-1)!.content;
+    expect(repairMessage).toContain("不是……而是");
+    expect(repairMessage).toContain("破折号");
+    expect(repairMessage).toContain("不要只替换连接词");
+  });
+
   it("fails closed after a second invalid V3 result without a third request", async () => {
     const input = synopsisInput({ outputSchemaVersion: 3 });
     const submission = goodV3CandidateSet(input);

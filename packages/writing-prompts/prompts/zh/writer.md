@@ -1,6 +1,6 @@
 ---
 agent: writer
-version: 0.1.0
+version: 0.1.1
 language: zh
 domain: webnovel
 summary: 网文写手 — 写完正文立即停（不追加任何 settler/observer/normalizer）

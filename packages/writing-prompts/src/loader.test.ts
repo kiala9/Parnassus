@@ -28,6 +28,7 @@ const WRITER_PROSE_QUALITY_BYTES = [
   "## 硬性禁令",
   "",
   "- 全文严禁出现\"不是……而是……\"\"不是 A，是 B\"句式",
+  "- 全文严禁用\"没有……只有……\"制造冷硬口号式反差",
   "- 全文严禁出现破折号\"——\"",
   "- 正文中禁止出现 hook_id / 账本式数据",
 ].join("\n");
@@ -99,9 +100,9 @@ describe("loadPrompt", () => {
     // 0.0.2: Foundation V2 (four SECTION + codex_entries + Story Frame sentinel-v2)
     // 0.1.0: output protocol replaced by four submit_* tool calls
     ["architect", "0.1.0"],
-    ["synopsis", "0.3.1"],
+    ["synopsis", "0.3.2"],
     ["planner", "0.0.1"],
-    ["writer", "0.1.0"],
+    ["writer", "0.1.1"],
     // 0.0.2: exclusive-state facts (位于) take chapter-end semantics
     // 0.0.3: subjects keep plural/group markers (遗老们 ≠ 遗老)
     ["extractor", "0.0.6"],
@@ -121,7 +122,7 @@ describe("loadPrompt", () => {
     const ref: PromptRef = { agent: "writer", language: "zh", domain: "webnovel", version: "latest" };
     const loaded = loadPrompt(ref);
     // The returned ref should be pinned to the actual file version
-    expect(loaded.ref.version).toBe("0.1.0");
+    expect(loaded.ref.version).toBe("0.1.1");
   });
 
   it("pins Architect V2 (0.1.0) to the four-tool protocol and its content contract", () => {
@@ -163,7 +164,7 @@ describe("loadPrompt", () => {
       agent: "synopsis",
       language: "zh",
       domain: "webnovel",
-      version: "0.3.1",
+      version: "0.3.2",
     });
 
     expect(loaded.frontmatter.agent).toBe("synopsis");
@@ -200,13 +201,13 @@ describe("loadPrompt", () => {
       agent: "writer",
       language: "zh",
       domain: "webnovel",
-      version: "0.1.0",
+      version: "0.1.1",
     });
     const synopsisLoaded = loadPrompt({
       agent: "synopsis",
       language: "zh",
       domain: "webnovel",
-      version: "0.3.1",
+      version: "0.3.2",
     });
     const writer = writerLoaded.systemPrompt;
     const synopsis = synopsisLoaded.systemPrompt;
