@@ -185,6 +185,17 @@ export function WorkshopFooter({
   if (mode === 'running' && placement === 'header') {
     return wrapActions(
       <>
+        {onClose && (
+          <button
+            className="aw-btn"
+            onClick={onClose}
+            disabled
+            title="当前任务完成后可返回写作"
+          >
+            <span aria-hidden>←</span>
+            返回写作
+          </button>
+        )}
         {heading}
         <span className="aw-actions-spacer" />
       </>,
@@ -253,7 +264,7 @@ export function WorkshopFooter({
           className="aw-btn"
           onClick={onClose}
           disabled={running || isGenerating}
-          title="返回写作（当前最终稿保持不变）"
+          title="返回写作（不会改变当前设定稿状态）"
         >
           {placement === 'header' ? <span aria-hidden>←</span> : <IconX size={13} />}
           返回写作

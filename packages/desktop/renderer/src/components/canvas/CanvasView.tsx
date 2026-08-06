@@ -93,6 +93,11 @@ export function CanvasView({
   // revise the synopsis independently. Finalized BookBible canon remains
   // locked inside ArchitectWorkshop; reopening must not unlock other fields.
   const [workshopReopened, setWorkshopReopened] = useState(false)
+  // A non-final draft used to force a permanent Workshop takeover. Keep the
+  // initial takeover, but let authors return to their current book session and
+  // re-enter through the utility bar. This state is navigation-only: it never
+  // upgrades an audited draft into canonical BookBible state.
+  const [workshopDismissed, setWorkshopDismissed] = useState(false)
   // outlineWorkshopOpen is now owned by App (hoisted) so the
   // NotificationCenterPanel can trigger it. CanvasView reads it as a prop.
   const [codexOpen, setCodexOpen] = useState(false)
@@ -171,6 +176,7 @@ export function CanvasView({
   // Only a book switch closes the takeover.
   useEffect(() => {
     setWorkshopReopened(false)
+    setWorkshopDismissed(false)
     onCloseOutlineWorkshop()
     setCodexOpen(false)
     deepLinkTokenRef.current += 1
@@ -329,7 +335,22 @@ export function CanvasView({
     }
   }
 
+  const reopenWorkshop = () => {
+    setCodexOpen(false)
+    if (outlineWorkshopOpen) onCloseOutlineWorkshop()
+    setWorkshopDismissed(false)
+    setWorkshopReopened(true)
+  }
+
+  const closeWorkshop = () => {
+    setWorkshopReopened(false)
+    setWorkshopDismissed(true)
+  }
+
   const openCodex = () => {
+    setWorkshopReopened(false)
+    setWorkshopDismissed(true)
+    onCloseOutlineWorkshop()
     setCodexOpen(true)
   }
 
@@ -405,9 +426,14 @@ export function CanvasView({
   // Also takeover when the user explicitly re-opens the workshop. After Ch1
   // this is a read-only BookBible surface with synopsis-only editing.
   // (workshopReopened state, set by CanvasUtilityBar 重审设定稿 button).
-  // Takes precedence over no-active-session: a fresh book may have neither
-  // bookBible nor sessions, and the user must complete the workshop first.
-  if (current && (!hasBookBible || workshopReopened)) {
+  // Takes precedence over no-active-session on first entry. The author can
+  // explicitly dismiss it without finalizing; chapter launch remains locked.
+  if (
+    current
+    && !codexOpen
+    && !outlineWorkshopOpen
+    && ((!hasBookBible && !workshopDismissed) || workshopReopened)
+  ) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
@@ -421,15 +447,14 @@ export function CanvasView({
           runInFlight={runInFlight}
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
-          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onReopenWorkshop={reopenWorkshop}
           onOpenOutlineWorkshop={() => {
             setWorkshopReopened(false)
+            setWorkshopDismissed(true)
+            setCodexOpen(false)
             onOpenOutlineWorkshop()
           }}
-          onOpenCodex={() => {
-            setWorkshopReopened(false)
-            openCodex()
-          }}
+          onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
           {...(onTakeoverStagedRun !== undefined
             ? { onResumeStagedRun: handleTakeoverStagedRun }
@@ -439,8 +464,7 @@ export function CanvasView({
             no stale activeIndex/activeDraft/edit-state leaks across books.
             Defense in depth — useBookBibleDrafts also busts its cacheRef
             on bookId change (see hook impl).
-            onClose only when reopened (already-final flow); fresh-book flow
-            has no exit (must finalize first). */}
+            navigation dismissal never changes canonical BookBible state. */}
         <ArchitectWorkshop
           key={current.bookId}
           bookId={current.bookId}
@@ -458,16 +482,14 @@ export function CanvasView({
           {...(current.synopsisSource
             ? { synopsisSource: current.synopsisSource }
             : {})}
-          {...(workshopReopened
-            ? { onClose: () => setWorkshopReopened(false) }
-            : {})}
+          onClose={closeWorkshop}
         />
         {guardModal}{planGateModal}
       </main>
     )
   }
 
-  if (current && hasBookBible && codexOpen) {
+  if (current && codexOpen) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
@@ -481,7 +503,7 @@ export function CanvasView({
           runInFlight={runInFlight}
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
-          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onReopenWorkshop={reopenWorkshop}
           onOpenOutlineWorkshop={onOpenOutlineWorkshop}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
@@ -525,10 +547,10 @@ export function CanvasView({
   }
 
   // P8-1: outline-workshop takeover when the user explicitly opens it.
-  // Sits after ArchitectWorkshop (which gates on missing bookBible) and
+  // Sits after ArchitectWorkshop and
   // before the default composer view. Remount on bookId so per-book
   // state in the Workshop tree never bleeds across switches.
-  if (current && hasBookBible && outlineWorkshopOpen) {
+  if (current && outlineWorkshopOpen) {
     return (
       <main className="canvas" aria-label="Writing canvas">
         <CanvasUtilityBar
@@ -542,7 +564,7 @@ export function CanvasView({
           runInFlight={runInFlight}
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
-          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onReopenWorkshop={reopenWorkshop}
           onOpenOutlineWorkshop={onOpenOutlineWorkshop}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
@@ -563,6 +585,7 @@ export function CanvasView({
             // the bookBible. Close the outline overlay first so the
             // CanvasView ArchitectWorkshop conditional takes over.
             onCloseOutlineWorkshop()
+            setWorkshopDismissed(false)
             setWorkshopReopened(true)
           }}
         />
@@ -585,7 +608,7 @@ export function CanvasView({
           runInFlight={runInFlight}
           runningChapter={runningChapter}
           hasBookBible={hasBookBible}
-          onReopenWorkshop={() => setWorkshopReopened(true)}
+          onReopenWorkshop={reopenWorkshop}
           onOpenOutlineWorkshop={onOpenOutlineWorkshop}
           onOpenCodex={openCodex}
           {...(stagedRuns !== undefined ? { stagedRuns } : {})}
@@ -612,7 +635,7 @@ export function CanvasView({
         runInFlight={runInFlight}
         runningChapter={runningChapter}
         hasBookBible={hasBookBible}
-        onReopenWorkshop={() => setWorkshopReopened(true)}
+        onReopenWorkshop={reopenWorkshop}
         onOpenOutlineWorkshop={onOpenOutlineWorkshop}
         onOpenCodex={openCodex}
         {...(stagedRuns !== undefined ? { stagedRuns } : {})}

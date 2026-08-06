@@ -70,15 +70,17 @@ describe('CanvasUtilityBar — outline-workshop entry', () => {
     expect(queryByTitle('大纲工坊 — Timeline / Kanban')).toBeNull()
   })
 
-  it('hides 大纲工坊 button when bookBible is not yet final', () => {
-    const { queryByTitle } = render(
+  it('keeps 大纲工坊 navigation visible before bookBible is final', () => {
+    const onOpen = vi.fn()
+    const { getByTitle } = render(
       <CanvasUtilityBar
         {...baseProps}
         hasBookBible={false}
-        onOpenOutlineWorkshop={noop}
+        onOpenOutlineWorkshop={onOpen}
       />,
     )
-    expect(queryByTitle('大纲工坊 — Timeline / Kanban')).toBeNull()
+    fireEvent.click(getByTitle('大纲工坊 — Timeline / Kanban'))
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -94,6 +96,20 @@ describe('CanvasUtilityBar — post-Chapter-1 workshop entry', () => {
 
     const button = getByTitle('查看设定稿；已开始写作时仍可独立修改作品简介')
     fireEvent.click(button)
+    expect(onReopenWorkshop).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Workshop navigation visible for an audited pre-final draft', () => {
+    const onReopenWorkshop = vi.fn()
+    const { getByTitle } = render(
+      <CanvasUtilityBar
+        {...baseProps}
+        hasBookBible={false}
+        onReopenWorkshop={onReopenWorkshop}
+      />,
+    )
+
+    fireEvent.click(getByTitle('查看设定稿；已开始写作时仍可独立修改作品简介'))
     expect(onReopenWorkshop).toHaveBeenCalledTimes(1)
   })
 })
@@ -114,14 +130,16 @@ describe('CanvasUtilityBar — Codex management entry', () => {
     expect(queryByTitle('管理秘典')).toBeNull()
   })
 
-  it('hides 秘典 button when bookBible is not final', () => {
-    const { queryByTitle } = render(
+  it('keeps 秘典 navigation visible before bookBible is final', () => {
+    const onOpen = vi.fn()
+    const { getByTitle } = render(
       <CanvasUtilityBar
         {...baseProps}
         hasBookBible={false}
-        onOpenCodex={noop}
+        onOpenCodex={onOpen}
       />,
     )
-    expect(queryByTitle('管理秘典')).toBeNull()
+    fireEvent.click(getByTitle('管理秘典'))
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 })

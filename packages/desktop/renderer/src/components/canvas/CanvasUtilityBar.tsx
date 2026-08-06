@@ -21,14 +21,15 @@ export interface CanvasUtilityBarProps {
   runningChapter?: number | null | undefined
   hasBookBible: boolean
   /**
-   * Re-enter ArchitectWorkshop after finalization. BookBible content remains
-   * lifecycle-locked once writing starts, but the independently persisted
-   * synopsis is still editable and polishable. Pass undefined to hide.
+   * Enter or re-enter ArchitectWorkshop. This is workspace navigation, so it
+   * remains available before finalization; BookBible finality only gates
+   * chapter generation. Pass undefined to hide.
    */
   onReopenWorkshop?: () => void
   /**
    * P8-1: Open the outline-workshop (Timeline / Kanban surfaces for
-   * outline-driven authoring). Shown after bookBible is final.
+   * outline-driven authoring). Navigation is available once a book is open;
+   * chapter launch remains gated on final BookBible canon.
    */
   onOpenOutlineWorkshop?: () => void
   /**
@@ -60,12 +61,10 @@ export function CanvasUtilityBar({
   const { current } = useBook()
   const bookTitle = current?.bookTitle ?? '未打开书'
   const sessionTitle = current ? `第 ${(current.currentChapter ?? 0) + 1} 章` : '—'
-  // The workshop remains a valid read surface after writing starts. Its own
-  // section guards keep BookBible canon locked while allowing synopsis-only
-  // edits through the independent SynopsisStore path.
-  const canReopenWorkshop =
-    onReopenWorkshop !== undefined &&
-    hasBookBible
+  // Workspace navigation must not inherit the canonical BookBible gate. An
+  // audited (but not yet selected) draft still has a real Workshop, Outline,
+  // and Codex surface. Only BeginChapterButton below requires final canon.
+  const canReopenWorkshop = onReopenWorkshop !== undefined
 
   return (
     <div className="util-bar">
@@ -85,7 +84,7 @@ export function CanvasUtilityBar({
             <span>重审设定稿</span>
           </button>
         )}
-        {onOpenOutlineWorkshop && hasBookBible && (
+        {onOpenOutlineWorkshop && (
           <button
             className="util-btn"
             onClick={onOpenOutlineWorkshop}
@@ -95,7 +94,7 @@ export function CanvasUtilityBar({
             <span>大纲工坊</span>
           </button>
         )}
-        {onOpenCodex && hasBookBible && (
+        {onOpenCodex && (
           <button
             className="util-btn"
             onClick={onOpenCodex}

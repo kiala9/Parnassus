@@ -57,6 +57,9 @@ const session: Session = {
   events: [],
 }
 
+let mockHasBookBible = true
+let mockCurrentChapter: number | null = 7
+
 vi.mock('../../hooks/useFoundationWeakLinksTab', () => ({
   useFoundationWeakLinksTab: () => ({
     tab: null,
@@ -94,10 +97,10 @@ vi.mock('../../hooks/use-book', () => ({
       targetChapters: 120,
       chapterWordCount: 2000,
       lastOpenedAt: '2026-05-28T00:00:00.000Z',
-      currentChapter: 7,
+      currentChapter: mockCurrentChapter,
       currentPhase: 'idle',
       totalChapters: 7,
-      hasBookBible: true,
+      hasBookBible: mockHasBookBible,
     },
   }),
 }))
@@ -165,6 +168,8 @@ afterEach(() => {
   session.bookId = 'book-1'
   session.messages = []
   delete session.foundationInterview
+  mockHasBookBible = true
+  mockCurrentChapter = 7
 })
 
 describe('CanvasView Ask composer replacement', () => {
@@ -999,6 +1004,93 @@ describe('CanvasView outline workshop — unstable callback regression', () => {
     })
     expect(container.querySelector('.aw-title')).toHaveTextContent('Test Book')
     expect(stableOnClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(container.querySelector('.aw-workshop')).toBeInTheDocument())
+  })
+
+  it('keeps pre-final workspace navigation and lets the author leave and re-enter the Workshop', async () => {
+    mockHasBookBible = false
+    mockCurrentChapter = null
+    vi.mocked(window.muses!.pipeline.listBookBibleDrafts).mockResolvedValue({
+      drafts: [{
+        index: 1,
+        status: 'audited',
+        createdAt: '2026-08-06T00:00:00.000Z',
+        activeRevision: 1,
+        revisionCount: 1,
+        hasWorkingDraft: false,
+        auditPassed: true,
+        auditTotalScore: 84,
+      }],
+      finalIndex: null,
+      nextIndex: 2,
+    })
+    vi.mocked(window.muses!.pipeline.readBookBibleDraft).mockResolvedValue({
+      index: 1,
+      status: 'audited',
+      architectOutput: {
+        storyFrame: '已审阅 Story Frame',
+        volumeMap: '已审阅卷纲',
+        roles: '已审阅角色',
+        bookRules: '已审阅规则',
+        pendingHooks: '已审阅伏笔',
+      },
+      auditReport: null,
+      createdAt: '2026-08-06T00:00:00.000Z',
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: {
+          storyFrame: '已审阅 Story Frame',
+          volumeMap: '已审阅卷纲',
+          roles: '已审阅角色',
+          bookRules: '已审阅规则',
+          pendingHooks: '已审阅伏笔',
+        },
+        createdAt: '2026-08-06T00:00:00.000Z',
+        source: 'architect',
+      }],
+    })
+
+    const onOpenOutlineWorkshop = vi.fn()
+    const { container } = render(
+      <OutlinerRunProvider bookId="book-1">
+        <CanvasView
+          activeSessionId="session-1"
+          onToggleRightSidebar={vi.fn()}
+          isRightSidebarVisible
+          onTogglePipeline={vi.fn()}
+          isPipelineOpen={false}
+          isRoutingOpen={false}
+          onToggleRouting={vi.fn()}
+          onBeginChapter={vi.fn()}
+          runInFlight={false}
+          onOpenBookPicker={vi.fn()}
+          onOpenNewBookWizard={vi.fn()}
+          onOpenSettings={vi.fn()}
+          noActiveSessionProps={{
+            scope: { kind: 'book', bookId: 'book-1' },
+            refs: [],
+            onOpenSession: vi.fn(),
+            onNewSession: vi.fn(),
+          }}
+          onAdopt={vi.fn()}
+          outlineWorkshopOpen={false}
+          onOpenOutlineWorkshop={onOpenOutlineWorkshop}
+          onCloseOutlineWorkshop={vi.fn()}
+        />
+      </OutlinerRunProvider>,
+    )
+
+    await waitFor(() => expect(container.querySelector('.aw-workshop')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '重审设定稿' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '大纲工坊' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '秘典' })).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: '返回写作' }))
+    await waitFor(() => expect(container.querySelector('.aw-workshop')).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '重审设定稿' }))
     await waitFor(() => expect(container.querySelector('.aw-workshop')).toBeInTheDocument())
   })
 })

@@ -69,3 +69,29 @@ describe('WorkshopFooter revision lock', () => {
     expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
   })
 })
+
+describe('WorkshopFooter running header navigation', () => {
+  it('keeps 返回写作 visible while a Workshop task is running', () => {
+    render(
+      <WorkshopFooter
+        placement="header"
+        heading={<span>测试设定稿</span>}
+        mode="running"
+        running
+        activeDraft={null}
+        activeIndex={1}
+        activeRevision={1}
+        finalIndex={null}
+        onClose={vi.fn()}
+        onRetry={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onSaveEdit={vi.fn()}
+        onRequestReaudit={vi.fn()}
+        onSetFinal={vi.fn()}
+        hasDirtyFields={false}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '返回写作' })).toBeDisabled()
+  })
+})
