@@ -122,6 +122,19 @@ interface IndependentSynopsisView {
   readonly source: SynopsisVersionSource | undefined
 }
 
+function resolveSynopsisCheckpoint(
+  independent: IndependentSynopsisView,
+  editable: BookBibleDraftEditableContent,
+): { text: string; version: number } {
+  if (independent.version > 0) {
+    return { text: independent.text, version: independent.version }
+  }
+  return {
+    text: isFoundationV2Content(editable) ? editable.synopsis ?? '' : '',
+    version: 0,
+  }
+}
+
 interface SynopsisGenerationContext {
   readonly bookId: string
   readonly draftIndex: number
@@ -1475,10 +1488,10 @@ function ArchitectWorkshopBody({
         type: 'START_EDIT',
         field,
         original: extractEditable(activeDraft),
-        synopsisCheckpoint: {
-          text: independentSynopsis.text,
-          version: independentSynopsis.version,
-        },
+        synopsisCheckpoint: resolveSynopsisCheckpoint(
+          independentSynopsis,
+          extractEditable(activeDraft),
+        ),
       })
     }
   }, [activeDraft, codexRepairRaw, codexRepairResolved, editDispatch, editState, independentSynopsis, startCodexRepair, workingFormatReport])
@@ -1556,10 +1569,7 @@ function ArchitectWorkshopBody({
         type: 'START_EDIT',
         field: target,
         original: base,
-        synopsisCheckpoint: {
-          text: independentSynopsis.text,
-          version: independentSynopsis.version,
-        },
+        synopsisCheckpoint: resolveSynopsisCheckpoint(independentSynopsis, base),
       })
       if (
         target !== 'codexEntries'
@@ -1884,10 +1894,10 @@ function ArchitectWorkshopBody({
             type: 'START_EDIT',
             field: 'codexEntries',
             original: editState.original,
-            synopsisCheckpoint: {
-              text: independentSynopsis.text,
-              version: independentSynopsis.version,
-            },
+            synopsisCheckpoint: resolveSynopsisCheckpoint(
+              independentSynopsis,
+              editState.original,
+            ),
           })
         } else if (
           editState.mode === 'working'
@@ -2295,10 +2305,10 @@ function ArchitectWorkshopBody({
           type: 'START_EDIT',
           field: 'storyFrame',
           original: extractEditable(activeDraft),
-          synopsisCheckpoint: {
-            text: independentSynopsis.text,
-            version: independentSynopsis.version,
-          },
+          synopsisCheckpoint: resolveSynopsisCheckpoint(
+            independentSynopsis,
+            extractEditable(activeDraft),
+          ),
         })
       } else if (
         editState.mode === 'working'
@@ -2390,10 +2400,10 @@ function ArchitectWorkshopBody({
     if (editState.mode !== 'working') return
     editDispatch({
       type: 'HYDRATE_SYNOPSIS_CHECKPOINT',
-      text: independentSynopsis.text,
+      text: persistedSynopsis,
       version: independentSynopsis.version,
     })
-  }, [editDispatch, editState.mode, independentSynopsis.text, independentSynopsis.version])
+  }, [editDispatch, editState.mode, independentSynopsis.version, persistedSynopsis])
 
   const canReviseSynopsisWithAi =
     !synopsisReadOnly
@@ -2417,10 +2427,10 @@ function ArchitectWorkshopBody({
         type: 'START_EDIT',
         field: 'storyFrame',
         original: extractEditable(activeDraft),
-        synopsisCheckpoint: {
-          text: independentSynopsis.text,
-          version: independentSynopsis.version,
-        },
+        synopsisCheckpoint: resolveSynopsisCheckpoint(
+          independentSynopsis,
+          extractEditable(activeDraft),
+        ),
       })
     } else if (
       editState.mode === 'working'
@@ -2651,10 +2661,10 @@ function ArchitectWorkshopBody({
         type: 'START_EDIT',
         field: 'storyFrame',
         original: extractEditable(activeDraft),
-        synopsisCheckpoint: {
-          text: independentSynopsis.text,
-          version: independentSynopsis.version,
-        },
+        synopsisCheckpoint: resolveSynopsisCheckpoint(
+          independentSynopsis,
+          extractEditable(activeDraft),
+        ),
       })
     }
     editDispatch({ type: 'START_SYNOPSIS_GENERATION' })

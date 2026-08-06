@@ -1611,6 +1611,35 @@ describe('ArchitectWorkshop revision switching', () => {
 })
 
 describe('ArchitectWorkshop independent synopsis persistence', () => {
+  it('seeds Section Edit from the visible Architect synopsis while the independent store is still v0', async () => {
+    const architectSynopsis = 'AI 已生成、当前查看态正在展示的 Architect 简介'
+    const content: BookBibleDraftEditableContentV2 = {
+      ...v2EditableContent(),
+      synopsis: architectSynopsis,
+    }
+    const draft = makeV2Draft()
+    installMusesMocks({
+      ...draft,
+      architectOutput: content,
+      revisions: draft.revisions!.map((revision) => ({ ...revision, content })),
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    const board = await within(container).findByTestId('story-frame-v2-board')
+    expect(within(board).getByText(architectSynopsis)).toBeInTheDocument()
+
+    await userEvent.click(getSynopsisEditButton(board))
+    const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
+    expect(editor).toHaveTextContent(architectSynopsis)
+  })
+
   it('registers unsaved synopsis text with the app-level workshop dirty guard', async () => {
     installMusesMocks(makeV2Draft())
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
