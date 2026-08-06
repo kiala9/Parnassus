@@ -350,7 +350,10 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
-    expect(screen.getByTestId("secret-author-approved")).toBeDisabled();
+    expect(screen.getByTestId("secret-author-approved")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     fireEvent.change(screen.getByTestId("secret-reveal-schedule"), {
       target: { value: "第 80 章揭晓" },
     });

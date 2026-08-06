@@ -78,6 +78,15 @@ export function SecretDraftForm({
 
   const validation = useMemo(() => secretApprovalValidation(data), [data])
   const canApprove = canApproveSecret(data)
+  /** 未填 revealSchedule 时不可开启确认（已确认时仍允许取消）。 */
+  const approvalDisabled = locked || (!canApprove && !data.authorApproved)
+
+  const toggleApproval = useCallback(() => {
+    if (locked) return
+    const want = !data.authorApproved
+    if (want && !canApprove) return
+    patch({ authorApproved: want })
+  }, [locked, data.authorApproved, canApprove, patch])
 
   return (
     <div
@@ -158,26 +167,34 @@ export function SecretDraftForm({
         </div>
 
         <div className="acd-field">
-          <label className="acd-check-row">
-            <input
-              type="checkbox"
+          <div
+            className={`secret-approval${data.authorApproved ? ' is-approved' : ''}`}
+          >
+            <div className="secret-approval-text">
+              <span className="secret-approval-label">作者确认 (authorApproved)</span>
+              {!canApprove ? (
+                <span className="secret-approval-hint">需先填写 revealSchedule</span>
+              ) : null}
+            </div>
+            <span
+              role="switch"
+              tabIndex={approvalDisabled ? -1 : 0}
+              aria-checked={data.authorApproved}
+              aria-disabled={approvalDisabled}
+              aria-label="作者确认"
               data-testid="secret-author-approved"
-              checked={data.authorApproved}
-              disabled={locked || (!canApprove && !data.authorApproved)}
-              onChange={(e) => {
-                if (locked) return
-                const want = e.target.checked
-                if (want && !canApprove) {
-                  return
+              className={`skill-toggle skill-toggle-lg${data.authorApproved ? ' is-on' : ''}${approvalDisabled ? ' is-disabled' : ''}`}
+              onClick={toggleApproval}
+              onKeyDown={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault()
+                  toggleApproval()
                 }
-                patch({ authorApproved: want })
               }}
-            />
-            <span>
-              作者确认 (authorApproved)
-              {!canApprove ? ' — 需先填写 revealSchedule' : ''}
+            >
+              <span className="skill-toggle-knob" />
             </span>
-          </label>
+          </div>
           <p
             className="acd-validation"
             data-testid="secret-approval-validation"

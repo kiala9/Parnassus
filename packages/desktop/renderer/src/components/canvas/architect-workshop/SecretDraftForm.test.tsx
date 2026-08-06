@@ -26,14 +26,17 @@ describe('SecretDraftForm', () => {
     expect(screen.getByTestId('secret-draft-form')).toBeInTheDocument()
     expect(screen.getByTestId('secret-text')).toHaveValue('真凶是王长老')
     expect(screen.getByTestId('secret-approval-validation')).toBeInTheDocument()
+    const approval = screen.getByTestId('secret-author-approved')
+    expect(approval).toHaveAttribute('role', 'switch')
+    expect(approval).toHaveAttribute('aria-checked', 'false')
     expect(canApproveSecret(base)).toBe(false)
   })
 
   it('blocks authorApproved=true without revealSchedule', () => {
     const onChange = vi.fn()
     render(<SecretDraftForm data={base} onChange={onChange} />)
-    const box = screen.getByTestId('secret-author-approved') as HTMLInputElement
-    expect(box.disabled).toBe(true)
+    const box = screen.getByTestId('secret-author-approved')
+    expect(box).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(box)
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -56,8 +59,8 @@ describe('SecretDraftForm', () => {
         onChange={onChange}
       />,
     )
-    const box = screen.getByTestId('secret-author-approved') as HTMLInputElement
-    expect(box.disabled).toBe(false)
+    const box = screen.getByTestId('secret-author-approved')
+    expect(box).toHaveAttribute('aria-disabled', 'false')
     fireEvent.click(box)
     const approved = onChange.mock.calls.at(-1)![0] as SecretDraftData
     expect(approved.authorApproved).toBe(true)
@@ -102,7 +105,10 @@ describe('SecretDraftForm', () => {
     )
     expect(screen.getByTestId('secret-text')).toBeDisabled()
     expect(screen.getByTestId('secret-reveal-schedule')).toBeDisabled()
-    expect(screen.getByTestId('secret-author-approved')).toBeDisabled()
+    expect(screen.getByTestId('secret-author-approved')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
 
     fireEvent.change(screen.getByTestId('secret-text'), {
       target: { value: '改写' },
