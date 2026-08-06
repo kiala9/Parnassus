@@ -215,6 +215,11 @@
   color: var(--text-3);
 }
 
+/* name input 随 dhead 抬出 fieldset（见 tsx 注释），禁用色单独补偿 */
+.architect-codex-draft-panel .nameinput:disabled {
+  color: var(--text-3);
+}
+
 .architect-codex-draft-panel fieldset[disabled] .chip .x,
 .architect-codex-draft-panel fieldset[disabled] .chip.add,
 .architect-codex-draft-panel fieldset[disabled] .remove-milestone,
@@ -415,24 +420,33 @@
   color: var(--text-1);
 }
 
-/* 作者确认 —— 详情 dhead 主行动按钮；复用 .aw-btn 家族，仅定间距与已确认态 */
+/* 作者确认 —— 详情 dhead 主行动按钮。未确认态参考 .aw-version-save（brand
+ * soft ghost），已确认态参考 .aw-viewer-status-chip[audited]（绿 soft pill）。 */
 .secret-approve-btn {
   flex-shrink: 0;
   align-self: center;
   margin-left: 12px;
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+
+.secret-approve-btn:hover:not(:disabled) {
+  background: var(--brand-soft-hover);
+  color: var(--text-1);
 }
 
 .secret-approve-btn.is-approved {
-  background: transparent;
-  border-color: var(--brand-border);
-  color: var(--brand);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--accent-green) 32%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+  color: var(--accent-green);
 }
 
 .secret-approve-btn.is-approved:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--brand-hover);
-  color: var(--brand-hover);
+  border-color: color-mix(in srgb, var(--accent-green) 48%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 18%, transparent);
+  color: var(--accent-green);
 }
 
 .secret-draft-form .acd-validation {

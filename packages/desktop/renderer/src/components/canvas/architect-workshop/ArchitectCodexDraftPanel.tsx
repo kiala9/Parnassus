@@ -81,6 +81,12 @@ export interface ArchitectCodexDraftPanelProps {
   readonly onLocalEditorStateChange?: (
     state: ArchitectCodexLocalEditorState,
   ) => void;
+  /**
+   * Secret 作者确认专用通道。提供时，dhead 确认按钮在 readOnly（view 态）下
+   * 仍可点击（revisionLocked 仍锁），校验后的 entries 经此回调而非 onChange
+   * 发出 —— 由父级决定是否先 START_EDIT 进入工作态再落 UPDATE_CODEX_ENTRIES。
+   */
+  readonly onSecretApprove?: (entries: ArchitectCodexEntries) => void;
 }
 
 /** Local (not yet canonical) editor status for parent save/audit gating. */
@@ -353,6 +359,7 @@ export function ArchitectCodexDraftPanel({
   semanticHighlight = null,
   markerPresentation = null,
   onLocalEditorStateChange,
+  onSecretApprove,
 }: ArchitectCodexDraftPanelProps) {
   const locked = readOnly || disabled || revisionLocked;
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -530,6 +537,23 @@ export function ArchitectCodexDraftPanel({
       emitValid(replaceEntryData(validEntries, selected.id, data));
     },
     [locked, validEntries, selected, emitValid],
+  );
+
+  /**
+   * 作者确认是签署动作而非文本编辑：onSecretApprove 提供时绕过 readOnly
+   * （revisionLocked 仍锁），由父级负责先进入工作态。
+   */
+  const approveData = useCallback(
+    (data: DraftEntry["data"]) => {
+      if (revisionLocked || !validEntries || !selected) return;
+      if (locked && !onSecretApprove) return;
+      const checked = ArchitectCodexEntriesSchema.safeParse(
+        replaceEntryData(validEntries, selected.id, data),
+      );
+      if (!checked.success) return;
+      (onSecretApprove ?? onChange)(checked.data);
+    },
+    [revisionLocked, locked, validEntries, selected, onSecretApprove, onChange],
   );
 
   const patchTopLevel = useCallback(
@@ -714,12 +738,13 @@ export function ArchitectCodexDraftPanel({
         {!selected ? (
           <div className="acd-empty">选择左侧条目开始编辑</div>
         ) : (
-          <fieldset
-            className="acd-detail-fieldset"
-            disabled={locked}
-            data-testid="acd-detail-fieldset"
+          <div
+            className="acd-detail-body"
             data-codex-entry-id={selected.id}
           >
+            {/* header 抬出 fieldset：dhead 的 secret 作者确认按钮不能落入
+             * fieldset[disabled] 的原生禁用范围（否则 view 态签署也被锁）。
+             * data-codex-entry-id 留在 wrapper 上，semantic-marker 选择器不变。 */}
             <header className="dhead">
               <div className="davatar" aria-hidden="true">
                 {selected.kind === "character"
@@ -761,19 +786,20 @@ export function ArchitectCodexDraftPanel({
                 <button
                   type="button"
                   data-testid="secret-author-approved"
-                  className={`aw-btn secret-approve-btn${selected.data.authorApproved ? " is-approved" : " aw-btn-primary"}`}
+                  className={`aw-btn secret-approve-btn${selected.data.authorApproved ? " is-approved" : ""}`}
                   disabled={
-                    locked ||
+                    revisionLocked ||
+                    (locked && !onSecretApprove) ||
                     (!canApproveSecret(selected.data) &&
                       !selected.data.authorApproved)
                   }
                   aria-pressed={selected.data.authorApproved}
                   title={secretApprovalValidation(selected.data).message}
                   onClick={() => {
-                    if (selected.kind !== "secret" || locked) return;
+                    if (selected.kind !== "secret") return;
                     const want = !selected.data.authorApproved;
                     if (want && !canApproveSecret(selected.data)) return;
-                    patchData({ ...selected.data, authorApproved: want });
+                    approveData({ ...selected.data, authorApproved: want });
                   }}
                 >
                   {selected.data.authorApproved ? (
@@ -787,6 +813,11 @@ export function ArchitectCodexDraftPanel({
                 </button>
               ) : null}
             </header>
+            <fieldset
+              className="acd-detail-fieldset"
+              disabled={locked}
+              data-testid="acd-detail-fieldset"
+            >
             {nameError ? (
               <p
                 className="acd-name-validation"
@@ -876,7 +907,8 @@ export function ArchitectCodexDraftPanel({
                 />
               </>
             ) : null}
-          </fieldset>
+            </fieldset>
+          </div>
         )}
       </section>
       {markerSlot !== null &&

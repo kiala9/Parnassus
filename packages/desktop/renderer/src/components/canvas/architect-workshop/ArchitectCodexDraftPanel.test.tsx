@@ -383,6 +383,51 @@ describe("ArchitectCodexDraftPanel", () => {
     ).toBe(true);
   });
 
+  it("keeps approval disabled in readOnly without onSecretApprove", () => {
+    const withSchedule = entries.map((e) =>
+      e.id === "codex:secret:ash" && e.kind === "secret"
+        ? { ...e, data: { ...e.data, revealSchedule: "第 80 章揭晓" } }
+        : e,
+    );
+    render(
+      <ArchitectCodexDraftPanel
+        entries={withSchedule}
+        selectedId="codex:secret:ash"
+        onSelect={() => {}}
+        onChange={() => {}}
+        readOnly
+      />,
+    );
+    expect(screen.getByTestId("secret-author-approved")).toBeDisabled();
+  });
+
+  it("routes approval through onSecretApprove in readOnly view mode", () => {
+    const onApprove = vi.fn();
+    const onChange = vi.fn();
+    const withSchedule = entries.map((e) =>
+      e.id === "codex:secret:ash" && e.kind === "secret"
+        ? { ...e, data: { ...e.data, revealSchedule: "第 80 章揭晓" } }
+        : e,
+    );
+    render(
+      <ArchitectCodexDraftPanel
+        entries={withSchedule}
+        selectedId="codex:secret:ash"
+        onSelect={() => {}}
+        onChange={onChange}
+        readOnly
+        onSecretApprove={onApprove}
+      />,
+    );
+    const btn = screen.getByTestId("secret-author-approved");
+    expect(btn).toBeEnabled();
+    fireEvent.click(btn);
+    expect(onChange).not.toHaveBeenCalled();
+    const next = onApprove.mock.calls.at(-1)![0] as ArchitectCodexEntries;
+    const secret = next.find((e) => e.id === "codex:secret:ash")!;
+    expect(secret.kind === "secret" && secret.data.authorApproved).toBe(true);
+  });
+
   it("name edit preserves id and kind", () => {
     const onChange = vi.fn();
     render(
@@ -780,8 +825,10 @@ describe("ArchitectCodexDraftPanel", () => {
         readOnly
       />,
     );
-    const detail = screen.getByTestId("acd-detail-fieldset");
-    expect(detail).toBeDisabled();
+    const fieldset = screen.getByTestId("acd-detail-fieldset");
+    expect(fieldset).toBeDisabled();
+    // name host 在 dhead（fieldset 之外），语义宿主查询以 wrapper 为根
+    const detail = document.querySelector(".acd-detail-body")!;
     for (const field of required) {
       expect(
         detail.querySelector(`[data-semantic-field="${field}"]`),
@@ -940,7 +987,7 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(nameHost).not.toBeNull();
     expect(nameHost).toHaveClass("acd-entry-name");
     expect(nameHost).toHaveClass("is-semantic-target");
-    expect(screen.getByTestId("acd-detail-fieldset")).toHaveAttribute(
+    expect(document.querySelector(".acd-detail-body")).toHaveAttribute(
       "data-codex-entry-id",
       "codex:character:shen",
     );
@@ -1048,7 +1095,8 @@ describe("ArchitectCodexDraftPanel visible semantic fields", () => {
     );
 
     expect(document.querySelector(".acd-semantic-hosts")).toBeNull();
-    const fieldset = screen.getByTestId("acd-detail-fieldset");
+    // name host 在 dhead（fieldset 之外），语义宿主查询以 wrapper 为根
+    const fieldset = document.querySelector(".acd-detail-body")!;
     for (const field of [
       "name",
       "description",

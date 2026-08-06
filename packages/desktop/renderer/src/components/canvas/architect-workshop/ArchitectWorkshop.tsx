@@ -3916,6 +3916,36 @@ function ArchitectWorkshopBody({
                               || sectionDisabled
                               || context.revisionLocked
                             }
+                            {...(sectionDisabled
+                              ? {}
+                              : {
+                                  // 作者确认是签署动作：view 态点击时先进入
+                                  // codexEntries 工作态再落更新（同 2129 先例）
+                                  onSecretApprove: (
+                                    nextEntries: ArchitectCodexEntries,
+                                  ) => {
+                                    if (context.revisionLocked) return
+                                    if (editState.mode === 'viewing') {
+                                      editDispatch({
+                                        type: 'START_EDIT',
+                                        field: 'codexEntries',
+                                        original: editState.original,
+                                        synopsisCheckpoint:
+                                          resolveSynopsisCheckpoint(
+                                            independentSynopsis,
+                                            editState.original,
+                                          ),
+                                      })
+                                    }
+                                    if (repairAuditTarget) {
+                                      setRepairAuditTarget(null)
+                                    }
+                                    editDispatch({
+                                      type: 'UPDATE_CODEX_ENTRIES',
+                                      entries: nextEntries,
+                                    })
+                                  },
+                                })}
                             semanticHighlight={codexSemanticHighlight(context)}
                             markerPresentation={codexMarkerPresentation(context)}
                             revisionLocked={context.revisionLocked}
