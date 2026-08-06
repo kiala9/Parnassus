@@ -705,7 +705,7 @@ function SynopsisPanel(props: {
                       || (candidateFocus.length > 0
                         ? `旧候选 · ${candidateFocus.join(' → ')}`
                         : '旧候选 · 未命名')
-                    : null
+                    : '旧协议候选'
                   return (
                     <button
                       key={candidate.id}
@@ -717,9 +717,7 @@ function SynopsisPanel(props: {
                       title={candidateDirection ?? undefined}
                     >
                       <b>{candidate.id}</b>
-                      {props.candidateSet?.schemaVersion === 3 ? (
-                        <span>{candidateDirection}</span>
-                      ) : null}
+                      <span>{candidateDirection}</span>
                     </button>
                   )
                 })}
