@@ -51,7 +51,7 @@ describe('useDraftAutoSave save sequence', () => {
   function renderAutosave(options: UseDraftAutoSaveOptions) {
     return renderHook(() => {
       const [state, setState] = useState(working)
-      useDraftAutoSave('book-1', state, {
+      return useDraftAutoSave('book-1', state, {
         ...options,
         onSaveSeqReserved: (saveSeq) => {
           setState((current) => current.mode === 'working'
@@ -62,6 +62,50 @@ describe('useDraftAutoSave save sequence', () => {
       })
     })
   }
+
+  it('cancels a queued sidecar write before an explicit lifecycle action', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn().mockResolvedValue({ draftIndex: 1, revision: 2 })
+    vi.stubGlobal('muses', { pipeline: { saveManualBookBibleEdit: write } })
+
+    const view = renderAutosave({ paused: false, debounceMs: 10 })
+    await act(async () => {
+      await view.result.current.cancelPendingAndWait()
+      await vi.advanceTimersByTimeAsync(30)
+    })
+
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('waits for an already-started sidecar write before lifecycle cleanup continues', async () => {
+    vi.useFakeTimers()
+    let resolveWrite!: (value: { draftIndex: number; revision: number }) => void
+    const write = vi.fn().mockImplementation(() => new Promise((resolve) => {
+      resolveWrite = resolve
+    }))
+    vi.stubGlobal('muses', { pipeline: { saveManualBookBibleEdit: write } })
+
+    const view = renderAutosave({ paused: false, debounceMs: 10 })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(write).toHaveBeenCalledTimes(1)
+
+    let waitSettled = false
+    let waitPromise!: Promise<void>
+    act(() => {
+      waitPromise = view.result.current.cancelPendingAndWait()
+      void waitPromise.then(() => { waitSettled = true })
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(waitSettled).toBe(false)
+
+    await act(async () => {
+      resolveWrite({ draftIndex: 1, revision: 2 })
+      await waitPromise
+    })
+    expect(waitSettled).toBe(true)
+  })
 
   it('reserves its sequence before awaiting the sidecar write', async () => {
     vi.useFakeTimers()

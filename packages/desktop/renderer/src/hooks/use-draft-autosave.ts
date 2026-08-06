@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { DraftEditState } from '../components/canvas/architect-workshop/draft-edit-reducer'
 import type { WorkingSynopsisLane } from '../../../shared/ipc-contract'
 
@@ -42,6 +42,11 @@ export interface UseDraftAutoSaveOptions {
   synopsisLane?: WorkingSynopsisLane
 }
 
+export interface DraftAutoSaveController {
+  /** Cancel a queued write and wait until every already-started write settles. */
+  cancelPendingAndWait: () => Promise<void>
+}
+
 /**
  * Debounced sidecar autosave for the architect workshop's working draft.
  *
@@ -55,9 +60,11 @@ export function useDraftAutoSave(
   bookId: string,
   editState: DraftEditState,
   options: UseDraftAutoSaveOptions,
-): void {
+): DraftAutoSaveController {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const inFlightRef = useRef(new Set<Promise<void>>())
+  const cancellationEpochRef = useRef(0)
   const lastFlushedRef = useRef<string | null>(null)
   const localSaveSeqRef = useRef<number>(0)
   const reducerSaveSeqRef = useRef<number>(0)
@@ -67,8 +74,20 @@ export function useDraftAutoSave(
     reducerSaveSeqRef.current = Math.max(reducerSaveSeqRef.current, editState.saveSeq)
   }
 
+  const cancelPendingAndWait = useCallback(async (): Promise<void> => {
+    cancellationEpochRef.current += 1
+    if (timeoutRef.current !== null) {
+      clearTimeout(timeoutRef.current)
+      timeoutRef.current = null
+    }
+    while (inFlightRef.current.size > 0) {
+      await Promise.allSettled([...inFlightRef.current])
+    }
+  }, [])
+
   useEffect(() => {
     return () => {
+      cancellationEpochRef.current += 1
       if (timeoutRef.current !== null) {
         clearTimeout(timeoutRef.current)
         timeoutRef.current = null
@@ -97,9 +116,12 @@ export function useDraftAutoSave(
 
     let cancelled = false
     let retryCount = 0
+    const cancellationEpoch = cancellationEpochRef.current
+    const isCancelled = (): boolean =>
+      cancelled || cancellationEpoch !== cancellationEpochRef.current
 
     const flush = async (): Promise<void> => {
-      if (cancelled) return
+      if (isCancelled()) return
       timeoutRef.current = null
       const currentOptions = optionsRef.current
       const floor = Math.max(
@@ -127,11 +149,11 @@ export function useDraftAutoSave(
           saveSeq: nextSeq,
           ...(synopsisLane ? { synopsisLane } : {}),
         })
-        if (cancelled) return
+        if (isCancelled()) return
         lastFlushedRef.current = snapshotKey
         currentOptions.onWriteOk?.(nextSeq)
       } catch (e) {
-        if (cancelled) return
+        if (isCancelled()) return
         const msg = e instanceof Error ? e.message : String(e)
         if (/stale|baseRevision|saveSeq/i.test(msg)) {
           currentOptions.onStale?.(msg)
@@ -140,7 +162,7 @@ export function useDraftAutoSave(
         if (retryCount < MAX_TRANSPORT_RETRIES) {
           retryCount += 1
           timeoutRef.current = setTimeout(() => {
-            void flush()
+            startFlush()
           }, debounceMs)
           return
         }
@@ -148,9 +170,17 @@ export function useDraftAutoSave(
       }
     }
 
+    const startFlush = (): void => {
+      const pending = flush()
+      inFlightRef.current.add(pending)
+      void pending.finally(() => {
+        inFlightRef.current.delete(pending)
+      })
+    }
+
     if (timeoutRef.current !== null) clearTimeout(timeoutRef.current)
     timeoutRef.current = setTimeout(() => {
-      void flush()
+      startFlush()
     }, debounceMs)
 
     return () => {
@@ -171,4 +201,9 @@ export function useDraftAutoSave(
     options.saveSeqFloor,
     debounceMs,
   ])
+
+  return useMemo(
+    () => ({ cancelPendingAndWait }),
+    [cancelPendingAndWait],
+  )
 }

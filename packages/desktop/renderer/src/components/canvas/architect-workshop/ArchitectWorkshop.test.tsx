@@ -1673,6 +1673,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       mayLeave = await runWorkshopDirtyGuard()
     })
     expect(mayLeave).toBe(true)
+    expect(window.muses!.pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1)
     expect(within(container).queryByRole('button', { name: '保存简介' })).toBeNull()
   })
 
@@ -1698,8 +1699,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
     expect(editor).toHaveTextContent('独立保存的作者简介')
     await replaceCodeEditorText(editor, '作者手写的权威新简介')
-    expect(getFocusWindowSaveButton(container)).toBeEnabled()
-    await commitFocusWindowSave(container, '作者简介修改版')
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
 
     await waitFor(() => {
       expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
@@ -1711,7 +1712,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     })
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
     expect(pipeline.reauditDraft).not.toHaveBeenCalled()
-    expect(within(container).getByText('作者手写的权威新简介')).toBeInTheDocument()
+    expect(await within(container).findByText('作者手写的权威新简介')).toBeInTheDocument()
+    expect(within(container).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
   })
 
   it('keeps a finalized synopsis read-only while preserving the header regeneration entry', async () => {
@@ -1919,7 +1921,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(editor.isConnected).toBe(false)
   })
 
-  it('saves a Synopsis-only edit through the unified Section Edit action', async () => {
+  it('autosaves a Synopsis-only edit when the Story Frame Section Edit closes', async () => {
     installMusesMocks(makeV2Draft())
     const pipeline = window.muses!.pipeline
     const { container } = render(withAuditProviders(
@@ -1941,8 +1943,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       '独立编辑中待保存的简介',
     )
 
-    expect(getFocusWindowSaveButton(container)).toBeEnabled()
-    await commitFocusWindowSave(container, '简介修改版')
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
 
     await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
       bookId: 'book-1',
@@ -1951,14 +1953,82 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       source: 'author',
     }))
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
+    expect(await within(container).findByText('独立编辑中待保存的简介')).toBeInTheDocument()
+  })
+
+  it('waits for an already-started formal Synopsis save before confirmed discard cleans the sidecar', async () => {
+    installMusesMocks(makeV2Draft())
+    const pipeline = window.muses!.pipeline
+    const defaultSave = vi.mocked(pipeline.saveAuthorSynopsis).getMockImplementation()!
+    let resolveSave!: () => void
+    vi.mocked(pipeline.saveAuthorSynopsis).mockImplementation((input) => new Promise((resolve) => {
+      resolveSave = () => { void defaultSave(input).then(resolve) }
+    }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        canonicalSynopsis="正式保存前简介"
+        synopsisPhase="pre-bible"
+        synopsisVersion={4}
+        synopsisSource="author"
+      />,
+    ))
+
+    const board = await within(container).findByTestId('story-frame-v2-board')
+    await userEvent.click(getSynopsisEditButton(board))
+    await replaceCodeEditorText(
+      within(container).getByRole('textbox', { name: '作品简介正文' }),
+      '正在正式保存的简介',
+    )
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
+    await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1))
+
+    let mayLeave = false
+    const guardPromise = runWorkshopDirtyGuard().then((allowed) => { mayLeave = allowed })
+    await act(async () => { await Promise.resolve() })
+    expect(pipeline.discardWorkingSidecar).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSave()
+      await guardPromise
+    })
+    expect(mayLeave).toBe(true)
+    expect(pipeline.discardWorkingSidecar).toHaveBeenCalledTimes(2)
+    expect(within(container).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
   })
 
   it('keeps a conflicted synopsis edit recoverable and allows an OCC retry', async () => {
     installMusesMocks(makeV2Draft())
     const pipeline = window.muses!.pipeline
-    vi.mocked(pipeline.saveAuthorSynopsis).mockRejectedValueOnce(
-      new Error('Synopsis OCC conflict: expected v4, found v5'),
-    )
+    const defaultSave = vi.mocked(pipeline.saveAuthorSynopsis).getMockImplementation()!
+    vi.mocked(pipeline.saveAuthorSynopsis).mockImplementation(async (input) => {
+      if (input.expectedVersion < 5) {
+        throw new Error('Synopsis version conflict: expected 4, current 5')
+      }
+      return defaultSave(input)
+    })
+    window.muses!.book.getCurrent = vi.fn(async (): Promise<IpcResponse['book:get-current']> => ({
+      path: '/books/book-1',
+      bookId: 'book-1',
+      bookTitle: 'Test Book',
+      foundationVersion: 2,
+      genre: '',
+      platform: 'qidian',
+      targetChapters: 100,
+      chapterWordCount: 3000,
+      synopsis: '另一窗口已经保存的 v5 简介',
+      synopsisPhase: 'pre-bible',
+      synopsisVersion: 5,
+      synopsisSource: 'author',
+      lastOpenedAt: '2026-08-06T00:00:00.000Z',
+      currentChapter: null,
+      currentPhase: 'idle',
+      totalChapters: 0,
+      hasBookBible: true,
+    }))
     const { container } = render(withAuditProviders(
       <ArchitectWorkshop
         bookId="book-1"
@@ -1975,15 +2045,17 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await userEvent.click(getSynopsisEditButton(board))
     const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
     await replaceCodeEditorText(editor, '冲突后仍需保留的简介')
-    await commitFocusWindowSave(container, '冲突修改版')
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
 
-    expect(await within(container).findByRole('alert')).toHaveTextContent('OCC conflict')
+    expect(await within(container).findByRole('alert')).toHaveTextContent('version conflict')
     expect(editor).toHaveTextContent('冲突后仍需保留的简介')
-    const retry = getFocusWindowSaveButton(container)
-    expect(retry).toBeEnabled()
-    await commitFocusWindowSave(container, '冲突修改版重试')
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
     await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(pipeline.saveAuthorSynopsis).mock.calls.map(([input]) => input.expectedVersion))
+      .toEqual([4, 5])
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
+    expect(within(container).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
   })
 
   it('restores a synopsis-only sidecar into the independent save flow', async () => {
@@ -2026,9 +2098,9 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
     const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
     expect(editor).toHaveTextContent('sidecar 中未保存的简介')
-    expect(getFocusWindowSaveButton(container)).toBeEnabled()
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
     expect(container.querySelector('.aw-draft-card[data-index="1"]')).toHaveClass('has-working-draft')
-    await commitFocusWindowSave(container, '恢复简介修改版')
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
 
     await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
       bookId: 'book-1',
@@ -2091,11 +2163,9 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
-    const finishRestore = getFocusWindowSaveButton(container)
-    expect(finishRestore).toBeEnabled()
-    await commitFocusWindowSave(container, '清理恢复状态')
 
     await waitFor(() => expect(pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1))
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
     const finalize = await within(container).findByRole('button', { name: '选为最终稿' })
     await waitFor(() => expect(finalize).toBeEnabled())
@@ -2106,6 +2176,47 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       2,
       4,
     ))
+  })
+
+  it('rebases a V2 Synopsis lane already saved as a newer independent version and cleans it', async () => {
+    const draft = makeV2Draft()
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    const original = draft.revisions?.find(
+      (revision) => revision.version === draft.activeRevision,
+    )?.content as BookBibleDraftEditableContentV2
+    vi.mocked(pipeline.readWorkingSidecar).mockResolvedValue({
+      schemaVersion: 2,
+      baseRevision: draft.activeRevision ?? 1,
+      content: { ...original, synopsis: '' },
+      dirtyFields: [],
+      updatedAt: '2026-08-04T00:01:40.000Z',
+      clientSessionId: 'committed-v2-synopsis-sidecar',
+      saveSeq: 7,
+      synopsisLane: {
+        checkpointVersion: 4,
+        checkpointText: '旧简介 checkpoint',
+        workingText: '已经独立保存的简介',
+      },
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        canonicalSynopsis="已经独立保存的简介"
+        synopsisPhase="pre-bible"
+        synopsisVersion={5}
+        synopsisSource="author"
+      />,
+    ))
+
+    await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
+
+    await waitFor(() => expect(pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1))
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
+    expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
+    expect(within(container).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
   })
 
   it('keeps sidecar cleanup retryable after the synopsis save succeeds', async () => {
@@ -2149,16 +2260,15 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
-    await commitFocusWindowSave(container, '只追加一次的简介')
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
 
     expect(await within(container).findByRole('alert')).toHaveTextContent(
-      '清理工作状态失败：injected sidecar cleanup failure',
+      '简介已保存，但更新工作状态失败：injected sidecar cleanup failure',
     )
     expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1)
     expect(pipeline.discardWorkingSidecar).toHaveBeenCalledTimes(1)
-    const retryCleanup = getFocusWindowSaveButton(container)
-    expect(retryCleanup).toBeEnabled()
-    await commitFocusWindowSave(container, '清理恢复状态')
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
 
     await waitFor(() => expect(pipeline.discardWorkingSidecar).toHaveBeenCalledTimes(2))
     expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1)
@@ -2268,7 +2378,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(editor).toHaveTextContent('尚未保存的跨稿简介')
   })
 
-  it('restores a mixed sidecar, saves synopsis first, strips it from Bible payload, and retries only Bible', async () => {
+  it('keeps mixed sidecar lanes independent across Bible retry and Synopsis close-save', async () => {
     const draft = makeV2Draft()
     installMusesMocks(draft)
     const pipeline = window.muses!.pipeline
@@ -2280,17 +2390,33 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
       synopsis: 'sidecar 混合简介',
       story_frame: `${original.story_frame}\n`,
     }
-    vi.mocked(pipeline.readWorkingSidecar).mockResolvedValue({
+    let currentSidecar: IpcResponse['pipeline:read-working-sidecar'] = {
       baseRevision: draft.activeRevision ?? 1,
       content: mixedContent,
       dirtyFields: ['synopsis', 'storyFrame'],
       updatedAt: '2026-08-04T00:02:00.000Z',
       clientSessionId: 'mixed-sidecar',
       saveSeq: 6,
-    })
+    }
+    vi.mocked(pipeline.readWorkingSidecar).mockImplementation(async () => currentSidecar)
+    let resolveSecondSave!: (
+      value: IpcResponse['pipeline:save-manual-bookbible-edit'],
+    ) => void
     vi.mocked(pipeline.saveManualBookBibleEdit)
       .mockRejectedValueOnce(new Error('injected Bible save failure'))
-      .mockResolvedValue({ draftIndex: 1, revision: 3 })
+      .mockImplementation(async (input) => {
+        currentSidecar = {
+          schemaVersion: 2,
+          baseRevision: 3,
+          content: { ...mixedContent, synopsis: '' },
+          dirtyFields: [],
+          updatedAt: '2026-08-04T00:02:10.000Z',
+          clientSessionId: getBookBibleClientSessionId(),
+          saveSeq: 23,
+          synopsisLane: input.synopsisLane!,
+        }
+        return new Promise((resolve) => { resolveSecondSave = resolve })
+      })
     const { container } = render(withAuditProviders(
       <ArchitectWorkshop
         bookId="book-1"
@@ -2308,24 +2434,66 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await commitFocusWindowSave(container, '混合恢复版')
 
     expect(await within(container).findByRole('alert')).toHaveTextContent('injected Bible save failure')
-    expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1)
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
     expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(pipeline.saveAuthorSynopsis).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(pipeline.saveManualBookBibleEdit).mock.invocationCallOrder[0]!,
-    )
     expect(pipeline.saveManualBookBibleEdit).toHaveBeenLastCalledWith(
       expect.objectContaining({
         edited: expect.objectContaining({
           synopsis: '',
           story_frame: mixedContent.story_frame,
         }),
+        synopsisLane: expect.objectContaining({
+          checkpointVersion: 4,
+          checkpointText: '独立简介基线',
+          workingText: 'sidecar 混合简介',
+        }),
       }),
     )
 
+    const priorRevision = draft.revisions?.find(
+      (revision) => revision.version === draft.activeRevision,
+    )
+    if (!priorRevision) throw new Error('Expected active revision fixture')
+    vi.mocked(pipeline.readBookBibleDraft).mockResolvedValue({
+      ...draft,
+      activeRevision: 3,
+      revisions: [
+        ...(draft.revisions ?? []),
+        { ...priorRevision, version: 3, content: { ...mixedContent, synopsis: '' } },
+      ],
+    })
+    const sidecarReadsBeforeBroadcast = vi.mocked(pipeline.readWorkingSidecar).mock.calls.length
     await commitFocusWindowSave(container, '混合恢复版重试')
     await waitFor(() => expect(pipeline.saveManualBookBibleEdit).toHaveBeenCalledTimes(2))
-    expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1)
-    expect(pipeline.discardWorkingSidecar).not.toHaveBeenCalled()
+    const created = vi.mocked(window.muses!.events.onBookBibleDraftCreated).mock.calls.at(-1)?.[0]
+    if (!created) throw new Error('missing draft-created listener')
+    act(() => created({ bookId: 'book-1', index: 1 }))
+    await waitFor(() => {
+      expect(vi.mocked(pipeline.readWorkingSidecar).mock.calls.length)
+        .toBeGreaterThan(sidecarReadsBeforeBroadcast)
+    })
+    expect(within(container).queryByRole('button', { name: '恢复编辑' })).toBeNull()
+
+    await act(async () => {
+      resolveSecondSave({
+        draftIndex: 1,
+        revision: 3,
+        retainedSidecarSaveSeq: 23,
+      })
+    })
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
+    expect(getFocusWindowSaveButton(container)).toBeDisabled()
+    expect(within(container).queryByRole('button', { name: '恢复编辑' })).toBeNull()
+    expect(within(container).getByRole('textbox', { name: '作品简介正文' })).toHaveTextContent(
+      'sidecar 混合简介',
+    )
+
+    await waitFor(() => {
+      expect(getV2SectionModeButton(container, 'storyFrame', '查看')).toBeEnabled()
+    })
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '查看'))
+    await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1))
+    expect(pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1)
   })
 
   it.each(['B', 'C'] as const)(
@@ -2370,6 +2538,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     })
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
     expect(pipeline.reauditDraft).not.toHaveBeenCalled()
+    expect(pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1)
     },
   )
 

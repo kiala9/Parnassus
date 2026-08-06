@@ -763,6 +763,22 @@ function ArchitectWorkshopBody({
   const { state: markerState, dispatch: markerDispatch } = useMarkerRevision()
   const clientSaveSeqRef = useRef(0)
   const manualSaveInFlightRef = useRef(false)
+  const manualSaveCompletionRef = useRef<Promise<void> | null>(null)
+  const beginManualSave = useCallback((): (() => void) => {
+    manualSaveInFlightRef.current = true
+    let resolveCompletion!: () => void
+    const completion = new Promise<void>((resolve) => {
+      resolveCompletion = resolve
+    })
+    manualSaveCompletionRef.current = completion
+    return () => {
+      resolveCompletion()
+      if (manualSaveCompletionRef.current === completion) {
+        manualSaveCompletionRef.current = null
+        manualSaveInFlightRef.current = false
+      }
+    }
+  }, [])
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null)
   const [foundationUpgradeError, setFoundationUpgradeError] = useState<string | null>(null)
   const [isUpgradingFoundation, setIsUpgradingFoundation] = useState(false)
@@ -840,26 +856,29 @@ function ArchitectWorkshopBody({
 
   const editStateRef = useRef(editState)
   editStateRef.current = editState
-  useEffect(() => registerWorkshopDirtyGuard(() => {
+  const draftAutoSaveCancelRef = useRef<(() => Promise<void>) | null>(null)
+  const confirmedDiscardRef = useRef<(() => Promise<boolean>) | null>(null)
+  const cancelDraftAutoSaveAndWait = useCallback(async (): Promise<void> => {
+    await draftAutoSaveCancelRef.current?.()
+  }, [])
+  useEffect(() => registerWorkshopDirtyGuard(async () => {
     const current = editStateRef.current
     if (
       current.mode !== 'working'
       || current.synopsis.workingText === current.synopsis.checkpointText
     ) return true
     if (window.confirm('作品简介有未保存编辑，离开工作室将丢弃更改。继续？')) {
-      editDispatch({ type: 'CANCEL_EDIT' })
-      return true
+      return confirmedDiscardRef.current?.() ?? false
     }
     return false
-  }), [editDispatch])
+  }), [])
 
   const [sectionProgress, setSectionProgress] = useState<
     Record<string, 'empty' | 'partial' | 'complete'> | null
   >(null)
   const [sidecarPending, setSidecarPending] = useState<SidecarPrompt | null>(null)
-  const [restoredSynopsisSidecarDraftIndex, setRestoredSynopsisSidecarDraftIndex] =
-    useState<number | null>(null)
   const [synopsisCleanupFailed, setSynopsisCleanupFailed] = useState(false)
+  const [synopsisSidecarCleanupPending, setSynopsisSidecarCleanupPending] = useState(false)
   /** Format report carried by a restored/failed working sidecar (edit-session scoped). */
   const [workingFormatReport, setWorkingFormatReport] = useState<BookBibleFormatReport | undefined>()
   /**
@@ -1124,6 +1143,18 @@ function ArchitectWorkshopBody({
       if (cancelled) return
 
       if (sidecar) {
+        const currentEdit = editStateRef.current
+        if (
+          (currentEdit.mode === 'working' || currentEdit.mode === 'saving')
+          && currentEdit.draftIndex === activeDraft.index
+          && sidecar.baseRevision >= currentEdit.baseRevision
+          && sidecar.clientSessionId === getBookBibleClientSessionId()
+        ) {
+          editDispatch({ type: 'RESERVE_SAVE_SEQ', saveSeq: sidecar.saveSeq })
+          setSidecarPending(null)
+          draftSyncSnapshotRef.current = nextSnapshot
+          return
+        }
         const revision = activeDraft.revisions?.find(
           (r) => r.version === sidecar.baseRevision,
         )
@@ -1149,10 +1180,10 @@ function ArchitectWorkshopBody({
     return () => { cancelled = true }
   }, [activeDraft, bookId, editDispatch, editState.mode, sidecarPending?.draftIndex])
 
-  const handleRestoreSidecar = useCallback(() => {
+  const handleRestoreSidecar = useCallback(async () => {
     if (!sidecarPending) return
-    setRestoredSynopsisSidecarDraftIndex(null)
     setSynopsisCleanupFailed(false)
+    setSynopsisSidecarCleanupPending(false)
     let restoredSidecar = sidecarPending.sidecar
     const report = sidecarPending.sidecar.formatReport
     setWorkingFormatReport(report)
@@ -1175,8 +1206,7 @@ function ArchitectWorkshopBody({
     ) {
       const restoredText = readWorkshopSection(sidecarPending.sidecar.content, 'synopsis')
       const originalText = readWorkshopSection(sidecarPending.original, 'synopsis')
-      if (restoredText !== originalText) {
-        setRestoredSynopsisSidecarDraftIndex(sidecarPending.draftIndex)
+      if (!restoredSidecar.synopsisLane && restoredText !== originalText) {
         const base = independentSynopsis.version > 0
           ? independentSynopsis.text
           : originalText
@@ -1188,14 +1218,80 @@ function ArchitectWorkshopBody({
             checkpointText: base,
             workingText: restoredText,
           },
-          dirtyFields: [
-            ...restoredSidecar.dirtyFields.filter((field) => field !== 'synopsis'),
-            ...(restoredText === base || restoredSidecar.dirtyFields.includes('storyFrame')
-              ? []
-              : ['storyFrame' as const]),
-          ],
         }
       }
+      const synopsisLaneDirty = restoredSidecar.synopsisLane !== undefined
+        && restoredSidecar.synopsisLane.workingText
+          !== restoredSidecar.synopsisLane.checkpointText
+      restoredSidecar = {
+        ...restoredSidecar,
+        content: replaceWorkshopTextSection(
+          restoredSidecar.content,
+          'synopsis',
+          originalText,
+        ),
+        // The Story Frame marker keeps its Section Edit close affordance alive
+        // for a restored Synopsis-only lane. Bible dirtiness is derived from
+        // content, so this marker must not make the Bible save button active.
+        dirtyFields: [
+          ...restoredSidecar.dirtyFields.filter((field) => field !== 'synopsis'),
+          ...(synopsisLaneDirty && !restoredSidecar.dirtyFields.includes('storyFrame')
+            ? ['storyFrame' as const]
+            : []),
+        ],
+      }
+    }
+    if (
+      restoredSidecar.synopsisLane
+      && independentSynopsis.version > restoredSidecar.synopsisLane.checkpointVersion
+      && normalizeSynopsisComparisonText(independentSynopsis.text)
+        === normalizeSynopsisComparisonText(restoredSidecar.synopsisLane.workingText)
+    ) {
+      restoredSidecar = {
+        ...restoredSidecar,
+        dirtyFields: (
+          isFoundationV2Content(restoredSidecar.content)
+          && isFoundationV2Content(sidecarPending.original)
+          && readWorkshopSection(restoredSidecar.content, 'storyFrame')
+            === readWorkshopSection(sidecarPending.original, 'storyFrame')
+        )
+          ? restoredSidecar.dirtyFields.filter((field) => field !== 'storyFrame')
+          : restoredSidecar.dirtyFields,
+        synopsisLane: {
+          checkpointVersion: independentSynopsis.version,
+          checkpointText: independentSynopsis.text,
+          workingText: independentSynopsis.text,
+        },
+      }
+    }
+    const synopsisLaneDirty = restoredSidecar.synopsisLane !== undefined
+      && restoredSidecar.synopsisLane.workingText
+        !== restoredSidecar.synopsisLane.checkpointText
+    const sidecarHasWork =
+      restoredSidecar.dirtyFields.length > 0
+      || synopsisLaneDirty
+      || (restoredSidecar.acceptedIssueIds?.length ?? 0) > 0
+      || restoredSidecar.formatReport !== undefined
+    if (!sidecarHasWork) {
+      try {
+        await window.muses?.pipeline.discardWorkingSidecar(
+          bookId,
+          sidecarPending.draftIndex,
+        )
+      } catch (error) {
+        setAutoSaveError(`清理冗余工作状态失败：${error instanceof Error ? error.message : String(error)}`)
+        return
+      }
+      setSidecarPending(null)
+      editDispatch({
+        type: 'INIT',
+        draftIndex: sidecarPending.draftIndex,
+        activeRevision: restoredSidecar.baseRevision,
+        original: sidecarPending.original,
+      })
+      invalidateDraft(sidecarPending.draftIndex)
+      void refresh()
+      return
     }
     editDispatch({
       type: 'SIDECAR_RESTORED',
@@ -1204,15 +1300,15 @@ function ArchitectWorkshopBody({
       draftIndex: sidecarPending.draftIndex,
     })
     setSidecarPending(null)
-  }, [independentSynopsis, sidecarPending, editDispatch, startCodexRepair])
+  }, [bookId, independentSynopsis, sidecarPending, editDispatch, invalidateDraft, refresh, startCodexRepair])
 
   const handleDiscardSidecar = useCallback(async () => {
     if (!sidecarPending || !activeDraft) return
     const { draftIndex } = sidecarPending
     await window.muses?.pipeline.discardWorkingSidecar(bookId, draftIndex)
     setSidecarPending(null)
-    setRestoredSynopsisSidecarDraftIndex(null)
     setSynopsisCleanupFailed(false)
+    setSynopsisSidecarCleanupPending(false)
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
     clearCodexRepair()
@@ -1464,7 +1560,7 @@ function ArchitectWorkshopBody({
     }
   }
 
-  const handleToggleEdit = useCallback((field: DraftEditableField) => {
+  const handleToggleEdit = (field: DraftEditableField) => {
     if (
       field === 'codexEntries'
       && codexRepairRaw === null
@@ -1482,6 +1578,17 @@ function ArchitectWorkshopBody({
       }
     }
     if (editState.mode === 'working') {
+      const closingSynopsisSection =
+        field === 'storyFrame'
+        && editState.editingFields.includes('storyFrame')
+        && (
+          editState.synopsis.workingText !== editState.synopsis.checkpointText
+          || synopsisSidecarCleanupPending
+        )
+      if (closingSynopsisSection) {
+        void saveSynopsisAndCloseSection()
+        return
+      }
       editDispatch({ type: 'TOGGLE_FIELD', field })
     } else if (editState.mode === 'viewing' && activeDraft) {
       editDispatch({
@@ -1494,7 +1601,7 @@ function ArchitectWorkshopBody({
         ),
       })
     }
-  }, [activeDraft, codexRepairRaw, codexRepairResolved, editDispatch, editState, independentSynopsis, startCodexRepair, workingFormatReport])
+  }
 
   const handleAcceptRevision = useCallback((
     field: WorkshopSectionId,
@@ -1584,15 +1691,21 @@ function ArchitectWorkshopBody({
     }
   }, [activeDraft, editDispatch, editState, independentSynopsis, startCodexRepair])
 
-  const handleCancelEdit = async () => {
-    if (editState.mode !== 'working' || !activeDraft) return
+  const handleCancelEdit = async (): Promise<boolean> => {
+    const current = editStateRef.current
+    if (current.mode !== 'working' || !activeDraft) return false
     const pipeline = window.muses?.pipeline
     if (!pipeline) {
       setAutoSaveError('取消编辑失败：preload bridge missing')
-      return
+      return false
     }
     try {
       await synopsisPromptStopRef.current?.()
+      await cancelDraftAutoSaveAndWait()
+      await manualSaveCompletionRef.current
+      // The formal save can schedule a fresh sidecar write while it settles.
+      // Close that second gate before the final persistent discard.
+      await cancelDraftAutoSaveAndWait()
       if (
         synopsisCandidateSet
         && typeof pipeline.discardBookSynopsisCandidates === 'function'
@@ -1613,7 +1726,7 @@ function ArchitectWorkshopBody({
       await pipeline.discardWorkingSidecar(bookId, activeDraft.index)
     } catch (error) {
       setAutoSaveError(`取消编辑失败：${error instanceof Error ? error.message : String(error)}`)
-      return
+      return false
     }
     setSynopsisCandidateContext(null)
     setSynopsisCandidateWorkset(null)
@@ -1626,12 +1739,177 @@ function ArchitectWorkshopBody({
       } = previous
       return { ...rest, synopsisGeneration: { status: 'pending' } }
     })
-    setRestoredSynopsisSidecarDraftIndex(null)
     setSynopsisCleanupFailed(false)
+    setSynopsisSidecarCleanupPending(false)
     setWorkingFormatReport(undefined)
     clearFormatRepairLifecycle()
     clearCodexRepair()
     editDispatch({ type: 'CANCEL_EDIT' })
+    return true
+  }
+  confirmedDiscardRef.current = handleCancelEdit
+
+  async function rebaseSynopsisAfterOcc(
+    error: unknown,
+    current: Extract<DraftEditState, { mode: 'working' }>,
+  ): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error)
+    const foundVersion =
+      /Synopsis OCC conflict:[^\n]*found v(\d+)/i.exec(message)?.[1]
+      ?? /Synopsis version conflict:[^\n]*current (\d+)/i.exec(message)?.[1]
+    if (!foundVersion) return
+
+    let version = Number(foundVersion)
+    let text = current.synopsis.checkpointText
+    const getCurrent = window.muses?.book?.getCurrent
+    if (typeof getCurrent === 'function') {
+      try {
+        const summary = await getCurrent()
+        if (
+          summary?.bookId === bookId
+          && typeof summary.synopsisVersion === 'number'
+          && summary.synopsisVersion >= version
+        ) {
+          version = summary.synopsisVersion
+          text = summary.synopsis ?? text
+          setIndependentSynopsis({
+            text,
+            phase: summary.synopsisPhase ?? independentSynopsis.phase,
+            version,
+            source: summary.synopsisSource,
+          })
+        }
+      } catch {
+        // The OCC message still provides a usable version floor. Preserve the
+        // author's working text and let the explicit retry target that floor.
+      }
+    }
+    editDispatch({ type: 'REBASE_SYNOPSIS_CHECKPOINT', text, version })
+  }
+
+  async function persistSynopsisCheckpointSidecar(
+    current: Extract<DraftEditState, { mode: 'working' }>,
+    checkpoint: { readonly text: string; readonly version: number },
+  ): Promise<void> {
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) throw new Error('preload bridge missing')
+    const bibleState = bookBibleOnlyEditState(current)
+    if (bibleState.mode !== 'working') return
+    const bookBibleChanged = computeHasDirtyFields(bibleState)
+    if (!bookBibleChanged) {
+      await pipeline.discardWorkingSidecar(bookId, current.draftIndex)
+      await refresh()
+      return
+    }
+
+    const saveSeq = reserveClientSaveSeq(Math.max(
+      current.saveSeq,
+      activeDraft?.committedSeq ?? 0,
+    ))
+    editDispatch({ type: 'RESERVE_SAVE_SEQ', saveSeq })
+    await pipeline.saveManualBookBibleEdit({
+      bookId,
+      draftIndex: current.draftIndex,
+      baseRevision: current.baseRevision,
+      edited: bibleState.editDraft,
+      isAutoSave: true,
+      clientSessionId: getBookBibleClientSessionId(),
+      saveSeq,
+      synopsisLane: {
+        checkpointVersion: checkpoint.version,
+        checkpointText: checkpoint.text,
+        workingText: checkpoint.text,
+      },
+    })
+  }
+
+  async function saveSynopsisAndCloseSection(): Promise<void> {
+    const current = editStateRef.current
+    if (
+      current.mode !== 'working'
+      || !activeDraft
+      || current.draftIndex !== activeDraft.index
+      || !current.editingFields.includes('storyFrame')
+      || manualSaveInFlightRef.current
+    ) return
+
+    const pipeline = window.muses?.pipeline
+    if (!pipeline) {
+      const message = '简介自动保存失败：preload bridge missing'
+      editDispatch({
+        type: 'SET_LANE_SAVE_STATUS',
+        lane: 'synopsis',
+        status: 'failed',
+        error: message,
+      })
+      setAutoSaveError(message)
+      return
+    }
+
+    const finishManualSave = beginManualSave()
+    setAutoSaveError(null)
+    editDispatch({ type: 'SET_LANE_SAVE_STATUS', lane: 'synopsis', status: 'saving' })
+    const synopsisChanged =
+      current.synopsis.workingText !== current.synopsis.checkpointText
+    try {
+      await cancelDraftAutoSaveAndWait()
+      let checkpoint = {
+        text: current.synopsis.checkpointText,
+        version: current.synopsis.checkpointVersion,
+      }
+      if (synopsisChanged) {
+        let savedSynopsis: Awaited<ReturnType<typeof pipeline.saveAuthorSynopsis>>
+        try {
+          savedSynopsis = await pipeline.saveAuthorSynopsis({
+            bookId,
+            text: current.synopsis.workingText,
+            expectedVersion: current.synopsis.checkpointVersion,
+            source: 'author',
+          })
+        } catch (error) {
+          await rebaseSynopsisAfterOcc(error, current)
+          const message = `简介自动保存失败：${error instanceof Error ? error.message : String(error)}`
+          editDispatch({
+            type: 'SET_LANE_SAVE_STATUS',
+            lane: 'synopsis',
+            status: 'failed',
+            error: message,
+          })
+          setAutoSaveError(message)
+          return
+        }
+        applySavedSynopsis(savedSynopsis.synopsis)
+        editDispatch({
+          type: 'SET_SYNOPSIS_CHECKPOINT',
+          text: savedSynopsis.synopsis.text,
+          version: savedSynopsis.synopsis.activeVersion,
+        })
+        checkpoint = {
+          text: savedSynopsis.synopsis.text,
+          version: savedSynopsis.synopsis.activeVersion,
+        }
+      }
+
+      try {
+        await persistSynopsisCheckpointSidecar(current, checkpoint)
+        setSynopsisSidecarCleanupPending(false)
+      } catch (error) {
+        const message = `简介已保存，但更新工作状态失败：${error instanceof Error ? error.message : String(error)}`
+        setSynopsisSidecarCleanupPending(true)
+        editDispatch({
+          type: 'SET_LANE_SAVE_STATUS',
+          lane: 'synopsis',
+          status: 'failed',
+          error: message,
+        })
+        setAutoSaveError(message)
+        return
+      }
+
+      editDispatch({ type: 'TOGGLE_FIELD', field: 'storyFrame' })
+    } finally {
+      finishManualSave()
+    }
   }
 
   type ManualSaveResult = {
@@ -1656,15 +1934,17 @@ function ArchitectWorkshopBody({
       return null
     }
     if (manualSaveInFlightRef.current) return null
-    manualSaveInFlightRef.current = true
     const synopsisChanged = editState.synopsis.workingText !== editState.synopsis.checkpointText
     const bibleState = bookBibleOnlyEditState(editState)
     if (bibleState.mode !== 'working') {
-      manualSaveInFlightRef.current = false
       return null
     }
     const payload: BookBibleDraftEditableContent = { ...bibleState.editDraft }
     const bookBibleChanged = computeHasDirtyFields(bibleState)
+    if (!bookBibleChanged) {
+      return null
+    }
+    const finishManualSave = beginManualSave()
     const draftIndex = activeDraft.index
     editDispatch(
       kind === 'fork'
@@ -1675,7 +1955,7 @@ function ArchitectWorkshopBody({
       const pipeline = window.muses?.pipeline
       if (!pipeline) throw new Error('保存通道不可用：preload bridge missing')
 
-      let synopsisLane = {
+      const synopsisLane = {
         checkpointVersion: editState.synopsis.checkpointVersion,
         checkpointText: editState.synopsis.checkpointText,
         workingText: editState.synopsis.workingText,
@@ -1683,102 +1963,43 @@ function ArchitectWorkshopBody({
           ? { generationOriginText: editState.synopsis.generationOriginText }
           : {}),
       }
-      let synopsisError: string | null = null
       let bookBibleError: string | null = null
       let revision = editState.baseRevision
+      let retainedSidecarSaveSeq: number | undefined
 
-      if (synopsisChanged) {
-        editDispatch({ type: 'SET_LANE_SAVE_STATUS', lane: 'synopsis', status: 'saving' })
-        try {
-          const savedSynopsis = await pipeline.saveAuthorSynopsis({
-            bookId,
-            text: editState.synopsis.workingText,
-            expectedVersion: editState.synopsis.checkpointVersion,
-            source: 'author',
-          })
-          applySavedSynopsis(savedSynopsis.synopsis)
-          synopsisLane = {
-            checkpointVersion: savedSynopsis.synopsis.activeVersion,
-            checkpointText: savedSynopsis.synopsis.text,
-            workingText: savedSynopsis.synopsis.text,
-          }
-          editDispatch({
-            type: 'SET_SYNOPSIS_CHECKPOINT',
-            text: savedSynopsis.synopsis.text,
-            version: savedSynopsis.synopsis.activeVersion,
-          })
-        } catch (error) {
-          synopsisError = error instanceof Error ? error.message : String(error)
-          editDispatch({
-            type: 'SET_LANE_SAVE_STATUS',
-            lane: 'synopsis',
-            status: 'failed',
-            error: synopsisError,
-          })
-        }
+      editDispatch({ type: 'SET_LANE_SAVE_STATUS', lane: 'bookBible', status: 'saving' })
+      try {
+        await cancelDraftAutoSaveAndWait()
+        const result = await pipeline.saveManualBookBibleEdit({
+          bookId,
+          fromDraftIndex: draftIndex,
+          draftIndex,
+          baseRevision: editState.baseRevision,
+          edited: payload,
+          label,
+          clientSessionId: getBookBibleClientSessionId(),
+          saveSeq: reserveClientSaveSeq(Math.max(
+            editState.saveSeq,
+            activeDraft.committedSeq ?? 0,
+          )),
+          synopsisLane,
+        })
+        revision = result.revision
+        retainedSidecarSaveSeq = result.retainedSidecarSaveSeq
+        editDispatch({ type: 'SET_LANE_SAVE_STATUS', lane: 'bookBible', status: 'saved' })
+      } catch (error) {
+        bookBibleError = describeFormatGateError(error)
+        editDispatch({
+          type: 'SET_LANE_SAVE_STATUS',
+          lane: 'bookBible',
+          status: 'failed',
+          error: bookBibleError,
+        })
+        await refreshWorkingFormatReport(draftIndex)
       }
 
-      if (bookBibleChanged) {
-        editDispatch({ type: 'SET_LANE_SAVE_STATUS', lane: 'bookBible', status: 'saving' })
-        try {
-          const result = await pipeline.saveManualBookBibleEdit({
-            bookId,
-            fromDraftIndex: draftIndex,
-            draftIndex,
-            baseRevision: editState.baseRevision,
-            edited: payload,
-            label,
-            clientSessionId: getBookBibleClientSessionId(),
-            saveSeq: reserveClientSaveSeq(Math.max(
-              editState.saveSeq,
-              activeDraft.committedSeq ?? 0,
-            )),
-            synopsisLane,
-          })
-          revision = result.revision
-          editDispatch({ type: 'SET_LANE_SAVE_STATUS', lane: 'bookBible', status: 'saved' })
-        } catch (error) {
-          bookBibleError = describeFormatGateError(error)
-          editDispatch({
-            type: 'SET_LANE_SAVE_STATUS',
-            lane: 'bookBible',
-            status: 'failed',
-            error: bookBibleError,
-          })
-          await refreshWorkingFormatReport(draftIndex)
-        }
-      }
-
-      if (!bookBibleChanged && synopsisError === null) {
-        try {
-          await pipeline.discardWorkingSidecar(bookId, draftIndex)
-          await refresh()
-        } catch (error) {
-          synopsisError = `清理工作状态失败：${error instanceof Error ? error.message : String(error)}`
-          editDispatch({
-            type: 'SET_LANE_SAVE_STATUS',
-            lane: 'synopsis',
-            status: 'failed',
-            error: synopsisError,
-          })
-        }
-      }
-
-      const failure = [synopsisError, bookBibleError].filter((message): message is string => message !== null)
-      if (failure.length > 0) {
-        const message = failure.join('；')
-        if (bookBibleChanged && bookBibleError === null) {
-          editDispatch({
-            type: 'SAVE_PARTIAL',
-            newActiveRevision: revision,
-            newOriginal: payload,
-            error: message,
-          })
-          dispatch({ type: 'RUN_OK', newActiveIndex: draftIndex })
-          await refreshActiveDraft()
-        } else {
-          editDispatch({ type: 'SAVE_FAIL', error: message })
-        }
+      if (bookBibleError !== null) {
+        editDispatch({ type: 'SAVE_FAIL', error: bookBibleError })
         return null
       }
 
@@ -1787,24 +2008,30 @@ function ArchitectWorkshopBody({
       if (codexRepairResolved) finishCodexRepair()
       else clearCodexRepair()
       if (formatRepairSession && bookBibleChanged) setRepairAuditTarget(saved)
-      editDispatch({
-        type: 'SAVE_OK',
-        newActiveRevision: revision,
-        newOriginal: payload,
-      })
-      setRestoredSynopsisSidecarDraftIndex(null)
+      editDispatch(synopsisChanged
+        ? {
+            type: 'SAVE_BOOK_BIBLE_OK_KEEP_WORKING',
+            newActiveRevision: revision,
+            newOriginal: payload,
+            ...(retainedSidecarSaveSeq !== undefined
+              ? { saveSeq: retainedSidecarSaveSeq }
+              : {}),
+          }
+        : {
+            type: 'SAVE_OK',
+            newActiveRevision: revision,
+            newOriginal: payload,
+          })
       setSynopsisCleanupFailed(false)
-      if (bookBibleChanged) {
-        dispatch({ type: 'RUN_OK', newActiveIndex: draftIndex })
-        await refreshActiveDraft()
-      }
+      dispatch({ type: 'RUN_OK', newActiveIndex: draftIndex })
+      await refreshActiveDraft()
       return saved
     } catch (error) {
       const message = describeFormatGateError(error)
       editDispatch({ type: 'SAVE_FAIL', error: message })
       return null
     } finally {
-      manualSaveInFlightRef.current = false
+      finishManualSave()
     }
   }
 
@@ -2183,7 +2410,7 @@ function ArchitectWorkshopBody({
   const persistedSynopsis = independentSynopsisPresent
     ? independentSynopsis.text
     : viewedDraftSynopsis
-  const displayedSynopsis = synopsisSectionEditing && synopsisEditState
+  const displayedSynopsis = synopsisEditState
     ? synopsisEditState.workingText
     : persistedSynopsis
   const currentSynopsisDraftIndex = finalIndex
@@ -2511,6 +2738,7 @@ function ArchitectWorkshopBody({
       || !viewedEditable
       || synopsisReadOnly
       || synopsisAiBusy
+      || manualSaveInFlightRef.current
     ) {
       return
     }
@@ -2546,7 +2774,9 @@ function ArchitectWorkshopBody({
     setSynopsisAiBusy(true)
     setSynopsisAiError(null)
     setSynopsisAiPreflightBases([])
+    const finishManualSave = beginManualSave()
     try {
+      await cancelDraftAutoSaveAndWait()
       const saved = await pipeline.saveAuthorSynopsis({
         bookId: synopsisCandidateContext.bookId,
         text: synopsisProposal.text,
@@ -2571,6 +2801,27 @@ function ArchitectWorkshopBody({
         text: saved.synopsis.text,
         version: saved.synopsis.activeVersion,
       })
+      const current = editStateRef.current
+      if (current.mode === 'working') {
+        try {
+          await persistSynopsisCheckpointSidecar(current, {
+            text: saved.synopsis.text,
+            version: saved.synopsis.activeVersion,
+          })
+          setSynopsisSidecarCleanupPending(false)
+        } catch (error) {
+          const message = `候选已采用，但更新工作状态失败：${error instanceof Error ? error.message : String(error)}`
+          setSynopsisSidecarCleanupPending(true)
+          editDispatch({
+            type: 'SET_LANE_SAVE_STATUS',
+            lane: 'synopsis',
+            status: 'failed',
+            error: message,
+          })
+          setAutoSaveError(message)
+          setSynopsisAiError(message)
+        }
+      }
       setSynopsisCandidateContext(null)
       setSynopsisCandidateWorkset(null)
       setSynopsisCleanupFailed(saved.candidateCleanupPending === true)
@@ -2589,6 +2840,7 @@ function ArchitectWorkshopBody({
     } catch (error) {
       setSynopsisAiError(error instanceof Error ? error.message : String(error))
     } finally {
+      finishManualSave()
       setSynopsisAiBusy(false)
     }
   }, [
@@ -2603,6 +2855,8 @@ function ArchitectWorkshopBody({
     synopsisReadOnly,
     viewerRevision,
     viewedEditable,
+    cancelDraftAutoSaveAndWait,
+    beginManualSave,
     editDispatch,
   ])
 
@@ -2894,12 +3148,14 @@ function ArchitectWorkshopBody({
     return checkHarness(workingDiffStats)
   }, [workingDiffStats])
 
-  useDraftAutoSave(bookId, bookBibleEditState, {
+  const draftAutoSave = useDraftAutoSave(bookId, bookBibleEditState, {
     paused:
       markerLocked
       || isSaving
       || isRunning
+      || synopsisAiBusy
       || synopsisPromptBusy
+      || synopsisEditState?.saveStatus === 'saving'
       || structuredLocalBlocking
       || (!bookBibleHasDirtyFields && !synopsisHasDirtyFields),
     ...(workingSynopsisLane ? { synopsisLane: workingSynopsisLane } : {}),
@@ -2912,6 +3168,7 @@ function ArchitectWorkshopBody({
     onStale: (reason) => setAutoSaveError(`自动保存已停止：${reason}`),
     onError: (reason) => setAutoSaveError(`自动保存失败：${reason}`),
   })
+  draftAutoSaveCancelRef.current = draftAutoSave.cancelPendingAndWait
 
   // Live-over-stalled priority: a running run for THIS draft outranks a
   // stale sidecar stalled:true (resume can keep the flag until progress
@@ -3268,12 +3525,7 @@ function ArchitectWorkshopBody({
                 }
               })()
             }}
-            canFork={editState.mode === 'working' && (
-              bookBibleHasDirtyFields
-              || synopsisHasDirtyFields
-              || hasWorkingSidecar
-              || restoredSynopsisSidecarDraftIndex === activeIndex
-            )}
+            canFork={editState.mode === 'working' && bookBibleHasDirtyFields}
             actionsDisabled={isRunning && !isSaving}
             finalizationDisabled={markerLocked}
             saveInFlight={isSaving}
@@ -3424,6 +3676,10 @@ function ArchitectWorkshopBody({
                     isRunning
                     || finalizedBookBibleLocked
                     || viewerRevision !== (activeDraft.activeRevision ?? 1)
+                    || (
+                      field === 'storyFrame'
+                      && synopsisEditState?.saveStatus === 'saving'
+                    )
                   const canonicalValue = readWorkshopSection(viewedEditable, field)
                   const partialBuffer = activeDraft.status === 'generating'
                     ? activeDraft.sectionBuffers?.[field]
@@ -3453,7 +3709,10 @@ function ArchitectWorkshopBody({
                               synopsisSource={synopsisSourceLabel}
                               synopsisVersion={independentSynopsis.version}
                               synopsisAgentValidated={synopsisAgentValidated}
-                              synopsisReadOnly={synopsisReadOnly}
+                              synopsisReadOnly={
+                                synopsisReadOnly
+                                || synopsisEditState?.saveStatus === 'saving'
+                              }
                               synopsisEditing={synopsisEdit !== null && !synopsisReadOnly}
                               synopsisProposal={synopsisProposal}
                               synopsisCandidateSet={synopsisCandidateSet}
@@ -3505,6 +3764,7 @@ function ArchitectWorkshopBody({
                                 if (
                                   synopsisEdit === null
                                   || synopsisReadOnly
+                                  || synopsisEditState?.saveStatus === 'saving'
                                 ) {
                                   return
                                 }

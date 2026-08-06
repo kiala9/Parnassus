@@ -1584,6 +1584,59 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     })
   })
 
+  it('returns the server-owned sequence of a retained dirty Synopsis lane after a Bible commit', async () => {
+    const baseContent = editedContent({ roles: '初始角色' })
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: baseContent,
+      revisions: [{
+        version: 1,
+        label: '初稿',
+        content: baseContent,
+        createdAt: '2026-06-14T00:00:00.000Z',
+        source: 'architect',
+      }],
+      activeRevision: 1,
+    }))
+
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const handler = handlers.get('pipeline:save-manual-bookbible-edit')!
+    const edited = editedContent({ roles: '人工修订角色'.repeat(10) })
+    const result = await handler({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited,
+      isAutoSave: false,
+      clientSessionId: 'mixed-lane-client',
+      saveSeq: 2,
+      synopsisLane: {
+        checkpointVersion: 4,
+        checkpointText: '已保存简介',
+        workingText: '尚未保存的简介',
+      },
+    })
+
+    const retained = bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)
+    expect(result).toEqual({
+      draftIndex: 1,
+      revision: 2,
+      retainedSidecarSaveSeq: retained?.saveSeq,
+    })
+    expect(retained).toMatchObject({
+      schemaVersion: 2,
+      baseRevision: 2,
+      dirtyFields: [],
+      clientSessionId: 'mixed-lane-client',
+      synopsisLane: {
+        checkpointVersion: 4,
+        checkpointText: '已保存简介',
+        workingText: '尚未保存的简介',
+      },
+    })
+    expect(retained?.saveSeq).toBeGreaterThan(2)
+  })
+
   it('fails closed on final BookBible mutation while synopsis uses its independent store', async () => {
     const finalContent = editedContent({ roles: '已经定稿的角色' })
     writeFinalBibleDraft(tmpRoot, finalContent)

@@ -327,7 +327,7 @@ describe('draftEditReducer Synopsis lane lifecycle', () => {
     }
   })
 
-  it('preserves per-lane outcomes so a retry only sees the lane that remains dirty', () => {
+  it('keeps Synopsis dirty and working when a Bible revision saves independently', () => {
     let state = reduce(synopsisWorking(), {
       type: 'UPDATE_SYNOPSIS',
       value: 'dirty synopsis',
@@ -339,25 +339,52 @@ describe('draftEditReducer Synopsis lane lifecycle', () => {
     })
     state = reduce(state, { type: 'START_COMMIT' })
     state = reduce(state, {
-      type: 'SET_SYNOPSIS_CHECKPOINT',
-      text: 'dirty synopsis',
-      version: 4,
+      type: 'SAVE_BOOK_BIBLE_OK_KEEP_WORKING',
+      newActiveRevision: 3,
+      saveSeq: 12,
+      newOriginal: {
+        ...content(),
+        storyFrame: 'dirty story frame',
+      },
     })
-    state = reduce(state, {
-      type: 'SET_LANE_SAVE_STATUS',
-      lane: 'bookBible',
-      status: 'failed',
-      error: 'book bible failed',
-    })
-    state = reduce(state, { type: 'SAVE_FAIL', error: 'book bible failed' })
 
     expect(state.mode).toBe('working')
     if (state.mode === 'working') {
-      expect(state.synopsis.saveStatus).toBe('saved')
-      expect(state.synopsis.workingText).toBe(state.synopsis.checkpointText)
-      expect(state.bookBibleSaveStatus).toBe('failed')
-      expect(hasDirtyFields(state)).toBe(true)
+      expect(state.baseRevision).toBe(3)
+      expect(state.synopsis.saveStatus).toBe('idle')
+      expect(state.synopsis.workingText).toBe('dirty synopsis')
+      expect(state.synopsis.checkpointText).toBe('checkpoint')
+      expect(state.bookBibleSaveStatus).toBe('saved')
+      expect(state.saveSeq).toBe(12)
+      expect(hasDirtyFields(state)).toBe(false)
     }
+  })
+
+  it('rebases an OCC-conflicted Synopsis checkpoint without overwriting author working text', () => {
+    let state = reduce(synopsisWorking(), {
+      type: 'UPDATE_SYNOPSIS',
+      value: '作者仍要重试的简介',
+    })
+    state = reduce(state, {
+      type: 'REBASE_SYNOPSIS_CHECKPOINT',
+      text: '另一窗口已经保存的 v5 简介',
+      version: 5,
+    })
+
+    expect(state.mode).toBe('working')
+    if (state.mode === 'working') {
+      expect(state.synopsis.checkpointVersion).toBe(5)
+      expect(state.synopsis.checkpointText).toBe('另一窗口已经保存的 v5 简介')
+      expect(state.synopsis.workingText).toBe('作者仍要重试的简介')
+    }
+  })
+
+  it('reserves a retained sidecar sequence while a Bible save response is pending', () => {
+    let state = reduce(synopsisWorking(), { type: 'START_COMMIT' })
+    state = reduce(state, { type: 'RESERVE_SAVE_SEQ', saveSeq: 23 })
+
+    expect(state.mode).toBe('saving')
+    if (state.mode === 'saving') expect(state.saveSeq).toBe(23)
   })
 })
 

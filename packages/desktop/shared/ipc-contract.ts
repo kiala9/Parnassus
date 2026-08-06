@@ -1893,7 +1893,12 @@ export interface IpcResponse {
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }
-  'pipeline:save-manual-bookbible-edit': { draftIndex: number; revision: number }
+  'pipeline:save-manual-bookbible-edit': {
+    draftIndex: number
+    revision: number
+    /** Sequence of a retained Synopsis-only sidecar rebased after Bible commit. */
+    retainedSidecarSaveSeq?: number
+  }
   'pipeline:list-bible-revisions': BibleSnapshotRef[]
   'pipeline:restore-bible-revision': { revision: number }
   'pipeline:request-revision-reaudit': void

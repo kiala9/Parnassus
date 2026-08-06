@@ -110,6 +110,7 @@ export type DraftEditAction =
   | { type: 'UPDATE_CODEX_ENTRIES'; entries: unknown }
   | { type: 'UPDATE_SYNOPSIS'; value: string }
   | { type: 'HYDRATE_SYNOPSIS_CHECKPOINT'; text: string; version: number }
+  | { type: 'REBASE_SYNOPSIS_CHECKPOINT'; text: string; version: number }
   | { type: 'START_SYNOPSIS_GENERATION' }
   | { type: 'SET_SYNOPSIS_REVIEW'; candidateSet: SynopsisCandidateSetRead }
   | { type: 'SELECT_SYNOPSIS_CANDIDATE'; candidateId: SynopsisCandidateId }
@@ -129,6 +130,12 @@ export type DraftEditAction =
   | { type: 'START_COMMIT'; label?: string }
   | { type: 'START_FORK'; label: string }
   | { type: 'SAVE_OK'; newActiveRevision: number; newOriginal: BookBibleDraftEditableContent }
+  | {
+      type: 'SAVE_BOOK_BIBLE_OK_KEEP_WORKING'
+      newActiveRevision: number
+      newOriginal: BookBibleDraftEditableContent
+      saveSeq?: number
+    }
   | { type: 'SAVE_FAIL'; error: string }
   | {
       type: 'SAVE_PARTIAL'
@@ -280,6 +287,18 @@ export function draftEditReducer(
       }
     }
 
+    case 'REBASE_SYNOPSIS_CHECKPOINT': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        synopsis: {
+          ...state.synopsis,
+          checkpointText: action.text,
+          checkpointVersion: action.version,
+        },
+      }
+    }
+
     case 'START_SYNOPSIS_GENERATION': {
       if (state.mode !== 'working') return state
       return {
@@ -365,7 +384,7 @@ export function draftEditReducer(
     }
 
     case 'RESERVE_SAVE_SEQ': {
-      if (state.mode !== 'working') return state
+      if (state.mode !== 'working' && state.mode !== 'saving') return state
       return {
         ...state,
         saveSeq: Math.max(state.saveSeq, action.saveSeq),
@@ -465,13 +484,7 @@ export function draftEditReducer(
         original: state.original,
         editingFields: state.editingFields,
         saveSeq: state.saveSeq,
-        synopsis: {
-          ...state.synopsis,
-          saveStatus: state.synopsis.workingText !== state.synopsis.checkpointText
-            ? 'saving'
-            : state.synopsis.saveStatus,
-          saveError: null,
-        },
+        synopsis: state.synopsis,
         bookBibleSaveStatus: computeDirtyFields(state.editDraft, state.original).length > 0
           ? 'saving'
           : state.bookBibleSaveStatus,
@@ -491,13 +504,7 @@ export function draftEditReducer(
         original: state.original,
         editingFields: state.editingFields,
         saveSeq: state.saveSeq,
-        synopsis: {
-          ...state.synopsis,
-          saveStatus: state.synopsis.workingText !== state.synopsis.checkpointText
-            ? 'saving'
-            : state.synopsis.saveStatus,
-          saveError: null,
-        },
+        synopsis: state.synopsis,
         bookBibleSaveStatus: computeDirtyFields(state.editDraft, state.original).length > 0
           ? 'saving'
           : state.bookBibleSaveStatus,
@@ -535,6 +542,24 @@ export function draftEditReducer(
           ? action.error
           : state.bookBibleSaveError,
         error: action.error,
+      }
+    }
+
+    case 'SAVE_BOOK_BIBLE_OK_KEEP_WORKING': {
+      if (state.mode !== 'saving') return state
+      return {
+        mode: 'working',
+        draftIndex: state.draftIndex,
+        baseRevision: action.newActiveRevision,
+        editDraft: action.newOriginal,
+        original: action.newOriginal,
+        editingFields: state.editingFields,
+        saveSeq: Math.max(state.saveSeq, action.saveSeq ?? state.saveSeq),
+        restoredFromSidecar: false,
+        synopsis: state.synopsis,
+        bookBibleSaveStatus: 'saved',
+        bookBibleSaveError: null,
+        error: null,
       }
     }
 

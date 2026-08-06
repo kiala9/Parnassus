@@ -3306,6 +3306,7 @@ export function registerPipelineHandlers(
         'manual',
       )
       const synopsisLane = sidecar.synopsisLane
+      let retainedSidecarSaveSeq: number | undefined
       if (synopsisLane && synopsisLane.workingText !== synopsisLane.checkpointText) {
         const committedDraft = bookBibleDraftStore.read(current.summary.path, draftIndex)
         if (!committedDraft) throw new Error(`Draft ${draftIndex} not found after commit`)
@@ -3314,6 +3315,7 @@ export function registerPipelineHandlers(
           committedSeq: committedDraft.committedSeq,
           candidate: nextBookBibleRevisionSaveSeq(),
         })
+        retainedSidecarSaveSeq = rebasedSeq
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, {
           schemaVersion: 2,
           baseRevision: revision,
@@ -3330,7 +3332,11 @@ export function registerPipelineHandlers(
         bookId: input.bookId,
         index: draftIndex,
       })
-      return { draftIndex, revision }
+      return {
+        draftIndex,
+        revision,
+        ...(retainedSidecarSaveSeq !== undefined ? { retainedSidecarSaveSeq } : {}),
+      }
     },
   )
 
