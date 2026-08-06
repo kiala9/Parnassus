@@ -6913,6 +6913,24 @@ button.tx-op-head { cursor: pointer; }
   text-overflow: ellipsis;
 }
 
+.rx-error-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  color: var(--danger, #e0584e);
+  font: 750 12px/1 var(--font-sans);
+  cursor: help;
+}
+
+.rx-error-icon:focus-visible {
+  border-radius: 50%;
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rx-toolbar .stat .sp { animation: none; }
   .rx-toolbar[data-phase="streaming"]::before {

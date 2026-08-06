@@ -6,6 +6,7 @@ export type RedactionToolbarProps = {
   charCount: number
   modelLabel?: string | undefined
   error?: string | null | undefined
+  errorDisplay?: 'message' | 'icon' | undefined
   view: RxView
   onToggleView: () => void
   onAccept: () => void
@@ -52,6 +53,21 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
   const model = props.modelLabel && (
     <span className="rx-model" data-testid="ed-rw-model" title={props.modelLabel}>{props.modelLabel}</span>
   )
+  const error = props.error
+    ? props.errorDisplay === 'icon'
+      ? (
+          <span
+            className="rx-error-icon"
+            role="img"
+            tabIndex={0}
+            aria-label={props.error}
+            title={props.error}
+          >
+            !
+          </span>
+        )
+      : <span className="rx-error" role="alert" title={props.error}>{props.error}</span>
+    : null
 
   if (props.phase === 'streaming') {
     return (
@@ -78,9 +94,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
   return (
     <div className="rx-toolbar" data-phase="done" role="toolbar" aria-label={ariaLabel}>
       {model}
-      {props.error ? (
-        <span className="rx-error" role="alert" title={props.error}>{props.error}</span>
-      ) : null}
+      {error}
       <ViewButton view={props.view} onToggleView={props.onToggleView} />
       <button
         className="rx-btn acc"

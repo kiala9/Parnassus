@@ -568,11 +568,6 @@ function SynopsisPanel(props: {
     ? props.candidateSet.candidates.find((candidate) => candidate.id === props.candidateId)
       ?? props.candidateSet.candidates[0]
     : null
-  const focusLabels = selectedV3Candidate
-    ? synopsisFocusLabels(selectedV3Candidate, props.candidateWorkset)
-    : []
-  const selectedDirectionTitle = selectedV3Candidate?.directionTitle?.trim()
-    || (focusLabels.length > 0 ? `旧候选 · ${focusLabels.join(' → ')}` : '旧候选 · 未命名')
   const proposalCoverageText = useCallback((
     key: keyof SynopsisCoverageStatus,
   ): string => {
@@ -632,13 +627,7 @@ function SynopsisPanel(props: {
     proposalCoverageText,
   ])
   const proposalTrace = useWorkshopRewriteTrace(proposalTarget)
-  const proposalLabel = props.proposal
-    ? `候选 ${props.candidateId ?? 'A'}${
-      props.candidateSet?.schemaVersion === 2
-        ? ' · 旧协议候选'
-        : ` · ${selectedDirectionTitle}`
-    }`
-    : ''
+  const legacyCandidate = props.candidateSet?.schemaVersion === 2
 
   return (
     <section
@@ -716,7 +705,7 @@ function SynopsisPanel(props: {
                       || (candidateFocus.length > 0
                         ? `旧候选 · ${candidateFocus.join(' → ')}`
                         : '旧候选 · 未命名')
-                    : '旧协议候选'
+                    : null
                   return (
                     <button
                       key={candidate.id}
@@ -725,12 +714,10 @@ function SynopsisPanel(props: {
                       aria-selected={props.candidateId === candidate.id}
                       data-active={props.candidateId === candidate.id ? 'true' : 'false'}
                       onClick={() => props.onCandidateSelect?.(candidate.id)}
-                      title={candidateFocus.length > 0 ? candidateFocus.join(' → ') : undefined}
+                      title={candidateDirection ?? undefined}
                     >
                       <b>{candidate.id}</b>
-                      {props.candidateSet?.schemaVersion === 2 && 'presentation' in candidate ? (
-                        <span>旧协议候选</span>
-                      ) : props.candidateSet?.schemaVersion === 3 ? (
+                      {props.candidateSet?.schemaVersion === 3 ? (
                         <span>{candidateDirection}</span>
                       ) : null}
                     </button>
@@ -750,7 +737,6 @@ function SynopsisPanel(props: {
             <RedactionToolbar
               phase="done"
               charCount={proposalTarget.slot.charCount}
-              modelLabel={proposalLabel}
               view={proposalView}
               onToggleView={proposalTarget.onToggleView}
               onAccept={proposalTarget.onAccept}
@@ -766,11 +752,12 @@ function SynopsisPanel(props: {
               retryDisabled={props.aiBusy}
               error={props.candidateStale
                 ? '候选已过期，请按当前材料重新生成'
-                : props.candidateSet?.schemaVersion === 2
+                : legacyCandidate
                   ? '旧协议候选需重新生成后才能采用'
                   : proposalLength?.tone === 'hard'
                     ? `简介必须在 ${SYNOPSIS_HARD_MIN_CHARS}–${SYNOPSIS_HARD_MAX_CHARS} 字之间`
                     : undefined}
+              errorDisplay={legacyCandidate ? 'icon' : 'message'}
               ariaLabel="AI 简介候选"
               acceptLabel="采用"
               retryLabel="重生成"

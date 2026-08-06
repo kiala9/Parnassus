@@ -195,7 +195,11 @@ describe('StoryFrameV2Board', () => {
     expect(within(evidence).getByText('危机证据')).toBeTruthy()
     expect(within(evidence).getByText('金手指证据')).toBeTruthy()
     expect(within(evidence).getByText('钩子证据')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'B旧协议候选' }))
+    expect(screen.queryByText('旧协议候选')).toBeNull()
+    const legacyWarning = screen.getByLabelText('旧协议候选需重新生成后才能采用')
+    expect(legacyWarning).toHaveTextContent('!')
+    expect(legacyWarning).toHaveAttribute('title', '旧协议候选需重新生成后才能采用')
+    fireEvent.click(screen.getByRole('tab', { name: 'B' }))
     fireEvent.click(screen.getByRole('button', { name: '看原文' }))
     expect(screen.getByText('当前简介')).toBeTruthy()
     expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
@@ -251,7 +255,7 @@ describe('StoryFrameV2Board', () => {
       />,
     )
 
-    expect(screen.getByText('候选 B · 代价反噬')).toBeTruthy()
+    expect(screen.queryByText('候选 B · 代价反噬')).toBeNull()
     expect(screen.queryByText('事件切入')).toBeNull()
     expect(screen.queryByText('成长路径')).toBeNull()
     expect(screen.queryByText('反应反差')).toBeNull()
