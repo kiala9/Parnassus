@@ -82,11 +82,11 @@ export interface ArchitectCodexDraftPanelProps {
     state: ArchitectCodexLocalEditorState,
   ) => void;
   /**
-   * Secret 作者确认专用通道。提供时，dhead 确认按钮在 readOnly（view 态）下
-   * 仍可点击（revisionLocked 仍锁），校验后的 entries 经此回调而非 onChange
-   * 发出 —— 由父级决定是否先 START_EDIT 进入工作态再落 UPDATE_CODEX_ENTRIES。
+   * Secret 作者确认专用通道。view 态（readOnly 且非 revisionLocked）下确认
+   * 按钮仍可点击，经此回调发出 (entryId, approved) —— 父级走就地签署 IPC，
+   * 不进编辑态、不 fork 新版本。编辑态下按钮不走此通道（用 patchData）。
    */
-  readonly onSecretApprove?: (entries: ArchitectCodexEntries) => void;
+  readonly onSecretApprove?: (entryId: string, approved: boolean) => void;
 }
 
 /** Local (not yet canonical) editor status for parent save/audit gating. */
@@ -539,23 +539,6 @@ export function ArchitectCodexDraftPanel({
     [locked, validEntries, selected, emitValid],
   );
 
-  /**
-   * 作者确认是签署动作而非文本编辑：onSecretApprove 提供时绕过 readOnly
-   * （revisionLocked 仍锁），由父级负责先进入工作态。
-   */
-  const approveData = useCallback(
-    (data: DraftEntry["data"]) => {
-      if (revisionLocked || !validEntries || !selected) return;
-      if (locked && !onSecretApprove) return;
-      const checked = ArchitectCodexEntriesSchema.safeParse(
-        replaceEntryData(validEntries, selected.id, data),
-      );
-      if (!checked.success) return;
-      (onSecretApprove ?? onChange)(checked.data);
-    },
-    [revisionLocked, locked, validEntries, selected, onSecretApprove, onChange],
-  );
-
   const patchTopLevel = useCallback(
     (partial: { description?: string; notes?: string; tags?: string[] }) => {
       if (locked || !validEntries || !selected) return;
@@ -799,7 +782,14 @@ export function ArchitectCodexDraftPanel({
                     if (selected.kind !== "secret") return;
                     const want = !selected.data.authorApproved;
                     if (want && !canApproveSecret(selected.data)) return;
-                    approveData({ ...selected.data, authorApproved: want });
+                    if (locked) {
+                      // view 态：就地签署通道，不进编辑态
+                      if (!revisionLocked && onSecretApprove) {
+                        onSecretApprove(selected.id, want);
+                      }
+                      return;
+                    }
+                    patchData({ ...selected.data, authorApproved: want });
                   }}
                 >
                   {selected.data.authorApproved ? (

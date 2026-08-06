@@ -9290,4 +9290,110 @@ describe('AbortController hard abort (P3-2-1.5)', () => {
     })
   })
 
+
+  describe('approve-bookbible-secret IPC (就地签署)', () => {
+    function seedSecrets(): void {
+      const base = v2ContentFixture()
+      const content: BookBibleDraftContentV2 = {
+        ...base,
+        codex_entries: [
+          ...base.codex_entries,
+          {
+            id: 'secret-net',
+            name: '替身网真相',
+            kind: 'secret',
+            data: {
+              text: '真凶是内应',
+              secretKind: 'culprit',
+              status: 'hidden',
+              clues: [],
+              authorApproved: false,
+              revealSchedule: '第 80 章揭晓',
+            },
+          },
+          {
+            id: 'secret-nosched',
+            name: '无节奏秘密',
+            kind: 'secret',
+            data: {
+              text: '另一条',
+              secretKind: 'motive',
+              status: 'hidden',
+              clues: [],
+              authorApproved: false,
+            },
+          },
+        ],
+      }
+      bookBibleDraftStore.write(tmpRoot, {
+        index: 1,
+        architectOutput: content,
+        auditReport: null,
+        status: 'pending',
+        createdAt: '2026-08-07T00:00:00.000Z',
+        revisions: [
+          { version: 1, label: '初稿', content, createdAt: '2026-08-07T00:00:00.000Z', source: 'architect' },
+        ],
+        activeRevision: 1,
+      })
+    }
+
+    function readApprovedFlag(entryId: string): boolean | undefined {
+      const stored = bookBibleDraftStore.read(tmpRoot, 1)
+      const content = stored?.revisions?.[0]?.content as BookBibleDraftContentV2 | undefined
+      const entry = content?.codex_entries.find((e) => e.id === entryId)
+      return entry && entry.kind === 'secret' ? entry.data.authorApproved : undefined
+    }
+
+    it('approves a secret in place and broadcasts the change', async () => {
+      seedSecrets()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      const result = await handlers.get('pipeline:approve-bookbible-secret')!({}, {
+        bookId, draftIndex: 1, revision: 1, entryId: 'secret-net', approved: true,
+      })
+
+      expect(result).toEqual({ ok: true })
+      expect(readApprovedFlag('secret-net')).toBe(true)
+      expect(fakeBroadcast).toHaveBeenCalledWith(
+        null,
+        'event:bookbible-revisions-changed',
+        expect.objectContaining({ bookId, index: 1 }),
+      )
+    })
+
+    it('rejects approval when revealSchedule is blank (fail-closed)', async () => {
+      seedSecrets()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      await expect(handlers.get('pipeline:approve-bookbible-secret')!({}, {
+        bookId, draftIndex: 1, revision: 1, entryId: 'secret-nosched', approved: true,
+      })).rejects.toThrow(/revealSchedule/)
+      expect(readApprovedFlag('secret-nosched')).toBe(false)
+    })
+
+    it('rejects unknown or non-secret entry ids', async () => {
+      seedSecrets()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+      await expect(handlers.get('pipeline:approve-bookbible-secret')!({}, {
+        bookId, draftIndex: 1, revision: 1, entryId: 'secret-missing', approved: true,
+      })).rejects.toThrow(/not found/)
+      await expect(handlers.get('pipeline:approve-bookbible-secret')!({}, {
+        bookId, draftIndex: 1, revision: 1, entryId: 'char-minor', approved: true,
+      })).rejects.toThrow(/not found/)
+    })
+
+    it('unapproves a previously approved secret', async () => {
+      seedSecrets()
+      registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+      const handler = handlers.get('pipeline:approve-bookbible-secret')!
+
+      await handler({}, { bookId, draftIndex: 1, revision: 1, entryId: 'secret-net', approved: true })
+      expect(readApprovedFlag('secret-net')).toBe(true)
+      await handler({}, { bookId, draftIndex: 1, revision: 1, entryId: 'secret-net', approved: false })
+      expect(readApprovedFlag('secret-net')).toBe(false)
+    })
+  })
+
 })

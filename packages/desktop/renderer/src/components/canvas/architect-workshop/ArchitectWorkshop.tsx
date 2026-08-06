@@ -3919,31 +3919,33 @@ function ArchitectWorkshopBody({
                             {...(sectionDisabled
                               ? {}
                               : {
-                                  // 作者确认是签署动作：view 态点击时先进入
-                                  // codexEntries 工作态再落更新（同 2129 先例）
-                                  onSecretApprove: (
-                                    nextEntries: ArchitectCodexEntries,
-                                  ) => {
+                                  // 作者确认是签署动作：就地签署 IPC，
+                                  // 不进编辑态、不 fork 新版本
+                                  onSecretApprove: (entryId, approved) => {
                                     if (context.revisionLocked) return
-                                    if (editState.mode === 'viewing') {
-                                      editDispatch({
-                                        type: 'START_EDIT',
-                                        field: 'codexEntries',
-                                        original: editState.original,
-                                        synopsisCheckpoint:
-                                          resolveSynopsisCheckpoint(
-                                            independentSynopsis,
-                                            editState.original,
-                                          ),
-                                      })
-                                    }
-                                    if (repairAuditTarget) {
-                                      setRepairAuditTarget(null)
-                                    }
-                                    editDispatch({
-                                      type: 'UPDATE_CODEX_ENTRIES',
-                                      entries: nextEntries,
-                                    })
+                                    if (activeIndex === null) return
+                                    const draftIndex = activeIndex
+                                    void (async () => {
+                                      try {
+                                        await window.muses?.pipeline.approveBookBibleSecret({
+                                          bookId,
+                                          draftIndex,
+                                          revision: viewerRevision,
+                                          entryId,
+                                          approved,
+                                        })
+                                        invalidateDraft(draftIndex)
+                                        const next = await openDraft(draftIndex, {
+                                          force: true,
+                                        })
+                                        applyActiveDraftIfCurrent(draftIndex, next)
+                                      } catch (error) {
+                                        console.warn(
+                                          'approveBookBibleSecret failed:',
+                                          error,
+                                        )
+                                      }
+                                    })()
                                   },
                                 })}
                             semanticHighlight={codexSemanticHighlight(context)}

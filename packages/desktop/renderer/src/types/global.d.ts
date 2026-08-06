@@ -144,6 +144,9 @@ declare global {
         renameBookBibleRevision: (
           input: IpcRequest['pipeline:rename-bookbible-revision'],
         ) => Promise<IpcResponse['pipeline:rename-bookbible-revision']>
+        approveBookBibleSecret: (
+          input: IpcRequest['pipeline:approve-bookbible-secret'],
+        ) => Promise<IpcResponse['pipeline:approve-bookbible-secret']>
         purgeBookBibleRevision: (
           input: IpcRequest['pipeline:purge-bookbible-revision'],
         ) => Promise<IpcResponse['pipeline:purge-bookbible-revision']>

@@ -423,9 +423,7 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(btn).toBeEnabled();
     fireEvent.click(btn);
     expect(onChange).not.toHaveBeenCalled();
-    const next = onApprove.mock.calls.at(-1)![0] as ArchitectCodexEntries;
-    const secret = next.find((e) => e.id === "codex:secret:ash")!;
-    expect(secret.kind === "secret" && secret.data.authorApproved).toBe(true);
+    expect(onApprove).toHaveBeenCalledWith("codex:secret:ash", true);
   });
 
   it("name edit preserves id and kind", () => {

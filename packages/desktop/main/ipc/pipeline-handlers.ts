@@ -176,6 +176,7 @@ import {
   isFoundationV2Content,
   parseEditableFoundationContent,
   parseFoundationContent,
+  replaceArchitectCodexEntries,
 } from '../../shared/bookbible-draft-content.js'
 import { RunRecorder } from './run-recorder.js'
 import { bridgeDraftEventsToRecorder } from './draft-event-bridge.js'
@@ -3675,6 +3676,61 @@ export function registerPipelineHandlers(
         bookId: input.bookId,
         index: input.draftIndex,
         activeRevision: draft?.activeRevision ?? input.revision,
+      })
+      return { ok: true }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:approve-bookbible-secret',
+    async (
+      _event,
+      input: IpcRequest['pipeline:approve-bookbible-secret'],
+    ): Promise<IpcResponse['pipeline:approve-bookbible-secret']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const draft = bookBibleDraftStore.read(
+        current.summary.path,
+        input.draftIndex,
+      )
+      if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+      const revision = input.revision ?? draft.activeRevision ?? 1
+      const targetRevision = findDraftRevision(draft, revision)
+      // 作者确认是元数据 sign-off：就地 patch 当前 revision 内容，
+      // 不 fork 新版本、不进编辑态。
+      const parsed = parseFoundationContent(targetRevision.content)
+      if (!isFoundationV2Content(parsed)) {
+        throw new Error('Secret approval requires Foundation V2 content')
+      }
+      const entry = parsed.codex_entries.find((e) => e.id === input.entryId)
+      if (!entry || entry.kind !== 'secret') {
+        throw new Error(`Secret entry not found: ${input.entryId}`)
+      }
+      if (
+        input.approved
+        && (entry.data.revealSchedule?.trim() ?? '').length === 0
+      ) {
+        // 与 writing-contracts 的 authorApproved 约束同源：UI 之外的双保险
+        throw new Error('secret_not_approvable: revealSchedule is empty')
+      }
+      const nextEntries = parsed.codex_entries.map((e) =>
+        e.id === input.entryId && e.kind === 'secret'
+          ? { ...e, data: { ...e.data, authorApproved: input.approved } }
+          : e,
+      )
+      const nextContent = replaceArchitectCodexEntries(
+        targetRevision.content,
+        nextEntries,
+      )
+      bookBibleDraftStore.patchRevision(
+        current.summary.path,
+        input.draftIndex,
+        revision,
+        { content: nextContent },
+      )
+      broadcastForHandler(null, 'event:bookbible-revisions-changed', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+        activeRevision: draft.activeRevision ?? revision,
       })
       return { ok: true }
     },

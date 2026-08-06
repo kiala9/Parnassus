@@ -1418,6 +1418,13 @@ export interface IpcRequest {
     revision: number
     label: string
   }
+  'pipeline:approve-bookbible-secret': {
+    bookId: string
+    draftIndex: number
+    revision?: number
+    entryId: string
+    approved: boolean
+  }
   'pipeline:purge-bookbible-revision': {
     bookId: string
     draftIndex: number
@@ -1913,6 +1920,7 @@ export interface IpcResponse {
   'pipeline:reaudit-draft': void
   'pipeline:set-bookbible-final': BookBibleFinalizationResult
   'pipeline:rename-bookbible-revision': { ok: true }
+  'pipeline:approve-bookbible-secret': { ok: true }
   'pipeline:purge-bookbible-revision': { ok: true; activeRevision: number }
   'pipeline:list-bookbible-drafts': BookBibleDraftIndex
   'pipeline:read-bookbible-draft': BookBibleDraftWithDiff | null

@@ -216,6 +216,10 @@ const api = {
       input: IpcRequest['pipeline:rename-bookbible-revision'],
     ): Promise<IpcResponse['pipeline:rename-bookbible-revision']> =>
       ipcRenderer.invoke('pipeline:rename-bookbible-revision', input),
+    approveBookBibleSecret: (
+      input: IpcRequest['pipeline:approve-bookbible-secret'],
+    ): Promise<IpcResponse['pipeline:approve-bookbible-secret']> =>
+      ipcRenderer.invoke('pipeline:approve-bookbible-secret', input),
     purgeBookBibleRevision: (
       input: IpcRequest['pipeline:purge-bookbible-revision'],
     ): Promise<IpcResponse['pipeline:purge-bookbible-revision']> =>
