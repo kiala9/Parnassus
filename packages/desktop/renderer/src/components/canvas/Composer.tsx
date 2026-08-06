@@ -470,7 +470,7 @@ export function Composer({
               selectedKey={activeModelKey}
               defaultKey={defaultModel?.key}
               onDismiss={() => setOpenMenu(null)}
-              returnFocusRef={modelChipRef}
+              anchorRef={modelChipRef}
               onSelect={(key) => {
                 setSelectedModelKey(key)
                 setOpenMenu(null)

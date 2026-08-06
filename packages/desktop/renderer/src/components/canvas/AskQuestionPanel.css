@@ -192,18 +192,6 @@
   white-space: nowrap;
 }
 
-.ask-model-picker .chip-menu {
-  top: calc(100% + 7px);
-  right: 0;
-  bottom: auto;
-  left: auto;
-}
-
-.ask-model-picker .composer-model-menu {
-  width: min(340px, calc(100vw - 64px));
-  max-width: calc(100vw - 64px);
-}
-
 .ask-icon-btn {
   display: grid;
   width: 27px;
@@ -3007,11 +2995,6 @@ button.ask-brief-decision-chip[aria-expanded="true"] {
 
   .ask-model-picker .composer-chip {
     max-width: 126px;
-  }
-
-  .ask-model-picker .composer-model-menu {
-    width: min(340px, calc(100vw - 40px));
-    max-width: calc(100vw - 40px);
   }
 }
 

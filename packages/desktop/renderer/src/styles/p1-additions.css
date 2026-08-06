@@ -2582,23 +2582,10 @@
   color: var(--brand);
 }
 
-.ed-prompt-model-menu {
-  max-height: min(500px, calc(100vh - 48px));
-}
-
 .ed-prompt-context-section {
   flex: 0 0 auto;
   padding: 6px 4px;
   border-bottom: 1px solid var(--border-subtle);
-}
-
-.ed-prompt-model-menu .model-picker,
-.ed-prompt-model-menu .model-picker-panel {
-  min-height: 0;
-}
-
-.ed-prompt-model-menu .model-picker-panel {
-  max-height: min(300px, calc(100vh - 240px));
 }
 
 .presets-menu {

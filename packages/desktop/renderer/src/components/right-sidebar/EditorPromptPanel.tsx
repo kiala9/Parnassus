@@ -294,7 +294,10 @@ export function EditorPromptPanel({
                   selectedKey={modelOverride ?? defaultModel?.key}
                   defaultKey={defaultModel?.key}
                   onDismiss={() => setAttachOpen(false)}
+                  anchorRef={panelRef}
                   returnFocusRef={attachTriggerRef}
+                  align="right"
+                  maxHeight={520}
                   onSelect={(key) => setModelOverride(key)}
                   leadingContent={
                     <div

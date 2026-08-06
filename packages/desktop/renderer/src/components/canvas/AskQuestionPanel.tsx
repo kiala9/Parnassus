@@ -1531,7 +1531,8 @@ export function AskQuestionPanel({
                   selectedKey={activeModelKey}
                   defaultKey={defaultModel?.key}
                   onDismiss={() => setModelMenuOpen(false)}
-                  returnFocusRef={modelChipRef}
+                  anchorRef={modelChipRef}
+                  align="right"
                   onSelect={(key) => {
                     setModelMenuOpen(false)
                     void switchModel(key)

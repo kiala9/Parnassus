@@ -66,6 +66,7 @@ describe('EditorPromptPanel', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
   })
 
   it('renders selected text and handles preset picking', async () => {
@@ -99,11 +100,30 @@ describe('EditorPromptPanel', () => {
 
     // Open attach menu (paperclip)
     const paperclip = screen.getByLabelText('添加上下文及选择模型')
+    const promptPanel = document.querySelector('.ed-prompt-panel') as HTMLDivElement
+    vi.spyOn(promptPanel, 'getBoundingClientRect').mockReturnValue({
+      x: 100,
+      y: 200,
+      top: 200,
+      right: 500,
+      bottom: 500,
+      left: 100,
+      width: 400,
+      height: 300,
+      toJSON: () => ({}),
+    })
     fireEvent.click(paperclip)
 
     const modelPicker = screen.getByTestId('model-picker')
     const sharedMenu = modelPicker.parentElement
-    expect(sharedMenu).toHaveClass('chip-menu', 'composer-model-menu', 'ed-prompt-model-menu')
+    const menuLayer = sharedMenu?.parentElement
+    expect(sharedMenu).toHaveClass('chip-menu', 'composer-model-menu')
+    expect(menuLayer).toHaveClass(
+      'anchored-menu-layer',
+      'model-menu-layer',
+      'ed-prompt-model-menu',
+    )
+    expect(menuLayer).toHaveStyle({ position: 'fixed', top: '504px' })
     expect(sharedMenu).not.toHaveAttribute('style')
     const contextGroup = document.querySelector('.ed-prompt-context-section')
     expect(contextGroup).toHaveAttribute('role', 'group')

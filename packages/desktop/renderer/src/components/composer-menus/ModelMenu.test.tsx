@@ -54,12 +54,58 @@ const models: ComposerModelOption[] = [
   },
 ]
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('ModelMenu', () => {
   const focusRef = { current: document.createElement('button') }
 
-  it('uses the Composer upward popup surface', () => {
+  it('renders the shared surface in a viewport-aware body portal', () => {
+    const { container } = render(
+      <ModelMenu
+        models={models}
+        selectedKey="openai::gpt-5"
+        defaultKey="openai::gpt-5"
+        onSelect={vi.fn()}
+        onDismiss={vi.fn()}
+        anchorRef={focusRef}
+      />,
+    )
+
+    const picker = screen.getByTestId('model-picker')
+    const surface = picker.parentElement
+    const layer = surface?.parentElement
+    expect(container.contains(picker)).toBe(false)
+    expect(surface).toHaveClass(
+      'chip-menu',
+      'chip-menu-left',
+      'composer-model-menu',
+    )
+    expect(layer).toHaveClass('anchored-menu-layer', 'model-menu-layer')
+    expect(layer).toHaveStyle({ position: 'fixed', width: '340px' })
+  })
+
+  it('flips above and clamps horizontally when the trigger is near viewport edges', () => {
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 600 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 500 })
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({
+      x: 500,
+      y: 450,
+      top: 450,
+      right: 524,
+      bottom: 474,
+      left: 500,
+      width: 24,
+      height: 24,
+      toJSON: () => ({}),
+    })
+
     render(
       <ModelMenu
         models={models}
@@ -67,15 +113,16 @@ describe('ModelMenu', () => {
         defaultKey="openai::gpt-5"
         onSelect={vi.fn()}
         onDismiss={vi.fn()}
-        returnFocusRef={focusRef}
+        anchorRef={{ current: anchor }}
       />,
     )
 
-    expect(screen.getByTestId('model-picker').parentElement).toHaveClass(
-      'chip-menu',
-      'chip-menu-left',
-      'composer-model-menu',
-    )
+    const layer = screen.getByTestId('model-picker').parentElement?.parentElement
+    expect(layer).toHaveAttribute('data-placement', 'above')
+    expect(layer).toHaveStyle({ left: '252px', maxHeight: '380px' })
+    anchor.remove()
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
   })
 
   it('renders real models with selected and default markers', () => {
@@ -86,7 +133,7 @@ describe('ModelMenu', () => {
         defaultKey="openai::gpt-5"
         onSelect={vi.fn()}
         onDismiss={vi.fn()}
-        returnFocusRef={focusRef}
+        anchorRef={focusRef}
       />,
     )
 
@@ -105,7 +152,7 @@ describe('ModelMenu', () => {
         defaultKey="openai::gpt-5"
         onSelect={onSelect}
         onDismiss={onDismiss}
-        returnFocusRef={focusRef}
+        anchorRef={focusRef}
       />,
     )
 
@@ -128,7 +175,7 @@ describe('ModelMenu', () => {
         defaultKey="openai::gpt-5"
         onSelect={vi.fn()}
         onDismiss={onDismiss}
-        returnFocusRef={ref}
+        anchorRef={ref}
       />,
     )
     fireEvent.keyDown(screen.getByLabelText('搜索模型'), { key: 'Escape' })
@@ -157,7 +204,7 @@ describe('ModelMenu', () => {
         defaultKey="deepseek::deepseek-chat"
         onSelect={vi.fn()}
         onDismiss={vi.fn()}
-        returnFocusRef={focusRef}
+        anchorRef={focusRef}
       />,
     )
     expect(screen.getByText('已选')).toBeInTheDocument()

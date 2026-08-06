@@ -675,14 +675,19 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
 }
 .chip-menu-left{left:0}
 .chip-menu-right{right:0}
-.composer-model-menu{
-  width:min(340px,calc(100vw - 32px));
-  max-width:calc(100vw - 32px);
+.model-menu-layer{max-height:var(--anchored-menu-max-height)}
+.model-menu-layer .composer-model-menu{
+  position:static;
+  width:100%;min-width:0;max-width:none;
+  max-height:var(--anchored-menu-max-height);
 }
-.composer-model-menu .model-picker{width:100%}
-.composer-model-menu .model-picker-panel{
-  min-width:0;
-  max-height:min(360px,calc(100vh - 160px));
+.model-menu-layer .model-picker{
+  width:100%;min-height:0;
+  flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;
+}
+.model-menu-layer .model-picker-panel{
+  min-width:0;min-height:0;
+  flex:1 1 auto;max-height:100%;
 }
 @keyframes chip-menu-in{
   from{opacity:0;transform:translateY(6px) scale(.97)}
