@@ -89,10 +89,9 @@ export function CanvasView({
   const [composerInjection, setComposerInjection] = useState<string | null>(
     null,
   )
-  // P2-8: user can re-enter the ArchitectWorkshop after final is set, as
-  // long as Chapter 1 has not started. CanvasUtilityBar's "重审设定稿"
-  // button flips this to true; ArchitectWorkshop's "返回写作" button (via
-  // onClose) flips it back to false.
+  // The workshop stays reopenable after writing starts so the author can
+  // revise the synopsis independently. Finalized BookBible canon remains
+  // locked inside ArchitectWorkshop; reopening must not unlock other fields.
   const [workshopReopened, setWorkshopReopened] = useState(false)
   // outlineWorkshopOpen is now owned by App (hoisted) so the
   // NotificationCenterPanel can trigger it. CanvasView reads it as a prop.
@@ -167,14 +166,9 @@ export function CanvasView({
   } | null>(null)
   const chapter1Started = (current?.currentChapter ?? null) !== null
 
-  // If chapter starts (e.g. user begins Ch 1 from another path), force-close
-  // the workshop override — bookBible is now locked and the takeover would
-  // be meaningless. Also close when bookId changes (different book).
-  useEffect(() => {
-    if (workshopReopened && chapter1Started) {
-      setWorkshopReopened(false)
-    }
-  }, [workshopReopened, chapter1Started])
+  // BookBible canon is locked once writing starts, but the workshop remains
+  // the host for the independently persisted synopsis viewer/editor.
+  // Only a book switch closes the takeover.
   useEffect(() => {
     setWorkshopReopened(false)
     onCloseOutlineWorkshop()
@@ -408,7 +402,8 @@ export function CanvasView({
   }
 
   // P3-1: Book loaded but no bookBible yet → ArchitectWorkshop takeover.
-  // P2-8: also takeover when user explicitly re-opens workshop pre-Ch1
+  // Also takeover when the user explicitly re-opens the workshop. After Ch1
+  // this is a read-only BookBible surface with synopsis-only editing.
   // (workshopReopened state, set by CanvasUtilityBar 重审设定稿 button).
   // Takes precedence over no-active-session: a fresh book may have neither
   // bookBible nor sessions, and the user must complete the workshop first.

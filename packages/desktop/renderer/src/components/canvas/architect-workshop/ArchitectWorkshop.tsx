@@ -2059,9 +2059,22 @@ function ArchitectWorkshopBody({
     ? independentSynopsis.text
     : viewedDraftSynopsis
   const displayedSynopsis = synopsisEdit?.text ?? persistedSynopsis
+  const currentSynopsisDraftIndex = finalIndex
+    ?? [...drafts]
+      .reverse()
+      .find((draft) => draft.status !== 'superseded')
+      ?.index
+  const synopsisDraftIsCurrent =
+    activeDraft !== null
+    && activeDraft.status !== 'superseded'
+    && currentSynopsisDraftIndex !== undefined
+    && activeDraft.index === currentSynopsisDraftIndex
   const synopsisHistorical =
     activeDraft !== null
-    && viewerRevision !== (activeDraft.activeRevision ?? 1)
+    && (
+      !synopsisDraftIsCurrent
+      || viewerRevision !== (activeDraft.activeRevision ?? 1)
+    )
   const synopsisReadOnly =
     isRunning
     || isSaving
@@ -2925,6 +2938,10 @@ function ArchitectWorkshopBody({
             }}
             onSetFinalRevision={(version) => {
               if (activeIndex === null) return
+              if (markerLocked) {
+                dispatch({ type: 'RUN_FAIL', error: '请先完成或取消当前 AI 修改，再设为终稿' })
+                return
+              }
               if (synopsisEditDirty) {
                 setAutoSaveError('请先保存简介或取消编辑，再设为最终稿')
                 return
@@ -2948,6 +2965,7 @@ function ArchitectWorkshopBody({
             }}
             canFork={editState.mode === 'working' && bookBibleHasDirtyFields}
             actionsDisabled={isRunning && !isSaving}
+            finalizationDisabled={markerLocked}
             saveInFlight={isSaving || synopsisSaveInFlight}
             savePausedReason={
               markerLocked
@@ -3091,9 +3109,10 @@ function ArchitectWorkshopBody({
                   const isV2 = isFoundationV2Content(viewedEditable)
                   const fieldEditing =
                     editState.mode === 'working' && editState.editingFields.includes(field)
+                  const finalizedBookBibleLocked = activeDraft.status === 'final'
                   const sectionDisabled =
                     isRunning
-                    || activeDraft.status === 'final'
+                    || finalizedBookBibleLocked
                     || viewerRevision !== (activeDraft.activeRevision ?? 1)
                   const canonicalValue = readWorkshopSection(viewedEditable, field)
                   const partialBuffer = activeDraft.status === 'generating'
@@ -3127,7 +3146,7 @@ function ArchitectWorkshopBody({
                               }
                               synopsisAgentValidated={synopsisAgentValidated}
                               synopsisReadOnly={synopsisReadOnly}
-                              synopsisEditing={editState.mode === 'working' && !synopsisReadOnly}
+                              synopsisEditing={synopsisEdit !== null && !synopsisReadOnly}
                               synopsisProposal={synopsisProposal}
                               synopsisCandidateSet={synopsisCandidateSet}
                               synopsisCandidateWorkset={synopsisCandidateWorkset}
@@ -3137,6 +3156,16 @@ function ArchitectWorkshopBody({
                               onSynopsisCandidateSelect={setSelectedSynopsisCandidateId}
                               synopsisAiBusy={synopsisGenerationBusy}
                               synopsisAiError={synopsisGenerationError}
+                              {...(!synopsisReadOnly
+                                ? {
+                                    onSynopsisEdit: () => {
+                                      setSynopsisEdit((current) => current ?? {
+                                        base: persistedSynopsis,
+                                        text: persistedSynopsis,
+                                      })
+                                    },
+                                  }
+                                : {})}
                               {...(canReviseSynopsisWithAi
                                 ? { onSynopsisAiRevise: handleReviseSynopsisWithAi }
                                 : {})}
@@ -3160,7 +3189,7 @@ function ArchitectWorkshopBody({
                               }}
                               onSynopsisChange={(value) => {
                                 if (
-                                  editState.mode !== 'working'
+                                  synopsisEdit === null
                                   || synopsisReadOnly
                                 ) {
                                   return
@@ -3177,6 +3206,7 @@ function ArchitectWorkshopBody({
                                 !fieldEditing
                                 || sectionDisabled
                                 || context.revisionLocked
+                                || finalizedBookBibleLocked
                               }
                               focusRequest={storyFrameFocusRequest(context)}
                               markerPresentation={storyFrameMarkerPresentation(context)}
@@ -3190,6 +3220,7 @@ function ArchitectWorkshopBody({
                                   editState.mode !== 'working'
                                   || sectionDisabled
                                   || context.revisionLocked
+                                  || finalizedBookBibleLocked
                                 ) {
                                   return
                                 }

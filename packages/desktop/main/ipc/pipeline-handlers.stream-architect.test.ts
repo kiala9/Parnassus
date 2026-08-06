@@ -36,6 +36,7 @@ import {
   synopsisWorksetBinding,
 } from '@muses/writing-contracts'
 import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
+import { SynopsisStore } from '../book/synopsis-store'
 import type {
   BookBibleDraftContentV1,
   BookBibleDraftContentV2,
@@ -1089,6 +1090,105 @@ describe('pipeline:stream-architect-cycle', () => {
     })
     expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
     expect(bookBibleDraftStore.read(tmp, 1)?.revisions).toHaveLength(1)
+  })
+
+  it('rejects Synopsis generation from an older draft before calling the provider', async () => {
+    const current = completeV2Output()
+    const pipeline = makePipeline()
+    const writeDraft = (index: number) => bookBibleDraftStore.write(tmp, {
+      index,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: `2026-06-14T00:0${index}:00.000Z`,
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: `Draft ${index}`,
+        content: current.draft,
+        createdAt: `2026-06-14T00:0${index}:00.000Z`,
+        source: 'architect',
+      }],
+    })
+    writeDraft(1)
+    writeDraft(2)
+    writeSynopsisSnapshot(tmp, [])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await expect(handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+    })).rejects.toThrow(/Synopsis draft stale/)
+
+    expect(pipeline.generateSynopsis).not.toHaveBeenCalled()
+  })
+
+  it('rejects a previously generated candidate after a newer draft becomes current', async () => {
+    const current = completeV2Output()
+    let generatedSet: ReturnType<typeof synopsisCandidateSetFor> | undefined
+    const pipeline = makePipeline(undefined, async (input) => {
+      generatedSet = synopsisCandidateSetFor(
+        synopsisSubmissionFor(current),
+        (input as { workset: SynopsisWorkset }).workset,
+      )
+      return generatedSet
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 1,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:01:00.000Z',
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: 'Draft 1',
+        content: current.draft,
+        createdAt: '2026-06-14T00:01:00.000Z',
+        source: 'architect',
+      }],
+    })
+    writeSynopsisSnapshot(tmp, [])
+    registerWithBook('book-1', tmp, pipeline, 2)
+
+    await handlers.get('pipeline:revise-book-synopsis')!(null, {
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+    })
+    bookBibleDraftStore.write(tmp, {
+      index: 2,
+      architectOutput: current.draft,
+      auditReport: mockReview(),
+      status: 'audited',
+      createdAt: '2026-06-14T00:02:00.000Z',
+      activeRevision: 1,
+      revisions: [{
+        version: 1,
+        label: 'Draft 2',
+        content: current.draft,
+        createdAt: '2026-06-14T00:02:00.000Z',
+        source: 'architect',
+      }],
+    })
+    const selected = generatedSet!.candidates[0]
+
+    await expect(handlers.get('pipeline:save-author-synopsis')!(null, {
+      bookId: 'book-1',
+      text: selected.text,
+      expectedVersion: 0,
+      source: 'synopsis',
+      draftIndex: 1,
+      draftRevision: 1,
+      candidateProvenance: {
+        schemaVersion: 3,
+        candidateId: selected.id,
+        worksetBinding: generatedSet!.worksetBinding,
+      },
+    })).rejects.toThrow(/Synopsis draft stale/)
+
+    expect(new SynopsisStore(tmp).read('pre-bible').state.activeVersion).toBe(0)
   })
 
   it('uses an unsaved manual synopsis as the authoritative V3 polish baseline', async () => {

@@ -331,6 +331,16 @@ describe('DraftStrip active version drawer', () => {
       expect(item).toBeDisabled()
     })
 
+    it('disables 设为终稿 while an AI revision owns the draft', () => {
+      renderDrawer({ finalizationDisabled: true })
+
+      fireEvent.contextMenu(screen.getByRole('option', { name: /v1.*初次架构/ }))
+
+      const item = screen.getByText('设为终稿').closest('button')
+      expect(item).toBeDisabled()
+      expect(item).toHaveAttribute('title', '请先完成或取消当前 AI 修改')
+    })
+
     it('purges after confirmation and names the version in the prompt', () => {
       const onPurgeRevision = vi.fn()
       const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)

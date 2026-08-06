@@ -297,6 +297,25 @@ describe('StoryFrameV2Board', () => {
     expect(onRegenerate).toHaveBeenCalledTimes(1)
   })
 
+  it('blocks candidate acceptance and duplicate regeneration while Synopsis AI is busy', () => {
+    const candidates = makeV3Candidates()
+    render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介"
+        synopsisProposal={candidates.candidates[0]}
+        synopsisCandidateSet={candidates}
+        synopsisCandidateId="A"
+        synopsisAiBusy
+        onSynopsisAiRevise={() => {}}
+        onSynopsisProposalAccept={() => {}}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '重生成' })).toBeDisabled()
+  })
+
   it('shows V3 length state and enforces only the 80–320 hard boundary', () => {
     const candidates = makeV3Candidates()
     candidates.candidates[0] = {
@@ -447,13 +466,15 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByRole('status', { name: '正在生成作品简介' })).toBeTruthy()
   })
 
-  it('shares the Story Frame section edit state without a synopsis-only toggle', () => {
+  it('enters the independent synopsis editor without unlocking the Story Frame board', () => {
+    const onSynopsisEdit = vi.fn()
     const onSynopsisChange = vi.fn()
     const { rerender } = render(
       <StoryFrameV2Board
         document={sampleDoc}
         synopsis="当前简介"
         readOnly
+        onSynopsisEdit={onSynopsisEdit}
         onSynopsisChange={onSynopsisChange}
       />,
     )
@@ -462,13 +483,16 @@ describe('StoryFrameV2Board', () => {
     expect(synopsis).toHaveAttribute('data-mode', 'view')
     expect(synopsis.querySelector(':scope > .sf-v2-synopsis-copy')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '编辑简介' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '结束编辑' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '编辑简介' }))
+    expect(onSynopsisEdit).toHaveBeenCalledTimes(1)
 
     rerender(
       <StoryFrameV2Board
         document={sampleDoc}
         synopsis="当前简介"
+        readOnly
+        synopsisEditing
+        onSynopsisEdit={onSynopsisEdit}
         onSynopsisChange={onSynopsisChange}
       />,
     )
@@ -476,9 +500,8 @@ describe('StoryFrameV2Board', () => {
     const editor = screen.getByRole('textbox', { name: '作品简介正文' })
     expect(screen.getByRole('region', { name: '作品简介' })).toHaveAttribute('data-mode', 'edit')
     expect(editor.classList.contains('sf-v2-synopsis-editor')).toBe(true)
-    fireEvent.change(editor, { target: { value: '共用 Section 编辑态' } })
-    expect(onSynopsisChange).toHaveBeenCalledWith('共用 Section 编辑态')
-    expect(screen.queryByRole('button', { name: '结束编辑' })).toBeNull()
+    fireEvent.change(editor, { target: { value: '独立 Synopsis 编辑态' } })
+    expect(onSynopsisChange).toHaveBeenCalledWith('独立 Synopsis 编辑态')
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {
@@ -1270,6 +1293,9 @@ describe('StoryFrameV2Board', () => {
       /\.sf-v2-layout\s*\{[^}]*grid-template-columns:\s*56px minmax\(0,\s*1fr\)/s,
     )
     expect(cssText).not.toContain('grid-template-columns: 218px')
+    expect(cssText).toMatch(
+      /\.sf-v2-synopsis\[data-mode='view'\] > \.sf-v2-synopsis-copy\s*\{[^}]*width:\s*100%[^}]*max-width:\s*none/s,
+    )
   })
 
   it('anchors markerPresentation MarkerIssueCard on the precise semantic field only', () => {

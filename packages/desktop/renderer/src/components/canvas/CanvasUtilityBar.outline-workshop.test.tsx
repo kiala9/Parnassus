@@ -82,6 +82,22 @@ describe('CanvasUtilityBar — outline-workshop entry', () => {
   })
 })
 
+describe('CanvasUtilityBar — post-Chapter-1 workshop entry', () => {
+  it('keeps the final BookBible workshop reachable for independent synopsis edits', () => {
+    const onReopenWorkshop = vi.fn()
+    const { getByTitle } = render(
+      <CanvasUtilityBar
+        {...baseProps}
+        onReopenWorkshop={onReopenWorkshop}
+      />,
+    )
+
+    const button = getByTitle('查看设定稿；已开始写作时仍可独立修改作品简介')
+    fireEvent.click(button)
+    expect(onReopenWorkshop).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('CanvasUtilityBar — Codex management entry', () => {
   it('renders 秘典 button when handler is provided and bookBible is final', () => {
     const onOpen = vi.fn()

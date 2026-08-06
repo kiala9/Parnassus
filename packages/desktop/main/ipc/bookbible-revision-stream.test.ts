@@ -35,6 +35,7 @@ import { enrichMarkerIssuesWithSemanticTargets } from './bookbible-marker-handle
 import {
   acceptBookBibleRevision,
   findActiveBookBibleRevisionSession,
+  hasActiveBookBibleRevisionSessionForDraft,
   startBookBibleBatchRevision,
   startBookBibleRevisionStream,
   stopBookBibleRevisionStream,
@@ -448,6 +449,52 @@ describe('bookbible native reviser coordinator', () => {
     )
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisionStates?.[1]?.markerIssueStates?.['issue-1'])
       .toBe('accepted')
+  })
+
+  it('rejects a reviewing revision if the draft becomes final before accept', async () => {
+    const roles = '开头文本。角色旧文本。结尾文本。'
+    seedDraft(tmpRoot, [issue()], roles)
+    const baselineRevision = draftRevision(roles)
+    const { runtime } = runtimeWithScript([
+      { toolCalls: [replaceCall('call-1', baselineRevision, '角色旧文本', '角色新文本')] },
+      { toolCalls: [finishCall('call-2')] },
+    ])
+    const deps = makeDeps(tmpRoot, runtime)
+
+    const started = startBookBibleRevisionStream({
+      bookId: 'book-1',
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'issue-1',
+      prompt: '',
+    }, deps)
+    await started.done
+    expect(deps.revisionSessions.get(started.sessionId)?.status).toBe('reviewing')
+    expect(hasActiveBookBibleRevisionSessionForDraft(
+      { draftIndex: 1 },
+      deps,
+    )).toBe(true)
+
+    bookBibleDraftStore.update(tmpRoot, 1, {
+      status: 'final',
+      finalRevision: 1,
+    })
+
+    await expect(acceptBookBibleRevision({
+      bookId: 'book-1',
+      draftIndex: 1,
+      sessionId: started.sessionId,
+    }, deps)).rejects.toThrow('BookBible draft is locked')
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    expect(deps.revisionSessions.has(started.sessionId)).toBe(false)
+    expect(deps.calls).toContainEqual([
+      'event:bookbible-revision-done',
+      expect.objectContaining({
+        sessionId: started.sessionId,
+        status: 'conflict',
+      }),
+    ])
   })
 
   it('accepts when committedSeq exceeds nextSaveSeq candidate by allocating above floor', async () => {

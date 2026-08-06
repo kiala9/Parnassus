@@ -219,6 +219,8 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisPreflightMissingBases?: readonly SynopsisCoverageBasis[]
   readonly synopsisAiBusy?: boolean
   readonly synopsisAiError?: string | null
+  /** Enters the independent SynopsisStore edit flow without unlocking Story Frame. */
+  readonly onSynopsisEdit?: () => void
   readonly onSynopsisChange?: (value: string) => void
   readonly onSynopsisAiRevise?: () => void
   readonly onSynopsisAiRetry?: () => void
@@ -328,6 +330,7 @@ function SynopsisPanel(props: {
   preflightMissingBases?: readonly SynopsisCoverageBasis[]
   aiBusy?: boolean
   aiError?: string | null
+  onEdit?: () => void
   onChange?: (value: string) => void
   onAiRevise?: () => void
   onAiRetry?: () => void
@@ -470,6 +473,16 @@ function SynopsisPanel(props: {
             </div>
           ) : null}
           <div className="sf-v2-synopsis-actions">
+            {props.onEdit && !props.readOnly && !props.editing && !props.proposal ? (
+              <button
+                type="button"
+                className="sf-v2-synopsis-edit"
+                onClick={props.onEdit}
+                disabled={props.aiBusy}
+              >
+                编辑简介
+              </button>
+            ) : null}
             {props.onAiRevise && !props.readOnly && !props.proposal ? (
               <button
                 type="button"
@@ -563,8 +576,9 @@ function SynopsisPanel(props: {
               onStop={proposalTarget.onStop}
               onRetry={proposalTarget.onRetry}
               acceptDisabled={Boolean(
-                props.candidateStale || proposalLength?.tone === 'hard',
+                props.aiBusy || props.candidateStale || proposalLength?.tone === 'hard',
               )}
+              retryDisabled={props.aiBusy}
               error={props.candidateStale
                 ? '候选已过期，请按当前材料重新生成'
                 : proposalLength?.tone === 'hard'
@@ -1281,6 +1295,7 @@ export function StoryFrameV2Board({
   synopsisPreflightMissingBases = [],
   synopsisAiBusy = false,
   synopsisAiError = null,
+  onSynopsisEdit,
   onSynopsisChange,
   onSynopsisAiRevise,
   onSynopsisAiRetry,
@@ -1615,6 +1630,7 @@ export function StoryFrameV2Board({
                 preflightMissingBases={synopsisPreflightMissingBases}
                 aiBusy={synopsisAiBusy}
                 aiError={synopsisAiError}
+                {...(onSynopsisEdit ? { onEdit: onSynopsisEdit } : {})}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
                 {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
                 {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}

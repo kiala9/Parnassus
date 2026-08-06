@@ -143,6 +143,8 @@ export interface DraftStripProps {
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
   actionsDisabled?: boolean
+  /** A running/reviewing AI revision owns the draft until it is resolved. */
+  finalizationDisabled?: boolean
   /** Save is temporarily unavailable while a local editor/revision owns the content. */
   savePausedReason?: string | null
   /** Explicit revision commit currently in flight. */
@@ -172,6 +174,7 @@ export function DraftStrip({
   synopsisActionTitle = '直接保存简介，不创建 Book Bible 版本',
   canFork,
   actionsDisabled,
+  finalizationDisabled,
   savePausedReason,
   saveInFlight,
   formatBlockedForActive,
@@ -671,7 +674,13 @@ export function DraftStrip({
                             type="button"
                             role="menuitem"
                             className="context-menu-item"
-                            disabled={rowMenu.version === drawerFinalRevision}
+                            disabled={
+                              rowMenu.version === drawerFinalRevision
+                              || Boolean(finalizationDisabled)
+                            }
+                            title={finalizationDisabled
+                              ? '请先完成或取消当前 AI 修改'
+                              : undefined}
                             onClick={() => {
                               const version = rowMenu.version
                               setRowMenu(null)

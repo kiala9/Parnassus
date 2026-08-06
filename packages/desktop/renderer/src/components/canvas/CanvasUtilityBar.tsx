@@ -21,10 +21,9 @@ export interface CanvasUtilityBarProps {
   runningChapter?: number | null | undefined
   hasBookBible: boolean
   /**
-   * P2-8: re-enter the ArchitectWorkshop after final has been set, to swap
-   * the chosen draft or re-edit. Button shows iff hasBookBible === true AND
-   * currentChapter === null (i.e. Chapter 1 not started — Pipeline locks
-   * bookBible once chapter > 0). Pass undefined to hide.
+   * Re-enter ArchitectWorkshop after finalization. BookBible content remains
+   * lifecycle-locked once writing starts, but the independently persisted
+   * synopsis is still editable and polishable. Pass undefined to hide.
    */
   onReopenWorkshop?: () => void
   /**
@@ -61,15 +60,12 @@ export function CanvasUtilityBar({
   const { current } = useBook()
   const bookTitle = current?.bookTitle ?? '未打开书'
   const sessionTitle = current ? `第 ${(current.currentChapter ?? 0) + 1} 章` : '—'
-  // Reopen-workshop button only when:
-  //   - parent gave us a handler (chat-view layer wants this affordance)
-  //   - bookBible is final
-  //   - Chapter 1 has NOT started (currentChapter === null; pipeline rejects
-  //     bookBible swap once chapter > 0)
+  // The workshop remains a valid read surface after writing starts. Its own
+  // section guards keep BookBible canon locked while allowing synopsis-only
+  // edits through the independent SynopsisStore path.
   const canReopenWorkshop =
     onReopenWorkshop !== undefined &&
-    hasBookBible &&
-    (current?.currentChapter ?? null) === null
+    hasBookBible
 
   return (
     <div className="util-bar">
@@ -83,7 +79,7 @@ export function CanvasUtilityBar({
           <button
             className="util-btn"
             onClick={onReopenWorkshop}
-            title="第 1 章开始前可重选设定稿 / 重编辑 / 重审"
+            title="查看设定稿；已开始写作时仍可独立修改作品简介"
           >
             <IconSparkle size={13} />
             <span>重审设定稿</span>

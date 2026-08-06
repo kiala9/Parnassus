@@ -70,6 +70,19 @@ vi.mock('../../hooks/useFoundationWeakLinksTab', () => ({
   }),
 }))
 
+vi.mock('../../hooks/useWorkshopAuditTab', () => ({
+  useWorkshopAuditTab: () => ({
+    tab: null,
+    active: false,
+    hostElement: null,
+    openTab: vi.fn(),
+    activate: vi.fn(),
+    deactivate: vi.fn(),
+    closeTab: vi.fn(),
+    registerHost: vi.fn(),
+  }),
+}))
+
 vi.mock('../../hooks/use-book', () => ({
   useBook: () => ({
     current: {
@@ -822,6 +835,47 @@ describe('CanvasView outline workshop — unstable callback regression', () => {
         },
         pipeline: {
           status: vi.fn().mockResolvedValue(undefined),
+          listBookBibleDrafts: vi.fn().mockResolvedValue({
+            drafts: [{
+              index: 1,
+              status: 'final',
+              createdAt: '2026-08-06T00:00:00.000Z',
+              activeRevision: 1,
+              revisionCount: 1,
+              hasWorkingDraft: false,
+            }],
+            finalIndex: 1,
+            nextIndex: 2,
+          }),
+          readBookBibleDraft: vi.fn().mockResolvedValue({
+            index: 1,
+            status: 'final',
+            architectOutput: {
+              storyFrame: '最终 Story Frame',
+              volumeMap: '最终卷纲',
+              roles: '最终角色',
+              bookRules: '最终规则',
+              pendingHooks: '最终伏笔',
+            },
+            auditReport: null,
+            createdAt: '2026-08-06T00:00:00.000Z',
+            activeRevision: 1,
+            finalRevision: 1,
+            revisions: [{
+              version: 1,
+              label: '初稿',
+              content: {
+                storyFrame: '最终 Story Frame',
+                volumeMap: '最终卷纲',
+                roles: '最终角色',
+                bookRules: '最终规则',
+                pendingHooks: '最终伏笔',
+              },
+              createdAt: '2026-08-06T00:00:00.000Z',
+              source: 'architect',
+            }],
+          }),
+          readWorkingSidecar: vi.fn().mockResolvedValue(null),
         },
         liveRuns: {
           list: vi.fn().mockResolvedValue({ snapshotVersion: 0, runs: [] }),
@@ -833,6 +887,19 @@ describe('CanvasView outline workshop — unstable callback regression', () => {
           onRunCompleted: vi.fn(() => () => {}),
           onRunEnded: vi.fn(() => () => {}),
           onRunPurged: vi.fn(() => () => {}),
+          onRunError: vi.fn(() => () => {}),
+          onBookBibleRunStage: vi.fn(() => () => {}),
+          onPipelineStream: vi.fn(() => () => {}),
+          onBookBibleDraftCreated: vi.fn(() => () => {}),
+          onBookBibleDraftAudited: vi.fn(() => () => {}),
+          onBookBibleFinalSet: vi.fn(() => () => {}),
+          onBookBibleDraftDeleted: vi.fn(() => () => {}),
+          onBookBibleMarkerUpdated: vi.fn(() => () => {}),
+          onBookBibleSynopsisStatus: vi.fn(() => () => {}),
+          onBookBibleSectionCompleted: vi.fn(() => () => {}),
+          onBookBibleSectionProgress: vi.fn(() => () => {}),
+          onBookBibleRevisionOperation: vi.fn(() => () => {}),
+          onBookBibleRevisionDone: vi.fn(() => () => {}),
         },
       },
       writable: true,
@@ -891,5 +958,47 @@ describe('CanvasView outline workshop — unstable callback regression', () => {
       </OutlinerRunProvider>,
     )
     expect(stableOnClose).not.toHaveBeenCalled()
+  })
+
+  it('reopens the actual Architect workshop after writing starts and does not auto-close it', async () => {
+    const stableOnClose = vi.fn()
+    const { container } = render(
+      <OutlinerRunProvider bookId="book-1">
+        <CanvasView
+          activeSessionId="session-1"
+          onToggleRightSidebar={vi.fn()}
+          isRightSidebarVisible
+          onTogglePipeline={vi.fn()}
+          isPipelineOpen={false}
+          isRoutingOpen={false}
+          onToggleRouting={vi.fn()}
+          onBeginChapter={vi.fn()}
+          runInFlight={false}
+          onOpenBookPicker={vi.fn()}
+          onOpenNewBookWizard={vi.fn()}
+          onOpenSettings={vi.fn()}
+          noActiveSessionProps={{
+            scope: { kind: 'book', bookId: 'book-1' },
+            refs: [],
+            onOpenSession: vi.fn(),
+            onNewSession: vi.fn(),
+          }}
+          onAdopt={vi.fn()}
+          outlineWorkshopOpen={false}
+          onOpenOutlineWorkshop={vi.fn()}
+          onCloseOutlineWorkshop={stableOnClose}
+        />
+      </OutlinerRunProvider>,
+    )
+    stableOnClose.mockClear()
+
+    fireEvent.click(screen.getByRole('button', { name: '重审设定稿' }))
+
+    await waitFor(() => {
+      expect(container.querySelector('.aw-workshop')).toBeInTheDocument()
+    })
+    expect(container.querySelector('.aw-title')).toHaveTextContent('Test Book')
+    expect(stableOnClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(container.querySelector('.aw-workshop')).toBeInTheDocument())
   })
 })

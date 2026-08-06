@@ -1529,6 +1529,35 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     })
   })
 
+  it('fails closed on final BookBible mutation while synopsis uses its independent store', async () => {
+    const finalContent = editedContent({ roles: '已经定稿的角色' })
+    writeFinalBibleDraft(tmpRoot, finalContent)
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+
+    const save = handlers.get('pipeline:save-manual-bookbible-edit')!
+    await expect(save({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      edited: editedContent({ roles: '不应写入的最终稿改动' }),
+      isAutoSave: true,
+      clientSessionId: 'final-canon-guard',
+      saveSeq: 1,
+    })).rejects.toThrow(/Final BookBible canon is read-only/)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toBeNull()
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.revisions).toHaveLength(1)
+
+    const startRevision = handlers.get('pipeline:start-bookbible-revision-stream')!
+    await expect(startRevision({}, {
+      bookId,
+      draftIndex: 1,
+      baseRevision: 1,
+      section: 'roles',
+      issueId: 'must-not-start',
+      prompt: '不应启动',
+    })).rejects.toThrow(/Final BookBible canon is read-only/)
+  })
+
   it('allocates server-owned saveSeq when manual save omits it, and rejects stale autosave seq', async () => {
     const baseContent = editedContent({ roles: '初始角色' })
     bookBibleDraftStore.write(tmpRoot, makeDraft({

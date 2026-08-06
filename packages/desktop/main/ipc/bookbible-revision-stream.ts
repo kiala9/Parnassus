@@ -134,6 +134,22 @@ export interface StartedBookBibleBatchRevision {
   readonly done: Promise<void>
 }
 
+export function hasActiveBookBibleRevisionSessionForDraft(
+  input: Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'draftIndex'>,
+  deps: Pick<BookBibleRevisionStreamDeps, 'bookRoot' | 'revisionSessions'>,
+): boolean {
+  for (const session of deps.revisionSessions.values()) {
+    if (
+      session.bookRoot === deps.bookRoot
+      && session.draftIndex === input.draftIndex
+      && (session.status === 'running' || session.status === 'reviewing')
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export function findActiveBookBibleRevisionSession(
   input: Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'draftIndex' | 'section'>
     & Partial<Pick<IpcRequest['pipeline:start-bookbible-revision-stream'], 'baseRevision'>>,
@@ -305,6 +321,11 @@ export async function acceptBookBibleRevision(
 
   const draft = bookBibleDraftStore.read(deps.bookRoot, input.draftIndex)
   if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+  if (draft.status === 'final' || draft.status === 'superseded') {
+    markConflict(session, deps, '设定稿已经锁定；这次改写不能再采用')
+    deps.revisionSessions.delete(session.sessionId)
+    throw new Error('Revision conflict: BookBible draft is locked')
+  }
   const activeRevision = draft.activeRevision ?? 1
   if (session.baseRevision !== activeRevision) {
     markConflict(session, deps, '正文版本已前进；当前改写基线已失效')

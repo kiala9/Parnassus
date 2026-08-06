@@ -14,6 +14,8 @@ export type RedactionToolbarProps = {
   onRetry: () => void
   /** When true, Accept stays visible but cannot re-submit (typed format block). */
   acceptDisabled?: boolean | undefined
+  /** When true, Retry stays visible but cannot start a duplicate generation. */
+  retryDisabled?: boolean | undefined
   ariaLabel?: string | undefined
   acceptLabel?: string | undefined
   retryLabel?: string | undefined
@@ -67,7 +69,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
     return (
       <div className="rx-toolbar" data-phase="error" role="toolbar" aria-label={ariaLabel}>
         <span className="rx-error" role="alert" title={props.error ?? undefined}>生成失败{props.error ? `：${props.error}` : ''}</span>
-        <button className="rx-btn" onClick={props.onRetry} title={retryActionLabel} aria-label={retryActionLabel}><IconRetry size={12} />{retryLabel}</button>
+        <button className="rx-btn" onClick={props.onRetry} disabled={Boolean(props.retryDisabled)} title={retryActionLabel} aria-label={retryActionLabel}><IconRetry size={12} />{retryLabel}</button>
         <button className="rx-btn rej" onClick={props.onReject} title="关闭" aria-label="关闭"><IconX size={13} />关闭</button>
       </div>
     )
@@ -89,7 +91,7 @@ export function RedactionToolbar(props: RedactionToolbarProps) {
       >
         <IconCheck size={13} />{acceptLabel}
       </button>
-      <button className="rx-btn" onClick={props.onRetry} title={retryActionLabel} aria-label={retryActionLabel}><IconRetry size={12} />{retryLabel}</button>
+      <button className="rx-btn" onClick={props.onRetry} disabled={Boolean(props.retryDisabled)} title={retryActionLabel} aria-label={retryActionLabel}><IconRetry size={12} />{retryLabel}</button>
       <button className="rx-btn rej" onClick={props.onReject} title={rejectActionLabel} aria-label={rejectActionLabel}><IconX size={13} />{rejectLabel}</button>
     </div>
   )

@@ -203,6 +203,7 @@ import {
 } from './bookbible-marker-handler.js'
 import {
   findActiveBookBibleRevisionSession,
+  hasActiveBookBibleRevisionSessionForDraft,
   isBookBibleRevisionSessionCurrent,
   snapshotBookBibleRevisionSession,
   startBookBibleRevisionStream,
@@ -3154,6 +3155,11 @@ export function registerPipelineHandlers(
       }
       const draft = bookBibleDraftStore.read(current.summary.path, draftIndex)
       if (!draft) throw new Error(`Draft ${draftIndex} not found`)
+      if (draft.status === 'final') {
+        throw new Error(
+          'Final BookBible canon is read-only; save the synopsis through the independent SynopsisStore',
+        )
+      }
       const activeRevision = draft.activeRevision ?? 1
       const previousSidecar = bookBibleDraftStore.readWorkingSidecar(
         current.summary.path,
@@ -3650,6 +3656,15 @@ export function registerPipelineHandlers(
 
       // Non-mutating finalizability precheck BEFORE any runtime apply.
       // markRevisionFinal also enforces these, but must not run after apply.
+      if (hasActiveBookBibleRevisionSessionForDraft(
+        { draftIndex: input.draftIndex },
+        {
+          bookRoot: current.summary.path,
+          revisionSessions: bookBibleRevisionSessions,
+        },
+      )) {
+        throw new Error('Cannot finalize while an AI revision is running or awaiting review')
+      }
       if (bookBibleDraftStore.readWorkingSidecar(current.summary.path, input.draftIndex)) {
         throw new Error('Cannot finalize while working sidecar exists')
       }
@@ -3905,6 +3920,11 @@ export function registerPipelineHandlers(
       const current = requireActiveBookForHandler(input.bookId)
       const draft = bookBibleDraftStore.read(current.summary.path, input.draftIndex)
       if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+      if (draft.status === 'final') {
+        throw new Error(
+          'Final BookBible canon is read-only; revise the synopsis through the independent SynopsisStore',
+        )
+      }
       const activeRevision = draft.activeRevision ?? 1
       if (input.baseRevision !== activeRevision) {
         throw new Error(
@@ -4640,6 +4660,7 @@ async function runSynopsisRevision(
       const { summary, pipeline } = current
       const draft = bookBibleDraftStore.read(summary.path, input.draftIndex)
       if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+      assertSynopsisDraftCurrent(summary.path, input.draftIndex, draft)
 
       const activeRevision = draft.activeRevision ?? 1
       if (input.baseRevision !== activeRevision) {
@@ -4756,6 +4777,7 @@ async function runSynopsisRevision(
         }
         const latestDraft = bookBibleDraftStore.read(latest.summary.path, input.draftIndex)
         if (!latestDraft) throw new Error(`Draft ${input.draftIndex} not found`)
+        assertSynopsisDraftCurrent(latest.summary.path, input.draftIndex, latestDraft)
         const latestRevision = synopsisDraftRevision(latestDraft)
         if (latestRevision !== activeRevision) {
           throw new Error(
@@ -4853,6 +4875,28 @@ function synopsisDraftRevision(draft: BookBibleDraft): number {
   ) ?? 1
 }
 
+function assertSynopsisDraftCurrent(
+  bookRoot: string,
+  draftIndex: number,
+  draft: Pick<BookBibleDraft, 'status'>,
+): void {
+  const tracker = bookBibleDraftStore.listStrict(bookRoot)
+  const currentDraftIndex = tracker.finalIndex
+    ?? [...tracker.drafts]
+      .reverse()
+      .find((candidate) => candidate.status !== 'superseded')
+      ?.index
+  if (
+    draft.status === 'superseded'
+    || currentDraftIndex === undefined
+    || currentDraftIndex !== draftIndex
+  ) {
+    throw new Error(
+      `Synopsis draft stale: draft ${draftIndex} is not the current BookBible draft`,
+    )
+  }
+}
+
 function buildSynopsisInputFromArchitectContent(
   book: SynopsisBookContext,
   content: FoundationDraftV2,
@@ -4942,6 +4986,7 @@ function assertSynopsisCandidateSaveProvenance(
 
   const draft = bookBibleDraftStore.read(summary.path, input.draftIndex)
   if (!draft) throw new Error(`Draft ${input.draftIndex} not found`)
+  assertSynopsisDraftCurrent(summary.path, input.draftIndex, draft)
   const activeRevision = synopsisDraftRevision(draft)
   if (activeRevision !== input.draftRevision) {
     throw new Error(
