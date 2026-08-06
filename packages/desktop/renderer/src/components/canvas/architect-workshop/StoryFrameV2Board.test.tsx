@@ -556,6 +556,7 @@ describe('StoryFrameV2Board', () => {
     })
     expect(view!.state.selection.main.from).toBe(0)
     expect(view!.state.selection.main.to).toBe(4)
+    expect(container.querySelector('.cm-ed-region.cm-ed-selection')).toBeTruthy()
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {
