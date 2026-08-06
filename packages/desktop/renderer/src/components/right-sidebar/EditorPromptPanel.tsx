@@ -14,7 +14,7 @@ import { useEditorPresets } from '../../contexts/PromptsContext'
 import { useSettings } from '../../contexts/SettingsContext'
 import { useProviders } from '../../hooks/use-providers'
 import { flattenEnabledModels, getDefaultModelOption } from '../../utils/model-selection'
-import { ModelPicker } from '../model-picker/ModelPicker'
+import { ModelMenu } from '../composer-menus/ModelMenu'
 import type { Prompt } from '../../../../shared/ipc-contract'
 import type { ModelOverrideKey } from '../../../../shared/session'
 
@@ -28,6 +28,13 @@ interface PresetGroup {
   group: string
   items: Prompt[]
 }
+
+const CONTEXT_OPTIONS = [
+  { key: 'storySoFar', label: '前情摘要 ({前情})' },
+  { key: 'characters', label: '相关角色 ({相关角色})' },
+  { key: 'hooks', label: '相关预留钩子 ({相关钩子})' },
+  { key: 'bible', label: '设定集世界观 ({世界观})' },
+] as const
 
 function groupPresets(presets: Prompt[]): PresetGroup[] {
   const map = new Map<string, Prompt[]>()
@@ -281,48 +288,47 @@ export function EditorPromptPanel({
                 <IconPaperclip size={13} />
               </button>
               {attachOpen && (
-                <div className="chip-menu" style={{ position: 'absolute', bottom: '100%', left: 0, zIndex: 100, width: '220px', background: 'var(--color-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--r-md)', boxShadow: 'var(--shadow-lg)', padding: '6px' }}>
-                  <div className="cm-section" style={{ padding: '4px 6px' }}>
-                    <div className="cm-section-title" style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--text-4)', textTransform: 'uppercase', marginBottom: '4px' }}>添加上下文</div>
-                    {[
-                      { key: 'storySoFar', label: '前情摘要 ({前情})' },
-                      { key: 'characters', label: '相关角色 ({相关角色})' },
-                      { key: 'hooks', label: '相关预留钩子 ({相关钩子})' },
-                      { key: 'bible', label: '设定集世界观 ({世界观})' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        className="cm-item"
-                        style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px', background: 'transparent', border: 'none', borderRadius: '4px', cursor: 'pointer', textAlign: 'left', color: 'var(--text-2)' }}
-                        onClick={() => setAttachToggles((prev) => ({ ...prev, [opt.key]: !prev[opt.key] }))}
-                      >
-                        <span style={{ fontSize: '12px' }}>{opt.label}</span>
-                        {attachToggles[opt.key] && <IconCheck size={11} style={{ color: 'var(--brand)' }} />}
-                      </button>
-                    ))}
-                  </div>
-                  
-                  <div className="cm-section" style={{ padding: '4px 6px', borderTop: '1px solid var(--border-subtle)', marginTop: '4px' }}>
-                    <div className="cm-section-title" style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--text-4)', textTransform: 'uppercase', marginBottom: '4px' }}>选择模型</div>
-                    <ModelPicker
-                      embedded
-                      models={modelOptions}
-                      selectedKey={modelOverride ?? defaultModel?.key}
-                      defaultKey={defaultModel?.key}
-                      open
-                      onOpenChange={() => {
-                        /* attach host owns open */
-                      }}
-                      onDismiss={() => {
-                        setAttachOpen(false)
-                      }}
-                      returnFocusRef={attachTriggerRef}
-                      onSelect={(key) => setModelOverride(key)}
-                      ariaLabel="选择模型"
-                    />
-                  </div>
-                </div>
+                <ModelMenu
+                  className="ed-prompt-model-menu"
+                  models={modelOptions}
+                  selectedKey={modelOverride ?? defaultModel?.key}
+                  defaultKey={defaultModel?.key}
+                  onDismiss={() => setAttachOpen(false)}
+                  returnFocusRef={attachTriggerRef}
+                  onSelect={(key) => setModelOverride(key)}
+                  leadingContent={
+                    <div
+                      className="ed-prompt-context-section"
+                      role="group"
+                      aria-label="添加上下文"
+                    >
+                      <div className="cm-section-title">添加上下文</div>
+                      {CONTEXT_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className="cm-item"
+                          aria-pressed={attachToggles[opt.key]}
+                          onClick={() =>
+                            setAttachToggles((prev) => ({
+                              ...prev,
+                              [opt.key]: !prev[opt.key],
+                            }))
+                          }
+                        >
+                          <span className="cm-item-body">
+                            <span className="cm-item-label">{opt.label}</span>
+                          </span>
+                          {attachToggles[opt.key] && (
+                            <span className="cm-item-check">
+                              <IconCheck size={11} />
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  }
+                />
               )}
             </div>
           </div>

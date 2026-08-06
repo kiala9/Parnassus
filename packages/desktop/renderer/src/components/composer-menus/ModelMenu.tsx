@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { ModelOverrideKey } from '../../../../shared/session'
 import type { ComposerModelOption } from '../../utils/model-selection'
 import { ModelPicker } from '../model-picker/ModelPicker'
@@ -12,6 +12,10 @@ export interface ModelMenuProps {
   onDismiss: () => void
   /** Composer model chip — restored on Escape. */
   returnFocusRef: RefObject<HTMLElement | null>
+  /** Optional controls that belong to the same popup, rendered above the picker. */
+  leadingContent?: ReactNode
+  /** Host-specific layout hook without duplicating the shared menu surface. */
+  className?: string
 }
 
 /** Composer chip-menu entry — shared ModelPicker in embedded mode. */
@@ -22,9 +26,14 @@ export function ModelMenu({
   onSelect,
   onDismiss,
   returnFocusRef,
+  leadingContent,
+  className,
 }: ModelMenuProps) {
   return (
-    <div className="chip-menu chip-menu-left composer-model-menu">
+    <div
+      className={`chip-menu chip-menu-left composer-model-menu${className ? ` ${className}` : ''}`}
+    >
+      {leadingContent}
       <ModelPicker
         embedded
         models={models}

@@ -101,9 +101,19 @@ describe('EditorPromptPanel', () => {
     const paperclip = screen.getByLabelText('添加上下文及选择模型')
     fireEvent.click(paperclip)
 
-    // Check context selection
+    const modelPicker = screen.getByTestId('model-picker')
+    const sharedMenu = modelPicker.parentElement
+    expect(sharedMenu).toHaveClass('chip-menu', 'composer-model-menu', 'ed-prompt-model-menu')
+    expect(sharedMenu).not.toHaveAttribute('style')
+    const contextGroup = document.querySelector('.ed-prompt-context-section')
+    expect(contextGroup).toHaveAttribute('role', 'group')
+    expect(contextGroup).toHaveAttribute('aria-label', '添加上下文')
+
+    // Check context selection and the same model metadata used by Composer.
     expect(screen.getByText('相关角色 ({相关角色})')).toBeInTheDocument()
-    expect(screen.getByText('GPT-5')).toBeInTheDocument()
+    const modelOption = screen.getByText('GPT-5').closest('[role="option"]')
+    expect(modelOption).toHaveTextContent('OpenAI')
+    expect(modelOption).toHaveTextContent('当前默认')
 
     // Trigger send
     const sendButton = screen.getByTitle('发送指令')
