@@ -125,6 +125,40 @@ describe('ModelMenu', () => {
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
   })
 
+  it('caps a matched anchor width for wide host surfaces', () => {
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({
+      x: 100,
+      y: 100,
+      top: 100,
+      right: 1000,
+      bottom: 124,
+      left: 100,
+      width: 900,
+      height: 24,
+      toJSON: () => ({}),
+    })
+
+    render(
+      <ModelMenu
+        models={models}
+        selectedKey="openai::gpt-5"
+        defaultKey="openai::gpt-5"
+        onSelect={vi.fn()}
+        onDismiss={vi.fn()}
+        anchorRef={{ current: anchor }}
+        align="right"
+        matchAnchorWidth
+        maxWidth={520}
+      />,
+    )
+
+    const layer = screen.getByTestId('model-picker').parentElement?.parentElement
+    expect(layer).toHaveStyle({ left: '480px', width: '520px' })
+    anchor.remove()
+  })
+
   it('renders real models with selected and default markers', () => {
     render(
       <ModelMenu

@@ -77,7 +77,7 @@ export function AnchoredMenuPortal({
     const width = clamp(
       requestedWidth || minWidth,
       Math.min(minWidth, availableWidth),
-      Math.min(matchAnchorWidth ? Math.max(rect.width, minWidth) : maxWidth, availableWidth),
+      Math.min(maxWidth, availableWidth),
     )
     const left = clamp(
       align === 'right' ? rect.right - width : rect.left,

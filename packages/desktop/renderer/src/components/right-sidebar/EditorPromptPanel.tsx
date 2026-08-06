@@ -297,6 +297,8 @@ export function EditorPromptPanel({
                   anchorRef={panelRef}
                   returnFocusRef={attachTriggerRef}
                   align="right"
+                  matchAnchorWidth
+                  maxWidth={520}
                   maxHeight={520}
                   onSelect={(key) => setModelOverride(key)}
                   leadingContent={

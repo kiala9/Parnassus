@@ -20,7 +20,11 @@ export interface ModelMenuProps {
   /** Host-specific layout hook on the body-level portal. */
   className?: string
   align?: 'left' | 'right'
+  /** Match the positioning anchor's width instead of using the shared fixed width. */
+  matchAnchorWidth?: boolean
   width?: number
+  /** Width ceiling when matchAnchorWidth is enabled; defaults to width. */
+  maxWidth?: number
   maxHeight?: number
   ariaLabel?: string
 }
@@ -37,7 +41,9 @@ export function ModelMenu({
   leadingContent,
   className,
   align = 'left',
+  matchAnchorWidth = false,
   width = 340,
+  maxWidth = width,
   maxHeight = 380,
   ariaLabel = '选择模型',
 }: ModelMenuProps) {
@@ -48,8 +54,9 @@ export function ModelMenu({
       open
       anchorRef={anchorRef}
       align={align}
-      minWidth={width}
-      maxWidth={width}
+      matchAnchorWidth={matchAnchorWidth}
+      minWidth={matchAnchorWidth ? 1 : width}
+      maxWidth={matchAnchorWidth ? maxWidth : width}
       maxHeight={maxHeight}
       className={`model-menu-layer${className ? ` ${className}` : ''}`}
       onRequestClose={(reason) => {

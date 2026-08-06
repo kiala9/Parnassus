@@ -123,7 +123,12 @@ describe('EditorPromptPanel', () => {
       'model-menu-layer',
       'ed-prompt-model-menu',
     )
-    expect(menuLayer).toHaveStyle({ position: 'fixed', top: '504px' })
+    expect(menuLayer).toHaveStyle({
+      position: 'fixed',
+      top: '504px',
+      left: '100px',
+      width: '400px',
+    })
     expect(sharedMenu).not.toHaveAttribute('style')
     const contextGroup = document.querySelector('.ed-prompt-context-section')
     expect(contextGroup).toHaveAttribute('role', 'group')
