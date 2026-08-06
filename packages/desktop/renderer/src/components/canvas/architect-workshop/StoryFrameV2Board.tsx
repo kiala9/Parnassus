@@ -40,6 +40,21 @@ import {
 import { centerElementLocally } from './local-scroll.js'
 import { useOptionalCommentOverlay } from './CommentOverlayContext.js'
 import { RedactionToolbar } from '../../right-sidebar/RedactionToolbar.js'
+import {
+  CodeEditor,
+  type CodeEditorApi,
+} from '../../right-sidebar/CodeEditor.js'
+import {
+  EditorSelectionOverlay,
+  type SelectionRect,
+  type SelectionState,
+} from '../../right-sidebar/EditorSelectionOverlay.js'
+import { EditorPromptPanel } from '../../right-sidebar/EditorPromptPanel.js'
+import {
+  EditorRewriteOverlay,
+  type RewritePhase,
+} from '../../right-sidebar/EditorRewriteOverlay.js'
+import { useEditorRewrite } from '../../../hooks/use-editor-rewrite.js'
 import type { RxView } from '../../right-sidebar/transcript/boards/redaction-lifecycle.js'
 import {
   RewriteCoverView,
@@ -203,13 +218,15 @@ function useOwnFieldRewrite(
 
 export interface StoryFrameV2BoardProps {
   readonly document: StoryFrameBoardDocument
+  readonly bookId?: string
+  readonly draftIndex?: number
   readonly synopsis?: string
   readonly bookTitle?: string
   readonly synopsisSource?: string
   readonly synopsisVersion?: number
   readonly synopsisAgentValidated?: boolean
   readonly synopsisReadOnly?: boolean
-  /** Synopsis editing is owned independently from the Story Frame card lock. */
+  /** Synopsis editing follows the Story Frame Section Edit lifecycle. */
   readonly synopsisEditing?: boolean
   readonly synopsisProposal?: SynopsisReviewCandidate | null
   readonly synopsisCandidateSet?: SynopsisCandidateSetRead | null
@@ -218,10 +235,19 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisCandidateStale?: boolean
   readonly synopsisPreflightMissingBases?: readonly SynopsisCoverageBasis[]
   readonly synopsisAiBusy?: boolean
+  readonly synopsisPromptBusy?: boolean
   readonly synopsisAiError?: string | null
-  /** Enters the independent SynopsisStore edit flow without unlocking Story Frame. */
+  readonly synopsisSaveStatus?: 'idle' | 'saving' | 'saved' | 'failed'
+  readonly synopsisSaveError?: string | null
+  readonly bookBibleSaveStatus?: 'idle' | 'saving' | 'saved' | 'failed'
+  readonly bookBibleSaveError?: string | null
+  /** @deprecated Manual Synopsis editing now enters from the Section title pencil. */
   readonly onSynopsisEdit?: () => void
   readonly onSynopsisChange?: (value: string) => void
+  readonly onSynopsisPromptBusyChange?: (busy: boolean) => void
+  readonly onSynopsisPromptStopReady?: (
+    stop: (() => Promise<void>) | null,
+  ) => void
   readonly onSynopsisAiRevise?: () => void
   readonly onSynopsisAiRetry?: () => void
   readonly onSynopsisCandidateRegenerate?: () => void
@@ -313,8 +339,170 @@ export function inspectSynopsisCoverage(
   }
 }
 
+const EMPTY_EDITOR_SELECTION: SelectionState = {
+  selRect: null,
+  selText: '',
+  selRects: [],
+}
+
+function SynopsisEditorSurface(props: {
+  bookId?: string
+  draftIndex?: number
+  value: string
+  onChange?: (value: string) => void
+  onPromptBusyChange?: (busy: boolean) => void
+  onPromptStopReady?: (stop: (() => Promise<void>) | null) => void
+}): JSX.Element {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const apiRef = useRef<CodeEditorApi | null>(null)
+  const [editorApi, setEditorApi] = useState<CodeEditorApi | null>(null)
+  const [selection, setSelection] = useState<{
+    from: number
+    to: number
+    text: string
+    rect: SelectionRect
+  } | null>(null)
+  const [promptOpen, setPromptOpen] = useState(false)
+  const [paneRect, setPaneRect] = useState<DOMRect | null>(null)
+  const [geometryTick, setGeometryTick] = useState(0)
+  const [rewriteModel, setRewriteModel] = useState<string | undefined>()
+  const rewrite = useEditorRewrite({
+    editorApi,
+    bookId: props.bookId ?? null,
+    chapter: null,
+  })
+
+  useLayoutEffect(() => {
+    const update = (): void => {
+      setPaneRect(hostRef.current?.getBoundingClientRect() ?? null)
+      setGeometryTick((current) => current + 1)
+    }
+    update()
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  useEffect(() => {
+    props.onPromptBusyChange?.(rewrite.state !== 'idle')
+    return () => props.onPromptBusyChange?.(false)
+  }, [props.onPromptBusyChange, rewrite.state])
+
+  useEffect(() => {
+    props.onPromptStopReady?.(rewrite.stop)
+    return () => props.onPromptStopReady?.(null)
+  }, [props.onPromptStopReady, rewrite.stop])
+
+  const activeSelection: SelectionState = selection
+    ? {
+        selRect: selection.rect,
+        selText: selection.text,
+        selRects: [selection.rect],
+      }
+    : EMPTY_EDITOR_SELECTION
+
+  const regionRect = useMemo<SelectionRect | null>(() => {
+    void geometryTick
+    if (!rewrite.region || !editorApi) return null
+    const from = editorApi.coordsAtPos(rewrite.region.from)
+    const to = editorApi.coordsAtPos(rewrite.region.to)
+    if (!from || !to) return selection?.rect ?? null
+    const top = Math.min(from.top, to.top)
+    const left = Math.min(from.left, to.left)
+    const right = Math.max(from.left + from.width, to.left + to.width)
+    const bottom = Math.max(from.top + from.height, to.top + to.height)
+    return {
+      top,
+      left,
+      width: Math.max(1, right - left),
+      height: Math.max(from.height, bottom - top),
+    }
+  }, [editorApi, geometryTick, rewrite.region, selection?.rect])
+
+  return (
+    <div ref={hostRef} className="sf-v2-synopsis-editor" aria-label="作品简介正文">
+      <CodeEditor
+        value={props.value}
+        onChange={(next) => props.onChange?.(next)}
+        readOnly={rewrite.state !== 'idle'}
+        ariaLabel="作品简介正文"
+        docId={`synopsis:${props.bookId ?? 'unknown'}:${props.draftIndex ?? 0}`}
+        onReady={(api) => {
+          apiRef.current = api
+          setEditorApi(api)
+        }}
+        onSelectionChange={setSelection}
+        onGeometryChange={() => setGeometryTick((current) => current + 1)}
+      />
+      {rewrite.state === 'idle' ? (
+        <EditorSelectionOverlay
+          selection={activeSelection}
+          promptOpen={promptOpen}
+          onPrompt={() => setPromptOpen((current) => !current)}
+          onFormat={(action) => {
+            const api = apiRef.current
+            if (!api) return
+            if (action === 'B') api.wrapSelection('**', '**')
+            if (action === 'I') api.wrapSelection('*', '*')
+            if (action === 'U') api.wrapSelection('<u>', '</u>')
+            if (action === 'S') api.wrapSelection('~~', '~~')
+          }}
+          paintHighlight={false}
+        />
+      ) : null}
+      {promptOpen && activeSelection.selRect && rewrite.state === 'idle' ? (
+        <EditorPromptPanel
+          selectedText={activeSelection.selText}
+          anchorRect={activeSelection.selRect}
+          paneRect={paneRect}
+          onSend={(params) => {
+            const api = apiRef.current
+            const selected = api?.getSelection()
+            if (!api || !selected || !props.bookId || props.draftIndex === undefined) return
+            setRewriteModel(params.modelLabel)
+            void rewrite.start({
+              bookId: props.bookId,
+              target: 'synopsis',
+              draftIndex: props.draftIndex,
+              documentText: api.getValue(),
+              promptId: params.promptId,
+              selection: selected.text,
+              range: { from: selected.from, to: selected.to },
+              ...(params.instruction ? { instruction: params.instruction } : {}),
+              ...(params.attach ? { attach: params.attach } : {}),
+              ...(params.modelOverride ? { modelOverride: params.modelOverride } : {}),
+            })
+          }}
+          sending={false}
+          chapterLocked={false}
+          onClose={() => setPromptOpen(false)}
+        />
+      ) : null}
+      {rewrite.state !== 'idle' ? (
+        <EditorRewriteOverlay
+          rect={regionRect}
+          phase={rewrite.state as RewritePhase}
+          error={rewrite.error}
+          model={rewriteModel}
+          charCount={rewrite.region ? Math.max(0, rewrite.region.to - rewrite.region.from) : 0}
+          view={rewrite.view}
+          onToggleView={rewrite.toggleView}
+          onStop={rewrite.stop}
+          onAccept={rewrite.accept}
+          onReject={rewrite.reject}
+          onRetry={() => {
+            const params = rewrite.retry()
+            if (params) void rewrite.start(params)
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 function SynopsisPanel(props: {
   idPrefix: string
+  bookId?: string
+  draftIndex?: number
   text: string
   bookTitle: string
   source?: string
@@ -329,9 +517,15 @@ function SynopsisPanel(props: {
   candidateStale?: boolean
   preflightMissingBases?: readonly SynopsisCoverageBasis[]
   aiBusy?: boolean
+  promptBusy?: boolean
   aiError?: string | null
-  onEdit?: () => void
+  synopsisSaveStatus?: 'idle' | 'saving' | 'saved' | 'failed'
+  synopsisSaveError?: string | null
+  bookBibleSaveStatus?: 'idle' | 'saving' | 'saved' | 'failed'
+  bookBibleSaveError?: string | null
   onChange?: (value: string) => void
+  onPromptBusyChange?: (busy: boolean) => void
+  onPromptStopReady?: (stop: (() => Promise<void>) | null) => void
   onAiRevise?: () => void
   onAiRetry?: () => void
   onCandidateRegenerate?: () => void
@@ -359,9 +553,7 @@ function SynopsisPanel(props: {
   const missing = SYNOPSIS_COVERAGE_LABELS.filter(({ key }) => !coverage[key])
 
   const hasSynopsis = props.text.trim().length > 0
-  const isGeneratingEmptySynopsis = Boolean(
-    props.aiBusy && !hasSynopsis && !props.proposal,
-  )
+  const isGeneratingSynopsis = Boolean(props.aiBusy && !props.proposal)
   const synopsisMode = props.proposal
     ? 'review'
     : props.editing && !props.readOnly
@@ -453,8 +645,8 @@ function SynopsisPanel(props: {
       className="sf-v2-card sf-v2-synopsis"
       data-testid="sf-section-synopsis"
       data-sf-section-id="synopsis"
-      data-empty={hasSynopsis || props.proposal || isGeneratingEmptySynopsis ? 'false' : 'true'}
-      data-loading={isGeneratingEmptySynopsis ? 'true' : 'false'}
+      data-empty={hasSynopsis || props.proposal || isGeneratingSynopsis ? 'false' : 'true'}
+      data-loading={isGeneratingSynopsis ? 'true' : 'false'}
       data-mode={synopsisMode}
       id={`${props.idPrefix}-sf-card-anchor-synopsis`}
       aria-labelledby={titleId}
@@ -473,26 +665,16 @@ function SynopsisPanel(props: {
             </div>
           ) : null}
           <div className="sf-v2-synopsis-actions">
-            {props.onEdit && !props.readOnly && !props.editing && !props.proposal ? (
-              <button
-                type="button"
-                className="sf-v2-synopsis-edit"
-                onClick={props.onEdit}
-                disabled={props.aiBusy}
-              >
-                编辑简介
-              </button>
-            ) : null}
             {props.onAiRevise && !props.readOnly && !props.proposal ? (
               <button
                 type="button"
                 className="sf-v2-synopsis-ai"
                 onClick={props.onAiRevise}
-                disabled={props.aiBusy}
+                disabled={props.aiBusy || props.promptBusy}
               >
                 {props.aiBusy
-                  ? hasSynopsis ? '润色中…' : '生成中…'
-                  : hasSynopsis ? 'AI 润色' : 'AI 生成'}
+                  ? (props.version ?? 0) > 0 ? 'AI 再生成中…' : 'AI 生成中…'
+                  : (props.version ?? 0) > 0 ? 'AI 再生成' : 'AI 生成'}
               </button>
             ) : null}
           </div>
@@ -576,14 +758,19 @@ function SynopsisPanel(props: {
               onStop={proposalTarget.onStop}
               onRetry={proposalTarget.onRetry}
               acceptDisabled={Boolean(
-                props.aiBusy || props.candidateStale || proposalLength?.tone === 'hard',
+                props.aiBusy
+                || props.candidateStale
+                || props.candidateSet?.schemaVersion === 2
+                || proposalLength?.tone === 'hard',
               )}
               retryDisabled={props.aiBusy}
               error={props.candidateStale
                 ? '候选已过期，请按当前材料重新生成'
-                : proposalLength?.tone === 'hard'
-                  ? `简介必须在 ${SYNOPSIS_HARD_MIN_CHARS}–${SYNOPSIS_HARD_MAX_CHARS} 字之间`
-                  : undefined}
+                : props.candidateSet?.schemaVersion === 2
+                  ? '旧协议候选需重新生成后才能采用'
+                  : proposalLength?.tone === 'hard'
+                    ? `简介必须在 ${SYNOPSIS_HARD_MIN_CHARS}–${SYNOPSIS_HARD_MAX_CHARS} 字之间`
+                    : undefined}
               ariaLabel="AI 简介候选"
               acceptLabel="采用"
               retryLabel="重生成"
@@ -648,7 +835,7 @@ function SynopsisPanel(props: {
             </aside>
           </div>
         </div>
-      ) : isGeneratingEmptySynopsis ? (
+      ) : isGeneratingSynopsis ? (
         <div
           className="sf-v2-synopsis-skeleton"
           role="status"
@@ -661,13 +848,17 @@ function SynopsisPanel(props: {
           <span data-length="short" aria-hidden="true" />
         </div>
       ) : props.editing && !props.readOnly ? (
-        <textarea
-          className="sf-v2-synopsis-editor"
+        <SynopsisEditorSurface
           value={props.text}
-          onChange={(event) => props.onChange?.(event.currentTarget.value)}
-          rows={7}
-          aria-label="作品简介正文"
-          placeholder="用一段自然文案解释书名、渲染危机、说明金手指，并留下不揭晓答案的追读钩子。"
+          {...(props.bookId ? { bookId: props.bookId } : {})}
+          {...(props.draftIndex !== undefined ? { draftIndex: props.draftIndex } : {})}
+          {...(props.onChange ? { onChange: props.onChange } : {})}
+          {...(props.onPromptBusyChange
+            ? { onPromptBusyChange: props.onPromptBusyChange }
+            : {})}
+          {...(props.onPromptStopReady
+            ? { onPromptStopReady: props.onPromptStopReady }
+            : {})}
         />
       ) : (
         <p className="sf-v2-synopsis-copy">
@@ -698,15 +889,74 @@ function SynopsisPanel(props: {
               <button type="button" onClick={() => props.onPreflightFix?.()}>
                 返回 Architect 补充结构
               </button>
-            ) : props.onAiRetry ? (
-            <button type="button" disabled={props.aiBusy} onClick={props.onAiRetry}>
-              {props.aiBusy ? '重试中…' : '只重试简介'}
-            </button>
-          ) : null}
+            ) : null}
         </div>
       ) : null}
 
-      {!props.proposal && isGeneratingEmptySynopsis ? (
+      {props.synopsisSaveStatus && props.bookBibleSaveStatus
+        && (
+          props.synopsisSaveStatus === 'saved'
+          || props.synopsisSaveStatus === 'failed'
+          || props.bookBibleSaveStatus === 'saved'
+          || props.bookBibleSaveStatus === 'failed'
+        ) ? (
+          <div className="sf-v2-save-lanes" role="status" aria-label="Section Edit 保存结果">
+            <div
+              className="sf-v2-save-lane"
+              data-status={props.synopsisSaveStatus}
+              title={props.synopsisSaveError ?? undefined}
+            >
+              <span className="sf-v2-save-lane-dot" aria-hidden="true" />
+              <div>
+                <strong>作品简介</strong>
+                <span>
+                  {props.synopsisSaveStatus === 'saved'
+                    ? 'SynopsisStore · v' + String(props.version ?? 0) + ' · clean'
+                    : props.synopsisSaveStatus === 'failed'
+                      ? 'working sidecar · dirty'
+                      : '无需保存 · clean'}
+                </span>
+              </div>
+              <b>
+                {props.synopsisSaveStatus === 'saved'
+                  ? '已提交'
+                  : props.synopsisSaveStatus === 'failed'
+                    ? '保存失败'
+                    : props.synopsisSaveStatus === 'saving'
+                      ? '保存中'
+                      : '无变更'}
+              </b>
+            </div>
+            <div
+              className="sf-v2-save-lane"
+              data-status={props.bookBibleSaveStatus}
+              title={props.bookBibleSaveError ?? undefined}
+            >
+              <span className="sf-v2-save-lane-dot" aria-hidden="true" />
+              <div>
+                <strong>Story Frame</strong>
+                <span>
+                  {props.bookBibleSaveStatus === 'saved'
+                    ? 'revision checkpoint · clean'
+                    : props.bookBibleSaveStatus === 'failed'
+                      ? 'working sidecar · dirty'
+                      : '无需保存 · clean'}
+                </span>
+              </div>
+              <b>
+                {props.bookBibleSaveStatus === 'saved'
+                  ? '已提交'
+                  : props.bookBibleSaveStatus === 'failed'
+                    ? '保存失败'
+                    : props.bookBibleSaveStatus === 'saving'
+                      ? '保存中'
+                      : '无变更'}
+              </b>
+            </div>
+          </div>
+        ) : null}
+
+      {!props.proposal && isGeneratingSynopsis ? (
         <footer
           className="sf-v2-synopsis-checks sf-v2-synopsis-checks-loading"
           aria-label="四要素检查等待简介生成"
@@ -1280,6 +1530,8 @@ function OpponentListEditor(props: {
 
 export function StoryFrameV2Board({
   document,
+  bookId,
+  draftIndex,
   synopsis = '',
   bookTitle = '',
   synopsisSource,
@@ -1294,9 +1546,15 @@ export function StoryFrameV2Board({
   synopsisCandidateStale = false,
   synopsisPreflightMissingBases = [],
   synopsisAiBusy = false,
+  synopsisPromptBusy = false,
   synopsisAiError = null,
-  onSynopsisEdit,
+  synopsisSaveStatus = 'idle',
+  synopsisSaveError = null,
+  bookBibleSaveStatus = 'idle',
+  bookBibleSaveError = null,
   onSynopsisChange,
+  onSynopsisPromptBusyChange,
+  onSynopsisPromptStopReady,
   onSynopsisAiRevise,
   onSynopsisAiRetry,
   onSynopsisCandidateRegenerate,
@@ -1629,11 +1887,23 @@ export function StoryFrameV2Board({
                 candidateStale={synopsisCandidateStale}
                 preflightMissingBases={synopsisPreflightMissingBases}
                 aiBusy={synopsisAiBusy}
+                promptBusy={synopsisPromptBusy}
                 aiError={synopsisAiError}
-                {...(onSynopsisEdit ? { onEdit: onSynopsisEdit } : {})}
+                synopsisSaveStatus={synopsisSaveStatus}
+                synopsisSaveError={synopsisSaveError}
+                bookBibleSaveStatus={bookBibleSaveStatus}
+                bookBibleSaveError={bookBibleSaveError}
+                {...(bookId ? { bookId } : {})}
+                {...(draftIndex !== undefined ? { draftIndex } : {})}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
                 {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
                 {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}
+                {...(onSynopsisPromptBusyChange
+                  ? { onPromptBusyChange: onSynopsisPromptBusyChange }
+                  : {})}
+                {...(onSynopsisPromptStopReady
+                  ? { onPromptStopReady: onSynopsisPromptStopReady }
+                  : {})}
                 {...(onSynopsisAiRevise ? { onAiRevise: onSynopsisAiRevise } : {})}
                 {...(onSynopsisAiRetry ? { onAiRetry: onSynopsisAiRetry } : {})}
                 {...(onSynopsisCandidateRegenerate

@@ -1252,9 +1252,11 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     })
 
     expect(result).toMatchObject({
-      text: '作者亲自保存的新简介',
-      phase: 'pre-bible',
-      activeVersion: 2,
+      synopsis: {
+        text: '作者亲自保存的新简介',
+        phase: 'pre-bible',
+        activeVersion: 2,
+      },
     })
     expect(bookBibleDraftStore.read(tmpRoot, 1)).toMatchObject({
       activeRevision: 1,
@@ -1310,7 +1312,10 @@ describe('revision-aware BookBible draft IPC handlers', () => {
       },
     })
 
-    expect(result).toMatchObject({ text: 'AI candidate B', activeVersion: 1 })
+    expect(result).toMatchObject({
+      synopsis: { text: 'AI candidate B', activeVersion: 1 },
+      generation: { status: 'ready' },
+    })
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toBeUndefined()
     expect(appendSpy.mock.invocationCallOrder[0]).toBeLessThan(
       consumeSpy.mock.invocationCallOrder[0]!,
@@ -1363,8 +1368,11 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     })
 
     expect(result).toMatchObject({
-      text: 'AI candidate C',
-      activeVersion: 1,
+      synopsis: {
+        text: 'AI candidate C',
+        activeVersion: 1,
+      },
+      generation: { status: 'ready' },
       candidateCleanupPending: true,
     })
     expect(new SynopsisStore(tmpRoot).read('pre-bible')).toMatchObject({
@@ -1466,6 +1474,53 @@ describe('revision-aware BookBible draft IPC handlers', () => {
     expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toBeDefined()
     appendSpy.mockRestore()
     consumeSpy.mockRestore()
+  })
+
+  it('discards persisted synopsis candidates only for the exact revision and Workset binding', async () => {
+    const candidates = synopsisCandidatesV3(bookId)
+    bookBibleDraftStore.write(tmpRoot, makeDraft({
+      index: 1,
+      architectOutput: editedContent({ roles: '初始角色' }),
+      activeRevision: 1,
+      synopsisCandidates: candidates,
+    }))
+    registerWithBook(bookId, tmpRoot, makeFakePipeline({}))
+    const discard = handlers.get('pipeline:discard-book-synopsis-candidates')!
+
+    await expect(discard({}, {
+      bookId,
+      draftIndex: 1,
+      draftRevision: 2,
+      guard: {
+        schemaVersion: 3,
+        worksetBinding: candidates.worksetBinding,
+      },
+    })).rejects.toThrow(/candidate set changed/i)
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toEqual(candidates)
+
+    await discard({}, {
+      bookId,
+      draftIndex: 1,
+      draftRevision: 1,
+      guard: {
+        schemaVersion: 3,
+        worksetBinding: candidates.worksetBinding,
+      },
+    })
+
+    expect(bookBibleDraftStore.read(tmpRoot, 1)).toEqual(expect.objectContaining({
+      synopsisGeneration: { status: 'pending' },
+    }))
+    expect(bookBibleDraftStore.read(tmpRoot, 1)?.synopsisCandidates).toBeUndefined()
+    expect(fakeBroadcast).toHaveBeenCalledWith(
+      null,
+      'event:bookbible-synopsis-status',
+      {
+        bookId,
+        index: 1,
+        state: { status: 'pending' },
+      },
+    )
   })
 
   it('autosaves manual edits to the working sidecar and explicit save commits a new revision', async () => {

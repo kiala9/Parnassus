@@ -180,6 +180,10 @@ const api = {
       input: IpcRequest['pipeline:save-author-synopsis'],
     ): Promise<IpcResponse['pipeline:save-author-synopsis']> =>
       ipcRenderer.invoke('pipeline:save-author-synopsis', input),
+    discardBookSynopsisCandidates: (
+      input: IpcRequest['pipeline:discard-book-synopsis-candidates'],
+    ): Promise<IpcResponse['pipeline:discard-book-synopsis-candidates']> =>
+      ipcRenderer.invoke('pipeline:discard-book-synopsis-candidates', input),
     resumeArchitect: (
       bookId: string,
       draftIndex: number,

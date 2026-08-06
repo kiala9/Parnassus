@@ -170,7 +170,15 @@ function getV2SectionModeButton(
 }
 
 function getSynopsisEditButton(container: HTMLElement): HTMLButtonElement {
-  return within(container).getByRole('button', { name: '编辑简介' })
+  const workshop = container.closest<HTMLElement>('.aw-workshop') ?? container
+  fireEvent.click(within(workshop).getByRole('tab', { name: 'Story Frame' }))
+  return within(requireActiveSectionToolbar(workshop)).getByRole('button', { name: '编辑' })
+}
+
+async function replaceCodeEditorText(editor: HTMLElement, text: string): Promise<void> {
+  await userEvent.click(editor)
+  await userEvent.keyboard('{Control>}a{/Control}')
+  await userEvent.keyboard(text)
 }
 
 const originalMuses = window.muses
@@ -1108,6 +1116,7 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
       readWorkingSidecar: vi.fn(async () => null),
       streamArchitectCycle: vi.fn(),
       retryBookSynopsis: vi.fn(),
+      discardBookSynopsisCandidates: vi.fn(async () => undefined),
       resumeArchitect: vi.fn(),
       discardGeneratingDraft: vi.fn(),
       saveManualBookBibleEdit: vi.fn(),
@@ -1116,23 +1125,25 @@ function installMusesMocks(draft: BookBibleDraftWithDiff) {
       ): Promise<IpcResponse['pipeline:save-author-synopsis']> => {
         const version = input.expectedVersion + 1
         return {
-          text: input.text,
-          phase: 'pre-bible',
-          activeVersion: version,
-          versions: [{
-            version,
+          synopsis: {
             text: input.text,
-            source: input.source,
-            createdAt: '2026-08-04T00:00:00.000Z',
-            baseVersion: input.expectedVersion,
-            ...(input.source === 'synopsis'
-              ? {
-                  draftIndex: input.draftIndex,
-                  draftRevision: input.draftRevision,
-                }
-              : {}),
-          }],
-          proposals: [],
+            phase: 'pre-bible',
+            activeVersion: version,
+            versions: [{
+              version,
+              text: input.text,
+              source: input.source,
+              createdAt: '2026-08-04T00:00:00.000Z',
+              baseVersion: input.expectedVersion,
+              ...(input.source === 'synopsis'
+                ? {
+                    draftIndex: input.draftIndex,
+                    draftRevision: input.draftRevision,
+                  }
+                : {}),
+            }],
+            proposals: [],
+          },
         }
       }),
       requestRevisionReaudit: vi.fn(),
@@ -1374,7 +1385,7 @@ describe('ArchitectWorkshop bootstrap and Synopsis observability', () => {
       .toBeInTheDocument()
   })
 
-  it('keeps old Synopsis candidates through retry failure and replaces them only on success', async () => {
+  it('clears old candidates for a new attempt and restores the editor after generation failure', async () => {
     const oldCandidates = makeV3SynopsisCandidates()
     const draft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
@@ -1385,14 +1396,15 @@ describe('ArchitectWorkshop bootstrap and Synopsis observability', () => {
       },
     }
     installMusesMocks(draft)
-    const retry = vi.mocked(window.muses!.pipeline.retryBookSynopsis)
-    retry.mockRejectedValueOnce(new Error('provider secret'))
+    const revise = vi.fn()
+      .mockRejectedValueOnce(new Error('provider secret'))
+    window.muses!.pipeline.reviseBookSynopsis = revise
     const nextCandidates = makeV3SynopsisCandidates()
     nextCandidates.candidates[0] = {
       ...nextCandidates.candidates[0],
       text: `重试成功的新候选 A。${'主角追查旧案并承担失去记忆的代价，线索却把追杀引向更深的权力争夺。'.repeat(3)}`,
     }
-    retry.mockResolvedValueOnce(makeV3SynopsisGenerationView(nextCandidates))
+    revise.mockResolvedValueOnce(makeV3SynopsisGenerationView(nextCandidates))
     const { container } = render(withAuditProviders(
       <ArchitectWorkshop
         bookId="book-1"
@@ -1402,15 +1414,16 @@ describe('ArchitectWorkshop bootstrap and Synopsis observability', () => {
     ))
 
     await within(container).findByText(/AI 候选 A/)
-    await userEvent.click(within(container).getByRole('button', { name: '只重试简介' }))
-    expect(await within(container).findByRole('alert')).toHaveTextContent('设定稿已保留')
-    expect(within(container).getByText(/AI 候选 A/)).toBeInTheDocument()
+    await userEvent.click(within(container).getByRole('button', { name: '重生成' }))
+    expect(await within(container).findByRole('alert')).toHaveTextContent('简介生成失败')
+    expect(within(container).queryByText(/AI 候选 A/)).toBeNull()
+    expect(within(container).getByRole('textbox', { name: '作品简介正文' })).toBeInTheDocument()
     expect(window.muses!.pipeline.streamArchitectCycle).not.toHaveBeenCalled()
     expect(window.muses!.pipeline.resumeArchitect).not.toHaveBeenCalled()
 
-    await userEvent.click(within(container).getByRole('button', { name: '只重试简介' }))
+    await userEvent.click(within(container).getByRole('button', { name: 'AI 生成' }))
     expect(await within(container).findByText(/重试成功的新候选 A/)).toBeInTheDocument()
-    expect(retry).toHaveBeenCalledTimes(2)
+    expect(revise).toHaveBeenCalledTimes(2)
     expect(within(container).queryByRole('alert')).toBeNull()
   })
 
@@ -1615,8 +1628,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
-    fireEvent.change(editor, { target: { value: '尚未保存、不能静默丢失的简介' } })
+    const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
+    await replaceCodeEditorText(editor, '尚未保存、不能静默丢失的简介')
 
     let mayLeave = true
     await act(async () => {
@@ -1624,7 +1637,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     })
     expect(mayLeave).toBe(false)
     expect(confirm).toHaveBeenCalledWith('作品简介有未保存编辑，离开工作室将丢弃更改。继续？')
-    expect(editor).toHaveValue('尚未保存、不能静默丢失的简介')
+    expect(editor).toHaveTextContent('尚未保存、不能静默丢失的简介')
 
     confirm.mockReturnValue(true)
     await act(async () => {
@@ -1653,13 +1666,11 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(within(board).getByText('独立保存的作者简介')).toBeInTheDocument()
 
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
-    expect(editor).toHaveValue('独立保存的作者简介')
-    fireEvent.change(editor, { target: { value: '作者手写的权威新简介' } })
-    expect(within(container).queryByRole('button', {
-      name: '保存当前编辑为新版本',
-    })).toBeNull()
-    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
+    const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
+    expect(editor).toHaveTextContent('独立保存的作者简介')
+    await replaceCodeEditorText(editor, '作者手写的权威新简介')
+    expect(getFocusWindowSaveButton(container)).toBeEnabled()
+    await commitFocusWindowSave(container, '作者简介修改版')
 
     await waitFor(() => {
       expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
@@ -1671,10 +1682,10 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     })
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
     expect(pipeline.reauditDraft).not.toHaveBeenCalled()
-    expect(within(board).getByText('作者手写的权威新简介')).toBeInTheDocument()
+    expect(within(container).getByText('作者手写的权威新简介')).toBeInTheDocument()
   })
 
-  it('keeps a canonical synopsis editable, polishable, and independently saveable after writing starts', async () => {
+  it('keeps a finalized synopsis read-only while preserving the header regeneration entry', async () => {
     const finalDraft = {
       ...makeV2Draft(),
       status: 'final' as const,
@@ -1710,29 +1721,16 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     const board = await within(container).findByTestId('story-frame-v2-board')
     const synopsisRegion = within(board).getByRole('region', { name: '作品简介' })
     expect(synopsisRegion).toHaveAttribute('data-mode', 'view')
-    expect(within(synopsisRegion).getByRole('button', { name: 'AI 润色' })).toBeEnabled()
+    expect(within(synopsisRegion).getByRole('button', { name: 'AI 再生成' })).toBeEnabled()
 
     expect(getV2SectionModeButton(container, 'storyFrame', '编辑')).toBeDisabled()
-    await userEvent.click(getSynopsisEditButton(board))
-    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
     expect(board).toHaveAttribute('data-readonly', 'true')
-    fireEvent.change(editor, { target: { value: '正文阶段手改后的简介意图' } })
-    expect(within(board).getByRole('button', { name: 'AI 润色' })).toBeEnabled()
-    expect(within(container).queryByRole('button', {
-      name: '保存当前编辑为新版本',
-    })).toBeNull()
-
-    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
-    await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
-      bookId: 'book-1',
-      text: '正文阶段手改后的简介意图',
-      expectedVersion: 4,
-      source: 'author',
-    }))
+    expect(within(container).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
+    expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
   })
 
-  it('does not enter synopsis edit mode when another BookBible section is being edited', async () => {
+  it('keeps Synopsis inside the same Section Edit lifecycle when another field is selected', async () => {
     installMusesMocks(makeV2Draft())
     const { container } = render(withAuditProviders(
       <ArchitectWorkshop
@@ -1752,8 +1750,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await userEvent.click(within(container).getByRole('tab', { name: 'Story Frame' }))
 
     const synopsisRegion = within(container).getByRole('region', { name: '作品简介' })
-    expect(synopsisRegion).toHaveAttribute('data-mode', 'view')
-    expect(within(synopsisRegion).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
+    expect(synopsisRegion).toHaveAttribute('data-mode', 'edit')
+    expect(within(synopsisRegion).getByRole('textbox', { name: '作品简介正文' })).toBeInTheDocument()
   })
 
   it('keeps a historical draft synopsis read-only when a newer current draft exists', async () => {
@@ -1807,7 +1805,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(within(historicalBoard).queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
   })
 
-  it('polishes an unsaved manual synopsis as the authoritative intent with dynamic directions', async () => {
+  it('regenerates from the unsaved working synopsis as the authoritative intent', async () => {
     installMusesMocks(makeV2Draft())
     const pipeline = window.muses!.pipeline
     const candidateSet = makeV3SynopsisCandidates(4)
@@ -1827,12 +1825,13 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
-    fireEvent.change(editor, {
-      target: { value: '作者手改意图：保留祭炉追杀与神胎发烫，不要改成另一条故事线。' },
-    })
+    const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
+    await replaceCodeEditorText(
+      editor,
+      '作者手改意图：保留祭炉追杀与神胎发烫，不要改成另一条故事线。',
+    )
 
-    await userEvent.click(within(board).getByRole('button', { name: 'AI 润色' }))
+    await userEvent.click(within(container).getByRole('button', { name: 'AI 再生成' }))
 
     await waitFor(() => expect(pipeline.reviseBookSynopsis).toHaveBeenCalledWith({
       bookId: 'book-1',
@@ -1856,7 +1855,7 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(within(container).queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
   })
 
-  it('rejects a late polish response after the author changes the manual intent again', async () => {
+  it('keeps the working editor frozen behind the generation skeleton until review is ready', async () => {
     installMusesMocks(makeV2Draft())
     const pipeline = window.muses!.pipeline
     const candidateSet = makeV3SynopsisCandidates(4)
@@ -1879,20 +1878,19 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
-    fireEvent.change(editor, { target: { value: '第一版手改意图' } })
-    await userEvent.click(within(board).getByRole('button', { name: 'AI 润色' }))
+    const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
+    await replaceCodeEditorText(editor, '第一版手改意图')
+    await userEvent.click(within(container).getByRole('button', { name: 'AI 再生成' }))
     await waitFor(() => expect(pipeline.reviseBookSynopsis).toHaveBeenCalledTimes(1))
 
-    fireEvent.change(editor, { target: { value: '调用后又改过的更新意图' } })
+    expect(within(container).getByRole('status', { name: '正在生成作品简介' })).toBeInTheDocument()
     await act(async () => resolveCandidates({ candidateSet, workset }))
 
-    expect(await within(container).findByText(/简介候选生成期间上下文已变化/)).toBeTruthy()
-    expect(within(container).queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
-    expect(editor).toHaveValue('调用后又改过的更新意图')
+    expect(await within(container).findByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
+    expect(editor.isConnected).toBe(false)
   })
 
-  it('keeps direct synopsis save independent from the Story Frame section editor', async () => {
+  it('saves a Synopsis-only edit through the unified Section Edit action', async () => {
     installMusesMocks(makeV2Draft())
     const pipeline = window.muses!.pipeline
     const { container } = render(withAuditProviders(
@@ -1909,15 +1907,13 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    fireEvent.change(within(board).getByRole('textbox', { name: '作品简介正文' }), {
-      target: { value: '独立编辑中待保存的简介' },
-    })
+    await replaceCodeEditorText(
+      within(container).getByRole('textbox', { name: '作品简介正文' }),
+      '独立编辑中待保存的简介',
+    )
 
-    expect(within(container).getByRole('button', { name: '保存简介' })).toBeEnabled()
-    expect(within(container).queryByRole('button', {
-      name: '保存当前编辑为新版本',
-    })).toBeNull()
-    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
+    expect(getFocusWindowSaveButton(container)).toBeEnabled()
+    await commitFocusWindowSave(container, '简介修改版')
 
     await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
       bookId: 'book-1',
@@ -1948,15 +1944,15 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
-    fireEvent.change(editor, { target: { value: '冲突后仍需保留的简介' } })
-    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
+    const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
+    await replaceCodeEditorText(editor, '冲突后仍需保留的简介')
+    await commitFocusWindowSave(container, '冲突修改版')
 
     expect(await within(container).findByRole('alert')).toHaveTextContent('OCC conflict')
-    expect(editor).toHaveValue('冲突后仍需保留的简介')
-    const retry = within(container).getByRole('button', { name: '保存简介' })
+    expect(editor).toHaveTextContent('冲突后仍需保留的简介')
+    const retry = getFocusWindowSaveButton(container)
     expect(retry).toBeEnabled()
-    await userEvent.click(retry)
+    await commitFocusWindowSave(container, '冲突修改版重试')
     await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(2))
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
   })
@@ -2000,12 +1996,10 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
     const editor = await within(container).findByRole('textbox', { name: '作品简介正文' })
-    expect(editor).toHaveValue('sidecar 中未保存的简介')
-    expect(within(container).queryByRole('button', {
-      name: '保存当前编辑为新版本',
-    })).toBeNull()
+    expect(editor).toHaveTextContent('sidecar 中未保存的简介')
+    expect(getFocusWindowSaveButton(container)).toBeEnabled()
     expect(container.querySelector('.aw-draft-card[data-index="1"]')).toHaveClass('has-working-draft')
-    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
+    await commitFocusWindowSave(container, '恢复简介修改版')
 
     await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
       bookId: 'book-1',
@@ -2068,13 +2062,9 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
-    const finishRestore = await within(container).findByRole('button', { name: '完成恢复' })
-    expect(finishRestore).toHaveAttribute(
-      'title',
-      '简介内容已经保存；清理恢复来源中的旧编辑，不创建重复版本',
-    )
-    expect(within(container).queryByRole('button', { name: '保存简介' })).toBeNull()
-    await userEvent.click(finishRestore)
+    const finishRestore = getFocusWindowSaveButton(container)
+    expect(finishRestore).toBeEnabled()
+    await commitFocusWindowSave(container, '清理恢复状态')
 
     await waitFor(() => expect(pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1))
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
@@ -2130,19 +2120,16 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
-    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
+    await commitFocusWindowSave(container, '只追加一次的简介')
 
     expect(await within(container).findByRole('alert')).toHaveTextContent(
-      '简介已保存，但清理旧编辑失败：injected sidecar cleanup failure',
+      '清理工作状态失败：injected sidecar cleanup failure',
     )
     expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1)
     expect(pipeline.discardWorkingSidecar).toHaveBeenCalledTimes(1)
-    const retryCleanup = within(container).getByRole('button', { name: '重试清理旧编辑' })
-    expect(retryCleanup).toHaveAttribute(
-      'title',
-      '简介无需再次保存；重试清理阻塞定稿的旧编辑',
-    )
-    await userEvent.click(retryCleanup)
+    const retryCleanup = getFocusWindowSaveButton(container)
+    expect(retryCleanup).toBeEnabled()
+    await commitFocusWindowSave(container, '清理恢复状态')
 
     await waitFor(() => expect(pipeline.discardWorkingSidecar).toHaveBeenCalledTimes(2))
     expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledTimes(1)
@@ -2184,8 +2171,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = within(board).getByRole('textbox', { name: '作品简介正文' })
-    fireEvent.change(editor, { target: { value: '尚未保存的导航保护简介' } })
+    const editor = within(container).getByRole('textbox', { name: '作品简介正文' })
+    await replaceCodeEditorText(editor, '尚未保存的导航保护简介')
 
     fireEvent.click(within(container).getByRole('tab', { name: /草稿 1/ }))
     const drawer = await within(container).findByLabelText('当前稿子版本')
@@ -2193,12 +2180,12 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await userEvent.click(historical)
     expect(await within(container).findByRole('alert')).toHaveTextContent('请先保存简介')
     expect(historical).toHaveAttribute('aria-selected', 'false')
-    expect(editor).toHaveValue('尚未保存的导航保护简介')
+    expect(editor).toHaveTextContent('尚未保存的导航保护简介')
 
     fireEvent.contextMenu(historical, { clientX: 20, clientY: 20 })
     await userEvent.click(screen.getByRole('menuitem', { name: '设为终稿' }))
     expect(pipeline.setBookBibleFinal).not.toHaveBeenCalled()
-    expect(editor).toHaveValue('尚未保存的导航保护简介')
+    expect(editor).toHaveTextContent('尚未保存的导航保护简介')
   })
 
   it('blocks draft switching while synopsis text is unsaved', async () => {
@@ -2243,13 +2230,13 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
 
     const board = await within(container).findByTestId('story-frame-v2-board')
     await userEvent.click(getSynopsisEditButton(board))
-    const editor = within(board).getByRole('textbox', { name: '作品简介正文' })
-    fireEvent.change(editor, { target: { value: '尚未保存的跨稿简介' } })
+    const editor = within(container).getByRole('textbox', { name: '作品简介正文' })
+    await replaceCodeEditorText(editor, '尚未保存的跨稿简介')
     await userEvent.click(within(container).getByRole('tab', { name: '草稿 1' }))
 
     expect(await within(container).findByRole('alert')).toHaveTextContent('请先保存简介')
     expect(container.querySelector('.aw-draft-card[data-index="2"]')).toHaveClass('is-active')
-    expect(editor).toHaveValue('尚未保存的跨稿简介')
+    expect(editor).toHaveTextContent('尚未保存的跨稿简介')
   })
 
   it('restores a mixed sidecar, saves synopsis first, strips it from Bible payload, and retries only Bible', async () => {
@@ -2288,7 +2275,6 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await userEvent.click(await within(container).findByRole('button', { name: '恢复编辑' }))
-    expect(await within(container).findByRole('button', { name: '保存简介' })).toBeEnabled()
     expect(getFocusWindowSaveButton(container)).toBeEnabled()
     await commitFocusWindowSave(container, '混合恢复版')
 
@@ -2390,7 +2376,69 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(within(container).getByText(/AI 候选 C/)).toBeTruthy()
   })
 
-  it('keeps a revision-1 candidate set visible but disables acceptance from revision 2', async () => {
+  it('still cancels candidate review when the renderer is hot-reloaded against an older preload bridge', async () => {
+    const draft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      synopsisCandidates: makeV3SynopsisCandidates(),
+      synopsisWorkset: makeV3SynopsisWorkset(),
+    }
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    Object.defineProperty(pipeline, 'discardBookSynopsisCandidates', {
+      configurable: true,
+      value: undefined,
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    await within(container).findByRole('region', { name: 'AI 简介润色提案' })
+    await userEvent.click(within(container).getByRole('button', { name: '取消' }))
+
+    await waitFor(() => {
+      expect(within(container).queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
+    })
+    expect(pipeline.discardWorkingSidecar).toHaveBeenCalledWith('book-1', 1)
+    expect(within(container).queryByText(/取消编辑失败/)).toBeNull()
+  })
+
+  it('still dismisses candidate review when the renderer is hot-reloaded against an older preload bridge', async () => {
+    const draft: BookBibleDraftWithDiff = {
+      ...makeV2Draft(),
+      synopsisCandidates: makeV3SynopsisCandidates(),
+      synopsisWorkset: makeV3SynopsisWorkset(),
+    }
+    installMusesMocks(draft)
+    const pipeline = window.muses!.pipeline
+    Object.defineProperty(pipeline, 'discardBookSynopsisCandidates', {
+      configurable: true,
+      value: undefined,
+    })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        synopsisVersion={0}
+      />,
+    ))
+
+    await within(container).findByRole('region', { name: 'AI 简介润色提案' })
+    await userEvent.click(within(container).getByRole('button', { name: '放弃' }))
+
+    await waitFor(() => {
+      expect(within(container).queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
+    })
+    expect(within(container).queryByText(/放弃候选失败/)).toBeNull()
+    expect(within(container).getByRole('textbox', { name: '作品简介正文' })).toBeInTheDocument()
+  })
+
+  it('clears a revision-bound candidate set instead of presenting it as a provider error', async () => {
     const draft: BookBibleDraftWithDiff = {
       ...makeV2Draft(),
       synopsisCandidates: makeV3SynopsisCandidates(undefined, 1, 1),
@@ -2407,9 +2455,8 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     ))
 
     await within(container).findByTestId('story-frame-v2-board')
-    expect(await within(container).findByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
-    expect(within(container).getByText(/旧候选已过期/)).toBeTruthy()
-    expect(within(container).getByRole('button', { name: '采用' })).toBeDisabled()
+    await waitFor(() => expect(pipeline.discardBookSynopsisCandidates).toHaveBeenCalledTimes(1))
+    expect(within(container).queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
   })
 
@@ -2448,12 +2495,11 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await act(async () => { resolveCandidates(makeV3SynopsisGenerationView()) })
 
     expect(await within(view.container).findByText(/简介候选生成期间上下文已变化/)).toBeTruthy()
-    expect(within(view.container).getByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
-    expect(within(view.container).getByText(/旧候选已过期/)).toBeTruthy()
+    expect(within(view.container).queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
   })
 
-  it('discards a deferred AI response after switching the viewed draft revision', async () => {
+  it('keeps revision switching locked to the active Section Edit generation', async () => {
     const draft = makeV2Draft()
     const activeRevision = draft.revisions?.[0]
     if (!activeRevision) throw new Error('Expected active V2 revision')
@@ -2482,12 +2528,12 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     await waitFor(() => expect(pipeline.reviseBookSynopsis).toHaveBeenCalledTimes(1))
     fireEvent.click(within(container).getByRole('tab', { name: /草稿 1/ }))
     const drawer = await within(container).findByLabelText('当前稿子版本')
-    await userEvent.click(within(drawer).getByRole('option', { name: /v1/ }))
+    const historical = within(drawer).getByRole('option', { name: /v1/ })
+    await userEvent.click(historical)
+    expect(historical).toHaveAttribute('aria-selected', 'false')
     await act(async () => { resolveCandidates(makeV3SynopsisGenerationView()) })
 
-    expect(await within(container).findByText(/简介候选生成期间上下文已变化/)).toBeTruthy()
-    expect(within(container).getByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
-    expect(within(container).getByText(/旧候选已过期/)).toBeTruthy()
+    expect(await within(container).findByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
     expect(pipeline.saveAuthorSynopsis).not.toHaveBeenCalled()
   })
 

@@ -237,6 +237,130 @@ describe('draftEditReducer autosave sequence reservation', () => {
   })
 })
 
+describe('draftEditReducer Synopsis lane lifecycle', () => {
+  const candidateSet = {
+    schemaVersion: 2 as const,
+    candidates: (['A', 'B', 'C'] as const).map((id) => ({
+      id,
+      presentation: 'scene' as const,
+      text: 'candidate ' + id,
+      coverage: {
+        titleExplanation: 'title',
+        crisis: 'crisis',
+        cheatMechanism: 'cheat',
+        hook: 'hook',
+      },
+    })) as [
+      {
+        id: 'A'; presentation: 'scene'; text: string
+        coverage: { titleExplanation: string; crisis: string; cheatMechanism: string; hook: string }
+      },
+      {
+        id: 'B'; presentation: 'scene'; text: string
+        coverage: { titleExplanation: string; crisis: string; cheatMechanism: string; hook: string }
+      },
+      {
+        id: 'C'; presentation: 'scene'; text: string
+        coverage: { titleExplanation: string; crisis: string; cheatMechanism: string; hook: string }
+      },
+    ],
+  }
+
+  function synopsisWorking(): DraftEditState {
+    const viewing = reduce(initialDraftEditState, {
+      type: 'INIT',
+      draftIndex: 1,
+      activeRevision: 2,
+      original: content(),
+    })
+    return reduce(viewing, {
+      type: 'START_EDIT',
+      field: 'storyFrame',
+      original: content(),
+      synopsisCheckpoint: { text: 'checkpoint', version: 3 },
+    })
+  }
+
+  it('keeps Prompt edits in working text and restores the frozen origin when candidates are discarded', () => {
+    let state = reduce(synopsisWorking(), {
+      type: 'UPDATE_SYNOPSIS',
+      value: 'prompt-polished working text',
+    })
+    state = reduce(state, { type: 'START_SYNOPSIS_GENERATION' })
+    state = reduce(state, { type: 'SET_SYNOPSIS_REVIEW', candidateSet })
+    state = reduce(state, { type: 'SELECT_SYNOPSIS_CANDIDATE', candidateId: 'C' })
+    state = reduce(state, { type: 'DISCARD_SYNOPSIS_REVIEW' })
+
+    expect(state.mode).toBe('working')
+    if (state.mode === 'working') {
+      expect(state.synopsis.workingText).toBe('prompt-polished working text')
+      expect(state.synopsis.generationOriginText).toBeNull()
+      expect(state.synopsis.candidateSet).toBeNull()
+      expect(state.synopsis.checkpointVersion).toBe(3)
+    }
+  })
+
+  it('moves the checkpoint forward after candidate acceptance and only later edits become dirty', () => {
+    let state = synopsisWorking()
+    state = reduce(state, { type: 'START_SYNOPSIS_GENERATION' })
+    state = reduce(state, { type: 'SET_SYNOPSIS_REVIEW', candidateSet })
+    state = reduce(state, {
+      type: 'SET_SYNOPSIS_CHECKPOINT',
+      text: 'candidate B',
+      version: 4,
+    })
+
+    expect(state.mode).toBe('working')
+    if (state.mode !== 'working') return
+    expect(state.synopsis).toMatchObject({
+      checkpointText: 'candidate B',
+      checkpointVersion: 4,
+      workingText: 'candidate B',
+      candidateSet: null,
+      saveStatus: 'saved',
+    })
+
+    state = reduce(state, { type: 'UPDATE_SYNOPSIS', value: 'candidate B + author edit' })
+    expect(state.mode).toBe('working')
+    if (state.mode === 'working') {
+      expect(state.synopsis.workingText).not.toBe(state.synopsis.checkpointText)
+    }
+  })
+
+  it('preserves per-lane outcomes so a retry only sees the lane that remains dirty', () => {
+    let state = reduce(synopsisWorking(), {
+      type: 'UPDATE_SYNOPSIS',
+      value: 'dirty synopsis',
+    })
+    state = reduce(state, {
+      type: 'UPDATE_FIELD',
+      field: 'storyFrame',
+      value: 'dirty story frame',
+    })
+    state = reduce(state, { type: 'START_COMMIT' })
+    state = reduce(state, {
+      type: 'SET_SYNOPSIS_CHECKPOINT',
+      text: 'dirty synopsis',
+      version: 4,
+    })
+    state = reduce(state, {
+      type: 'SET_LANE_SAVE_STATUS',
+      lane: 'bookBible',
+      status: 'failed',
+      error: 'book bible failed',
+    })
+    state = reduce(state, { type: 'SAVE_FAIL', error: 'book bible failed' })
+
+    expect(state.mode).toBe('working')
+    if (state.mode === 'working') {
+      expect(state.synopsis.saveStatus).toBe('saved')
+      expect(state.synopsis.workingText).toBe(state.synopsis.checkpointText)
+      expect(state.bookBibleSaveStatus).toBe('failed')
+      expect(hasDirtyFields(state)).toBe(true)
+    }
+  })
+})
+
 function v2Content(
   entries: BookBibleDraftEditableContentV2['codex_entries'] = [],
 ): BookBibleDraftEditableContentV2 {

@@ -416,6 +416,14 @@ export interface SynopsisStateView {
   candidateCleanupPending?: boolean
 }
 
+export interface WorkshopSynopsisSaveResult {
+  synopsis: SynopsisStateView
+  /** Present when a draft-scoped candidate was accepted. */
+  generation?: SynopsisGenerationState
+  /** The version append succeeded, but transient candidate cleanup must be retried. */
+  candidateCleanupPending?: boolean
+}
+
 export type WorkshopSynopsisSaveInput =
   | {
       bookId: string
@@ -726,7 +734,17 @@ export interface BibleSnapshotRef {
   diffStats?: { added: number; removed: number }
 }
 
+export interface WorkingSynopsisLane {
+  checkpointVersion: number
+  checkpointText: string
+  workingText: string
+  /** Frozen author text behind the current candidate attempt/review. */
+  generationOriginText?: string
+}
+
 export interface WorkingSidecar {
+  /** Missing on legacy sidecars; all new writes use V2. */
+  schemaVersion?: 2
   baseRevision: number
   content: BookBibleDraftEditableContent
   dirtyFields: WorkshopSectionId[]
@@ -745,6 +763,8 @@ export interface WorkingSidecar {
    * Not a blanket reopen list — only provenance-tied accepts.
    */
   acceptedIssueIds?: string[]
+  /** Independent SynopsisStore lane that shares the Section Edit lifecycle. */
+  synopsisLane?: WorkingSynopsisLane
 }
 
 export type DraftStatus =
@@ -1098,6 +1118,34 @@ export interface OutlinerFailedPayload {
   reason: string
 }
 
+export type EditorPromptDocumentTarget =
+  | {
+      target?: 'chapter'
+      chapter: number
+    }
+  | {
+      target: 'synopsis'
+      draftIndex: number
+      documentText: string
+    }
+
+export type EditorPromptAssembleInput = EditorPromptDocumentTarget & {
+  bookId: string
+  promptId: string
+  selection: string
+  range?: { from: number; to: number }
+  instruction?: string
+}
+
+export type EditorPromptRunInput = EditorPromptAssembleInput & {
+  attach?: string[]
+  modelOverride?: string
+}
+
+export type SynopsisCandidateDiscardGuard =
+  | { schemaVersion: 2 }
+  | { schemaVersion: 3; worksetBinding: SynopsisWorksetBinding }
+
 export type OutlineNodePlanInput = Omit<OutlineNodePlan, 'id' | 'createdAt' | 'updatedAt'>
 
 // ── Request channels (renderer → main, await for reply) ────────────────────
@@ -1120,24 +1168,8 @@ export interface IpcRequest {
     relPath: string                                // must resolve inside bookRoot; chapter text.md only
     content: string                                // full UTF-8 chapter prose
   }
-  'editor-prompt:assemble': {
-    bookId: string
-    promptId: string
-    chapter: number
-    selection: string
-    range?: { from: number; to: number }
-    instruction?: string
-  }
-  'editor-prompt:run': {
-    bookId: string
-    promptId: string
-    chapter: number
-    selection: string
-    range?: { from: number; to: number }
-    instruction?: string
-    attach?: string[]
-    modelOverride?: string                          // 'providerId::modelSlug'
-  }
+  'editor-prompt:assemble': EditorPromptAssembleInput
+  'editor-prompt:run': EditorPromptRunInput
   'editor-prompt:stop': { streamId: string }
   'pipeline:status': void
   'settings:get-theme': void
@@ -1320,6 +1352,12 @@ export interface IpcRequest {
     draftIndex: number
   }
   'pipeline:save-author-synopsis': WorkshopSynopsisSaveInput
+  'pipeline:discard-book-synopsis-candidates': {
+    bookId: string
+    draftIndex: number
+    draftRevision: number
+    guard: SynopsisCandidateDiscardGuard
+  }
   'pipeline:resume-architect': { bookId: string; draftIndex: number }
   'pipeline:discard-generating-draft': { bookId: string; draftIndex: number }
   'pipeline:retry-architect': { bookId: string }
@@ -1335,6 +1373,7 @@ export interface IpcRequest {
     isAutoSave?: boolean
     clientSessionId?: string
     saveSeq?: number
+    synopsisLane?: WorkingSynopsisLane
   }
   'pipeline:list-bible-revisions': { bookId: string }
   'pipeline:restore-bible-revision': { bookId: string; revision: number }
@@ -1849,7 +1888,8 @@ export interface IpcResponse {
   'pipeline:stream-architect-cycle': { draftIndex: number }
   'pipeline:revise-book-synopsis': SynopsisCandidateGenerationView
   'pipeline:retry-book-synopsis': SynopsisCandidateGenerationView
-  'pipeline:save-author-synopsis': SynopsisStateView
+  'pipeline:save-author-synopsis': WorkshopSynopsisSaveResult
+  'pipeline:discard-book-synopsis-candidates': void
   'pipeline:resume-architect': { draftIndex: number }
   'pipeline:discard-generating-draft': void
   'pipeline:retry-architect': { draftIndex: number }

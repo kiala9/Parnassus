@@ -55,7 +55,9 @@ export interface AssembleRuntime {
 export interface AssembleInput {
   promptId: string
   bookId: string
-  chapter: number
+  chapter?: number
+  /** Renderer-owned working document for non-chapter prompt surfaces. */
+  documentText?: string
   selection: string
   range?: { from: number; to: number }
   instruction?: string
@@ -100,7 +102,10 @@ export function assembleEditorPrompt(
   const rt = deps.runtimeState
   const span = deps.contextChars ?? 500
   const topK = deps.topK ?? 6
-  const fullText = safe(() => deps.readChapterText(input.chapter)) ?? ''
+  const fullText = input.documentText
+    ?? (typeof input.chapter === 'number'
+      ? safe(() => deps.readChapterText(input.chapter!)) ?? ''
+      : '')
 
   let before = ''
   let after = ''

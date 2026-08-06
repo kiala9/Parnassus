@@ -32,6 +32,7 @@ import type {
   MarkerIssueStates,
   MarkerResult,
   SectionStatus,
+  SynopsisCandidateDiscardGuard,
   SynopsisGenerationState,
   WorkingSidecar,
   WorkshopSectionId,
@@ -390,9 +391,17 @@ export function normalizeBookBibleDraft(raw: unknown): BookBibleDraft {
   const synopsisWorkset = candidate.synopsisWorkset === undefined
     ? undefined
     : SynopsisWorksetSchema.parse(candidate.synopsisWorkset)
-  const synopsisGeneration = candidate.synopsisGeneration === undefined
+  const parsedSynopsisGeneration = candidate.synopsisGeneration === undefined
     ? undefined
     : normalizeSynopsisGenerationState(candidate.synopsisGeneration)
+  // A durable candidate set is the strongest lifecycle fact. Conversely,
+  // ready/generating without candidates is an orphaned attempt after restart.
+  const synopsisGeneration = synopsisCandidates
+    ? { status: 'ready' } as const
+    : parsedSynopsisGeneration?.status === 'ready'
+      || parsedSynopsisGeneration?.status === 'generating'
+      ? { status: 'pending' } as const
+      : parsedSynopsisGeneration
   const baseContent = editableContent(architectOutput)
   const rawResponse = candidate.rawResponse
     ?? (!isFoundationV2Content(architectOutput) ? architectOutput.rawResponse : undefined)
@@ -564,6 +573,43 @@ function parseDirtyFields(
     throw new Error('Working sidecar dirtyFields must be unique')
   }
   return fields
+}
+
+function synopsisWorksetBindingsEqual(
+  left: SynopsisWorksetBinding,
+  right: SynopsisWorksetBinding,
+): boolean {
+  return left.compilerVersion === right.compilerVersion
+    && left.worksetDigest === right.worksetDigest
+    && left.sourceRevisionRefs.length === right.sourceRevisionRefs.length
+    && left.sourceRevisionRefs.every((ref, index) => ref === right.sourceRevisionRefs[index])
+}
+
+function parseWorkingSynopsisLane(
+  raw: unknown,
+): WorkingSidecar['synopsisLane'] | undefined {
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('Working sidecar synopsisLane must be an object')
+  }
+  const lane = raw as Record<string, unknown>
+  if (
+    !Number.isInteger(lane.checkpointVersion)
+    || (lane.checkpointVersion as number) < 0
+    || typeof lane.checkpointText !== 'string'
+    || typeof lane.workingText !== 'string'
+    || (lane.generationOriginText !== undefined && typeof lane.generationOriginText !== 'string')
+  ) {
+    throw new Error('Working sidecar synopsisLane is invalid')
+  }
+  return {
+    checkpointVersion: lane.checkpointVersion as number,
+    checkpointText: lane.checkpointText,
+    workingText: lane.workingText,
+    ...(typeof lane.generationOriginText === 'string'
+      ? { generationOriginText: lane.generationOriginText }
+      : {}),
+  }
 }
 
 function parseDraftProgress(raw: unknown): DraftProgress {
@@ -1041,6 +1087,65 @@ export class BookBibleDraftStore {
     return 'consumed'
   }
 
+  /** Discard exactly the candidate artifact the renderer is reviewing. */
+  discardSynopsisCandidates(
+    bookRoot: string,
+    index: number,
+    input: {
+      readonly draftRevision: number
+      readonly guard: SynopsisCandidateDiscardGuard
+    },
+  ): 'absent' | 'discarded' | 'retained' {
+    const stored = this.readStoredDraft(bookRoot, index)
+    if (!stored) return 'absent'
+    const activeRevision = stored.activeRevision
+      ?? stored.revisions?.reduce(
+        (latest, revision) => Math.max(latest, revision.version),
+        1,
+      )
+      ?? 1
+    if (activeRevision !== input.draftRevision) return 'retained'
+
+    const progress = this.readProgress(bookRoot, index)
+    const progressCandidates = progress && 'schemaVersion' in progress
+      ? progress.synopsisCandidateSet
+      : undefined
+    const sets = [stored.synopsisCandidates, progressCandidates].filter(
+      (set): set is SynopsisCandidateSetRead => set !== undefined,
+    )
+    if (sets.length === 0) return 'absent'
+    if (sets.some((set) => {
+      if (set.schemaVersion !== input.guard.schemaVersion) return true
+      return set.schemaVersion === 3
+        && input.guard.schemaVersion === 3
+        && !synopsisWorksetBindingsEqual(set.worksetBinding, input.guard.worksetBinding)
+    })) {
+      return 'retained'
+    }
+
+    if (progress && 'schemaVersion' in progress && progressCandidates) {
+      const {
+        synopsisCandidateSet: _discarded,
+        synopsisWorkset: _discardedWorkset,
+        ...rest
+      } = progress
+      this.atomicWriteJson(
+        this.progressPathFor(bookRoot, index),
+        parseDraftProgress({
+          ...rest,
+          updatedAt: new Date().toISOString(),
+        }),
+      )
+    }
+    const {
+      synopsisCandidates: _discarded,
+      synopsisWorkset: _discardedWorkset,
+      ...rest
+    } = stored
+    this.write(bookRoot, { ...rest, synopsisGeneration: { status: 'pending' } })
+    return 'discarded'
+  }
+
   /**
    * Plan, but do not write, the draft-side half of an explicit foundation
    * upgrade. The caller must put these records in the same BookTransaction as
@@ -1232,10 +1337,13 @@ export class BookBibleDraftStore {
       if (!baseRevision) return null
       assertSameFoundationVersion(baseRevision.content, content)
       const dirtyFields = parseDirtyFields(raw.dirtyFields, content)
+      const synopsisLane = parseWorkingSynopsisLane(raw.synopsisLane)
       return {
         ...(raw as unknown as WorkingSidecar),
+        schemaVersion: 2,
         content,
         dirtyFields,
+        ...(synopsisLane ? { synopsisLane } : {}),
       }
     } catch {
       return null
@@ -1268,7 +1376,7 @@ export class BookBibleDraftStore {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(
       tmp,
-      `${JSON.stringify({ ...sidecar, content, dirtyFields }, null, 2)}\n`,
+      `${JSON.stringify({ ...sidecar, schemaVersion: 2, content, dirtyFields }, null, 2)}\n`,
       'utf-8',
     )
     renameSync(tmp, path)

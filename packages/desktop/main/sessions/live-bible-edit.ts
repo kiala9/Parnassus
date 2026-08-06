@@ -107,6 +107,7 @@ export function buildWorkingSidecar(
     (field) => readWorkshopSection(baseContent, field) !== readWorkshopSection(editedContent, field),
   )
   return {
+    schemaVersion: 2,
     baseRevision,
     content: editedContent,
     dirtyFields,

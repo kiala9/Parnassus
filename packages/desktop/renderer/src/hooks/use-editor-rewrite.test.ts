@@ -32,14 +32,18 @@ function mockApi(over: Partial<CodeEditorApi> = {}): CodeEditorApi {
 function stubMusesStream() {
   let onStream: ((p: { streamId: string; delta: string }) => void) | undefined
   let onDone: ((p: { streamId: string; ok: boolean; error?: string }) => void) | undefined
+  const run = vi.fn(async () => ({ streamId: 's1' }))
+  const stop = vi.fn()
   ;(window as unknown as { muses: unknown }).muses = {
-    editorPrompt: { run: vi.fn(async () => ({ streamId: 's1' })), stop: vi.fn() },
+    editorPrompt: { run, stop },
     events: {
       onEditorStream: (cb: typeof onStream) => { onStream = cb; return () => {} },
       onEditorStreamDone: (cb: typeof onDone) => { onDone = cb; return () => {} },
     },
   }
   return {
+    run,
+    stop,
     emitDelta: (delta: string) => onStream?.({ streamId: 's1', delta }),
     emitDone: () => onDone?.({ streamId: 's1', ok: true }),
   }
@@ -79,6 +83,50 @@ describe('useEditorRewrite — session end deselects', () => {
       result.current.reject()
     })
     expect(editorApi.collapseSelection).toHaveBeenCalled()
+  })
+})
+
+describe('useEditorRewrite — Synopsis target', () => {
+  it('streams a selection rewrite against documentText without invoking a candidate lifecycle', async () => {
+    const editorApi = mockApi({ getValue: vi.fn(() => '简介旧文和结尾') })
+    const stream = stubMusesStream()
+    const { result } = renderHook(() => useEditorRewrite({
+      editorApi,
+      bookId: 'book-1',
+      chapter: null,
+    }))
+
+    await act(async () => {
+      await result.current.start({
+        bookId: 'book-1',
+        target: 'synopsis',
+        draftIndex: 3,
+        documentText: '简介旧文和结尾',
+        promptId: 'polish-selection',
+        selection: '旧文',
+        range: { from: 2, to: 4 },
+      })
+    })
+
+    expect(stream.run).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      target: 'synopsis',
+      draftIndex: 3,
+      documentText: '简介旧文和结尾',
+      promptId: 'polish-selection',
+      selection: '旧文',
+      range: { from: 2, to: 4 },
+    })
+    act(() => {
+      stream.emitDelta('改文')
+      stream.emitDone()
+    })
+    expect(editorApi.replaceRange).toHaveBeenNthCalledWith(1, 2, 4, '')
+    expect(editorApi.replaceRange).toHaveBeenNthCalledWith(2, 2, 2, '改文')
+
+    act(() => result.current.accept())
+    expect(result.current.state).toBe('idle')
+    expect((window.muses as unknown as { pipeline?: unknown }).pipeline).toBeUndefined()
   })
 })
 

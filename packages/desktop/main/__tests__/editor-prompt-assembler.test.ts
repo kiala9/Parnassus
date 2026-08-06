@@ -91,6 +91,24 @@ describe('assembleEditorPrompt', () => {
     expect(r.user).toContain('后续内容继续。')
   })
 
+  it('assembles Synopsis context from the supplied document instead of a chapter file', () => {
+    const documentText = '简介前文。这是简介选区。简介后文。'
+    const r = assembleEditorPrompt({
+      promptId: 'p',
+      bookId: 'b',
+      documentText,
+      selection: '这是简介选区',
+      range: {
+        from: documentText.indexOf('这是简介选区'),
+        to: documentText.indexOf('这是简介选区') + '这是简介选区'.length,
+      },
+    }, deps('前：{前文}=选：{选区}=后：{后文}'))
+
+    expect(r.user).toContain('简介前文。')
+    expect(r.user).toContain('选：这是简介选区')
+    expect(r.user).toContain('简介后文。')
+  })
+
   it('preserves unknown placeholders verbatim', () => {
     const r = assembleEditorPrompt(base, deps('保留 {未知占位} 原样'))
     expect(r.user).toBe('保留 {未知占位} 原样')

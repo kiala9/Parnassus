@@ -189,7 +189,6 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByText('提案简介')).toBeTruthy()
     expect(document.querySelector('.sf-v2-synopsis-compare')).toBeNull()
     expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toBeTruthy()
-    expect(screen.getByText('候选 A · 旧协议候选')).toBeTruthy()
     const evidence = screen.getByRole('complementary', { name: '候选四要素覆盖证据' })
     expect(within(evidence).getByText('Agent 门禁 · 4/4')).toBeTruthy()
     expect(within(evidence).getByText('解释书名的证据')).toBeTruthy()
@@ -199,11 +198,11 @@ describe('StoryFrameV2Board', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'B旧协议候选' }))
     fireEvent.click(screen.getByRole('button', { name: '看原文' }))
     expect(screen.getByText('当前简介')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: '重生成' }))
-    fireEvent.click(screen.getByRole('button', { name: '采用' }))
     fireEvent.click(screen.getByRole('button', { name: '放弃' }))
     expect(onRevise).toHaveBeenCalledTimes(1)
-    expect(onAccept).toHaveBeenCalledTimes(1)
+    expect(onAccept).not.toHaveBeenCalled()
     expect(onDismiss).toHaveBeenCalledTimes(1)
     expect(onCandidateSelect).toHaveBeenCalledWith('B')
   })
@@ -252,7 +251,7 @@ describe('StoryFrameV2Board', () => {
       />,
     )
 
-    expect(screen.getByRole('toolbar', { name: 'AI 简介候选' })).toHaveTextContent('候选 B · 代价反噬')
+    expect(screen.getByText('候选 B · 代价反噬')).toBeTruthy()
     expect(screen.queryByText('事件切入')).toBeNull()
     expect(screen.queryByText('成长路径')).toBeNull()
     expect(screen.queryByText('反应反差')).toBeNull()
@@ -273,7 +272,7 @@ describe('StoryFrameV2Board', () => {
     expect(onCandidateSelect).toHaveBeenCalledWith('C')
   })
 
-  it('keeps stale V3 candidates visible, blocks acceptance, and offers regeneration', () => {
+  it('keeps stale V3 candidates visible, blocks acceptance, and regenerates from the existing review toolbar', () => {
     const candidates = makeV3Candidates()
     const onRegenerate = vi.fn()
     render(
@@ -286,14 +285,14 @@ describe('StoryFrameV2Board', () => {
         synopsisCandidateId="A"
         synopsisCandidateStale
         onSynopsisProposalAccept={() => {}}
-        onSynopsisCandidateRegenerate={onRegenerate}
+        onSynopsisAiRevise={onRegenerate}
       />,
     )
 
     expect(screen.getByText(/旧候选已过期/)).toBeTruthy()
     expect(screen.getByText(candidates.candidates[0].text)).toBeTruthy()
     expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: '按当前材料重新生成' }))
+    fireEvent.click(screen.getByRole('button', { name: '重生成' }))
     expect(onRegenerate).toHaveBeenCalledTimes(1)
   })
 
@@ -313,6 +312,7 @@ describe('StoryFrameV2Board', () => {
     )
 
     expect(screen.getByRole('button', { name: '采用' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'AI 生成中…' })).toBeNull()
     expect(screen.getByRole('button', { name: '重生成' })).toBeDisabled()
   })
 
@@ -410,44 +410,41 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByText('等待候选生成后校验')).toBeTruthy()
   })
 
-  it('keeps the current synopsis visible while AI revision is running', () => {
+  it('replaces the current synopsis with the same loading mockup while AI regeneration is running', () => {
     render(
       <StoryFrameV2Board
         document={sampleDoc}
         synopsis="当前简介保留显示"
+        synopsisVersion={2}
         synopsisAiBusy
         readOnly
         onSynopsisAiRevise={() => {}}
       />,
     )
 
-    expect(screen.getByText('当前简介保留显示')).toBeTruthy()
-    expect(screen.queryByRole('status', { name: '正在生成作品简介' })).toBeNull()
-    expect(screen.getByRole('button', { name: '润色中…' })).toBeDisabled()
+    expect(screen.queryByText('当前简介保留显示')).toBeNull()
+    expect(screen.getByRole('status', { name: '正在生成作品简介' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'AI 再生成中…' })).toBeDisabled()
   })
 
-  it('keeps previous candidates visible beside a safe retryable Synopsis error', () => {
+  it('restores the working editor after a failed attempt without retaining old candidates', () => {
     const onRetry = vi.fn()
-    const candidates = makeV3Candidates()
     render(
       <StoryFrameV2Board
         document={sampleDoc}
         synopsis="旧简介仍然可见"
-        synopsisProposal={candidates.candidates[0]}
-        synopsisCandidateSet={candidates}
-        synopsisCandidateId="A"
+        synopsisEditing
         synopsisAiError="简介生成失败，设定稿已保留。请重试。"
-        onSynopsisAiRetry={onRetry}
-        onSynopsisProposalAccept={() => {}}
+        onSynopsisAiRevise={onRetry}
       />,
     )
 
-    expect(screen.getByRole('region', { name: 'AI 简介润色提案' })).toBeTruthy()
-    expect(screen.getByText(candidates.candidates[0].text)).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'AI 简介润色提案' })).toBeNull()
+    expect(document.querySelector('.sf-v2-synopsis-editor .cm-editor')).toBeTruthy()
     expect(screen.getAllByRole('alert').some((alert) =>
       alert.textContent?.includes('设定稿已保留')
     )).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: '只重试简介' }))
+    fireEvent.click(screen.getByRole('button', { name: 'AI 生成' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
 
@@ -458,23 +455,22 @@ describe('StoryFrameV2Board', () => {
         synopsis=""
         synopsisAiBusy
         synopsisAiError="简介生成失败，设定稿已保留。请重试。"
+        onSynopsisAiRevise={() => {}}
         onSynopsisAiRetry={() => {}}
       />,
     )
 
-    expect(screen.getByRole('button', { name: '重试中…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'AI 生成中…' })).toBeDisabled()
     expect(screen.getByRole('status', { name: '正在生成作品简介' })).toBeTruthy()
   })
 
-  it('enters the independent synopsis editor without unlocking the Story Frame board', () => {
-    const onSynopsisEdit = vi.fn()
+  it('has no independent edit entry and only shows the Synopsis editor inside Section Edit', () => {
     const onSynopsisChange = vi.fn()
     const { rerender } = render(
       <StoryFrameV2Board
         document={sampleDoc}
         synopsis="当前简介"
         readOnly
-        onSynopsisEdit={onSynopsisEdit}
         onSynopsisChange={onSynopsisChange}
       />,
     )
@@ -483,8 +479,7 @@ describe('StoryFrameV2Board', () => {
     expect(synopsis).toHaveAttribute('data-mode', 'view')
     expect(synopsis.querySelector(':scope > .sf-v2-synopsis-copy')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: '作品简介正文' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '编辑简介' }))
-    expect(onSynopsisEdit).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: '编辑简介' })).toBeNull()
 
     rerender(
       <StoryFrameV2Board
@@ -492,16 +487,13 @@ describe('StoryFrameV2Board', () => {
         synopsis="当前简介"
         readOnly
         synopsisEditing
-        onSynopsisEdit={onSynopsisEdit}
         onSynopsisChange={onSynopsisChange}
       />,
     )
 
-    const editor = screen.getByRole('textbox', { name: '作品简介正文' })
     expect(screen.getByRole('region', { name: '作品简介' })).toHaveAttribute('data-mode', 'edit')
-    expect(editor.classList.contains('sf-v2-synopsis-editor')).toBe(true)
-    fireEvent.change(editor, { target: { value: '独立 Synopsis 编辑态' } })
-    expect(onSynopsisChange).toHaveBeenCalledWith('独立 Synopsis 编辑态')
+    expect(document.querySelector('.sf-v2-synopsis-editor .cm-editor')).toBeTruthy()
+    expect(screen.getByTestId('sf-value-theme_tone-theme')).toBeTruthy()
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {

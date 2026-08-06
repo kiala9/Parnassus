@@ -133,13 +133,6 @@ export interface DraftStripProps {
   onPurgeRevision?: (version: number) => void
   onSetFinalRevision?: (version: number) => void
   onCommitFork?: (label: string) => void
-  /** Save the independent synopsis without creating a Book Bible revision. */
-  onSaveSynopsis?: () => void
-  /** Whether the independent synopsis save / restored-sidecar cleanup action can run. */
-  canSaveSynopsis?: boolean
-  /** User-facing action copy; cleanup-only restored sidecars must not claim to save again. */
-  synopsisActionLabel?: string
-  synopsisActionTitle?: string
   /** Whether forking is currently possible (user has working changes). */
   canFork?: boolean
   actionsDisabled?: boolean
@@ -168,10 +161,6 @@ export function DraftStrip({
   onPurgeRevision,
   onSetFinalRevision,
   onCommitFork,
-  onSaveSynopsis,
-  canSaveSynopsis,
-  synopsisActionLabel = '保存简介',
-  synopsisActionTitle = '直接保存简介，不创建 Book Bible 版本',
   canFork,
   actionsDisabled,
   finalizationDisabled,
@@ -416,19 +405,7 @@ export function DraftStrip({
           ? '当前环境不支持保存新版本'
           : !canFork
             ? '当前没有可保存的编辑'
-            : canSaveSynopsis
-              ? '保存 Bible 编辑为新版本；简介将独立保存'
-              : '保存当前编辑为新版本'
-  const synopsisSaveDisabled = Boolean(
-    actionsDisabled || saveInFlight || !canSaveSynopsis || !onSaveSynopsis,
-  )
-  const synopsisSaveTitle = saveInFlight
-    ? synopsisActionLabel === '保存简介' ? '正在保存简介' : `正在${synopsisActionLabel}`
-    : actionsDisabled
-      ? '工作室运行中，暂时无法保存简介'
-      : !onSaveSynopsis
-        ? '当前环境不支持保存简介'
-        : synopsisActionTitle
+            : '保存当前编辑为新版本'
 
   return (
     <section className="aw-drafts-wrap aw-strip-shell" aria-label="稿件导航">
@@ -743,36 +720,20 @@ export function DraftStrip({
                         </div>
                       ) : (
                         <>
-                          {canSaveSynopsis ? (
-                            <button
-                              type="button"
-                              className="aw-version-save"
-                              onClick={onSaveSynopsis}
-                              disabled={synopsisSaveDisabled}
-                              title={synopsisSaveTitle}
-                              aria-label={synopsisActionLabel}
-                            >
-                              {saveInFlight
-                                ? synopsisActionLabel === '保存简介' ? '保存中…' : '处理中…'
-                                : synopsisActionLabel}
-                            </button>
-                          ) : null}
-                          {canFork || !canSaveSynopsis ? (
-                            <button
-                              type="button"
-                              className="aw-version-save"
-                              onClick={handleDrawerFork}
-                              disabled={saveDisabled}
-                              title={saveTitle}
-                              aria-label="保存当前编辑为新版本"
-                            >
-                              {saveInFlight
-                                ? '保存中…'
-                                : savePausedReason
-                                  ? '保存已暂停'
-                                  : '+ 保存当前编辑为新版本'}
-                            </button>
-                          ) : null}
+                          <button
+                            type="button"
+                            className="aw-version-save"
+                            onClick={handleDrawerFork}
+                            disabled={saveDisabled}
+                            title={saveTitle}
+                            aria-label="保存当前编辑为新版本"
+                          >
+                            {saveInFlight
+                              ? '保存中…'
+                              : savePausedReason
+                                ? '保存已暂停'
+                                : '+ 保存当前编辑为新版本'}
+                          </button>
                         </>
                       )}
                     </footer>

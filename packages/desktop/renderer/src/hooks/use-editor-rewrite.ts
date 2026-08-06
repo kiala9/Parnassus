@@ -3,9 +3,8 @@ import type { CodeEditorApi } from '../components/right-sidebar/CodeEditor'
 
 export type RewriteState = 'idle' | 'streaming' | 'done' | 'error'
 
-export interface StartRewriteParams {
+interface RewriteRequestBase {
   bookId: string
-  chapter: number
   promptId: string
   selection: string
   range: { from: number; to: number }
@@ -13,6 +12,11 @@ export interface StartRewriteParams {
   attach?: string[]
   modelOverride?: string
 }
+
+export type StartRewriteParams = RewriteRequestBase & (
+  | { target?: 'chapter'; chapter: number }
+  | { target: 'synopsis'; draftIndex: number; documentText: string }
+)
 
 /** The doc span the rewrite is bound to. During streaming `to` grows with each
  * delta; after completion it spans the freshly written text. Drives both the
@@ -63,7 +67,11 @@ export function useEditorRewrite({
 
   const start = useCallback(
     async (params: StartRewriteParams) => {
-      if (!editorApi || !bookId || chapter === null) return
+      if (
+        !editorApi
+        || !bookId
+        || (params.target !== 'synopsis' && chapter === null)
+      ) return
 
       setState('streaming')
       setError(null)
@@ -83,7 +91,13 @@ export function useEditorRewrite({
       try {
         const runParams = {
           bookId: params.bookId,
-          chapter: params.chapter,
+          ...(params.target === 'synopsis'
+            ? {
+                target: 'synopsis' as const,
+                draftIndex: params.draftIndex,
+                documentText: params.documentText,
+              }
+            : { chapter: params.chapter }),
           promptId: params.promptId,
           selection: params.selection,
           range: params.range,
@@ -110,6 +124,13 @@ export function useEditorRewrite({
     } catch {
       /* abort is best-effort; the done event still drives the terminal state */
     }
+  }, [])
+
+  useEffect(() => () => {
+    const streamId = streamIdRef.current
+    if (!streamId || stoppedRef.current) return
+    stoppedRef.current = true
+    void window.muses?.editorPrompt?.stop?.(streamId)
   }, [])
 
   // Restore the original selection text, but ONLY if we actually started writing.

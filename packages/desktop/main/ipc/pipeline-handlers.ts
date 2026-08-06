@@ -168,6 +168,7 @@ import type {
   RendererEvents,
   CoexistingGateSurface,
   ReviseIssueDigest,
+  SynopsisGenerationState,
   WorkingSidecar,
   WorkshopSectionId,
 } from '../../shared/ipc-contract'
@@ -3045,6 +3046,7 @@ export function registerPipelineHandlers(
       })
 
       let candidateCleanupPending = false
+      let generation: SynopsisGenerationState | undefined
       if (input.source === 'synopsis') {
         try {
           candidateCleanupPending = bookBibleDraftStore.consumeSynopsisCandidates(
@@ -3059,6 +3061,17 @@ export function registerPipelineHandlers(
           candidateCleanupPending = true
           console.warn('Saved synopsis candidate cleanup pending:', error)
         }
+        generation = { status: 'ready' }
+        try {
+          bookBibleDraftStore.updateSynopsisGeneration(
+            current.summary.path,
+            input.draftIndex,
+            generation,
+          )
+        } catch (error) {
+          candidateCleanupPending = true
+          console.warn('Saved synopsis generation normalization pending:', error)
+        }
       }
 
       bookManager.refreshMetadataFromDisk?.(input.bookId)
@@ -3066,16 +3079,42 @@ export function registerPipelineHandlers(
       broadcastForHandler(null, 'event:bookshelf-updated', undefined)
 
       return {
-        text: saved.text,
-        phase: saved.state.phase,
-        activeVersion: saved.state.activeVersion,
-        versions: saved.state.versions,
-        proposals: saved.state.pendingProposals.map((proposal) => ({
-          ...proposal,
-          stale: proposal.baseVersion !== saved.state.activeVersion,
-        })),
+        synopsis: {
+          text: saved.text,
+          phase: saved.state.phase,
+          activeVersion: saved.state.activeVersion,
+          versions: saved.state.versions,
+          proposals: saved.state.pendingProposals.map((proposal) => ({
+            ...proposal,
+            stale: proposal.baseVersion !== saved.state.activeVersion,
+          })),
+        },
+        ...(generation ? { generation } : {}),
         ...(candidateCleanupPending ? { candidateCleanupPending: true } : {}),
       }
+    },
+  )
+
+  handlerIpcMain.handle(
+    'pipeline:discard-book-synopsis-candidates',
+    async (
+      _event,
+      input: IpcRequest['pipeline:discard-book-synopsis-candidates'],
+    ): Promise<IpcResponse['pipeline:discard-book-synopsis-candidates']> => {
+      const current = requireActiveBookForHandler(input.bookId)
+      const result = bookBibleDraftStore.discardSynopsisCandidates(
+        current.summary.path,
+        input.draftIndex,
+        { draftRevision: input.draftRevision, guard: input.guard },
+      )
+      if (result === 'retained') {
+        throw new Error('Synopsis candidate stale: the active candidate set changed')
+      }
+      broadcastForHandler(null, 'event:bookbible-synopsis-status', {
+        bookId: input.bookId,
+        index: input.draftIndex,
+        state: { status: 'pending' },
+      })
     },
   )
 
@@ -3187,7 +3226,7 @@ export function registerPipelineHandlers(
           draft,
           input.saveSeq,
         )
-        const sidecar = preserveSidecarAcceptanceProvenance(
+        const sidecar = withRequestedSynopsisLane(input.synopsisLane, preserveSidecarAcceptanceProvenance(
           previousSidecar,
           buildWorkingSidecar(
             draft,
@@ -3196,7 +3235,7 @@ export function registerPipelineHandlers(
             input.clientSessionId,
             saveSeq,
           ),
-        )
+        ))
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
         return { draftIndex, revision: baseRevision }
       }
@@ -3226,7 +3265,7 @@ export function registerPipelineHandlers(
           draft,
           input.saveSeq,
         )
-        const failSidecar = preserveSidecarAcceptanceProvenance(
+        const failSidecar = withRequestedSynopsisLane(input.synopsisLane, preserveSidecarAcceptanceProvenance(
           previousSidecar,
           buildWorkingSidecar(
             draft,
@@ -3236,7 +3275,7 @@ export function registerPipelineHandlers(
             saveSeq,
             gate.formatReport,
           ),
-        )
+        ))
         bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, failSidecar)
         throw new BookBibleFormatGateError(gate.status, gate.formatReport)
       }
@@ -3247,7 +3286,7 @@ export function registerPipelineHandlers(
         draft,
         input.saveSeq,
       )
-      const sidecar = preserveSidecarAcceptanceProvenance(
+      const sidecar = withRequestedSynopsisLane(input.synopsisLane, preserveSidecarAcceptanceProvenance(
         previousSidecar,
         buildWorkingSidecar(
           draft,
@@ -3257,7 +3296,7 @@ export function registerPipelineHandlers(
           saveSeq,
           gate.formatReport,
         ),
-      )
+      ))
       bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, sidecar)
 
       const revision = bookBibleDraftStore.commitSidecar(
@@ -3266,6 +3305,26 @@ export function registerPipelineHandlers(
         input.label?.trim() || '手动修改',
         'manual',
       )
+      const synopsisLane = sidecar.synopsisLane
+      if (synopsisLane && synopsisLane.workingText !== synopsisLane.checkpointText) {
+        const committedDraft = bookBibleDraftStore.read(current.summary.path, draftIndex)
+        if (!committedDraft) throw new Error(`Draft ${draftIndex} not found after commit`)
+        const committedContent = findDraftRevision(committedDraft, revision).content
+        const rebasedSeq = allocateServerOwnedSaveSeq({
+          committedSeq: committedDraft.committedSeq,
+          candidate: nextBookBibleRevisionSaveSeq(),
+        })
+        bookBibleDraftStore.writeWorkingSidecar(current.summary.path, draftIndex, {
+          schemaVersion: 2,
+          baseRevision: revision,
+          content: committedContent,
+          dirtyFields: [],
+          updatedAt: new Date().toISOString(),
+          clientSessionId: sidecar.clientSessionId,
+          saveSeq: rebasedSeq,
+          synopsisLane,
+        })
+      }
       // formatReport inherited from sidecar via commitSidecar — no separate stamp.
       broadcastForHandler(null, 'event:bookbible-draft-created', {
         bookId: input.bookId,
@@ -3809,11 +3868,16 @@ export function registerPipelineHandlers(
       input: IpcRequest['pipeline:read-bookbible-draft'],
     ): Promise<IpcResponse['pipeline:read-bookbible-draft']> => {
       const current = requireActiveBookForHandler(input.bookId)
-      const draft = bookBibleDraftStore.read(
+      let draft = bookBibleDraftStore.read(
         current.summary.path,
         input.draftIndex,
       )
       if (!draft) return null
+      draft = reconcilePersistedSynopsisCandidates(
+        current.summary,
+        input.draftIndex,
+        draft,
+      )
       if (draft.parentIndex !== undefined) {
         const parent = bookBibleDraftStore.read(
           current.summary.path,
@@ -4133,15 +4197,26 @@ function assertExplicitManualSaveNotStale(input: {
 }
 
 /** Carry AI-accept provenance across manual/autosave sidecar rewrites. */
+function withRequestedSynopsisLane(
+  requested: WorkingSidecar['synopsisLane'],
+  sidecar: WorkingSidecar,
+): WorkingSidecar {
+  return requested ? { ...sidecar, synopsisLane: requested } : sidecar
+}
+
 function preserveSidecarAcceptanceProvenance(
   previous: WorkingSidecar | null,
   next: WorkingSidecar,
 ): WorkingSidecar {
   const prior = previous?.acceptedIssueIds ?? []
   const own = next.acceptedIssueIds ?? []
-  if (prior.length === 0 && own.length === 0) return next
+  const synopsisLane = next.synopsisLane ?? previous?.synopsisLane
+  if (prior.length === 0 && own.length === 0) {
+    return synopsisLane ? { ...next, synopsisLane } : next
+  }
   return {
     ...next,
+    ...(synopsisLane ? { synopsisLane } : {}),
     acceptedIssueIds: Array.from(new Set([...prior, ...own])),
   }
 }
@@ -4727,6 +4802,24 @@ async function runSynopsisRevision(
             : {}),
         },
       })
+      if (draft.synopsisCandidates) {
+        const discarded = bookBibleDraftStore.discardSynopsisCandidates(
+          summary.path,
+          input.draftIndex,
+          {
+            draftRevision: activeRevision,
+            guard: draft.synopsisCandidates.schemaVersion === 3
+              ? {
+                  schemaVersion: 3,
+                  worksetBinding: draft.synopsisCandidates.worksetBinding,
+                }
+              : { schemaVersion: 2 },
+          },
+        )
+        if (discarded === 'retained') {
+          throw new Error('Synopsis candidates changed before generation started')
+        }
+      }
       try {
         preflightSynopsisWorkset(workset)
       } catch (error) {
@@ -4820,7 +4913,10 @@ async function runSynopsisRevision(
               : null
             ownsGenerationLifecycle = latestDraft !== null
               && synopsisDraftRevision(latestDraft) === activeRevision
-              && latestDraft.synopsisGeneration?.status === 'generating'
+              && (
+                latestDraft.synopsisGeneration?.status === 'generating'
+                || latestDraft.synopsisGeneration?.status === 'pending'
+              )
               && latestSynopsis !== null
               && latestSynopsis.state.activeVersion === synopsisSnapshot.state.activeVersion
               && latestSynopsis.text === synopsisSnapshot.text
@@ -4961,6 +5057,85 @@ function synopsisBindingsEqual(
     && actual.sourceRevisionRefs.every(
       (ref, index) => ref === expected.sourceRevisionRefs[index],
     )
+}
+
+function reconcilePersistedSynopsisCandidates(
+  summary: {
+    readonly path: string
+    readonly bookId: string
+    readonly bookTitle: string
+    readonly genre: string
+    readonly platform: string
+  },
+  draftIndex: number,
+  draft: BookBibleDraft,
+): BookBibleDraft {
+  const candidateSet = draft.synopsisCandidates
+  if (!candidateSet) return draft
+
+  const synopsisSnapshot = new SynopsisStore(summary.path).read('pre-bible')
+  const activeSynopsisText = normalizeSynopsisComparisonText(synopsisSnapshot.text)
+  const alreadyAccepted = activeSynopsisText.length > 0
+    && candidateSet.candidates.some(
+      (candidate) => normalizeSynopsisComparisonText(candidate.text) === activeSynopsisText,
+    )
+  const activeRevision = synopsisDraftRevision(draft)
+  const sidecar = bookBibleDraftStore.readWorkingSidecar(summary.path, draftIndex)
+
+  let bindingValid = candidateSet.schemaVersion === 2
+    ? synopsisSnapshot.state.activeVersion === 0 && activeRevision === 1
+    : false
+  if (candidateSet.schemaVersion === 3) {
+    const workset = draft.synopsisWorkset
+    const refs = candidateSet.worksetBinding.sourceRevisionRefs
+    const bookRefs = refs.filter((ref) => ref.startsWith('book:'))
+    const draftRefs = refs.filter((ref) => ref.startsWith('draft:'))
+    const synopsisRefs = refs.filter((ref) => ref.startsWith('synopsis:'))
+    const expectedVersionRef = synopsisSnapshot.state.activeVersion > 0
+      ? 'synopsis:' + summary.bookId + ':version:' + String(synopsisSnapshot.state.activeVersion)
+      : null
+    const intentItem = workset?.items.find(
+      (item) => item.kind === 'current-synopsis' && item.visibility === 'public',
+    )
+    const intentTextMatches = intentItem !== undefined
+      && sidecar?.synopsisLane !== undefined
+      && normalizeSynopsisComparisonText(intentItem.text)
+        === normalizeSynopsisComparisonText(sidecar.synopsisLane.workingText)
+    const expectedIntentRef = intentTextMatches && intentItem
+      ? 'synopsis:' + summary.bookId + ':intent:sha256:' + hashString(
+          normalizeSynopsisComparisonText(intentItem.text),
+        )
+      : null
+    const synopsisContextValid = synopsisRefs.length === 0
+      ? expectedVersionRef === null && expectedIntentRef === null
+      : synopsisRefs.length === 1
+        && (synopsisRefs[0] === expectedVersionRef || synopsisRefs[0] === expectedIntentRef)
+    bindingValid = workset !== undefined
+      && synopsisBindingsEqual(
+        candidateSet.worksetBinding,
+        synopsisWorksetBinding(workset),
+      )
+      && bookRefs.length === 1
+      && bookRefs[0] === synopsisBookMetadataRevisionRef(summary)
+      && draftRefs.length === 1
+      && draftRefs[0] === 'draft:' + String(draftIndex) + ':revision:' + String(activeRevision)
+      && synopsisContextValid
+  }
+
+  if (!alreadyAccepted && bindingValid) return draft
+
+  try {
+    bookBibleDraftStore.discardSynopsisCandidates(summary.path, draftIndex, {
+      draftRevision: activeRevision,
+      guard: candidateSet.schemaVersion === 3
+        ? { schemaVersion: 3, worksetBinding: candidateSet.worksetBinding }
+        : { schemaVersion: 2 },
+    })
+    return bookBibleDraftStore.read(summary.path, draftIndex) ?? draft
+  } catch (error) {
+    console.warn('Synopsis candidate reconciliation cleanup pending:', error)
+    return draft
+  }
 }
 
 function assertSynopsisCandidateSaveProvenance(

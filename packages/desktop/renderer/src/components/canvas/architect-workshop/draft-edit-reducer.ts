@@ -3,6 +3,10 @@ import type {
   EditableField as LegacyEditableField,
   WorkingSidecar,
 } from '../../../../../shared/ipc-contract'
+import type {
+  SynopsisCandidateId,
+  SynopsisCandidateSetRead,
+} from '@muses/writing-contracts'
 import {
   assertSameFoundationVersion,
   editableWorkshopFieldsFor,
@@ -18,6 +22,35 @@ export type EditableField = LegacyEditableField
 export type DraftEditableField = WorkshopSectionId
 
 export type SaveKind = 'commit' | 'fork'
+
+export type EditLaneSaveStatus = 'idle' | 'saving' | 'saved' | 'failed'
+
+export interface SynopsisEditLaneState {
+  checkpointText: string
+  checkpointVersion: number
+  workingText: string
+  generationOriginText: string | null
+  candidateSet: SynopsisCandidateSetRead | null
+  selectedCandidateId: SynopsisCandidateId
+  saveStatus: EditLaneSaveStatus
+  saveError: string | null
+}
+
+function createSynopsisLane(input?: {
+  text: string
+  version: number
+}): SynopsisEditLaneState {
+  return {
+    checkpointText: input?.text ?? '',
+    checkpointVersion: input?.version ?? 0,
+    workingText: input?.text ?? '',
+    generationOriginText: null,
+    candidateSet: null,
+    selectedCandidateId: 'A',
+    saveStatus: 'idle',
+    saveError: null,
+  }
+}
 
 export type DraftEditState =
   | { mode: 'idle' }
@@ -38,6 +71,9 @@ export type DraftEditState =
       editingFields: readonly DraftEditableField[]
       saveSeq: number
       restoredFromSidecar: boolean
+      synopsis: SynopsisEditLaneState
+      bookBibleSaveStatus: EditLaneSaveStatus
+      bookBibleSaveError: string | null
       error: string | null
     }
   | {
@@ -50,6 +86,9 @@ export type DraftEditState =
       original: BookBibleDraftEditableContent
       editingFields: readonly DraftEditableField[]
       saveSeq: number
+      synopsis: SynopsisEditLaneState
+      bookBibleSaveStatus: EditLaneSaveStatus
+      bookBibleSaveError: string | null
     }
 
 export type DraftEditAction =
@@ -64,10 +103,24 @@ export type DraftEditAction =
       type: 'START_EDIT'
       field: DraftEditableField
       original: BookBibleDraftEditableContent
+      synopsisCheckpoint?: { text: string; version: number }
     }
   | { type: 'TOGGLE_FIELD'; field: DraftEditableField }
   | { type: 'UPDATE_FIELD'; field: WorkshopTextSectionId; value: string }
   | { type: 'UPDATE_CODEX_ENTRIES'; entries: unknown }
+  | { type: 'UPDATE_SYNOPSIS'; value: string }
+  | { type: 'HYDRATE_SYNOPSIS_CHECKPOINT'; text: string; version: number }
+  | { type: 'START_SYNOPSIS_GENERATION' }
+  | { type: 'SET_SYNOPSIS_REVIEW'; candidateSet: SynopsisCandidateSetRead }
+  | { type: 'SELECT_SYNOPSIS_CANDIDATE'; candidateId: SynopsisCandidateId }
+  | { type: 'DISCARD_SYNOPSIS_REVIEW' }
+  | { type: 'SET_SYNOPSIS_CHECKPOINT'; text: string; version: number }
+  | {
+      type: 'SET_LANE_SAVE_STATUS'
+      lane: 'synopsis' | 'bookBible'
+      status: EditLaneSaveStatus
+      error?: string
+    }
   | { type: 'RESERVE_SAVE_SEQ'; saveSeq: number }
   | { type: 'APPLY_AI_REVISION'; field: WorkshopTextSectionId; value: string; saveSeq: number }
   /** Semantic reviser accept for V2 codexEntries — never via APPLY_AI_REVISION. */
@@ -77,6 +130,12 @@ export type DraftEditAction =
   | { type: 'START_FORK'; label: string }
   | { type: 'SAVE_OK'; newActiveRevision: number; newOriginal: BookBibleDraftEditableContent }
   | { type: 'SAVE_FAIL'; error: string }
+  | {
+      type: 'SAVE_PARTIAL'
+      newActiveRevision: number
+      newOriginal: BookBibleDraftEditableContent
+      error: string
+    }
   | {
       type: 'SIDECAR_RESTORED'
       sidecar: WorkingSidecar
@@ -143,6 +202,9 @@ export function draftEditReducer(
         editingFields: [action.field],
         saveSeq: 0,
         restoredFromSidecar: false,
+        synopsis: createSynopsisLane(action.synopsisCheckpoint),
+        bookBibleSaveStatus: 'idle',
+        bookBibleSaveError: null,
         error: null,
       }
     }
@@ -155,7 +217,8 @@ export function draftEditReducer(
         : [...state.editingFields, action.field]
       if (
         next.length === 0 &&
-        computeDirtyFields(state.editDraft, state.original).length === 0
+        computeDirtyFields(state.editDraft, state.original).length === 0 &&
+        state.synopsis.workingText === state.synopsis.checkpointText
       ) {
         return {
           mode: 'viewing',
@@ -192,6 +255,115 @@ export function draftEditReducer(
       }
     }
 
+    case 'UPDATE_SYNOPSIS': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        synopsis: {
+          ...state.synopsis,
+          workingText: action.value,
+          saveStatus: 'idle',
+          saveError: null,
+        },
+      }
+    }
+
+    case 'HYDRATE_SYNOPSIS_CHECKPOINT': {
+      if (
+        state.mode !== 'working'
+        || state.synopsis.workingText !== state.synopsis.checkpointText
+        || state.synopsis.candidateSet !== null
+      ) return state
+      return {
+        ...state,
+        synopsis: createSynopsisLane({ text: action.text, version: action.version }),
+      }
+    }
+
+    case 'START_SYNOPSIS_GENERATION': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        synopsis: {
+          ...state.synopsis,
+          generationOriginText: state.synopsis.workingText,
+          candidateSet: null,
+          selectedCandidateId: 'A',
+        },
+      }
+    }
+
+    case 'SET_SYNOPSIS_REVIEW': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        synopsis: {
+          ...state.synopsis,
+          candidateSet: action.candidateSet,
+          selectedCandidateId: 'A',
+        },
+      }
+    }
+
+    case 'SELECT_SYNOPSIS_CANDIDATE': {
+      if (state.mode !== 'working' || !state.synopsis.candidateSet) return state
+      return {
+        ...state,
+        synopsis: { ...state.synopsis, selectedCandidateId: action.candidateId },
+      }
+    }
+
+    case 'DISCARD_SYNOPSIS_REVIEW': {
+      if (state.mode !== 'working') return state
+      return {
+        ...state,
+        synopsis: {
+          ...state.synopsis,
+          workingText: state.synopsis.generationOriginText ?? state.synopsis.workingText,
+          generationOriginText: null,
+          candidateSet: null,
+          selectedCandidateId: 'A',
+        },
+      }
+    }
+
+    case 'SET_SYNOPSIS_CHECKPOINT': {
+      if (state.mode !== 'working' && state.mode !== 'saving') return state
+      return {
+        ...state,
+        synopsis: {
+          ...state.synopsis,
+          checkpointText: action.text,
+          checkpointVersion: action.version,
+          workingText: action.text,
+          generationOriginText: null,
+          candidateSet: null,
+          selectedCandidateId: 'A',
+          saveStatus: 'saved',
+          saveError: null,
+        },
+      }
+    }
+
+    case 'SET_LANE_SAVE_STATUS': {
+      if (state.mode !== 'working' && state.mode !== 'saving') return state
+      if (action.lane === 'synopsis') {
+        return {
+          ...state,
+          synopsis: {
+            ...state.synopsis,
+            saveStatus: action.status,
+            saveError: action.error ?? null,
+          },
+        }
+      }
+      return {
+        ...state,
+        bookBibleSaveStatus: action.status,
+        bookBibleSaveError: action.error ?? null,
+      }
+    }
+
     case 'RESERVE_SAVE_SEQ': {
       if (state.mode !== 'working') return state
       return {
@@ -215,6 +387,9 @@ export function draftEditReducer(
           editingFields: [action.field],
           saveSeq: action.saveSeq,
           restoredFromSidecar: false,
+          synopsis: createSynopsisLane(),
+          bookBibleSaveStatus: 'idle',
+          bookBibleSaveError: null,
           error: null,
         }
       }
@@ -247,6 +422,9 @@ export function draftEditReducer(
           editingFields: ['codexEntries'],
           saveSeq: action.saveSeq,
           restoredFromSidecar: false,
+          synopsis: createSynopsisLane(),
+          bookBibleSaveStatus: 'idle',
+          bookBibleSaveError: null,
           error: null,
         }
       }
@@ -287,6 +465,17 @@ export function draftEditReducer(
         original: state.original,
         editingFields: state.editingFields,
         saveSeq: state.saveSeq,
+        synopsis: {
+          ...state.synopsis,
+          saveStatus: state.synopsis.workingText !== state.synopsis.checkpointText
+            ? 'saving'
+            : state.synopsis.saveStatus,
+          saveError: null,
+        },
+        bookBibleSaveStatus: computeDirtyFields(state.editDraft, state.original).length > 0
+          ? 'saving'
+          : state.bookBibleSaveStatus,
+        bookBibleSaveError: null,
       }
     }
 
@@ -302,6 +491,17 @@ export function draftEditReducer(
         original: state.original,
         editingFields: state.editingFields,
         saveSeq: state.saveSeq,
+        synopsis: {
+          ...state.synopsis,
+          saveStatus: state.synopsis.workingText !== state.synopsis.checkpointText
+            ? 'saving'
+            : state.synopsis.saveStatus,
+          saveError: null,
+        },
+        bookBibleSaveStatus: computeDirtyFields(state.editDraft, state.original).length > 0
+          ? 'saving'
+          : state.bookBibleSaveStatus,
+        bookBibleSaveError: null,
       }
     }
 
@@ -327,6 +527,31 @@ export function draftEditReducer(
         editingFields: state.editingFields,
         saveSeq: state.saveSeq,
         restoredFromSidecar: false,
+        synopsis: state.synopsis,
+        bookBibleSaveStatus: state.bookBibleSaveStatus === 'saving'
+          ? 'failed'
+          : state.bookBibleSaveStatus,
+        bookBibleSaveError: state.bookBibleSaveStatus === 'saving'
+          ? action.error
+          : state.bookBibleSaveError,
+        error: action.error,
+      }
+    }
+
+    case 'SAVE_PARTIAL': {
+      if (state.mode !== 'saving') return state
+      return {
+        mode: 'working',
+        draftIndex: state.draftIndex,
+        baseRevision: action.newActiveRevision,
+        editDraft: action.newOriginal,
+        original: action.newOriginal,
+        editingFields: state.editingFields,
+        saveSeq: state.saveSeq,
+        restoredFromSidecar: false,
+        synopsis: state.synopsis,
+        bookBibleSaveStatus: 'saved',
+        bookBibleSaveError: null,
         error: action.error,
       }
     }
@@ -341,6 +566,18 @@ export function draftEditReducer(
         editingFields: action.sidecar.dirtyFields,
         saveSeq: action.sidecar.saveSeq,
         restoredFromSidecar: true,
+        synopsis: action.sidecar.synopsisLane
+          ? {
+              ...createSynopsisLane({
+                text: action.sidecar.synopsisLane.checkpointText,
+                version: action.sidecar.synopsisLane.checkpointVersion,
+              }),
+              workingText: action.sidecar.synopsisLane.workingText,
+              generationOriginText: action.sidecar.synopsisLane.generationOriginText ?? null,
+            }
+          : createSynopsisLane(),
+        bookBibleSaveStatus: 'idle',
+        bookBibleSaveError: null,
         error: null,
       }
     }

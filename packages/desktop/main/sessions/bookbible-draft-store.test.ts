@@ -868,6 +868,46 @@ describe('BookBibleDraftStore', () => {
       expect(store.readWorkingSidecar(tmp, 1)?.dirtyFields).toEqual(['codexEntries'])
     })
 
+    it('reads a legacy sidecar as V2 and persists both independent lanes on first write', () => {
+      store.write(tmp, makeV2Draft(1))
+      writeRawWorkingSidecar(tmp, 1, {
+        baseRevision: 1,
+        content: makeV2Draft(1).architectOutput,
+        dirtyFields: [],
+      })
+
+      const legacy = store.readWorkingSidecar(tmp, 1)
+      expect(legacy).toMatchObject({ schemaVersion: 2 })
+      expect(legacy?.synopsisLane).toBeUndefined()
+
+      store.writeWorkingSidecar(tmp, 1, {
+        ...legacy!,
+        saveSeq: 2,
+        synopsisLane: {
+          checkpointVersion: 3,
+          checkpointText: 'checkpoint',
+          workingText: 'working',
+          generationOriginText: 'origin',
+        },
+      })
+
+      const restored = store.readWorkingSidecar(tmp, 1)
+      expect(restored).toMatchObject({
+        schemaVersion: 2,
+        synopsisLane: {
+          checkpointVersion: 3,
+          checkpointText: 'checkpoint',
+          workingText: 'working',
+          generationOriginText: 'origin',
+        },
+      })
+      const persisted = JSON.parse(readFileSync(
+        join(tmp, '.swarm', 'bookbible-drafts', 'draft-1.working.json'),
+        'utf8',
+      )) as Record<string, unknown>
+      expect(persisted.schemaVersion).toBe(2)
+    })
+
     it('rejects persisted working sidecars whose content version differs from the base revision', () => {
       store.write(tmp, makeDraft(1))
       writeRawWorkingSidecar(tmp, 1, {
@@ -995,14 +1035,17 @@ describe('BookBibleDraftStore', () => {
 
   describe('Synopsis V2/V3 persistence and consumption', () => {
     it.each([
-      { status: 'pending' as const },
-      { status: 'generating' as const },
-      { status: 'ready' as const },
-      { status: 'error' as const, message: '简介生成失败，设定稿已保留。请重试。' },
-    ])('persists and reloads Synopsis generation state $status', (synopsisGeneration) => {
+      [{ status: 'pending' as const }, { status: 'pending' as const }],
+      [{ status: 'generating' as const }, { status: 'pending' as const }],
+      [{ status: 'ready' as const }, { status: 'pending' as const }],
+      [
+        { status: 'error' as const, message: '简介生成失败，设定稿已保留。请重试。' },
+        { status: 'error' as const, message: '简介生成失败，设定稿已保留。请重试。' },
+      ],
+    ])('normalizes restarted Synopsis generation state $0', (synopsisGeneration, expected) => {
       store.write(tmp, makeV2Draft(1, { synopsisGeneration }))
 
-      expect(store.read(tmp, 1)?.synopsisGeneration).toEqual(synopsisGeneration)
+      expect(store.read(tmp, 1)?.synopsisGeneration).toEqual(expected)
     })
 
     it('updates only Synopsis lifecycle while preserving the current candidates and draft body', () => {
@@ -1021,10 +1064,7 @@ describe('BookBibleDraftStore', () => {
       expect(store.read(tmp, 1)).toEqual(expect.objectContaining({
         architectOutput: original.architectOutput,
         synopsisCandidates: candidates,
-        synopsisGeneration: {
-          status: 'error',
-          message: '简介生成失败，设定稿已保留。请重试。',
-        },
+        synopsisGeneration: { status: 'ready' },
       }))
     })
 
@@ -1167,6 +1207,46 @@ describe('BookBibleDraftStore', () => {
         acceptedText: 'V3 candidate B',
       })).toBe('consumed')
       expect(store.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
+    })
+
+    it('discards candidates only for the exact revision and V3 Workset binding', () => {
+      const candidates = v3CandidateSet('sha256:discard-guard')
+      store.write(tmp, makeV2Draft(1, {
+        activeRevision: 2,
+        revisions: [{
+          version: 2,
+          label: 'Revision 2',
+          content: makeV2Draft(1).architectOutput as never,
+          createdAt: '2026-08-04T00:00:00.000Z',
+          source: 'architect',
+        }],
+        synopsisCandidates: candidates,
+        synopsisWorkset: v3Workset('sha256:discard-guard'),
+      }))
+
+      expect(store.discardSynopsisCandidates(tmp, 1, {
+        draftRevision: 1,
+        guard: { schemaVersion: 3, worksetBinding: candidates.worksetBinding },
+      })).toBe('retained')
+      expect(store.discardSynopsisCandidates(tmp, 1, {
+        draftRevision: 2,
+        guard: {
+          schemaVersion: 3,
+          worksetBinding: {
+            ...candidates.worksetBinding,
+            worksetDigest: 'sha256:forged',
+          },
+        },
+      })).toBe('retained')
+      expect(store.read(tmp, 1)?.synopsisCandidates).toEqual(candidates)
+
+      expect(store.discardSynopsisCandidates(tmp, 1, {
+        draftRevision: 2,
+        guard: { schemaVersion: 3, worksetBinding: candidates.worksetBinding },
+      })).toBe('discarded')
+      expect(store.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
+      expect(store.read(tmp, 1)?.synopsisWorkset).toBeUndefined()
+      expect(store.read(tmp, 1)?.synopsisGeneration).toEqual({ status: 'pending' })
     })
 
     it('drops transient draft and progress candidates when a new Bible revision is appended', () => {

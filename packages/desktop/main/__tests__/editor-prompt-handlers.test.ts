@@ -119,4 +119,45 @@ describe('editor-prompt:assemble handler', () => {
       call({ bookId: 'b1', promptId: 'nope', chapter: 1, selection: 'x' }),
     ).rejects.toThrow(/not found/)
   })
+
+  it('assembles a Synopsis selection from the exact document range', async () => {
+    const documentText = '简介前文。林远陷入危机。简介后文。'
+    const selection = '林远陷入危机'
+    const from = documentText.indexOf(selection)
+    const r = await call({
+      bookId: 'b1',
+      promptId: 'p1',
+      target: 'synopsis',
+      draftIndex: 2,
+      documentText,
+      selection,
+      range: { from, to: from + selection.length },
+    })
+
+    expect(r.user).toContain(selection)
+    expect(r.user).toContain('林远 · protagonist')
+  })
+
+  it('rejects a forged Synopsis selection or range', async () => {
+    const documentText = '真实简介正文'
+    await expect(call({
+      bookId: 'b1',
+      promptId: 'p1',
+      target: 'synopsis',
+      draftIndex: 2,
+      documentText,
+      selection: '伪造选区',
+      range: { from: 0, to: 4 },
+    })).rejects.toThrow(/selection/i)
+
+    await expect(call({
+      bookId: 'b1',
+      promptId: 'p1',
+      target: 'synopsis',
+      draftIndex: 2,
+      documentText,
+      selection: '正文',
+      range: { from: 4, to: 99 },
+    })).rejects.toThrow(/selection|range/i)
+  })
 })

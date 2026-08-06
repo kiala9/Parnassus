@@ -1085,8 +1085,11 @@ describe('pipeline:stream-architect-cycle', () => {
     })
 
     expect(saved).toMatchObject({
-      text: selected.text,
-      activeVersion: 3,
+      synopsis: {
+        text: selected.text,
+        activeVersion: 3,
+      },
+      generation: { status: 'ready' },
     })
     expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
     expect(bookBibleDraftStore.read(tmp, 1)?.revisions).toHaveLength(1)
@@ -1261,7 +1264,10 @@ describe('pipeline:stream-architect-cycle', () => {
         worksetBinding: proposal!.worksetBinding,
       },
     })
-    expect(saved).toMatchObject({ text: selected.text, activeVersion: 3 })
+    expect(saved).toMatchObject({
+      synopsis: { text: selected.text, activeVersion: 3 },
+      generation: { status: 'ready' },
+    })
   })
 
   it('retries only Synopsis against one frozen current Workset and persists ready state', async () => {
@@ -1323,7 +1329,7 @@ describe('pipeline:stream-architect-cycle', () => {
     ])
   })
 
-  it('keeps Architect structure and previous candidates when retry-only Synopsis fails', async () => {
+  it('keeps Architect structure but clears previous candidates when retry-only Synopsis fails', async () => {
     const current = completeV2Output()
     const oldCandidates = synopsisCandidateSetFor(
       synopsisSubmissionFor(current),
@@ -1353,13 +1359,13 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.streamArchitect).not.toHaveBeenCalled()
     expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
       architectOutput: current.draft,
-      synopsisCandidates: oldCandidates,
       synopsisGeneration: {
         status: 'error',
         code: 'generation-failed',
         message: '简介生成失败，设定稿已保留。请重试。',
       },
     }))
+    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
     const synopsisStates = fakeBroadcast.mock.calls
       .filter((call) => call[1] === 'event:bookbible-synopsis-status')
       .map((call) => call[2])
@@ -1400,7 +1406,7 @@ describe('pipeline:stream-architect-cycle', () => {
     expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects a fresh V3 provider response whose binding does not match the submitted Workset', async () => {
+  it('rejects a fresh V3 provider response whose binding does not match the submitted Workset without restoring old candidates', async () => {
     const current = completeV2Output()
     const oldCandidates = synopsisCandidateSetFor(
       synopsisSubmissionFor(current),
@@ -1437,10 +1443,13 @@ describe('pipeline:stream-architect-cycle', () => {
     })).rejects.toThrow(/mismatched Workset binding/)
 
     expect(pipeline.generateSynopsis).toHaveBeenCalledTimes(1)
-    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toEqual(oldCandidates)
+    expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
+      synopsisGeneration: expect.objectContaining({ status: 'error' }),
+    }))
+    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
   })
 
-  it('rejects a post-provider SynopsisStore drift and preserves the older candidate set', async () => {
+  it('rejects a post-provider SynopsisStore drift after clearing the older candidate set', async () => {
     const current = completeV2Output()
     const oldCandidates = synopsisCandidateSetFor(
       synopsisSubmissionFor(current),
@@ -1486,9 +1495,9 @@ describe('pipeline:stream-architect-cycle', () => {
 
     await expect(pending).rejects.toThrow(/active synopsis context changed/)
     expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
-      synopsisCandidates: oldCandidates,
-      synopsisGeneration: { status: 'ready' },
+      synopsisGeneration: { status: 'pending' },
     }))
+    expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
     const synopsisStates = fakeBroadcast.mock.calls
       .filter((call) => call[1] === 'event:bookbible-synopsis-status')
       .map((call) => call[2])
@@ -1552,7 +1561,7 @@ describe('pipeline:stream-architect-cycle', () => {
     await expect(pending).rejects.toThrow(/expected draft revision 1, current 2/)
     expect(bookBibleDraftStore.read(tmp, 1)).toEqual(expect.objectContaining({
       activeRevision: 2,
-      synopsisGeneration: { status: 'ready' },
+      synopsisGeneration: { status: 'pending' },
     }))
     expect(bookBibleDraftStore.read(tmp, 1)?.synopsisCandidates).toBeUndefined()
     const synopsisStates = fakeBroadcast.mock.calls

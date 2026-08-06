@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { DraftEditState } from '../components/canvas/architect-workshop/draft-edit-reducer'
+import type { WorkingSynopsisLane } from '../../../shared/ipc-contract'
 
 const DEFAULT_DEBOUNCE_MS = 2500
 const MAX_TRANSPORT_RETRIES = 1
@@ -37,6 +38,8 @@ export interface UseDraftAutoSaveOptions {
   onStale?: (reason: string) => void
   /** Called on transport-level error. */
   onError?: (error: string) => void
+  /** Independent SynopsisStore lane that shares this Section Edit sidecar. */
+  synopsisLane?: WorkingSynopsisLane
 }
 
 /**
@@ -77,6 +80,7 @@ export function useDraftAutoSave(
   const draftIndex = mode === 'working' ? editState.draftIndex : null
   const baseRevision = mode === 'working' ? editState.baseRevision : null
   const content = mode === 'working' ? editState.editDraft : null
+  const synopsisLane = options.synopsisLane
 
   useEffect(() => {
     if (options.paused) {
@@ -88,7 +92,7 @@ export function useDraftAutoSave(
     }
     if (mode !== 'working' || draftIndex === null || baseRevision === null || content === null) return
     // Dedupe: skip when nothing changed since last flushed content.
-    const snapshotKey = JSON.stringify({ draftIndex, baseRevision, content })
+    const snapshotKey = JSON.stringify({ draftIndex, baseRevision, content, synopsisLane })
     if (lastFlushedRef.current === snapshotKey) return
 
     let cancelled = false
@@ -121,6 +125,7 @@ export function useDraftAutoSave(
           isAutoSave: true,
           clientSessionId: clientSessionId(),
           saveSeq: nextSeq,
+          ...(synopsisLane ? { synopsisLane } : {}),
         })
         if (cancelled) return
         lastFlushedRef.current = snapshotKey
@@ -161,6 +166,7 @@ export function useDraftAutoSave(
     draftIndex,
     baseRevision,
     content,
+    synopsisLane,
     options.paused,
     options.saveSeqFloor,
     debounceMs,

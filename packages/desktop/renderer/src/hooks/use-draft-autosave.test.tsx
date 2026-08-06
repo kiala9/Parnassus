@@ -27,6 +27,18 @@ const working: DraftEditState = {
   editingFields: ['roles'],
   saveSeq: 0,
   restoredFromSidecar: false,
+  synopsis: {
+    checkpointText: '',
+    checkpointVersion: 0,
+    workingText: '',
+    generationOriginText: null,
+    candidateSet: null,
+    selectedCandidateId: 'A',
+    saveStatus: 'idle',
+    saveError: null,
+  },
+  bookBibleSaveStatus: 'idle',
+  bookBibleSaveError: null,
   error: null,
 }
 
@@ -85,6 +97,35 @@ describe('useDraftAutoSave save sequence', () => {
     })
 
     expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists the Synopsis lane in the V2 sidecar payload and cancels while paused', async () => {
+    vi.useFakeTimers()
+    const write = vi.fn().mockResolvedValue({ draftIndex: 1, revision: 2 })
+    vi.stubGlobal('muses', { pipeline: { saveManualBookBibleEdit: write } })
+    const synopsisLane = {
+      checkpointVersion: 4,
+      checkpointText: '已保存简介',
+      workingText: 'Prompt 接受后的简介',
+      generationOriginText: '生成前简介',
+    }
+
+    const view = renderAutosave({ paused: true, debounceMs: 10, synopsisLane })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30)
+    })
+    expect(write).not.toHaveBeenCalled()
+
+    view.rerender()
+    // The production caller unpauses by changing props; exercise the payload in
+    // a fresh hook instance so the assertion stays focused on the sidecar shape.
+    view.unmount()
+    renderAutosave({ paused: false, debounceMs: 10, synopsisLane })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ synopsisLane }))
   })
 
   it('retries one transport failure with the next sequence and then settles', async () => {

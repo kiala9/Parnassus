@@ -247,6 +247,8 @@ interface CodeEditorProps {
   value: string
   onChange: (next: string) => void
   readOnly?: boolean
+  /** Accessible name for the CodeMirror editing surface. */
+  ariaLabel?: string
   onReady?: (api: CodeEditorApi) => void
   onSelectionChange?: (
     sel: { from: number; to: number; text: string; rect: SelectionRect } | null,
@@ -460,6 +462,7 @@ export function CodeEditor({
   value,
   onChange,
   readOnly = false,
+  ariaLabel,
   onReady,
   onSelectionChange,
   onSave,
@@ -763,6 +766,9 @@ export function CodeEditor({
         extensions: [
           historyComp.current.of(history()),
           EditorView.lineWrapping,
+          ...(ariaLabel
+            ? [EditorView.contentAttributes.of({ 'aria-label': ariaLabel })]
+            : []),
           markdown({ base: markdownLanguage }),
           syntaxHighlighting(highlightStyle),
           keymap.of([

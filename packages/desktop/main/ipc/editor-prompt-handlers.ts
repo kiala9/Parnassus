@@ -58,6 +58,24 @@ async function assembleForBook(
   if (!prompt) {
     throw new Error(`editor-prompt: prompt not found: ${input.promptId}`)
   }
+  const source = (() => {
+    if (input.target !== 'synopsis') {
+      return { chapter: input.chapter }
+    }
+    const range = input.range
+    if (
+      !range
+      || !Number.isInteger(range.from)
+      || !Number.isInteger(range.to)
+      || range.from < 0
+      || range.to <= range.from
+      || range.to > input.documentText.length
+      || input.documentText.slice(range.from, range.to) !== input.selection
+    ) {
+      throw new Error('editor-prompt: synopsis selection no longer matches the working document')
+    }
+    return { documentText: input.documentText }
+  })()
   // Project RuntimeState through the Codex read model HERE rather than handing
   // the assembler raw state: characters, hooks and world rules are narrative
   // truth and must come from Codex. The assembler stays pure — it receives
@@ -87,7 +105,7 @@ async function assembleForBook(
     worldRules: renderCodexBookRules(revealedCodex),
   }
   const bookRoot = current.summary.path
-  return assembleEditorPrompt(input, {
+  return assembleEditorPrompt({ ...input, ...source }, {
     loadPrompt: () => ({ body: prompt.body }),
     runtimeState,
     readChapterText: (chapter) => readChapterText(bookRoot, chapter),

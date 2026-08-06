@@ -307,7 +307,10 @@ describe('acceptBookBibleRevisionForIpc', () => {
     }, deps)
 
     expect(result.ok).toBe(false)
-    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toEqual(existing)
+    expect(bookBibleDraftStore.readWorkingSidecar(tmpRoot, 1)).toEqual({
+      schemaVersion: 2,
+      ...existing,
+    })
     expect(deps.revisionSessions.get(session.sessionId)?.status).toBe('reviewing')
   })
 

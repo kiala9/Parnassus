@@ -129,6 +129,10 @@ declare global {
         saveAuthorSynopsis: (
           input: IpcRequest['pipeline:save-author-synopsis'],
         ) => Promise<IpcResponse['pipeline:save-author-synopsis']>
+        /** Optional during renderer HMR until Electron reloads the updated preload bridge. */
+        discardBookSynopsisCandidates?: (
+          input: IpcRequest['pipeline:discard-book-synopsis-candidates'],
+        ) => Promise<IpcResponse['pipeline:discard-book-synopsis-candidates']>
         resumeArchitect: (bookId: string, draftIndex: number) => Promise<{ draftIndex: number }>
         discardGeneratingDraft: (bookId: string, draftIndex: number) => Promise<void>
         reauditDraft: (
