@@ -77,16 +77,6 @@ export function SecretDraftForm({
   )
 
   const validation = useMemo(() => secretApprovalValidation(data), [data])
-  const canApprove = canApproveSecret(data)
-  /** 未填 revealSchedule 时不可开启确认（已确认时仍允许取消）。 */
-  const approvalDisabled = locked || (!canApprove && !data.authorApproved)
-
-  const toggleApproval = useCallback(() => {
-    if (locked) return
-    const want = !data.authorApproved
-    if (want && !canApprove) return
-    patch({ authorApproved: want })
-  }, [locked, data.authorApproved, canApprove, patch])
 
   return (
     <div
@@ -96,8 +86,9 @@ export function SecretDraftForm({
       data-instance-id={instanceId}
     >
       <fieldset className="secret-draft-fieldset" disabled={locked}>
-        {/* 决策/动作类控件先行：类型/状态/revealSchedule/作者确认 必须在首屏
-         * 可达（作者确认是终稿 preflight 的 gate），长正文 textarea 放最后。 */}
+        {/* 决策类字段先行：类型/状态/revealSchedule 在首屏可达，长正文 textarea
+         * 放最后。作者确认动作本身在 panel header（.secret-approve-btn），
+         * 这里只保留其状态提示。 */}
         <div className="acd-field">
           <label className="acd-label" htmlFor={idKind}>
             类型
@@ -167,34 +158,6 @@ export function SecretDraftForm({
         </div>
 
         <div className="acd-field">
-          <div
-            className={`secret-approval${data.authorApproved ? ' is-approved' : ''}`}
-          >
-            <div className="secret-approval-text">
-              <span className="secret-approval-label">作者确认 (authorApproved)</span>
-              {!canApprove ? (
-                <span className="secret-approval-hint">需先填写 revealSchedule</span>
-              ) : null}
-            </div>
-            <span
-              role="switch"
-              tabIndex={approvalDisabled ? -1 : 0}
-              aria-checked={data.authorApproved}
-              aria-disabled={approvalDisabled}
-              aria-label="作者确认"
-              data-testid="secret-author-approved"
-              className={`skill-toggle skill-toggle-lg${data.authorApproved ? ' is-on' : ''}${approvalDisabled ? ' is-disabled' : ''}`}
-              onClick={toggleApproval}
-              onKeyDown={(e) => {
-                if (e.key === ' ' || e.key === 'Enter') {
-                  e.preventDefault()
-                  toggleApproval()
-                }
-              }}
-            >
-              <span className="skill-toggle-knob" />
-            </span>
-          </div>
           <p
             className="acd-validation"
             data-testid="secret-approval-validation"

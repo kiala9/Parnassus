@@ -341,7 +341,7 @@ describe("ArchitectCodexDraftPanel", () => {
 
   it("dispatches SecretDraftForm and enforces approval guard", () => {
     const onChange = vi.fn();
-    render(
+    const { rerender } = render(
       <ArchitectCodexDraftPanel
         entries={entries}
         selectedId="codex:secret:ash"
@@ -350,10 +350,11 @@ describe("ArchitectCodexDraftPanel", () => {
       />,
     );
 
-    expect(screen.getByTestId("secret-author-approved")).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    const btn = screen.getByTestId("secret-author-approved");
+    expect(btn).toBeDisabled();
+    fireEvent.click(btn);
+    expect(onChange).not.toHaveBeenCalled();
+
     fireEvent.change(screen.getByTestId("secret-reveal-schedule"), {
       target: { value: "第 80 章揭晓" },
     });
@@ -362,6 +363,24 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(secret.kind === "secret" && secret.data.revealSchedule).toBe("第 80 章揭晓");
     expect(secret.id).toBe("codex:secret:ash");
     expect(secret.name).toBe("灰烬真凶");
+
+    // schedule 就位后 header 按钮解锁，点击置 authorApproved
+    rerender(
+      <ArchitectCodexDraftPanel
+        entries={withSchedule}
+        selectedId="codex:secret:ash"
+        onSelect={() => {}}
+        onChange={onChange}
+      />,
+    );
+    const btn2 = screen.getByTestId("secret-author-approved");
+    expect(btn2).toBeEnabled();
+    fireEvent.click(btn2);
+    const approved = onChange.mock.calls.at(-1)![0] as ArchitectCodexEntries;
+    const approvedSecret = approved.find((e) => e.id === "codex:secret:ash")!;
+    expect(
+      approvedSecret.kind === "secret" && approvedSecret.data.authorApproved,
+    ).toBe(true);
   });
 
   it("name edit preserves id and kind", () => {
@@ -578,7 +597,8 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(nameInput).toBeDisabled();
     expect(screen.queryByTestId("acd-name-output")).not.toBeInTheDocument();
     expect(screen.getByTestId("acd-detail-fieldset")).toBeDisabled();
-    expect(document.querySelector(".acd-detail-status.locked")).toHaveTextContent("阅读态");
+    // 阅读态/编辑态指示已移除：只读由 disabled fieldset 表达，无独立指示件
+    expect(document.querySelector(".acd-detail-status")).toBeNull();
     const currentState = document.querySelector(
       '[data-semantic-field="data.currentState"] :is(input, textarea)',
     );

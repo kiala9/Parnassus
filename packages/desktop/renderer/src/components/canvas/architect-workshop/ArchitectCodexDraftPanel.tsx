@@ -20,7 +20,7 @@ import { CheatForm } from "../outline-workshop/codex-detail/CheatForm.js";
 import { GlossaryForm } from "../outline-workshop/codex-detail/GlossaryForm.js";
 import { WorldRuleForm } from "../outline-workshop/codex-detail/WorldRuleForm.js";
 import { ChipList } from "../outline-workshop/codex-detail/fields/ChipList.js";
-import { SecretDraftForm } from "./SecretDraftForm.js";
+import { SecretDraftForm, canApproveSecret, secretApprovalValidation } from "./SecretDraftForm.js";
 import { centerElementLocally } from "./local-scroll.js";
 import "../outline-workshop/CodexDetail.css";
 import "./codex-draft-panel.css";
@@ -757,13 +757,35 @@ export function ArchitectCodexDraftPanel({
                   </span>
                 </div>
               </div>
-              <div
-                className={locked ? "acd-detail-status locked" : "acd-detail-status"}
-                aria-label={locked ? "阅读态" : "编辑态"}
-              >
-                <IconCheck size={14} aria-hidden="true" />
-                <span>{locked ? "阅读态" : "编辑态"}</span>
-              </div>
+              {selected.kind === "secret" ? (
+                <button
+                  type="button"
+                  data-testid="secret-author-approved"
+                  className={`aw-btn secret-approve-btn${selected.data.authorApproved ? " is-approved" : " aw-btn-primary"}`}
+                  disabled={
+                    locked ||
+                    (!canApproveSecret(selected.data) &&
+                      !selected.data.authorApproved)
+                  }
+                  aria-pressed={selected.data.authorApproved}
+                  title={secretApprovalValidation(selected.data).message}
+                  onClick={() => {
+                    if (selected.kind !== "secret" || locked) return;
+                    const want = !selected.data.authorApproved;
+                    if (want && !canApproveSecret(selected.data)) return;
+                    patchData({ ...selected.data, authorApproved: want });
+                  }}
+                >
+                  {selected.data.authorApproved ? (
+                    <>
+                      <IconCheck size={13} aria-hidden="true" />
+                      已作者确认
+                    </>
+                  ) : (
+                    "作者确认"
+                  )}
+                </button>
+              ) : null}
             </header>
             {nameError ? (
               <p

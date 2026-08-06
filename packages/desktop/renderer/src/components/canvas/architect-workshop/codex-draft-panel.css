@@ -209,26 +209,6 @@
   color: var(--brand-hover);
 }
 
-/* 模式状态（编辑态 / 阅读态 / 修订锁定）—— dhead 右侧槽位 */
-.acd-detail-status {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  color: var(--text-3);
-  font: 550 11px/1 var(--font-sans);
-  white-space: nowrap;
-}
-
-.acd-detail-status svg {
-  color: var(--accent-green);
-}
-
-.acd-detail-status.locked svg {
-  color: var(--status-warn);
-}
-
 /* ── 禁用只读态：同一表单 fieldset disabled，隐藏交互件 ── */
 
 .architect-codex-draft-panel fieldset[disabled] :is(.inp, textarea, input) {
@@ -435,46 +415,24 @@
   color: var(--text-1);
 }
 
-/* 作者确认 —— 终稿 gate 的显眼化处理，开关复用全局 .skill-toggle-lg */
-.secret-draft-form .secret-approval {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface-1);
-  transition:
-    border-color 120ms,
-    background 120ms;
+/* 作者确认 —— 详情 dhead 主行动按钮；复用 .aw-btn 家族，仅定间距与已确认态 */
+.secret-approve-btn {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: 12px;
 }
 
-.secret-draft-form .secret-approval.is-approved {
+.secret-approve-btn.is-approved {
+  background: transparent;
   border-color: var(--brand-border);
-  background: var(--brand-soft);
+  color: var(--brand);
+  box-shadow: none;
 }
 
-.secret-draft-form .secret-approval-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.secret-draft-form .secret-approval-label {
-  font: 600 12.5px var(--font-sans);
-  color: var(--text-1);
-}
-
-.secret-draft-form .secret-approval-hint {
-  font: 400 11.5px var(--font-sans);
-  color: var(--text-4);
-}
-
-.secret-draft-form .skill-toggle.is-disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.secret-approve-btn.is-approved:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--brand-hover);
+  color: var(--brand-hover);
 }
 
 .secret-draft-form .acd-validation {
@@ -518,9 +476,5 @@
 
   .acd-detail {
     padding: 21px 17px 30px;
-  }
-
-  .acd-detail-status {
-    font-size: 10px;
   }
 }

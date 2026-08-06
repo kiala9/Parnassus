@@ -25,23 +25,12 @@ describe('SecretDraftForm', () => {
     render(<SecretDraftForm data={base} onChange={() => {}} />)
     expect(screen.getByTestId('secret-draft-form')).toBeInTheDocument()
     expect(screen.getByTestId('secret-text')).toHaveValue('真凶是王长老')
-    expect(screen.getByTestId('secret-approval-validation')).toBeInTheDocument()
-    const approval = screen.getByTestId('secret-author-approved')
-    expect(approval).toHaveAttribute('role', 'switch')
-    expect(approval).toHaveAttribute('aria-checked', 'false')
+    const validation = screen.getByTestId('secret-approval-validation')
+    expect(validation).toHaveTextContent('草稿未确认')
     expect(canApproveSecret(base)).toBe(false)
   })
 
-  it('blocks authorApproved=true without revealSchedule', () => {
-    const onChange = vi.fn()
-    render(<SecretDraftForm data={base} onChange={onChange} />)
-    const box = screen.getByTestId('secret-author-approved')
-    expect(box).toHaveAttribute('aria-disabled', 'true')
-    fireEvent.click(box)
-    expect(onChange).not.toHaveBeenCalled()
-  })
-
-  it('allows authorApproved only after non-empty revealSchedule', () => {
+  it('shows 可确认 once revealSchedule is non-empty', () => {
     const onChange = vi.fn()
     const { rerender } = render(<SecretDraftForm data={base} onChange={onChange} />)
 
@@ -59,11 +48,9 @@ describe('SecretDraftForm', () => {
         onChange={onChange}
       />,
     )
-    const box = screen.getByTestId('secret-author-approved')
-    expect(box).toHaveAttribute('aria-disabled', 'false')
-    fireEvent.click(box)
-    const approved = onChange.mock.calls.at(-1)![0] as SecretDraftData
-    expect(approved.authorApproved).toBe(true)
+    expect(screen.getByTestId('secret-approval-validation')).toHaveTextContent(
+      '可确认：revealSchedule 已填写',
+    )
   })
 
   it('clears authorApproved when revealSchedule is wiped', () => {
@@ -105,10 +92,6 @@ describe('SecretDraftForm', () => {
     )
     expect(screen.getByTestId('secret-text')).toBeDisabled()
     expect(screen.getByTestId('secret-reveal-schedule')).toBeDisabled()
-    expect(screen.getByTestId('secret-author-approved')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    )
 
     fireEvent.change(screen.getByTestId('secret-text'), {
       target: { value: '改写' },
@@ -116,7 +99,6 @@ describe('SecretDraftForm', () => {
     fireEvent.change(screen.getByTestId('secret-reveal-schedule'), {
       target: { value: '卷三' },
     })
-    fireEvent.click(screen.getByTestId('secret-author-approved'))
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -149,14 +131,14 @@ describe('SecretDraftForm', () => {
     expect(labelB).toBeTruthy()
   })
 
-  it('places decision controls (kind/status/schedule/approval) before the long text', () => {
+  it('places decision fields (kind/status/schedule/approval-state) before the long text', () => {
     render(<SecretDraftForm data={base} onChange={() => {}} />)
     const form = screen.getByTestId('secret-draft-form')
     const ids = [
       'secret-kind',
       'secret-status',
       'secret-reveal-schedule',
-      'secret-author-approved',
+      'secret-approval-validation',
       'secret-text',
     ]
     const els = ids.map((id) => {
