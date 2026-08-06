@@ -548,6 +548,14 @@ describe('StoryFrameV2Board', () => {
     fireEvent.click(screen.getByLabelText('添加上下文及选择模型'))
     expect(screen.getByLabelText('搜索模型')).toBeInTheDocument()
     expect(container.querySelector('.cm-ed-region.cm-ed-selection')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prompt' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Prompt panel' })).toBeNull()
+      expect(view!.hasFocus).toBe(true)
+    })
+    expect(view!.state.selection.main.from).toBe(0)
+    expect(view!.state.selection.main.to).toBe(4)
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {

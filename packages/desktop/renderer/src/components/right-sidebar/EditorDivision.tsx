@@ -299,10 +299,14 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   })
 
   const togglePrompt = (): void => {
-    if (!promptOpen && hostRef.current) {
+    const nextOpen = !promptOpen
+    if (nextOpen && hostRef.current) {
       setPaneRect(hostRef.current.getBoundingClientRect())
     }
-    setPromptOpen((o) => !o)
+    if (!nextOpen) {
+      editorApiRef.current?.focus()
+    }
+    setPromptOpen(nextOpen)
   }
 
   useEffect(() => {

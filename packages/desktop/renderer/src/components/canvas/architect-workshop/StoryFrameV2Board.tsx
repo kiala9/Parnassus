@@ -419,6 +419,14 @@ function SynopsisEditorSurface(props: {
     }
   }, [editorApi, promptOpen, rewrite.region, rewrite.revealStarted, rewrite.state, selection])
 
+  const togglePrompt = (): void => {
+    const nextOpen = !promptOpen
+    if (!nextOpen) {
+      apiRef.current?.focus()
+    }
+    setPromptOpen(nextOpen)
+  }
+
   const regionRect = useMemo<SelectionRect | null>(() => {
     void geometryTick
     if (!rewrite.region || !editorApi) return null
@@ -456,7 +464,7 @@ function SynopsisEditorSurface(props: {
         <EditorSelectionOverlay
           selection={activeSelection}
           promptOpen={promptOpen}
-          onPrompt={() => setPromptOpen((current) => !current)}
+          onPrompt={togglePrompt}
           onFormat={(action) => {
             const api = apiRef.current
             if (!api) return
