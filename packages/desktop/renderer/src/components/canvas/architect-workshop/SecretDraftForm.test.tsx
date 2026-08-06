@@ -142,4 +142,28 @@ describe('SecretDraftForm', () => {
     expect(labelA).toBeTruthy()
     expect(labelB).toBeTruthy()
   })
+
+  it('places decision controls (kind/status/schedule/approval) before the long text', () => {
+    render(<SecretDraftForm data={base} onChange={() => {}} />)
+    const form = screen.getByTestId('secret-draft-form')
+    const ids = [
+      'secret-kind',
+      'secret-status',
+      'secret-reveal-schedule',
+      'secret-author-approved',
+      'secret-text',
+    ]
+    const els = ids.map((id) => {
+      const el = form.querySelector(`[data-testid="${id}"]`)
+      expect(el, `missing ${id}`).toBeTruthy()
+      return el!
+    })
+    for (let i = 0; i < els.length - 1; i++) {
+      const rel = els[i]!.compareDocumentPosition(els[i + 1]!)
+      expect(
+        rel & Node.DOCUMENT_POSITION_FOLLOWING,
+        `${ids[i]} should render before ${ids[i + 1]}`,
+      ).toBeTruthy()
+    }
+  })
 })

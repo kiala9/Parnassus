@@ -87,21 +87,8 @@ export function SecretDraftForm({
       data-instance-id={instanceId}
     >
       <fieldset className="secret-draft-fieldset" disabled={locked}>
-        <div className="acd-field">
-          <label className="acd-label" htmlFor={idText}>
-            秘密正文
-          </label>
-          <textarea
-            id={idText}
-            className="acd-textarea"
-            data-testid="secret-text"
-            value={data.text}
-            readOnly={locked}
-            disabled={locked}
-            onChange={(e) => patch({ text: e.target.value })}
-          />
-        </div>
-
+        {/* 决策/动作类控件先行：类型/状态/revealSchedule/作者确认 必须在首屏
+         * 可达（作者确认是终稿 preflight 的 gate），长正文 textarea 放最后。 */}
         <div className="acd-field">
           <label className="acd-label" htmlFor={idKind}>
             类型
@@ -199,6 +186,21 @@ export function SecretDraftForm({
           >
             {validation.message}
           </p>
+        </div>
+
+        <div className="acd-field">
+          <label className="acd-label" htmlFor={idText}>
+            秘密正文
+          </label>
+          <textarea
+            id={idText}
+            className="acd-textarea"
+            data-testid="secret-text"
+            value={data.text}
+            readOnly={locked}
+            disabled={locked}
+            onChange={(e) => patch({ text: e.target.value })}
+          />
         </div>
       </fieldset>
     </div>
