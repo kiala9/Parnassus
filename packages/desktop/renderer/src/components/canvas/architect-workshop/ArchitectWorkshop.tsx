@@ -545,7 +545,6 @@ function ArchitectWorkshopBody({
   onClose,
   foundationVersion = 1,
   canUpgradeFoundation = false,
-  currentChapter = null,
   canonicalSynopsis = '',
   synopsisPhase = 'pre-bible',
   synopsisVersion = 0,
@@ -2001,7 +2000,11 @@ function ArchitectWorkshopBody({
       : null
 
   const synopsisEditDirty = synopsisEdit !== null && synopsisEdit.text !== synopsisEdit.base
-  const hasDirtyFields = computeHasDirtyFields(editState) || synopsisEditDirty
+  const bookBibleEditState = useMemo(
+    () => bookBibleOnlyEditState(editState),
+    [editState],
+  )
+  const hasDirtyFields = computeHasDirtyFields(bookBibleEditState)
   const markerLocked = computeMarkerLocked(markerState)
   const uiActiveRevision = resolveUiActiveRevision(editState, activeDraft)
   const revisionFormatReport = activeDraft?.revisions?.find(
@@ -2048,8 +2051,6 @@ function ArchitectWorkshopBody({
     (revision) => revision.version === viewerRevision,
   )
   const independentSynopsisPresent = independentSynopsis.text.trim().length > 0
-  const synopsisLifecycleLocked =
-    independentSynopsis.phase === 'canonical' || (currentChapter ?? 0) >= 1
   const viewedDraftSynopsis =
     viewedEditable && isFoundationV2Content(viewedEditable)
       ? viewedEditable.synopsis ?? ''
@@ -2062,8 +2063,7 @@ function ArchitectWorkshopBody({
     activeDraft !== null
     && viewerRevision !== (activeDraft.activeRevision ?? 1)
   const synopsisReadOnly =
-    synopsisLifecycleLocked
-    || isRunning
+    isRunning
     || isSaving
     || synopsisHistorical
     || viewedEditable === null
@@ -2182,7 +2182,6 @@ function ArchitectWorkshopBody({
     !synopsisReadOnly
     && activeDraft !== null
     && activeDraft.status !== 'generating'
-    && (editState.mode === 'viewing' || editState.mode === 'working')
 
   const handleReviseSynopsisWithAi = useCallback(async () => {
     if (
@@ -2545,11 +2544,7 @@ function ArchitectWorkshopBody({
   // places: WorkshopFooter gates 申请重审 by passed/!passed; AuditPanel
   // surfaces the per-field stats as an "编辑进度" card so the user can see
   // how close they are to the threshold while editing.
-  const bookBibleEditState = useMemo(
-    () => bookBibleOnlyEditState(editState),
-    [editState],
-  )
-  const bookBibleHasDirtyFields = computeHasDirtyFields(bookBibleEditState)
+  const bookBibleHasDirtyFields = hasDirtyFields
   const synopsisCleanupPending =
     restoredSynopsisSidecarDraftIndex !== null && !bookBibleHasDirtyFields
   const workingDiffStats: ReadonlyArray<FieldDiffStats> | null = useMemo(() => {
@@ -3132,6 +3127,7 @@ function ArchitectWorkshopBody({
                               }
                               synopsisAgentValidated={synopsisAgentValidated}
                               synopsisReadOnly={synopsisReadOnly}
+                              synopsisEditing={editState.mode === 'working' && !synopsisReadOnly}
                               synopsisProposal={synopsisProposal}
                               synopsisCandidateSet={synopsisCandidateSet}
                               synopsisCandidateWorkset={synopsisCandidateWorkset}

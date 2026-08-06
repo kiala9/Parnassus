@@ -209,6 +209,8 @@ export interface StoryFrameV2BoardProps {
   readonly synopsisVersion?: number
   readonly synopsisAgentValidated?: boolean
   readonly synopsisReadOnly?: boolean
+  /** Synopsis editing is owned independently from the Story Frame card lock. */
+  readonly synopsisEditing?: boolean
   readonly synopsisProposal?: SynopsisReviewCandidate | null
   readonly synopsisCandidateSet?: SynopsisCandidateSetRead | null
   readonly synopsisCandidateWorkset?: SynopsisWorkset | null
@@ -1270,6 +1272,7 @@ export function StoryFrameV2Board({
   synopsisVersion,
   synopsisAgentValidated = false,
   synopsisReadOnly = false,
+  synopsisEditing,
   synopsisProposal = null,
   synopsisCandidateSet = null,
   synopsisCandidateWorkset = null,
@@ -1602,7 +1605,7 @@ export function StoryFrameV2Board({
                 text={synopsis}
                 bookTitle={bookTitle}
                 agentValidated={synopsisAgentValidated}
-                editing={!locked && !synopsisReadOnly}
+                editing={synopsisEditing ?? (!locked && !synopsisReadOnly)}
                 readOnly={synopsisReadOnly}
                 proposal={synopsisProposal}
                 candidateSet={synopsisCandidateSet}

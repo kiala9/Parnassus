@@ -1670,6 +1670,48 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     expect(within(board).getByText('作者手写的权威新简介')).toBeInTheDocument()
   })
 
+  it('keeps a canonical synopsis editable, polishable, and independently saveable after writing starts', async () => {
+    installMusesMocks(makeV2Draft())
+    const pipeline = window.muses!.pipeline
+    const candidateSet = makeV3SynopsisCandidates(4)
+    const workset = makeV3SynopsisWorkset(candidateSet)
+    pipeline.reviseBookSynopsis = vi.fn().mockResolvedValue({ candidateSet, workset })
+    const { container } = render(withAuditProviders(
+      <ArchitectWorkshop
+        bookId="book-1"
+        bookTitle="Test Book"
+        foundationVersion={2}
+        currentChapter={1}
+        canonicalSynopsis="已进入正文阶段的最终简介"
+        synopsisPhase="canonical"
+        synopsisVersion={4}
+        synopsisSource="author"
+      />,
+    ))
+
+    const board = await within(container).findByTestId('story-frame-v2-board')
+    const synopsisRegion = within(board).getByRole('region', { name: '作品简介' })
+    expect(synopsisRegion).toHaveAttribute('data-mode', 'view')
+    expect(within(synopsisRegion).getByRole('button', { name: 'AI 润色' })).toBeEnabled()
+
+    await userEvent.click(getV2SectionModeButton(container, 'storyFrame', '编辑'))
+    const editor = await within(board).findByRole('textbox', { name: '作品简介正文' })
+    fireEvent.change(editor, { target: { value: '正文阶段手改后的简介意图' } })
+    expect(within(board).getByRole('button', { name: 'AI 润色' })).toBeEnabled()
+    expect(within(container).queryByRole('button', {
+      name: '保存当前编辑为新版本',
+    })).toBeNull()
+
+    await userEvent.click(within(container).getByRole('button', { name: '保存简介' }))
+    await waitFor(() => expect(pipeline.saveAuthorSynopsis).toHaveBeenCalledWith({
+      bookId: 'book-1',
+      text: '正文阶段手改后的简介意图',
+      expectedVersion: 4,
+      source: 'author',
+    }))
+    expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
+  })
+
   it('polishes an unsaved manual synopsis as the authoritative intent with dynamic directions', async () => {
     installMusesMocks(makeV2Draft())
     const pipeline = window.muses!.pipeline
