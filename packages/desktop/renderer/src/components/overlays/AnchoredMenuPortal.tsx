@@ -17,6 +17,12 @@ export type AnchoredMenuCloseReason = 'outside' | 'escape'
 interface AnchoredMenuPortalProps {
   open: boolean
   anchorRef: RefObject<HTMLElement | null>
+  /**
+   * Element that toggles the popup and therefore counts as an inside press.
+   * Defaults to anchorRef, but may differ when a larger surface supplies only
+   * the popup geometry (for example an Editor Prompt panel).
+   */
+  interactionRef?: RefObject<HTMLElement | null>
   onRequestClose: (reason: AnchoredMenuCloseReason) => void
   children: ReactNode
   align?: 'left' | 'right'
@@ -45,6 +51,7 @@ function clamp(value: number, min: number, max: number): number {
 export function AnchoredMenuPortal({
   open,
   anchorRef,
+  interactionRef,
   onRequestClose,
   children,
   align = 'left',
@@ -135,10 +142,11 @@ export function AnchoredMenuPortal({
       const target = event.target
       if (!(target instanceof Node)) return
       const path = event.composedPath()
+      const interaction = interactionRef?.current ?? anchorRef.current
       if (
-        (anchorRef.current && path.includes(anchorRef.current))
+        (interaction && path.includes(interaction))
         || (layer && path.includes(layer))
-        || anchorRef.current?.contains(target)
+        || interaction?.contains(target)
         || layer?.contains(target)
       ) return
       onRequestClose('outside')
@@ -167,7 +175,7 @@ export function AnchoredMenuPortal({
       window.visualViewport?.removeEventListener('resize', updateGeometry)
       window.visualViewport?.removeEventListener('scroll', updateGeometry)
     }
-  }, [anchorRef, layer, onRequestClose, open, updateGeometry])
+  }, [anchorRef, interactionRef, layer, onRequestClose, open, updateGeometry])
 
   if (!open || typeof document === 'undefined') return null
 

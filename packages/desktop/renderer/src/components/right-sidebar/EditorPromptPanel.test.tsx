@@ -177,4 +177,24 @@ describe('EditorPromptPanel', () => {
       expect(paperclip).toHaveFocus()
     })
   })
+
+  it('closes the attach/model menu when pressing elsewhere in the Prompt panel', async () => {
+    render(
+      <EditorPromptPanel
+        selectedText="测试选段"
+        anchorRect={{ top: 100, left: 100, width: 50, height: 20 }}
+        paneRect={null}
+        onClose={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByLabelText('添加上下文及选择模型'))
+    expect(screen.getByLabelText('搜索模型')).toBeInTheDocument()
+
+    fireEvent.pointerDown(screen.getByPlaceholderText('描述你想对这段做什么…'))
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText('搜索模型')).not.toBeInTheDocument()
+    })
+  })
 })

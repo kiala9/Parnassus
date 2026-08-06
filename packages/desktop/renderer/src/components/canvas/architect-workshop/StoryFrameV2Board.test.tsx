@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { EditorView } from '@codemirror/view'
 import type { StoryFrameDocumentV2, StoryFrameSemanticTarget } from '@muses/writing-contracts'
 import { STORY_FRAME_CARD_ORDER } from '@muses/writing-contracts'
 import {
@@ -18,9 +19,25 @@ import {
 import * as localScroll from './local-scroll.js'
 import type { SectionRewriteTarget } from './useSectionRewrite.js'
 
+const originalRangeGetClientRects = Range.prototype.getClientRects
+
+beforeEach(() => {
+  if (typeof Range.prototype.getClientRects !== 'function') {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    })
+  }
+})
+
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  if (originalRangeGetClientRects) {
+    Range.prototype.getClientRects = originalRangeGetClientRects
+  } else {
+    delete (Range.prototype as { getClientRects?: unknown }).getClientRects
+  }
 })
 
 const sampleDoc: StoryFrameDocumentV2 = {
@@ -499,6 +516,38 @@ describe('StoryFrameV2Board', () => {
     expect(screen.getByRole('region', { name: '作品简介' })).toHaveAttribute('data-mode', 'edit')
     expect(document.querySelector('.sf-v2-synopsis-editor .cm-editor')).toBeTruthy()
     expect(screen.getByTestId('sf-value-theme_tone-theme')).toBeTruthy()
+  })
+
+  it('keeps the synopsis selection visibly parked while the Attach menu has focus', async () => {
+    const { container } = render(
+      <StoryFrameV2Board
+        document={sampleDoc}
+        synopsis="当前简介仍需保持高亮"
+        synopsisEditing
+        bookId="book-1"
+        draftIndex={1}
+        onSynopsisChange={vi.fn()}
+      />,
+    )
+
+    const content = container.querySelector(
+      '.sf-v2-synopsis-editor .cm-content',
+    ) as HTMLElement
+    const view = EditorView.findFromDOM(content)
+    expect(view).toBeTruthy()
+
+    act(() => {
+      view!.dispatch({ selection: { anchor: 0, head: 4 } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Prompt' }))
+
+    await waitFor(() => {
+      expect(container.querySelector('.cm-ed-region.cm-ed-selection')).toBeTruthy()
+    })
+
+    fireEvent.click(screen.getByLabelText('添加上下文及选择模型'))
+    expect(screen.getByLabelText('搜索模型')).toBeInTheDocument()
+    expect(container.querySelector('.cm-ed-region.cm-ed-selection')).toBeTruthy()
   })
 
   it('hosts the shared cover, reveal, and settled redaction on the exact semantic field', () => {

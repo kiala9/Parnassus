@@ -13,7 +13,7 @@ export interface ModelMenuProps {
   onDismiss: () => void
   /** Element whose bounds define the menu's viewport position. */
   anchorRef: RefObject<HTMLElement | null>
-  /** Control that receives focus after Escape; defaults to anchorRef. */
+  /** Popup trigger that receives focus after Escape; defaults to anchorRef. */
   returnFocusRef?: RefObject<HTMLElement | null>
   /** Optional controls that belong to the same popup, rendered above the picker. */
   leadingContent?: ReactNode
@@ -53,6 +53,7 @@ export function ModelMenu({
     <AnchoredMenuPortal
       open
       anchorRef={anchorRef}
+      interactionRef={focusRef}
       align={align}
       matchAnchorWidth={matchAnchorWidth}
       minWidth={matchAnchorWidth ? 1 : width}

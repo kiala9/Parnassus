@@ -400,6 +400,25 @@ function SynopsisEditorSurface(props: {
       }
     : EMPTY_EDITOR_SELECTION
 
+  // Keep the selected synopsis visibly parked after focus moves into Prompt or
+  // its nested Attach/model menu. The CodeMirror selection range survives the
+  // focus move, but its native highlight does not; the active-region decoration
+  // is the stable visual contract used by the chapter Editor as well.
+  useEffect(() => {
+    if (!editorApi) return
+    if (rewrite.state === 'streaming' && rewrite.region && rewrite.region.to > rewrite.region.from) {
+      editorApi.setActiveRegion(
+        rewrite.region.from,
+        rewrite.region.to,
+        rewrite.revealStarted ? 'revealing' : 'covering',
+      )
+    } else if (promptOpen && selection && selection.to > selection.from) {
+      editorApi.setActiveRegion(selection.from, selection.to, 'selection')
+    } else {
+      editorApi.setActiveRegion(-1, -1)
+    }
+  }, [editorApi, promptOpen, rewrite.region, rewrite.revealStarted, rewrite.state, selection])
+
   const regionRect = useMemo<SelectionRect | null>(() => {
     void geometryTick
     if (!rewrite.region || !editorApi) return null
