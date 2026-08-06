@@ -15,7 +15,7 @@ import { useSettings } from '../../contexts/SettingsContext'
 import { useProviders } from '../../hooks/use-providers'
 import { flattenEnabledModels, getDefaultModelOption } from '../../utils/model-selection'
 import { ModelMenu } from '../composer-menus/ModelMenu'
-import type { Prompt } from '../../../../shared/ipc-contract'
+import type { Prompt, PromptApplyMode, PromptSurface } from '../../../../shared/ipc-contract'
 import type { ModelOverrideKey } from '../../../../shared/session'
 
 interface PresetsMenuProps {
@@ -78,15 +78,18 @@ function PresetsMenu({ presets, onPick, onOpenSettings }: PresetsMenuProps) {
 }
 
 export interface EditorPromptPanelProps {
+  surface?: PromptSurface
   selectedText: string
   anchorRect: SelectionRect
   paneRect: DOMRect | null
   onClose: () => void
   onOpenSettings?: (opts?: { selectedId?: string }) => void
   onSend?: (params: {
-    promptId: string
+    promptId?: string
     instruction: string
     attach: string[]
+    dispatch: 'rewrite' | 'compose'
+    applyMode: PromptApplyMode
     modelOverride?: ModelOverrideKey
     /** Display name of the effective model (override or default) for the bar. */
     modelLabel?: string
@@ -96,6 +99,7 @@ export interface EditorPromptPanelProps {
 }
 
 export function EditorPromptPanel({
+  surface = 'chapter',
   selectedText,
   anchorRect,
   paneRect,
@@ -105,7 +109,7 @@ export function EditorPromptPanel({
   sending = false,
   chapterLocked = false,
 }: EditorPromptPanelProps) {
-  const presets = useEditorPresets()
+  const presets = useEditorPresets(surface)
   const { openSettings } = useSettings()
   const [presetsOpen, setPresetsOpen] = useState(false)
   const [activePreset, setActivePreset] = useState<Prompt | null>(null)
@@ -171,10 +175,13 @@ export function EditorPromptPanel({
   useLayoutEffect(() => {
     if (!anchorRect || !paneRect || !panelRef.current) return
     const margin = 8
-    const width = Math.max(240, paneRect.width - margin * 2)
+    const width = Math.min(720, Math.max(240, paneRect.width - margin * 2))
     const panelH = panelRef.current.offsetHeight || 180
     const vh = window.innerHeight
-    const left = paneRect.left + margin
+    const left = Math.min(
+      paneRect.right - width - margin,
+      Math.max(margin, anchorRect.left),
+    )
     let top = anchorRect.top + 4
     if (top + panelH > vh - 12) {
       top = Math.max(12, vh - panelH - 12)
@@ -196,9 +203,11 @@ export function EditorPromptPanel({
       : defaultModel
     const modelLabel = effectiveModel?.model.name
     onSend({
-      promptId: activePreset ? activePreset.id : 'custom',
+      ...(activePreset ? { promptId: activePreset.id } : {}),
       instruction: text.trim(),
       attach: activeAttaches,
+      dispatch: activePreset?.dispatch ?? 'rewrite',
+      applyMode: activePreset?.applyMode ?? 'replace-selection',
       ...(modelOverride ? { modelOverride } : {}),
       ...(modelLabel ? { modelLabel } : {}),
     })
@@ -238,7 +247,7 @@ export function EditorPromptPanel({
           <span>{`{选区}`}</span>
           <span>{`{前文}`}</span>
           <span>{`{后文}`}</span>
-          <span>{`{前情}`}</span>
+          {surface === 'synopsis' ? <span>{`{简介全文}`}</span> : <span>{`{前情}`}</span>}
           <span>{`{相关角色}`}</span>
           <span>{`{相关钩子}`}</span>
           <span>{`{世界观}`}</span>
@@ -344,8 +353,10 @@ export function EditorPromptPanel({
             <button
               type="button"
               className="ed-pp-send"
-              disabled={sending || chapterLocked}
-              title={chapterLocked ? '当前章节正在生成，发送已禁用' : '发送指令'}
+              disabled={sending || chapterLocked || (!activePreset && text.trim().length === 0)}
+              title={chapterLocked
+                ? '当前章节正在生成，发送已禁用'
+                : !activePreset && text.trim().length === 0 ? '请选择模板或输入指令' : '发送指令'}
               onClick={handleSendClick}
             >
               <IconArrowUp size={12} />

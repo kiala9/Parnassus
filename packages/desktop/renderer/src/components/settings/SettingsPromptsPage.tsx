@@ -8,7 +8,7 @@ export interface SettingsPromptsPageProps {
   initialSelectedId?: string
 }
 
-type GroupId = 'bundled' | 'editor' | 'custom'
+type GroupId = 'roles' | 'chapter' | 'synopsis'
 
 interface DisplayGroup {
   id: GroupId
@@ -17,10 +17,14 @@ interface DisplayGroup {
 }
 
 function classifyGroups(prompts: Prompt[]): DisplayGroup[] {
+  const surfaceOf = (prompt: Prompt): 'chapter' | 'synopsis' | undefined =>
+    prompt.surface ?? (prompt.kind === 'editor-preset' || (prompt.kind === 'custom' && !prompt.role)
+      ? 'chapter'
+      : undefined)
   return [
-    { id: 'bundled', label: 'Bundled', items: prompts.filter((p) => p.kind === 'bundled') },
-    { id: 'editor', label: 'Editor Presets', items: prompts.filter((p) => p.kind === 'editor-preset') },
-    { id: 'custom', label: 'Custom', items: prompts.filter((p) => p.kind === 'custom') },
+    { id: 'chapter', label: 'Chapter Presets', items: prompts.filter((p) => surfaceOf(p) === 'chapter') },
+    { id: 'synopsis', label: 'Synopsis Presets', items: prompts.filter((p) => surfaceOf(p) === 'synopsis') },
+    { id: 'roles', label: 'Role Prompts', items: prompts.filter((p) => !surfaceOf(p)) },
   ]
 }
 
@@ -40,7 +44,10 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
   const [draftLabel, setDraftLabel] = useState('')
   const [draftDesc, setDraftDesc] = useState('')
   const [draftGroup, setDraftGroup] = useState('')
-  const [openGroups, setOpenGroups] = useState<Record<GroupId, boolean>>({ bundled: true, editor: true, custom: true })
+  const [draftSurface, setDraftSurface] = useState<'chapter' | 'synopsis'>('chapter')
+  const [draftDispatch, setDraftDispatch] = useState<'rewrite' | 'compose'>('rewrite')
+  const [draftApplyMode, setDraftApplyMode] = useState<'replace-selection' | 'insert-after-selection'>('replace-selection')
+  const [openGroups, setOpenGroups] = useState<Record<GroupId, boolean>>({ roles: true, chapter: true, synopsis: true })
   const [addOpen, setAddOpen] = useState(false)
 
   const groups = useMemo(() => classifyGroups(ctx.prompts), [ctx.prompts])
@@ -67,18 +74,30 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
     setDraftLabel(active.label)
     setDraftDesc(active.desc ?? '')
     setDraftGroup(active.group ?? '')
+    setDraftSurface(active.surface ?? 'chapter')
+    setDraftDispatch(active.dispatch ?? 'rewrite')
+    setDraftApplyMode(active.applyMode ?? 'replace-selection')
     setEditMode(true)
   }, [activeId])  // intentionally only on activeId
 
   const handleSave = async () => {
     if (!active) return
-    const metaPatch: { label?: string; desc?: string; group?: string } = {}
+    const metaPatch: {
+      label?: string; desc?: string; group?: string
+      surface?: 'chapter' | 'synopsis'; dispatch?: 'rewrite' | 'compose'
+      applyMode?: 'replace-selection' | 'insert-after-selection'
+    } = {}
     if (active.kind === 'editor-preset') {
       metaPatch.label = draftLabel
       metaPatch.desc = draftDesc
       metaPatch.group = draftGroup
     } else if (active.kind === 'custom') {
       metaPatch.label = draftLabel
+      if (active.surface) {
+        metaPatch.surface = draftSurface
+        metaPatch.dispatch = draftDispatch
+        metaPatch.applyMode = draftApplyMode
+      }
     }
     await ctx.update(active.id, draftBody, metaPatch)
   }
@@ -133,7 +152,7 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
                 <div className="prom-group-body">
                   {g.items.length === 0 ? (
                     <div className="prom-group-empty">
-                      {g.id === 'custom' ? 'No custom prompts yet.' : '（空）'}
+                      （空）
                     </div>
                   ) : g.items.map((p) => {
                     const tag = tagLabel(p, ctx.roleBindings)
@@ -176,7 +195,7 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
                     onChange={(e) => void ctx.setRoleBinding(role, e.target.value)}
                   >
                     {ctx.prompts
-                      .filter((p) => p.kind !== 'editor-preset')
+                      .filter((p) => p.kind === 'bundled' || Boolean(p.role))
                       .map((p) => (
                         <option key={p.id} value={p.id}>{p.label}</option>
                       ))}
@@ -235,6 +254,13 @@ export function SettingsPromptsPage({ initialSelectedId }: SettingsPromptsPagePr
                   <span>Label</span>
                   <input value={draftLabel} onChange={(e) => setDraftLabel(e.target.value)} />
                 </label>
+                {active.surface && (
+                  <>
+                    <label><span>Surface</span><select value={draftSurface} onChange={(e) => setDraftSurface(e.target.value as 'chapter' | 'synopsis')}><option value="chapter">Chapter</option><option value="synopsis">Synopsis</option></select></label>
+                    <label><span>Dispatch</span><select value={draftDispatch} onChange={(e) => setDraftDispatch(e.target.value as 'rewrite' | 'compose')}><option value="rewrite">Rewrite</option><option value="compose">Composer</option></select></label>
+                    <label><span>Apply mode</span><select value={draftApplyMode} onChange={(e) => setDraftApplyMode(e.target.value as 'replace-selection' | 'insert-after-selection')}><option value="replace-selection">Replace selection</option><option value="insert-after-selection">Insert after selection</option></select></label>
+                  </>
+                )}
               </div>
             )}
 

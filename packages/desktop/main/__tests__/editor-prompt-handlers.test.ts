@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { emptyRuntimeState, type CodexEntry, type RuntimeState } from '@muses/writing-contracts'
 
 const handlers: Record<string, (...a: unknown[]) => unknown> = {}
+const bindingState = vi.hoisted(() => ({ draftRevision: 1, synopsisVersion: 0 }))
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (ch: string, fn: (...a: unknown[]) => unknown) => {
@@ -61,7 +62,51 @@ vi.mock('../book/book-manager', () => ({
 const fakePrompt = { id: 'p1', body: '改写：{选区}\n角色：{相关角色}\n设定：{世界观}' }
 vi.mock('../ipc/prompts-handlers', () => ({
   getPromptStore: () => ({
-    get: async (id: string) => (id === 'p1' ? fakePrompt : null),
+    get: async (id: string) => id === 'p1'
+      ? fakePrompt
+      : id === 'synopsis-only'
+        ? { id, surface: 'synopsis', body: '{选区}' }
+        : null,
+  }),
+}))
+
+vi.mock('../sessions/bookbible-draft-store', () => ({
+  bookBibleDraftStore: {
+    read: () => ({
+      activeRevision: bindingState.draftRevision,
+      architectOutput: {},
+      revisions: [{ version: 1, content: {} }],
+    }),
+  },
+}))
+
+vi.mock('../book/synopsis-store', () => ({
+  SynopsisStore: class {
+    read() { return { state: { activeVersion: bindingState.synopsisVersion }, text: '' } }
+  },
+}))
+
+vi.mock('../../shared/bookbible-draft-content.js', () => ({
+  parseEditableFoundationContent: () => ({
+    story_frame: {}, volume_map: {}, codex_entries: [], pending_hooks: [],
+  }),
+  isFoundationV2Content: () => true,
+}))
+
+vi.mock('@muses/writing-formats', () => ({
+  parseStoryFrameDocumentV2: () => ({ document: { version: 2, cards: [] } }),
+  parseVolumeMapDocument: () => ({ document: { volumes: [{}] } }),
+  parseHookDocument: () => ({ document: [] }),
+}))
+
+vi.mock('@muses/writing-agents', () => ({
+  compileSynopsisWorkset: () => ({
+    compilerVersion: 'test', sourceRevisionRefs: ['draft'], worksetDigest: 'digest',
+    items: [{
+      ref: 'char', kind: 'codex', source: 'codex', label: '林远',
+      text: 'protagonist', visibility: 'public', coverageBases: [],
+      provenance: { sourceRevisionRef: 'draft', path: 'codex' },
+    }],
   }),
 }))
 
@@ -83,6 +128,8 @@ beforeEach(() => {
     'utf-8',
   )
   bookId = 'b1'
+  bindingState.draftRevision = 1
+  bindingState.synopsisVersion = 0
   wireEditorPromptHandlers()
 })
 
@@ -129,13 +176,15 @@ describe('editor-prompt:assemble handler', () => {
       promptId: 'p1',
       target: 'synopsis',
       draftIndex: 2,
+      draftRevision: 1,
+      synopsisVersion: 0,
       documentText,
       selection,
       range: { from, to: from + selection.length },
     })
 
     expect(r.user).toContain(selection)
-    expect(r.user).toContain('林远 · protagonist')
+    expect(r.user).toContain('林远：protagonist')
   })
 
   it('rejects a forged Synopsis selection or range', async () => {
@@ -145,6 +194,8 @@ describe('editor-prompt:assemble handler', () => {
       promptId: 'p1',
       target: 'synopsis',
       draftIndex: 2,
+      draftRevision: 1,
+      synopsisVersion: 0,
       documentText,
       selection: '伪造选区',
       range: { from: 0, to: 4 },
@@ -155,9 +206,34 @@ describe('editor-prompt:assemble handler', () => {
       promptId: 'p1',
       target: 'synopsis',
       draftIndex: 2,
+      draftRevision: 1,
+      synopsisVersion: 0,
       documentText,
       selection: '正文',
       range: { from: 4, to: 99 },
     })).rejects.toThrow(/selection|range/i)
+  })
+
+  it('supports a true freeform Chapter prompt without a fake custom id', async () => {
+    const r = await call({
+      bookId: 'b1', chapter: 1, selection: '这是选中段落', instruction: '压紧节奏',
+    })
+    expect(r.user).toContain('压紧节奏')
+    expect(r.user).toContain('这是选中段落')
+  })
+
+  it('rejects a Synopsis preset forged onto the Chapter surface', async () => {
+    await expect(call({
+      bookId: 'b1', chapter: 1, promptId: 'synopsis-only', selection: '这是选中段落',
+    })).rejects.toThrow(/belongs to synopsis/)
+  })
+
+  it('rejects stale draft and Synopsis version bindings', async () => {
+    bindingState.synopsisVersion = 2
+    await expect(call({
+      bookId: 'b1', target: 'synopsis', draftIndex: 2,
+      draftRevision: 1, synopsisVersion: 0,
+      documentText: '真实简介正文', selection: '简介', range: { from: 2, to: 4 },
+    })).rejects.toThrow(/StaleBinding/)
   })
 })

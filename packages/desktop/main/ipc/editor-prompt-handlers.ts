@@ -11,7 +11,20 @@ import {
   resolveSummaries,
   type AgentRuntime,
 } from '@muses/writing-core'
+import { ArchitectOpeningContractSchema } from '@muses/writing-contracts'
+import { compileSynopsisWorkset } from '@muses/writing-agents'
+import {
+  parseHookDocument,
+  parseStoryFrameDocumentV2,
+  parseVolumeMapDocument,
+} from '@muses/writing-formats'
 import { bookManager } from '../book/book-manager'
+import { SynopsisStore } from '../book/synopsis-store'
+import { bookBibleDraftStore } from '../sessions/bookbible-draft-store'
+import {
+  isFoundationV2Content,
+  parseEditableFoundationContent,
+} from '../../shared/bookbible-draft-content.js'
 import { getPromptStore } from './prompts-handlers'
 import {
   assembleEditorPrompt,
@@ -28,6 +41,7 @@ import type {
   IpcResponse,
   RendererEvents,
 } from '../../shared/ipc-contract'
+import { validateEditorOutput } from './editor-output-guard.js'
 
 /** Single-flight registry: only one in-place editor rewrite at a time (D8). */
 const activeEditorStreams = new Map<string, AbortController>()
@@ -54,9 +68,11 @@ async function assembleForBook(
   if (!current || current.summary.bookId !== input.bookId) {
     throw new Error(`editor-prompt: no active book matching ${input.bookId}`)
   }
-  const prompt = await getPromptStore().get(input.promptId)
-  if (!prompt) {
-    throw new Error(`editor-prompt: prompt not found: ${input.promptId}`)
+  const prompt = input.promptId ? await getPromptStore().get(input.promptId) : null
+  if (input.promptId && !prompt) throw new Error(`editor-prompt: prompt not found: ${input.promptId}`)
+  const surface = input.target === 'synopsis' ? 'synopsis' : 'chapter'
+  if (prompt?.surface && prompt.surface !== surface) {
+    throw new Error(`editor-prompt: prompt ${prompt.id} belongs to ${prompt.surface}, not ${surface}`)
   }
   const source = (() => {
     if (input.target !== 'synopsis') {
@@ -74,6 +90,7 @@ async function assembleForBook(
     ) {
       throw new Error('editor-prompt: synopsis selection no longer matches the working document')
     }
+    assertSynopsisBinding(current.summary.path, input)
     return { documentText: input.documentText }
   })()
   // Project RuntimeState through the Codex read model HERE rather than handing
@@ -91,7 +108,7 @@ async function assembleForBook(
       (entry) =>
         entry.status !== 'archived' && isCodexRevealed(entry, state.worldClock.currentChapter),
     )
-  const runtimeState: AssembleRuntime = {
+  let runtimeState: AssembleRuntime = {
     characters: resolveChars(readModel, state),
     hooks: resolveHooks(readModel, state),
     // Summaries are not Codex-backed (outline/runtime path), but go through the
@@ -104,12 +121,87 @@ async function assembleForBook(
     },
     worldRules: renderCodexBookRules(revealedCodex),
   }
+  if (input.target === 'synopsis') {
+    runtimeState = compilePublicSynopsisRuntime(current.summary.path, current.summary.bookTitle, input)
+  }
   const bookRoot = current.summary.path
-  return assembleEditorPrompt({ ...input, ...source }, {
-    loadPrompt: () => ({ body: prompt.body }),
+  return assembleEditorPrompt({ ...input, ...source, surface }, {
+    loadPrompt: () => ({
+      body: prompt?.body ?? [
+        '按作者指令处理选中片段。只输出目标片段。',
+        '选区：{选区}',
+        '前文：{前文}',
+        '后文：{后文}',
+        '指令：{指令}',
+      ].join('\n'),
+    }),
     runtimeState,
     readChapterText: (chapter) => readChapterText(bookRoot, chapter),
   })
+}
+
+function assertSynopsisBinding(
+  bookRoot: string,
+  input: Extract<IpcRequest['editor-prompt:assemble'], { target: 'synopsis' }>,
+): void {
+  const draft = bookBibleDraftStore.read(bookRoot, input.draftIndex)
+  if (!draft) throw new Error(`StaleBinding: draft ${input.draftIndex} no longer exists`)
+  const activeRevision = draft.activeRevision ?? 1
+  const synopsisVersion = new SynopsisStore(bookRoot).read('pre-bible').state.activeVersion
+  if (activeRevision !== input.draftRevision || synopsisVersion !== input.synopsisVersion) {
+    throw new Error(
+      `StaleBinding: expected draft r${input.draftRevision}/synopsis v${input.synopsisVersion}, found r${activeRevision}/v${synopsisVersion}`,
+    )
+  }
+}
+
+function compilePublicSynopsisRuntime(
+  bookRoot: string,
+  bookTitle: string,
+  input: Extract<IpcRequest['editor-prompt:assemble'], { target: 'synopsis' }>,
+): AssembleRuntime {
+  const draft = bookBibleDraftStore.read(bookRoot, input.draftIndex)
+  if (!draft) throw new Error(`StaleBinding: draft ${input.draftIndex} no longer exists`)
+  const revision = draft.revisions?.find((item) => item.version === input.draftRevision)
+  const content = parseEditableFoundationContent(revision?.content ?? draft.architectOutput)
+  if (!isFoundationV2Content(content)) {
+    throw new Error('editor-prompt: synopsis editing requires a Foundation V2 revision')
+  }
+  const storyFrame = parseStoryFrameDocumentV2(content.story_frame).document
+  if ('incomplete' in storyFrame) throw new Error('editor-prompt: Story Frame is incomplete')
+  const openingVolume = parseVolumeMapDocument(content.volume_map).document.volumes[0]
+  if (!openingVolume) throw new Error('editor-prompt: opening volume is missing')
+  const openingContract = content.opening_contract
+    ? ArchitectOpeningContractSchema.parse(content.opening_contract)
+    : undefined
+  const workset = compileSynopsisWorkset({
+    bookTitle,
+    currentSynopsis: input.documentText,
+    ...(input.instruction?.trim() ? { instruction: input.instruction.trim() } : {}),
+    storyFrameDocument: storyFrame,
+    ...(openingContract ? { openingContract } : {}),
+    openingVolume,
+    codexEntries: content.codex_entries,
+    pendingHooks: parseHookDocument(content.pending_hooks).document,
+    revisionRefs: {
+      book: `book:${input.bookId}`,
+      draft: `draft:${input.draftIndex}:revision:${input.draftRevision}`,
+      synopsis: `synopsis:${input.bookId}:version:${input.synopsisVersion}`,
+    },
+  })
+  const textFor = (kinds: string[]): string => workset.items
+    .filter((item) => item.visibility === 'public' && kinds.includes(item.kind))
+    .map((item) => `${item.label}：${item.text}`)
+    .join('\n')
+  return {
+    bookBible: {
+      storyFrame: textFor(['story-frame', 'opening-promise']),
+      volumeMap: textFor(['opening-volume']),
+    },
+    publicCharacters: textFor(['codex']),
+    publicHooks: textFor(['pending-hook']),
+    worldRules: textFor(['codex']),
+  }
 }
 
 export interface EditorPromptHandlerDeps {
@@ -145,6 +237,7 @@ export function wireEditorPromptHandlers(deps: EditorPromptHandlerDeps = {}): vo
         throw new Error('editor-prompt:run: handler dependencies not configured')
       }
       const runtime = deps.buildRuntime()
+      const prompt = input.promptId ? await getPromptStore().get(input.promptId) : null
       const { streamId } = startEditorStream(input, {
         assemble: (i) => assembleForBook(i),
         resolveRoute: deps.resolveRoute,
@@ -152,6 +245,22 @@ export function wireEditorPromptHandlers(deps: EditorPromptHandlerDeps = {}): vo
         broadcast,
         genStreamId: () => genId('estream'),
         activeStreams: activeEditorStreams,
+        ...(input.target === 'synopsis'
+          ? { validateBinding: () => {
+              const current = bookManager.getCurrent()
+              if (!current || current.summary.bookId !== input.bookId) {
+                throw new Error('StaleBinding: active book changed')
+              }
+              assertSynopsisBinding(current.summary.path, input)
+            } }
+          : {}),
+        validateOutput: (output) => validateEditorOutput({
+          output,
+          documentText: input.target === 'synopsis' ? input.documentText : '',
+          selection: input.selection,
+          surface: input.target === 'synopsis' ? 'synopsis' : 'chapter',
+          applyMode: prompt?.applyMode ?? 'replace-selection',
+        }),
       })
       return { streamId }
     },

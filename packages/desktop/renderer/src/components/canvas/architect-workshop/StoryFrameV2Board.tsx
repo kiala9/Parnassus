@@ -220,6 +220,7 @@ export interface StoryFrameV2BoardProps {
   readonly document: StoryFrameBoardDocument
   readonly bookId?: string
   readonly draftIndex?: number
+  readonly draftRevision?: number
   readonly synopsis?: string
   readonly bookTitle?: string
   readonly synopsisSource?: string
@@ -348,6 +349,8 @@ const EMPTY_EDITOR_SELECTION: SelectionState = {
 function SynopsisEditorSurface(props: {
   bookId?: string
   draftIndex?: number
+  draftRevision?: number
+  synopsisVersion?: number
   value: string
   onChange?: (value: string) => void
   onPromptBusyChange?: (busy: boolean) => void
@@ -478,20 +481,27 @@ function SynopsisEditorSurface(props: {
       ) : null}
       {promptOpen && activeSelection.selRect && rewrite.state === 'idle' ? (
         <EditorPromptPanel
+          surface="synopsis"
           selectedText={activeSelection.selText}
           anchorRect={activeSelection.selRect}
           paneRect={paneRect}
           onSend={(params) => {
             const api = apiRef.current
             const selected = api?.getSelection()
-            if (!api || !selected || !props.bookId || props.draftIndex === undefined) return
+            if (
+              !api || !selected || !props.bookId || props.draftIndex === undefined
+              || props.draftRevision === undefined || props.synopsisVersion === undefined
+            ) return
             setRewriteModel(params.modelLabel)
             void rewrite.start({
               bookId: props.bookId,
               target: 'synopsis',
               draftIndex: props.draftIndex,
+              draftRevision: props.draftRevision,
+              synopsisVersion: props.synopsisVersion,
               documentText: api.getValue(),
-              promptId: params.promptId,
+              ...(params.promptId ? { promptId: params.promptId } : {}),
+              applyMode: params.applyMode,
               selection: selected.text,
               range: { from: selected.from, to: selected.to },
               ...(params.instruction ? { instruction: params.instruction } : {}),
@@ -530,6 +540,7 @@ function SynopsisPanel(props: {
   idPrefix: string
   bookId?: string
   draftIndex?: number
+  draftRevision?: number
   text: string
   bookTitle: string
   source?: string
@@ -864,6 +875,8 @@ function SynopsisPanel(props: {
           value={props.text}
           {...(props.bookId ? { bookId: props.bookId } : {})}
           {...(props.draftIndex !== undefined ? { draftIndex: props.draftIndex } : {})}
+          {...(props.draftRevision !== undefined ? { draftRevision: props.draftRevision } : {})}
+          {...(props.version !== undefined ? { synopsisVersion: props.version } : {})}
           {...(props.onChange ? { onChange: props.onChange } : {})}
           {...(props.onPromptBusyChange
             ? { onPromptBusyChange: props.onPromptBusyChange }
@@ -1544,6 +1557,7 @@ export function StoryFrameV2Board({
   document,
   bookId,
   draftIndex,
+  draftRevision,
   synopsis = '',
   bookTitle = '',
   synopsisSource,
@@ -1907,6 +1921,7 @@ export function StoryFrameV2Board({
                 bookBibleSaveError={bookBibleSaveError}
                 {...(bookId ? { bookId } : {})}
                 {...(draftIndex !== undefined ? { draftIndex } : {})}
+                {...(draftRevision !== undefined ? { draftRevision } : {})}
                 {...(synopsisSource ? { source: synopsisSource } : {})}
                 {...(synopsisVersion !== undefined ? { version: synopsisVersion } : {})}
                 {...(onSynopsisChange ? { onChange: onSynopsisChange } : {})}

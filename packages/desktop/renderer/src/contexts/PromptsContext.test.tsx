@@ -19,6 +19,7 @@ function installMockWindow(): { handlers: Handlers; listSpy: any } {
       { id: 'system-default', label: 'System Prompt', kind: 'bundled' as const, role: 'system' as const, filePath: 'bundled/system-default.md', body: 'sys' },
       { id: 'expand', label: 'Expand', kind: 'editor-preset' as const, desc: '扩写', group: '改长改短', filePath: 'editor-presets/expand.md', body: 'exp' },
       { id: 'custom-1', label: 'My Custom', kind: 'custom' as const, filePath: 'custom/custom-1.md', body: 'c' },
+      { id: 'synopsis-1', label: 'Synopsis', kind: 'editor-preset' as const, surface: 'synopsis' as const, filePath: 'synopsis-presets/synopsis-1.md', body: 's' },
     ],
     roleBindings: { system: 'system-default', plan: 'plan-mode', sideChat: 'side-chat' },
   }))
@@ -56,7 +57,7 @@ describe('PromptsProvider', () => {
     const { result } = renderHook(() => usePrompts(), { wrapper })
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(listSpy).toHaveBeenCalled()
-    expect(result.current.prompts).toHaveLength(3)
+    expect(result.current.prompts).toHaveLength(4)
   })
 
   it('refreshes on event:prompts-changed', async () => {
@@ -87,11 +88,18 @@ describe('useRolePrompts', () => {
 })
 
 describe('useEditorPresets', () => {
-  it('returns only editor-preset kind', async () => {
+  it('returns Chapter builtins and legacy custom editor presets, excluding Synopsis', async () => {
     installMockWindow()
     const { result } = renderHook(() => useEditorPresets(), { wrapper })
     await waitFor(() => expect(result.current.length).toBeGreaterThan(0))
-    expect(result.current.every((p) => p.kind === 'editor-preset')).toBe(true)
+    expect(result.current.map((p) => p.id)).toEqual(['expand', 'custom-1'])
+  })
+
+  it('returns only Synopsis presets for the Synopsis surface', async () => {
+    installMockWindow()
+    const { result } = renderHook(() => useEditorPresets('synopsis'), { wrapper })
+    await waitFor(() => expect(result.current.length).toBeGreaterThan(0))
+    expect(result.current.map((p) => p.id)).toEqual(['synopsis-1'])
   })
 })
 

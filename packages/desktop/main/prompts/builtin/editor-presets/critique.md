@@ -3,6 +3,9 @@ label: 诚实评点
 kind: editor-preset
 desc: 指出问题，不修改
 group: 自定义
+surface: chapter
+dispatch: compose
+applyMode: replace-selection
 ---
 对下面选中的段落做诚实评点，不修改原文。
 

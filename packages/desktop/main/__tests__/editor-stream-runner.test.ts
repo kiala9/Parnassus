@@ -95,7 +95,7 @@ describe('startEditorStream', () => {
     await done
     expect(events).toContainEqual([
       'event:editor-stream-done',
-      { streamId: 's1', ok: false, error: 'aborted' },
+      { streamId: 's1', ok: false, error: 'aborted', errorKind: 'aborted' },
     ])
   })
 
@@ -110,7 +110,7 @@ describe('startEditorStream', () => {
     const { done } = startEditorStream(input, deps)
     await done
     expect(events).toEqual([
-      ['event:editor-stream-done', { streamId: 's1', ok: false, error: 'no book open' }],
+      ['event:editor-stream-done', { streamId: 's1', ok: false, error: 'no book open', errorKind: 'provider' }],
     ])
     expect(deps.activeStreams.size).toBe(0)
   })
@@ -121,6 +121,77 @@ describe('startEditorStream', () => {
     )
     startEditorStream(input, deps)
     expect(() => startEditorStream(input, deps)).toThrow(/AlreadyStreaming/)
+  })
+
+  it('keeps a manually stopped partial result only after it passes the guard', async () => {
+    const { deps, events } = makeDeps(
+      (req, cb) => new Promise((_resolve, reject) => {
+        cb?.onTextDelta?.('部分')
+        req.signal?.addEventListener('abort', () => {
+          const e = new Error('aborted'); e.name = 'AbortError'; reject(e)
+        })
+      }),
+      { validateOutput: () => ({ ok: true }) },
+    )
+    const run = startEditorStream(input, deps)
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(['event:editor-stream', { streamId: 's1', delta: '部分' }])
+    })
+    stopEditorStream(run.streamId, deps.activeStreams)
+    await run.done
+    expect(events.at(-1)).toEqual(['event:editor-stream-done', { streamId: 's1', ok: true }])
+  })
+
+  it('drops provider deltas that arrive after Stop has frozen the partial result', async () => {
+    let emitLate: ((delta: string) => void) | undefined
+    const { deps, events } = makeDeps(
+      (_req, cb) => {
+        emitLate = cb?.onTextDelta
+        cb?.onTextDelta?.('部分')
+        // Deliberately ignore AbortSignal: runStreamingTurn must still settle
+        // its abort race without accepting callbacks from this orphaned run.
+        return new Promise(() => {})
+      },
+      { validateOutput: () => ({ ok: true }) },
+    )
+    const run = startEditorStream(input, deps)
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(['event:editor-stream', { streamId: 's1', delta: '部分' }])
+    })
+    stopEditorStream(run.streamId, deps.activeStreams)
+    await run.done
+    emitLate?.('迟到')
+    expect(events.filter(([channel]) => channel === 'event:editor-stream')).toEqual([
+      ['event:editor-stream', { streamId: 's1', delta: '部分' }],
+    ])
+    expect(events.at(-1)).toEqual(['event:editor-stream-done', { streamId: 's1', ok: true }])
+  })
+
+  it('classifies a guarded output failure after streaming', async () => {
+    const { deps, events } = makeDeps(async (_r, cb) => {
+      cb?.onTextDelta?.('原文')
+      return { content: '原文', sessionId: 's' } as Awaited<ReturnType<AgentRuntime['stream']>>
+    }, { validateOutput: () => ({ ok: false, message: '输出与原选区完全相同' }) })
+    await startEditorStream(input, deps).done
+    expect(events.at(-1)).toEqual(['event:editor-stream-done', {
+      streamId: 's1', ok: false, error: '输出与原选区完全相同', errorKind: 'output-guard',
+    }])
+  })
+
+  it('revalidates the Synopsis binding after provider completion', async () => {
+    let checks = 0
+    const { deps, events } = makeDeps(async (_r, cb) => {
+      cb?.onTextDelta?.('改文')
+      return { content: '改文', sessionId: 's' } as Awaited<ReturnType<AgentRuntime['stream']>>
+    }, { validateBinding: () => {
+      checks += 1
+      if (checks === 2) throw new Error('StaleBinding: synopsis version changed')
+    } })
+    await startEditorStream(input, deps).done
+    expect(events.at(-1)).toEqual(['event:editor-stream-done', {
+      streamId: 's1', ok: false, error: 'StaleBinding: synopsis version changed',
+      errorKind: 'stale-binding',
+    }])
   })
 })
 

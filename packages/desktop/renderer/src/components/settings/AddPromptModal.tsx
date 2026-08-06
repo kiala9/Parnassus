@@ -17,10 +17,14 @@ export function AddPromptModal({ open, onClose, onCreated }: AddPromptModalProps
   const [role, setRole] = useState<'system' | 'plan' | 'sideChat'>('system')
   const [desc, setDesc] = useState('')
   const [group, setGroup] = useState('自定义')
+  const [surface, setSurface] = useState<'chapter' | 'synopsis'>('chapter')
+  const [dispatch, setDispatch] = useState<'rewrite' | 'compose'>('rewrite')
+  const [applyMode, setApplyMode] = useState<'replace-selection' | 'insert-after-selection'>('replace-selection')
 
   useEffect(() => {
     if (!open) {
       setKind('editor-preset'); setLabel(''); setBody(''); setRole('system'); setDesc(''); setGroup('自定义')
+      setSurface('chapter'); setDispatch('rewrite'); setApplyMode('replace-selection')
     }
   }, [open])
 
@@ -50,6 +54,9 @@ export function AddPromptModal({ open, onClose, onCreated }: AddPromptModalProps
           body,
           ...(desc.trim() ? { desc: desc.trim() } : {}),
           ...(group.trim() ? { group: group.trim() } : {}),
+          surface,
+          dispatch,
+          applyMode,
         })
     onCreated?.(created.id)
     onClose()
@@ -94,6 +101,9 @@ export function AddPromptModal({ open, onClose, onCreated }: AddPromptModalProps
                 Group
                 <input value={group} onChange={(e) => setGroup(e.target.value)} placeholder="改长改短 / 改写 / 自定义" />
               </label>
+              <label>Surface<select value={surface} onChange={(e) => setSurface(e.target.value as 'chapter' | 'synopsis')}><option value="chapter">Chapter</option><option value="synopsis">Synopsis</option></select></label>
+              <label>Dispatch<select value={dispatch} onChange={(e) => setDispatch(e.target.value as 'rewrite' | 'compose')}><option value="rewrite">Rewrite</option><option value="compose">Composer</option></select></label>
+              <label>Apply mode<select value={applyMode} onChange={(e) => setApplyMode(e.target.value as 'replace-selection' | 'insert-after-selection')}><option value="replace-selection">Replace selection</option><option value="insert-after-selection">Insert after selection</option></select></label>
             </>
           )}
           <label>

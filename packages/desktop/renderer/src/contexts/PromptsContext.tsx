@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Prompt, PromptMeta, RoleBindings } from '../../../shared/ipc-contract'
+import type { Prompt, PromptMeta, PromptSurface, RoleBindings } from '../../../shared/ipc-contract'
 
 export interface PromptsContextValue {
   prompts: Prompt[]
@@ -7,7 +7,7 @@ export interface PromptsContextValue {
   loading: boolean
   error: string | null
   refresh: () => Promise<void>
-  update: (id: string, body: string, metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>>) => Promise<Prompt>
+  update: (id: string, body: string, metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group' | 'surface' | 'dispatch' | 'applyMode'>>) => Promise<Prompt>
   addCustom: (input: {
     kind: 'role' | 'editor-preset'
     label: string
@@ -15,6 +15,9 @@ export interface PromptsContextValue {
     role?: 'system' | 'plan' | 'sideChat'
     desc?: string
     group?: string
+    surface?: PromptSurface
+    dispatch?: 'rewrite' | 'compose'
+    applyMode?: 'replace-selection' | 'insert-after-selection'
   }) => Promise<Prompt>
   deleteCustom: (id: string) => Promise<void>
   reset: (id: string) => Promise<Prompt>
@@ -117,12 +120,19 @@ export function usePrompts(): PromptsContextValue {
 
 export function useRolePrompts(): Prompt[] {
   const { prompts } = usePrompts()
-  return useMemo(() => prompts.filter((p) => p.kind !== 'editor-preset'), [prompts])
+  return useMemo(() => prompts.filter((p) => !p.surface && p.kind !== 'editor-preset' && (p.kind === 'bundled' || Boolean(p.role))), [prompts])
 }
 
-export function useEditorPresets(): Prompt[] {
+export function useEditorPresets(surface: PromptSurface = 'chapter'): Prompt[] {
   const { prompts } = usePrompts()
-  return useMemo(() => prompts.filter((p) => p.kind === 'editor-preset'), [prompts])
+  return useMemo(
+    () => prompts.filter((p) => {
+      const effectiveSurface = p.surface
+        ?? (p.kind === 'editor-preset' || (p.kind === 'custom' && !p.role) ? 'chapter' : undefined)
+      return effectiveSurface === surface && !p.role
+    }),
+    [prompts, surface],
+  )
 }
 
 export function useRoleBindings(): RoleBindings {

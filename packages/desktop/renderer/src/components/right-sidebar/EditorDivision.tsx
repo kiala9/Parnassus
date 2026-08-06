@@ -22,7 +22,7 @@ import { useEditorRewrite } from '../../hooks/use-editor-rewrite'
 import { useChapterAudit } from '../../hooks/use-chapter-audit'
 import { AuditEyeMenu } from './AuditEyeMenu'
 import { AuditCommentCard } from './AuditCommentCard'
-import type { IpcRequest, Prompt } from '../../../../shared/ipc-contract'
+import type { IpcRequest, PromptApplyMode } from '../../../../shared/ipc-contract'
 import { useEditorPresets } from '../../contexts/PromptsContext'
 
 export interface EditorDivisionProps {
@@ -52,30 +52,6 @@ function stripExtractSuffix(relPath: string): string {
 }
 
 const EMPTY: SelectionState = { selRect: null, selText: '', selRects: [] }
-
-function editorPromptDispatch(prompt: Prompt | undefined): 'rewrite' | 'compose' {
-  // Explicit dispatch frontmatter wins; otherwise infer from id/label/desc.
-  if (prompt?.dispatch === 'compose' || prompt?.dispatch === 'rewrite') {
-    return prompt.dispatch
-  }
-
-  const id = prompt?.id.toLowerCase() ?? ''
-  const label = prompt?.label ?? ''
-  const desc = prompt?.desc ?? ''
-
-  if (
-    id === 'critique' ||
-    id === 'continue' ||
-    label.includes('评点') ||
-    label.includes('续写') ||
-    desc.includes('不修改') ||
-    desc.includes('接着')
-  ) {
-    return 'compose'
-  }
-
-  return 'rewrite'
-}
 
 export function EditorDivision({ bookId }: EditorDivisionProps) {
   const { tabs, activeTabId, closeTab, setActive } = useEditorTabsContext()
@@ -391,14 +367,16 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
   }, [])
 
   const handleSendPrompt = async (params: {
-    promptId: string
+    promptId?: string
     instruction: string
     attach: string[]
+    dispatch: 'rewrite' | 'compose'
+    applyMode: PromptApplyMode
     modelOverride?: string
     modelLabel?: string
   }) => {
-    const activePreset = presets.find((p) => p.id === params.promptId)
-    const isRewrite = editorPromptDispatch(activePreset) === 'rewrite'
+    const activePreset = params.promptId ? presets.find((p) => p.id === params.promptId) : undefined
+    const isRewrite = params.dispatch === 'rewrite'
 
     if (isRewrite) {
       if (editorApiRef.current && activeTab && bookId) {
@@ -409,7 +387,8 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           const startParams = {
             bookId,
             chapter: chapterNum,
-            promptId: params.promptId,
+            ...(params.promptId ? { promptId: params.promptId } : {}),
+            applyMode: params.applyMode,
             selection: sel.text,
             range: { from: sel.from, to: sel.to },
             ...(params.instruction ? { instruction: params.instruction } : {}),
@@ -430,11 +409,12 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
           try {
             const assembleParams = {
               bookId,
-              promptId: params.promptId,
+              ...(params.promptId ? { promptId: params.promptId } : {}),
               chapter: chapterNum,
               selection: selectionText,
               ...(rangeVal ? { range: rangeVal } : {}),
               ...(params.instruction ? { instruction: params.instruction } : {}),
+              attach: params.attach,
             }
             const assembled = await window.muses.editorPrompt.assemble(assembleParams)
             
@@ -445,7 +425,7 @@ export function EditorDivision({ bookId }: EditorDivisionProps) {
                 bookId,
                 chapter: chapterNum,
                 range: rangeVal,
-                promptLabel: activePreset?.label || params.promptId,
+                promptLabel: activePreset?.label || '自定义指令',
               }
             })
             window.dispatchEvent(event)

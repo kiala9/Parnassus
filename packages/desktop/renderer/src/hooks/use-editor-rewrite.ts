@@ -1,21 +1,29 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { CodeEditorApi } from '../components/right-sidebar/CodeEditor'
+import type { PromptApplyMode } from '../../../shared/ipc-contract'
 
 export type RewriteState = 'idle' | 'streaming' | 'done' | 'error'
 
 interface RewriteRequestBase {
   bookId: string
-  promptId: string
+  promptId?: string
   selection: string
   range: { from: number; to: number }
   instruction?: string
   attach?: string[]
   modelOverride?: string
+  applyMode?: PromptApplyMode
 }
 
 export type StartRewriteParams = RewriteRequestBase & (
   | { target?: 'chapter'; chapter: number }
-  | { target: 'synopsis'; draftIndex: number; documentText: string }
+  | {
+      target: 'synopsis'
+      draftIndex: number
+      draftRevision: number
+      synopsisVersion: number
+      documentText: string
+    }
 )
 
 /** The doc span the rewrite is bound to. During streaming `to` grows with each
@@ -50,6 +58,7 @@ export function useEditorRewrite({
 
   const originalTextRef = useRef<string>('')
   const fromRef = useRef<number>(0)
+  const outputFromRef = useRef<number>(0)
   // Current end of the written region (= insertion cursor). Equals the original
   // selection end until the first delta deletes it.
   const writtenToRef = useRef<number>(0)
@@ -59,8 +68,10 @@ export function useEditorRewrite({
   // reverting in that case would *insert* a duplicate (the old bug).
   const wroteRef = useRef<boolean>(false)
   const streamIdRef = useRef<string | null>(null)
+  const acceptingDeltasRef = useRef<boolean>(false)
   const stoppedRef = useRef<boolean>(false)
   const currentParamsRef = useRef<StartRewriteParams | null>(null)
+  const applyModeRef = useRef<PromptApplyMode>('replace-selection')
   // RX: the live rewrite's trace id, registered lazily (first toggle) or at
   // accept. Removed on reject/retry so only accepted rewrites leave a trace.
   const rxLiveIdRef = useRef<string | null>(null)
@@ -80,10 +91,15 @@ export function useEditorRewrite({
       rxLiveIdRef.current = null
       originalTextRef.current = params.selection
       fromRef.current = params.range.from
+      applyModeRef.current = params.applyMode ?? 'replace-selection'
+      outputFromRef.current = applyModeRef.current === 'insert-after-selection'
+        ? params.range.to
+        : params.range.from
       writtenToRef.current = params.range.to
       isFirstDeltaRef.current = true
       wroteRef.current = false
       stoppedRef.current = false
+      acceptingDeltasRef.current = true
       streamIdRef.current = null
       currentParamsRef.current = params
       setRegion({ from: params.range.from, to: params.range.to })
@@ -95,10 +111,12 @@ export function useEditorRewrite({
             ? {
                 target: 'synopsis' as const,
                 draftIndex: params.draftIndex,
+                draftRevision: params.draftRevision,
+                synopsisVersion: params.synopsisVersion,
                 documentText: params.documentText,
               }
             : { chapter: params.chapter }),
-          promptId: params.promptId,
+          ...(params.promptId ? { promptId: params.promptId } : {}),
           selection: params.selection,
           range: params.range,
           ...(params.instruction ? { instruction: params.instruction } : {}),
@@ -108,6 +126,7 @@ export function useEditorRewrite({
         const res = await window.muses.editorPrompt.run(runParams)
         streamIdRef.current = res.streamId
       } catch (err) {
+        acceptingDeltasRef.current = false
         setState('error')
         setError(err instanceof Error ? err.message : String(err))
       }
@@ -119,6 +138,7 @@ export function useEditorRewrite({
     const sId = streamIdRef.current
     if (!sId) return
     stoppedRef.current = true
+    acceptingDeltasRef.current = false
     try {
       await window.muses.editorPrompt.stop(sId)
     } catch {
@@ -138,8 +158,13 @@ export function useEditorRewrite({
   // insert the original at `from` on top of the untouched selection → duplicate.
   const revertToOriginal = useCallback(() => {
     if (!editorApi || !wroteRef.current) return
-    editorApi.replaceRange(fromRef.current, writtenToRef.current, originalTextRef.current)
-    writtenToRef.current = fromRef.current + originalTextRef.current.length
+    if (applyModeRef.current === 'insert-after-selection') {
+      editorApi.replaceRange(outputFromRef.current, writtenToRef.current, '')
+      writtenToRef.current = outputFromRef.current
+    } else {
+      editorApi.replaceRange(fromRef.current, writtenToRef.current, originalTextRef.current)
+      writtenToRef.current = fromRef.current + originalTextRef.current.length
+    }
     wroteRef.current = false
   }, [editorApi])
 
@@ -150,6 +175,7 @@ export function useEditorRewrite({
     setView('new')
     setRevealStarted(false)
     streamIdRef.current = null
+    acceptingDeltasRef.current = false
     // Collapse the leftover selection (the streamed/reverted span stays selected
     // after a rewrite) so the selection toolbar doesn't linger when we go idle.
     editorApi?.collapseSelection()
@@ -163,9 +189,9 @@ export function useEditorRewrite({
     const id = `rx-rewrite-${++rxTraceSeq}`
     editorApi.addRxTrace({
       id,
-      from: fromRef.current,
+      from: outputFromRef.current,
       to: writtenToRef.current,
-      oldText: originalTextRef.current,
+      oldText: applyModeRef.current === 'insert-after-selection' ? '' : originalTextRef.current,
     })
     rxLiveIdRef.current = id
     return id
@@ -218,12 +244,19 @@ export function useEditorRewrite({
 
   useEffect(() => {
     const offStream = window.muses?.events?.onEditorStream?.((payload) => {
-      if (payload.streamId !== streamIdRef.current || !editorApi) return
+      if (
+        payload.streamId !== streamIdRef.current
+        || !acceptingDeltasRef.current
+        || !editorApi
+      ) return
 
       if (isFirstDeltaRef.current) {
-        // First delta: delete the original selection, then stream in its place.
-        editorApi.replaceRange(fromRef.current, writtenToRef.current, '')
-        writtenToRef.current = fromRef.current
+        if (applyModeRef.current === 'replace-selection') {
+          editorApi.replaceRange(fromRef.current, writtenToRef.current, '')
+          writtenToRef.current = fromRef.current
+        } else {
+          writtenToRef.current = outputFromRef.current
+        }
         isFirstDeltaRef.current = false
         wroteRef.current = true
         setRevealStarted(true)
@@ -232,13 +265,14 @@ export function useEditorRewrite({
       const at = writtenToRef.current
       editorApi.replaceRange(at, at, payload.delta)
       writtenToRef.current = at + payload.delta.length
-      setRegion({ from: fromRef.current, to: writtenToRef.current })
+      setRegion({ from: outputFromRef.current, to: writtenToRef.current })
     })
 
     const offDone = window.muses?.events?.onEditorStreamDone?.((payload) => {
       if (payload.streamId !== streamIdRef.current) return
+      acceptingDeltasRef.current = false
 
-      if (payload.ok || stoppedRef.current || payload.error === 'aborted') {
+      if (payload.ok) {
         // Success/stop: atomically leave the ink phase and enter temporary review.
         ensureLiveTrace()
         setState('done')

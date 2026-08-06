@@ -322,6 +322,13 @@ export interface ArchitectWorkshopProps {
   synopsisSource?: SynopsisVersionSource
 }
 
+export function synopsisPromptBlocksSectionToggle(
+  field: DraftEditableField,
+  synopsisPromptBusy: boolean,
+): boolean {
+  return field === 'storyFrame' && synopsisPromptBusy
+}
+
 const SECTION_LABELS: Readonly<Record<WorkshopSectionId, string>> = {
   synopsis: '作品简介',
   storyFrame: 'Story Frame',
@@ -1561,6 +1568,10 @@ function ArchitectWorkshopBody({
   }
 
   const handleToggleEdit = (field: DraftEditableField) => {
+    // A Synopsis Prompt owns a temporary working-text transaction until the
+    // author accepts or restores it. Do not let the section pencil bypass that
+    // review (including error/guard states) and persist provisional text.
+    if (synopsisPromptBlocksSectionToggle(field, synopsisPromptBusy)) return
     if (
       field === 'codexEntries'
       && codexRepairRaw === null
@@ -3676,6 +3687,7 @@ function ArchitectWorkshopBody({
                     isRunning
                     || finalizedBookBibleLocked
                     || viewerRevision !== (activeDraft.activeRevision ?? 1)
+                    || synopsisPromptBlocksSectionToggle(field, synopsisPromptBusy)
                     || (
                       field === 'storyFrame'
                       && synopsisEditState?.saveStatus === 'saving'
@@ -3704,6 +3716,7 @@ function ArchitectWorkshopBody({
                               document={displayDocument}
                               bookId={bookId}
                               draftIndex={activeDraft.index}
+                              draftRevision={activeDraft.activeRevision ?? 1}
                               synopsis={displayedSynopsis}
                               bookTitle={bookTitle}
                               synopsisSource={synopsisSourceLabel}

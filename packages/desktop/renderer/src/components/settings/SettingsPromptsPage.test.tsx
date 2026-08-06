@@ -36,12 +36,12 @@ const wrap = (ctx: PromptsContextValue) => (
 )
 
 describe('SettingsPromptsPage', () => {
-  it('renders 3 groups: Bundled, Editor Presets, Custom', () => {
+  it('renders Chapter, Synopsis, and Role prompt groups', () => {
     render(wrap(makeCtx()))
     const sidebar = document.querySelector('.prom-list')
-    expect(sidebar?.textContent).toContain('Bundled')
-    expect(sidebar?.textContent).toContain('Editor Presets')
-    expect(sidebar?.textContent).toContain('Custom')
+    expect(sidebar?.textContent).toContain('Chapter Presets')
+    expect(sidebar?.textContent).toContain('Synopsis Presets')
+    expect(sidebar?.textContent).toContain('Role Prompts')
   })
 
   it('lists prompts grouped by kind', () => {

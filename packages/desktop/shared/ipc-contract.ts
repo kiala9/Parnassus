@@ -472,6 +472,9 @@ export type OrchestratorDispatchResult =
 
 // ── P4-3 prompts ────────────────────────────────────────────────────────────
 
+export type PromptSurface = 'chapter' | 'synopsis'
+export type PromptApplyMode = 'replace-selection' | 'insert-after-selection'
+
 export interface PromptMeta {
   id: string
   label: string
@@ -479,8 +482,11 @@ export interface PromptMeta {
   role?: 'system' | 'plan' | 'sideChat'
   desc?: string
   group?: string
-  /** Editor-preset routing: 'compose' → composer pipeline, 'rewrite' → in-place
-   *  rewrite. Optional; when absent the renderer infers from id/label/desc. */
+  /** Explicit editor surface. Legacy prompts are normalized by PromptStore. */
+  surface?: PromptSurface
+  /** Explicit application semantics for in-place rewrites. */
+  applyMode?: PromptApplyMode
+  /** Editor-preset routing: 'compose' → composer pipeline, 'rewrite' → in-place rewrite. */
   dispatch?: 'rewrite' | 'compose'
   filePath: string                       // relative path under prompts root, e.g. 'bundled/system-default.md'
 }
@@ -1126,19 +1132,21 @@ export type EditorPromptDocumentTarget =
   | {
       target: 'synopsis'
       draftIndex: number
+      draftRevision: number
+      synopsisVersion: number
       documentText: string
     }
 
 export type EditorPromptAssembleInput = EditorPromptDocumentTarget & {
   bookId: string
-  promptId: string
+  promptId?: string
   selection: string
   range?: { from: number; to: number }
   instruction?: string
+  attach?: string[]
 }
 
 export type EditorPromptRunInput = EditorPromptAssembleInput & {
-  attach?: string[]
   modelOverride?: string
 }
 
@@ -1199,8 +1207,8 @@ export interface IpcRequest {
   'prompts:list':                  undefined
   'prompts:list-templates':        undefined
   'prompts:get':                   { id: string }
-  'prompts:update':                { id: string; body: string; metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>> }
-  'prompts:add-custom':            { kind: 'role' | 'editor-preset'; label: string; body: string; role?: 'system' | 'plan' | 'sideChat'; desc?: string; group?: string }
+  'prompts:update':                { id: string; body: string; metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group' | 'surface' | 'dispatch' | 'applyMode'>> }
+  'prompts:add-custom':            { kind: 'role' | 'editor-preset'; label: string; body: string; role?: 'system' | 'plan' | 'sideChat'; desc?: string; group?: string; surface?: PromptSurface; dispatch?: 'rewrite' | 'compose'; applyMode?: PromptApplyMode }
   'prompts:delete-custom':         { id: string }
   'prompts:reset':                 { id: string }
   'prompts:read-revisions':        { promptId: string }
@@ -2390,7 +2398,8 @@ export interface RendererEvents {
   'event:editor-stream-done': {
     streamId: string
     ok: boolean
-    error?: string   // 'aborted' on user stop; LLM error message on failure
+    error?: string
+    errorKind?: 'provider' | 'output-guard' | 'stale-binding' | 'aborted'
   }
 
   // ── Pipeline streaming (P6-3a) ───────────────────────────────

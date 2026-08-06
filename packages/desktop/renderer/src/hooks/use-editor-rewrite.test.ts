@@ -101,6 +101,8 @@ describe('useEditorRewrite — Synopsis target', () => {
         bookId: 'book-1',
         target: 'synopsis',
         draftIndex: 3,
+        draftRevision: 2,
+        synopsisVersion: 3,
         documentText: '简介旧文和结尾',
         promptId: 'polish-selection',
         selection: '旧文',
@@ -112,6 +114,8 @@ describe('useEditorRewrite — Synopsis target', () => {
       bookId: 'book-1',
       target: 'synopsis',
       draftIndex: 3,
+      draftRevision: 2,
+      synopsisVersion: 3,
       documentText: '简介旧文和结尾',
       promptId: 'polish-selection',
       selection: '旧文',
@@ -127,6 +131,55 @@ describe('useEditorRewrite — Synopsis target', () => {
     act(() => result.current.accept())
     expect(result.current.state).toBe('idle')
     expect((window.muses as unknown as { pipeline?: unknown }).pipeline).toBeUndefined()
+  })
+
+  it('keeps the anchor and inserts deltas after it, then reject removes only inserted text', async () => {
+    const editorApi = mockApi()
+    const stream = stubMusesStream()
+    const { result } = renderHook(() => useEditorRewrite({
+      editorApi, bookId: 'book-1', chapter: null,
+    }))
+    await act(async () => result.current.start({
+      bookId: 'book-1', target: 'synopsis', draftIndex: 3,
+      draftRevision: 2, synopsisVersion: 3,
+      documentText: '开端锚点结尾', selection: '锚点', range: { from: 2, to: 4 },
+      promptId: 'continue-after', applyMode: 'insert-after-selection',
+    }))
+    expect(result.current.region).toEqual({ from: 2, to: 4 })
+    act(() => {
+      stream.emitDelta('新')
+      stream.emitDelta('文')
+      stream.emitDone()
+    })
+    expect(editorApi.replaceRange).toHaveBeenNthCalledWith(1, 4, 4, '新')
+    expect(editorApi.replaceRange).toHaveBeenNthCalledWith(2, 5, 5, '文')
+    expect(editorApi.addRxTrace).toHaveBeenCalledWith(expect.objectContaining({
+      from: 4, to: 6, oldText: '',
+    }))
+    act(() => result.current.reject())
+    expect(editorApi.replaceRange).toHaveBeenLastCalledWith(4, 6, '')
+  })
+
+  it('ignores deltas that arrive after the stream has entered review', async () => {
+    const editorApi = mockApi()
+    const stream = stubMusesStream()
+    const { result } = renderHook(() => useEditorRewrite({
+      editorApi, bookId: 'book-1', chapter: null,
+    }))
+    await act(async () => result.current.start({
+      bookId: 'book-1', target: 'synopsis', draftIndex: 3,
+      draftRevision: 2, synopsisVersion: 3,
+      documentText: '开端旧文结尾', selection: '旧文', range: { from: 2, to: 4 },
+      promptId: 'preserve-facts',
+    }))
+    act(() => {
+      stream.emitDelta('改文')
+      stream.emitDone()
+      stream.emitDelta('迟到')
+    })
+    expect(result.current.state).toBe('done')
+    expect(editorApi.replaceRange).toHaveBeenCalledTimes(2)
+    expect(editorApi.replaceRange).not.toHaveBeenCalledWith(4, 4, '迟到')
   })
 })
 

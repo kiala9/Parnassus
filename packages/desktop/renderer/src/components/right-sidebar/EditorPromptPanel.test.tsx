@@ -141,12 +141,17 @@ describe('EditorPromptPanel', () => {
     expect(modelOption).toHaveTextContent('当前默认')
 
     // Trigger send
+    fireEvent.change(screen.getByPlaceholderText('描述你想对这段做什么…'), {
+      target: { value: '压紧节奏' },
+    })
     const sendButton = screen.getByTitle('发送指令')
     fireEvent.click(sendButton)
 
     expect(onSend).toHaveBeenCalledWith(
       expect.objectContaining({
-        promptId: 'custom',
+        instruction: '压紧节奏',
+        dispatch: 'rewrite',
+        applyMode: 'replace-selection',
         attach: expect.arrayContaining(['storySoFar', 'characters', 'hooks', 'bible']),
         // The effective model name is surfaced so the responding bar can show it;
         // with no override that is the default model.

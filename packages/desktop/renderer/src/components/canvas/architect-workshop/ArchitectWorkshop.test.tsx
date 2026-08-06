@@ -40,7 +40,10 @@ import {
 } from '../../../hooks/useWorkshopAuditTab'
 import { RightSidebarProvider } from '../../../hooks/use-right-sidebar'
 import { getBookBibleClientSessionId } from '../../../hooks/use-draft-autosave'
-import { ArchitectWorkshop } from './ArchitectWorkshop'
+import {
+  ArchitectWorkshop,
+  synopsisPromptBlocksSectionToggle,
+} from './ArchitectWorkshop'
 import { MarkerRevisionProvider, useMarkerRevision } from './MarkerRevisionContext'
 import { runWorkshopDirtyGuard } from '../outline-workshop/workshop-dirty-registry'
 
@@ -1954,6 +1957,12 @@ describe('ArchitectWorkshop independent synopsis persistence', () => {
     }))
     expect(pipeline.saveManualBookBibleEdit).not.toHaveBeenCalled()
     expect(await within(container).findByText('独立编辑中待保存的简介')).toBeInTheDocument()
+  })
+
+  it('keeps the Story Frame section locked until a Synopsis Prompt is resolved', () => {
+    expect(synopsisPromptBlocksSectionToggle('storyFrame', true)).toBe(true)
+    expect(synopsisPromptBlocksSectionToggle('storyFrame', false)).toBe(false)
+    expect(synopsisPromptBlocksSectionToggle('codexEntries', true)).toBe(false)
   })
 
   it('waits for an already-started formal Synopsis save before confirmed discard cleans the sidecar', async () => {

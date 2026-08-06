@@ -7,6 +7,7 @@ import {
 import {
   assembleEditorPrompt,
   DEFAULT_EDITOR_SYSTEM,
+  DEFAULT_SYNOPSIS_SYSTEM,
   type AssembleDeps,
   type AssembleRuntime,
 } from '../prompts/assembler'
@@ -97,6 +98,7 @@ describe('assembleEditorPrompt', () => {
       promptId: 'p',
       bookId: 'b',
       documentText,
+      surface: 'synopsis',
       selection: '这是简介选区',
       range: {
         from: documentText.indexOf('这是简介选区'),
@@ -107,6 +109,20 @@ describe('assembleEditorPrompt', () => {
     expect(r.user).toContain('简介前文。')
     expect(r.user).toContain('选：这是简介选区')
     expect(r.user).toContain('简介后文。')
+    expect(r.system).toBe(DEFAULT_SYNOPSIS_SYSTEM)
+  })
+
+  it('lets Attach independently remove optional context while keeping the working Synopsis', () => {
+    const documentText = '当前简介全文'
+    const r = assembleEditorPrompt({
+      bookId: 'b', surface: 'synopsis', documentText,
+      selection: '简介', attach: ['hooks'],
+    }, deps('全文：{简介全文}\n角色：{相关角色}\n钩子：{相关钩子}\n设定：{世界观}'))
+    expect(r.user).toContain('全文：当前简介全文')
+    expect(r.user).toContain('钩子：神秘玉佩')
+    expect(r.user).toContain('角色：\n')
+    expect(r.user).toContain('设定：')
+    expect(r.user).not.toContain('修真世界')
   })
 
   it('preserves unknown placeholders verbatim', () => {

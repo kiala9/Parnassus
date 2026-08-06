@@ -3,6 +3,9 @@ label: 续写一段
 kind: editor-preset
 desc: 接着这段往下写
 group: 自定义
+surface: chapter
+dispatch: compose
+applyMode: replace-selection
 ---
 接着下面选中的段落往下续写一段。
 

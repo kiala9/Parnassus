@@ -20,6 +20,13 @@ import {
 export const DEFAULT_EDITOR_SYSTEM =
   '你是一位资深中文小说编辑，精通中文网络小说的写作与润色。请严格按照下面给出的具体任务处理选中的文字，保留原文的人称、时态、语气与风格。按任务的输出要求作答，不要添加与任务无关的前后缀或寒暄。'
 
+export const DEFAULT_SYNOPSIS_SYSTEM = [
+  '你正在局部编辑中文小说的作品简介。输出只能是目标片段，不得附带解释、标题、代码围栏或策划术语。',
+  '严格保留已给出的事实，不新增人物、能力、代价、时限、剧透或秘密信息。',
+  '保持面向读者的文案口吻，避免设定表、分析报告和套路问句。',
+  '若任务要求插入，输出不得重复所选锚点。',
+].join('')
+
 export interface AssembleHook {
   status?: string
   description?: string
@@ -50,21 +57,26 @@ export interface AssembleRuntime {
    * unit-testable without Electron.
    */
   worldRules?: string
+  /** Synopsis workset projections, already filtered to public material. */
+  publicCharacters?: string
+  publicHooks?: string
 }
 
 export interface AssembleInput {
-  promptId: string
+  promptId?: string
   bookId: string
   chapter?: number
+  surface?: 'chapter' | 'synopsis'
   /** Renderer-owned working document for non-chapter prompt surfaces. */
   documentText?: string
   selection: string
   range?: { from: number; to: number }
   instruction?: string
+  attach?: string[]
 }
 
 export interface AssembleDeps {
-  loadPrompt(promptId: string): { body: string; system?: string }
+  loadPrompt(promptId?: string): { body: string; system?: string }
   runtimeState: AssembleRuntime | null
   readChapterText(chapter: number): string
   /** chars of surrounding prose for {前文}/{后文}. Default 500. */
@@ -97,7 +109,7 @@ export function assembleEditorPrompt(
   const system =
     prompt.system && prompt.system.trim().length > 0
       ? prompt.system
-      : DEFAULT_EDITOR_SYSTEM
+      : input.surface === 'synopsis' ? DEFAULT_SYNOPSIS_SYSTEM : DEFAULT_EDITOR_SYSTEM
 
   const rt = deps.runtimeState
   const span = deps.contextChars ?? 500
@@ -143,17 +155,20 @@ export function assembleEditorPrompt(
     .filter((x) => x.length > 0)
     .join('\n\n')
 
+  const attach = new Set(input.attach ?? ['storySoFar', 'characters', 'hooks', 'bible'])
+  const include = (key: string, value: string): string => attach.has(key) ? value : ''
   const values: Record<string, string> = {
     选区: input.selection,
     指令: input.instruction ?? '',
     前文: before,
     后文: after,
-    前情: storySoFar,
-    相关角色: matched.map(renderCharacter).join('\n'),
-    相关钩子: relatedHooks,
-    世界观: world,
-    '世界观.框架': frame,
-    '世界观.规则': rules,
+    简介全文: fullText,
+    前情: include('storySoFar', storySoFar),
+    相关角色: include('characters', rt?.publicCharacters ?? matched.map(renderCharacter).join('\n')),
+    相关钩子: include('hooks', rt?.publicHooks ?? relatedHooks),
+    世界观: include('bible', world),
+    '世界观.框架': include('bible', frame),
+    '世界观.规则': include('bible', rules),
   }
 
   const user = prompt.body.replace(/\{([^{}]+)\}/g, (m, key: string) =>

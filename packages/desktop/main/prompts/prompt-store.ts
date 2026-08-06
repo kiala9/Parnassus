@@ -3,7 +3,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
-import type { Prompt, PromptMeta } from '../../shared/ipc-contract'
+import type { Prompt, PromptApplyMode, PromptMeta, PromptSurface } from '../../shared/ipc-contract'
 
 // ── frontmatter parser (intentionally tiny) ─────────────────────────────────
 
@@ -33,12 +33,19 @@ export function serializeWithFrontmatter(meta: Record<string, string | undefined
 
 const BUNDLED_DIR = 'bundled'
 const EDITOR_DIR = 'editor-presets'
+const SYNOPSIS_DIR = 'synopsis-presets'
 const CUSTOM_DIR = 'custom'
 // Records the builtin content hash that was last seeded for each file, so init()
 // can re-seed builtin presets the user has NOT modified when the packaged builtin
 // changes — without clobbering edits or re-creating deletes. Lives at the prompts
 // root (outside the bundled/editor/custom dirs so it is never loaded as a prompt).
 const SEED_MANIFEST = '.seed-manifest.json'
+
+interface SeedManifestV2 {
+  schemaVersion: 2
+  files: Record<string, string>
+  tombstones: string[]
+}
 
 function hashContent(content: string): string {
   return createHash('sha1').update(content, 'utf-8').digest('hex')
@@ -64,9 +71,11 @@ export function createPromptStore(options: PromptStoreOptions) {
     if (!promptsExists) {
       mkdirSync(path.join(promptsRoot, BUNDLED_DIR), { recursive: true })
       mkdirSync(path.join(promptsRoot, EDITOR_DIR), { recursive: true })
+      mkdirSync(path.join(promptsRoot, SYNOPSIS_DIR), { recursive: true })
       mkdirSync(path.join(promptsRoot, CUSTOM_DIR), { recursive: true })
       copyDir(path.join(options.builtinDir, BUNDLED_DIR), path.join(promptsRoot, BUNDLED_DIR))
       copyDir(path.join(options.builtinDir, EDITOR_DIR), path.join(promptsRoot, EDITOR_DIR))
+      copyDir(path.join(options.builtinDir, SYNOPSIS_DIR), path.join(promptsRoot, SYNOPSIS_DIR))
       writeManifest(buildBuiltinManifest())
     } else {
       // Ensure custom dir exists even on partial install
@@ -79,7 +88,7 @@ export function createPromptStore(options: PromptStoreOptions) {
 
   function builtinFiles(): Array<{ relPath: string; abs: string }> {
     const out: Array<{ relPath: string; abs: string }> = []
-    for (const dir of [BUNDLED_DIR, EDITOR_DIR]) {
+    for (const dir of [BUNDLED_DIR, EDITOR_DIR, SYNOPSIS_DIR]) {
       const absDir = path.join(options.builtinDir, dir)
       if (!existsSync(absDir)) continue
       for (const name of readdirSync(absDir)) {
@@ -94,54 +103,87 @@ export function createPromptStore(options: PromptStoreOptions) {
     return path.join(promptsRoot, SEED_MANIFEST)
   }
 
-  function readManifest(): Record<string, string> {
-    if (!existsSync(manifestPath())) return {}
+  function readManifest(): SeedManifestV2 {
+    if (!existsSync(manifestPath())) return { schemaVersion: 2, files: {}, tombstones: [] }
     try {
       const parsed = JSON.parse(readFileSync(manifestPath(), 'utf-8'))
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
+      if (parsed?.schemaVersion === 2 && parsed.files && Array.isArray(parsed.tombstones)) {
+        return parsed as SeedManifestV2
+      }
+      // V1 was a plain relPath -> hash record. Missing files in the two legacy
+      // namespaces are durable user deletes; the new Synopsis namespace is not,
+      // so it can seed during this migration.
+      const files = parsed && typeof parsed === 'object' ? parsed as Record<string, string> : {}
+      const tombstones = builtinFiles()
+        .map((item) => item.relPath)
+        .filter((relPath) =>
+          (relPath.startsWith(`${BUNDLED_DIR}/`) || relPath.startsWith(`${EDITOR_DIR}/`))
+          && files[relPath] === undefined
+          && !existsSync(path.join(promptsRoot, relPath)),
+        )
+      return {
+        schemaVersion: 2,
+        files,
+        tombstones,
+      }
     } catch {
-      return {}
+      return { schemaVersion: 2, files: {}, tombstones: [] }
     }
   }
 
-  function writeManifest(manifest: Record<string, string>): void {
+  function writeManifest(manifest: SeedManifestV2): void {
     writeFileSync(manifestPath(), `${JSON.stringify(manifest, null, 2)}\n`, 'utf-8')
   }
 
-  function buildBuiltinManifest(): Record<string, string> {
-    const manifest: Record<string, string> = {}
+  function buildBuiltinManifest(): SeedManifestV2 {
+    const files: Record<string, string> = {}
     for (const f of builtinFiles()) {
-      manifest[f.relPath] = hashContent(readFileSync(f.abs, 'utf-8'))
+      files[f.relPath] = hashContent(readFileSync(f.abs, 'utf-8'))
     }
-    return manifest
+    return { schemaVersion: 2, files, tombstones: [] }
   }
 
   function reseedUnmodified(): void {
     const prev = readManifest()
-    const next: Record<string, string> = { ...prev }
+    const next: SeedManifestV2 = {
+      schemaVersion: 2,
+      files: { ...prev.files },
+      tombstones: [...prev.tombstones],
+    }
+    const tombstones = new Set(next.tombstones)
     for (const f of builtinFiles()) {
       const builtinContent = readFileSync(f.abs, 'utf-8')
       const builtinHash = hashContent(builtinContent)
       const userAbs = path.join(promptsRoot, f.relPath)
       if (!existsSync(userAbs)) {
-        // User deleted this builtin — respect the delete, never re-create.
-        delete next[f.relPath]
+        if (tombstones.has(f.relPath)) continue
+        if (prev.files[f.relPath] === undefined) {
+          // Newly shipped builtin namespace/file: seed it into an existing profile.
+          mkdirSync(path.dirname(userAbs), { recursive: true })
+          writeFileSync(userAbs, builtinContent, 'utf-8')
+          next.files[f.relPath] = builtinHash
+        } else {
+          // A previously seeded file was deleted by the user: keep its tombstone.
+          delete next.files[f.relPath]
+          tombstones.add(f.relPath)
+        }
         continue
       }
       const userHash = hashContent(readFileSync(userAbs, 'utf-8'))
-      const seededHash = prev[f.relPath]
+      const seededHash = prev.files[f.relPath]
       if (seededHash !== undefined && userHash === seededHash && builtinHash !== seededHash) {
         // Untouched since the last seed AND the builtin changed → propagate.
         writeFileSync(userAbs, builtinContent, 'utf-8')
-        next[f.relPath] = builtinHash
+        next.files[f.relPath] = builtinHash
       } else if (seededHash === undefined) {
         // Legacy install (no baseline): establish one without overwriting, so
         // future builtin changes are detectable. A file that differs from the
         // current builtin (user-edited OR stale) is treated as user-owned.
-        next[f.relPath] = builtinHash
+        next.files[f.relPath] = builtinHash
       }
       // else: user-modified (userHash !== seededHash) → leave; keep old baseline.
     }
+    next.tombstones = [...tombstones].sort()
     writeManifest(next)
   }
 
@@ -156,7 +198,11 @@ export function createPromptStore(options: PromptStoreOptions) {
     }
   }
 
-  function loadDirAsPrompts(relDir: string, kind: PromptMeta['kind']): Prompt[] {
+  function loadDirAsPrompts(
+    relDir: string,
+    kind: PromptMeta['kind'],
+    impliedSurface?: PromptSurface,
+  ): Prompt[] {
     const absDir = path.join(promptsRoot, relDir)
     if (!existsSync(absDir)) return []
     const result: Prompt[] = []
@@ -181,6 +227,19 @@ export function createPromptStore(options: PromptStoreOptions) {
       if (meta.desc) p.desc = meta.desc
       if (meta.group) p.group = meta.group
       if (meta.dispatch === 'rewrite' || meta.dispatch === 'compose') p.dispatch = meta.dispatch
+      if (meta.surface === 'chapter' || meta.surface === 'synopsis') p.surface = meta.surface
+      else if (impliedSurface) p.surface = impliedSurface
+      else if (kind === 'custom' && !p.role) p.surface = 'chapter'
+      if (meta.applyMode === 'replace-selection' || meta.applyMode === 'insert-after-selection') {
+        p.applyMode = meta.applyMode
+      } else if (p.surface) {
+        p.applyMode = 'replace-selection'
+      }
+      if (p.surface && !p.dispatch) {
+        p.dispatch = p.surface === 'chapter' && (id === 'continue' || id === 'critique')
+          ? 'compose'
+          : 'rewrite'
+      }
       result.push(p)
     }
     return result
@@ -189,7 +248,8 @@ export function createPromptStore(options: PromptStoreOptions) {
   async function list(): Promise<Prompt[]> {
     return [
       ...loadDirAsPrompts(BUNDLED_DIR, 'bundled'),
-      ...loadDirAsPrompts(EDITOR_DIR, 'editor-preset'),
+      ...loadDirAsPrompts(EDITOR_DIR, 'editor-preset', 'chapter'),
+      ...loadDirAsPrompts(SYNOPSIS_DIR, 'editor-preset', 'synopsis'),
       ...loadDirAsPrompts(CUSTOM_DIR, 'custom'),
     ]
   }
@@ -202,16 +262,21 @@ export function createPromptStore(options: PromptStoreOptions) {
   async function update(
     id: string,
     body: string,
-    metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>>,
+    metaPatch?: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group' | 'surface' | 'dispatch' | 'applyMode'>>,
   ): Promise<Prompt> {
     const cur = await get(id)
     if (!cur) throw new Error(`PromptStore.update: not found: ${id}`)
     // BL2 hotfix: whitelist renderer-supplied metadata. IPC payload types are
     // erased at runtime, so frozen fields must be preserved here.
-    const safePatch: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group'>> = {}
+    const safePatch: Partial<Pick<PromptMeta, 'label' | 'desc' | 'group' | 'surface' | 'dispatch' | 'applyMode'>> = {}
     if (metaPatch && typeof metaPatch.label === 'string') safePatch.label = metaPatch.label
     if (metaPatch && typeof metaPatch.desc === 'string') safePatch.desc = metaPatch.desc
     if (metaPatch && typeof metaPatch.group === 'string') safePatch.group = metaPatch.group
+    if (cur.kind === 'custom') {
+      if (metaPatch?.surface === 'chapter' || metaPatch?.surface === 'synopsis') safePatch.surface = metaPatch.surface
+      if (metaPatch?.dispatch === 'rewrite' || metaPatch?.dispatch === 'compose') safePatch.dispatch = metaPatch.dispatch
+      if (metaPatch?.applyMode === 'replace-selection' || metaPatch?.applyMode === 'insert-after-selection') safePatch.applyMode = metaPatch.applyMode
+    }
     const next: Prompt = { ...cur, body, ...safePatch }
     const frontmatter: Record<string, string | undefined> = {
       label: next.label,
@@ -221,6 +286,8 @@ export function createPromptStore(options: PromptStoreOptions) {
     if (next.desc) frontmatter.desc = next.desc
     if (next.group) frontmatter.group = next.group
     if (next.dispatch) frontmatter.dispatch = next.dispatch
+    if (next.surface) frontmatter.surface = next.surface
+    if (next.applyMode) frontmatter.applyMode = next.applyMode
     writeFileSync(fileAbs(cur.filePath), serializeWithFrontmatter(frontmatter, body), 'utf-8')
     return next
   }
@@ -232,6 +299,9 @@ export function createPromptStore(options: PromptStoreOptions) {
     role?: 'system' | 'plan' | 'sideChat'
     desc?: string
     group?: string
+    surface?: PromptSurface
+    dispatch?: 'rewrite' | 'compose'
+    applyMode?: PromptApplyMode
   }): Promise<Prompt> {
     const id = `custom-${randomUUID().slice(0, 8)}`
     const fileName = `${id}.md`
@@ -242,6 +312,11 @@ export function createPromptStore(options: PromptStoreOptions) {
     if (input.role) frontmatter.role = input.role
     if (input.desc) frontmatter.desc = input.desc
     if (input.group) frontmatter.group = input.group
+    if (input.kind === 'editor-preset') {
+      frontmatter.surface = input.surface ?? 'chapter'
+      frontmatter.dispatch = input.dispatch ?? 'rewrite'
+      frontmatter.applyMode = input.applyMode ?? 'replace-selection'
+    }
     writeFileSync(
       path.join(promptsRoot, CUSTOM_DIR, fileName),
       serializeWithFrontmatter(frontmatter, input.body),
@@ -257,6 +332,11 @@ export function createPromptStore(options: PromptStoreOptions) {
     if (input.role) p.role = input.role
     if (input.desc) p.desc = input.desc
     if (input.group) p.group = input.group
+    if (input.kind === 'editor-preset') {
+      p.surface = input.surface ?? 'chapter'
+      p.dispatch = input.dispatch ?? 'rewrite'
+      p.applyMode = input.applyMode ?? 'replace-selection'
+    }
     return p
   }
 
@@ -276,7 +356,9 @@ export function createPromptStore(options: PromptStoreOptions) {
       throw new Error(`PromptStore.reset: cannot reset custom prompt: ${id}`)
     }
     // Find builtin source and copy back
-    const builtinDir = cur.kind === 'bundled' ? BUNDLED_DIR : EDITOR_DIR
+    const builtinDir = cur.kind === 'bundled'
+      ? BUNDLED_DIR
+      : cur.surface === 'synopsis' ? SYNOPSIS_DIR : EDITOR_DIR
     const builtinFile = path.join(options.builtinDir, builtinDir, path.basename(cur.filePath))
     if (!existsSync(builtinFile)) {
       throw new Error(`PromptStore.reset: builtin source missing for ${id}`)

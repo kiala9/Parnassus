@@ -7,7 +7,7 @@ import { VariablesEditorTab } from './VariablesEditorTab'
 import { BookBindingTab } from './BookBindingTab'
 import './template-manager.css'
 
-type GroupId = 'bundled' | 'editor' | 'custom'
+type GroupId = 'roles' | 'chapter' | 'synopsis'
 type TabId = 'revisions' | 'variables' | 'binding'
 
 interface DisplayGroup {
@@ -17,20 +17,24 @@ interface DisplayGroup {
 }
 
 function classifyGroups(templates: PromptTemplate[]): DisplayGroup[] {
+  const surfaceOf = (template: PromptTemplate): 'chapter' | 'synopsis' | undefined =>
+    template.surface ?? (template.kind === 'editor-preset' || (template.kind === 'custom' && !template.role)
+      ? 'chapter'
+      : undefined)
   return [
-    { id: 'bundled', label: 'Bundled', items: templates.filter((t) => t.kind === 'bundled') },
-    { id: 'editor', label: 'Editor Presets', items: templates.filter((t) => t.kind === 'editor-preset') },
-    { id: 'custom', label: 'Custom', items: templates.filter((t) => t.kind === 'custom') },
+    { id: 'chapter', label: 'Chapter Presets', items: templates.filter((t) => surfaceOf(t) === 'chapter') },
+    { id: 'synopsis', label: 'Synopsis Presets', items: templates.filter((t) => surfaceOf(t) === 'synopsis') },
+    { id: 'roles', label: 'Role Prompts', items: templates.filter((t) => !surfaceOf(t)) },
   ]
 }
 
-const GROUP_LABELS: Record<GroupId, string> = { bundled: 'Bundled', editor: 'Editor Presets', custom: 'Custom' }
+const GROUP_LABELS: Record<GroupId, string> = { roles: 'Role Prompts', chapter: 'Chapter Presets', synopsis: 'Synopsis Presets' }
 
 export function SettingsTemplateManagerPage() {
   const ctx = useTemplateManager()
   const [search, setSearch] = useState('')
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [openGroups, setOpenGroups] = useState<Record<GroupId, boolean>>({ bundled: true, editor: true, custom: true })
+  const [openGroups, setOpenGroups] = useState<Record<GroupId, boolean>>({ roles: true, chapter: true, synopsis: true })
   const [activeTab, setActiveTab] = useState<TabId>('revisions')
 
   const groups = useMemo(() => classifyGroups(ctx.templates), [ctx.templates])

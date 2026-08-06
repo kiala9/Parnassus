@@ -48,7 +48,7 @@ describe('parseFrontmatter (P4-3 T1)', () => {
 })
 
 describe('promptStore.init seeding (P4-3 T1)', () => {
-  it('seeds all 20 builtin files on first launch (empty userData/prompts)', async () => {
+  it('seeds all 28 builtin files including Synopsis presets on first launch', async () => {
     const { createPromptStore } = await import('./prompt-store')
     const builtinDir = path.resolve(__dirname, 'builtin')
     const store = createPromptStore({ userDataDir, builtinDir })
@@ -56,12 +56,14 @@ describe('promptStore.init seeding (P4-3 T1)', () => {
 
     expect(existsSync(path.join(userDataDir, 'prompts', 'bundled', 'system-default.md'))).toBe(true)
     expect(existsSync(path.join(userDataDir, 'prompts', 'editor-presets', 'expand.md'))).toBe(true)
+    expect(existsSync(path.join(userDataDir, 'prompts', 'synopsis-presets', 'continue-after.md'))).toBe(true)
     expect(existsSync(path.join(userDataDir, 'prompts', 'custom'))).toBe(true)
 
     const all = await store.list()
-    // 11 bundled + 9 editor-presets + 0 custom = 20
+    // 11 bundled + 9 chapter presets + 8 synopsis presets.
     expect(all.filter((p) => p.kind === 'bundled')).toHaveLength(11)
-    expect(all.filter((p) => p.kind === 'editor-preset')).toHaveLength(9)
+    expect(all.filter((p) => p.kind === 'editor-preset')).toHaveLength(17)
+    expect(all.filter((p) => p.surface === 'synopsis')).toHaveLength(8)
     expect(all.filter((p) => p.kind === 'custom')).toHaveLength(0)
   })
 
@@ -73,6 +75,8 @@ describe('promptStore.init seeding (P4-3 T1)', () => {
     // user manually deletes one
     rmSync(path.join(userDataDir, 'prompts', 'bundled', 'kimi-prov.md'))
     // re-init (simulate restart)
+    await store.init()
+    expect(existsSync(path.join(userDataDir, 'prompts', 'bundled', 'kimi-prov.md'))).toBe(false)
     await store.init()
     expect(existsSync(path.join(userDataDir, 'prompts', 'bundled', 'kimi-prov.md'))).toBe(false)
   })
@@ -131,9 +135,9 @@ describe('promptStore.init seeding (P4-3 T1)', () => {
 
     const critique = await store.get('critique')
     expect(critique?.dispatch).toBe('compose')
-    // invalid values are ignored (only rewrite/compose are accepted)
+    // Invalid explicit values are ignored, then legacy Chapter presets normalize to rewrite.
     const expand = await store.get('expand')
-    expect(expand?.dispatch).toBeUndefined()
+    expect(expand?.dispatch).toBe('rewrite')
   })
 
   it('preserves a user-modified preset even when the builtin changes', async () => {
@@ -156,6 +160,30 @@ describe('promptStore.init seeding (P4-3 T1)', () => {
     // user's edit must win — never clobber a modified preset
     expect(readFileSync(userCopy, 'utf-8')).toBe('MY OWN edited body')
   })
+
+  it('seeds a newly introduced Synopsis namespace into an existing profile without reviving deleted builtins', async () => {
+    const { createPromptStore } = await import('./prompt-store')
+    const builtinDir = path.resolve(__dirname, 'builtin')
+    const store = createPromptStore({ userDataDir, builtinDir })
+    await store.init()
+    const synopsisDir = path.join(userDataDir, 'prompts', 'synopsis-presets')
+    rmSync(synopsisDir, { recursive: true, force: true })
+    const manifestPath = path.join(userDataDir, 'prompts', '.seed-manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as {
+      schemaVersion: 2; files: Record<string, string>; tombstones: string[]
+    }
+    const legacyFiles = { ...manifest.files }
+    for (const key of Object.keys(legacyFiles)) {
+      if (key.startsWith('synopsis-presets/')) delete legacyFiles[key]
+    }
+    delete legacyFiles['editor-presets/continue.md']
+    writeFileSync(manifestPath, JSON.stringify(legacyFiles), 'utf-8')
+    rmSync(path.join(userDataDir, 'prompts', 'editor-presets', 'continue.md'))
+
+    await store.init()
+    expect(existsSync(path.join(synopsisDir, 'continue-after.md'))).toBe(true)
+    expect(existsSync(path.join(userDataDir, 'prompts', 'editor-presets', 'continue.md'))).toBe(false)
+  })
 })
 
 describe('promptStore CRUD (P4-3 T1)', () => {
@@ -167,10 +195,10 @@ describe('promptStore CRUD (P4-3 T1)', () => {
     return store
   }
 
-  it('list returns all 20 with id/label/kind populated', async () => {
+  it('list returns all 28 with id/label/kind populated', async () => {
     const store = await freshStore()
     const all = await store.list()
-    expect(all).toHaveLength(20)
+    expect(all).toHaveLength(28)
     const sys = all.find((p) => p.id === 'system-default')
     expect(sys?.label).toBe('System Prompt')
     expect(sys?.kind).toBe('bundled')
@@ -203,7 +231,19 @@ describe('promptStore CRUD (P4-3 T1)', () => {
     })
     expect(created.kind).toBe('custom')
     expect(created.label).toBe('My Custom')
+    expect(created.surface).toBe('chapter')
     expect(existsSync(path.join(userDataDir, 'prompts', 'custom', `${created.id}.md`))).toBe(true)
+  })
+
+  it('round-trips custom Synopsis dispatch and insertion mode', async () => {
+    const store = await freshStore()
+    const created = await store.addCustom({
+      kind: 'editor-preset', label: '补一句', body: '{选区}',
+      surface: 'synopsis', dispatch: 'rewrite', applyMode: 'insert-after-selection',
+    })
+    expect(await store.get(created.id)).toMatchObject({
+      surface: 'synopsis', dispatch: 'rewrite', applyMode: 'insert-after-selection',
+    })
   })
 
   it('deleteCustom removes file', async () => {
