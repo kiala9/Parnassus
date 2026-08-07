@@ -89,63 +89,65 @@ export function SecretDraftForm({
         {/* 决策类字段先行：类型/状态/revealSchedule 在首屏可达，长正文 textarea
          * 放最后。作者确认动作本身在 panel header（.secret-approve-btn），
          * 这里只保留其状态提示。 */}
-        <div className="acd-field">
-          <label className="acd-label" htmlFor={idKind}>
-            类型
-          </label>
-          <select
-            id={idKind}
-            className="acd-select"
-            data-testid="secret-kind"
-            value={data.secretKind}
-            disabled={locked}
-            onChange={(e) =>
-              patch({ secretKind: e.target.value as SecretDraftData['secretKind'] })
-            }
-          >
-            {SECRET_KINDS.map((k) => (
-              <option key={k.value} value={k.value}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <div className="secret-meta-row">
+          <div className="acd-field">
+            <label className="acd-label" htmlFor={idKind}>
+              类型
+            </label>
+            <select
+              id={idKind}
+              className="acd-select"
+              data-testid="secret-kind"
+              value={data.secretKind}
+              disabled={locked}
+              onChange={(e) =>
+                patch({ secretKind: e.target.value as SecretDraftData['secretKind'] })
+              }
+            >
+              {SECRET_KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div className="acd-field">
-          <label className="acd-label" htmlFor={idStatus}>
-            状态
-          </label>
-          <select
-            id={idStatus}
-            className="acd-select"
-            data-testid="secret-status"
-            value={data.status}
-            disabled={locked}
-            onChange={(e) =>
-              patch({ status: e.target.value as SecretDraftData['status'] })
-            }
-          >
-            {SECRET_STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
+          <div className="acd-field">
+            <label className="acd-label" htmlFor={idStatus}>
+              状态
+            </label>
+            <select
+              id={idStatus}
+              className="acd-select"
+              data-testid="secret-status"
+              value={data.status}
+              disabled={locked}
+              onChange={(e) =>
+                patch({ status: e.target.value as SecretDraftData['status'] })
+              }
+            >
+              {SECRET_STATUSES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="acd-field">
           <label className="acd-label" htmlFor={idSchedule}>
             revealSchedule（揭示节奏）
           </label>
-          <input
+          <textarea
             id={idSchedule}
-            className="acd-input"
-            type="text"
+            className="acd-textarea acd-schedule"
             data-testid="secret-reveal-schedule"
             value={data.revealSchedule ?? ''}
             placeholder="例：卷二中段公开"
             readOnly={locked}
             disabled={locked}
+            rows={1}
             onChange={(e) => {
               const revealSchedule = e.target.value
               if (data.authorApproved && revealSchedule.trim().length === 0) {
@@ -172,7 +174,7 @@ export function SecretDraftForm({
           </label>
           <textarea
             id={idText}
-            className="acd-textarea"
+            className="acd-textarea acd-secret-body"
             data-testid="secret-text"
             value={data.text}
             readOnly={locked}

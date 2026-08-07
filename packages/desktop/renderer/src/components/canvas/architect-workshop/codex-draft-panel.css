@@ -368,6 +368,34 @@
   border-top: 0;
 }
 
+/* 类型/状态并排：两个瘦 select 各占一行太浪费 */
+.secret-draft-form .secret-meta-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.secret-draft-form .secret-meta-row:first-child .acd-field {
+  padding-top: 6px;
+  border-top: 0;
+}
+
+/* schedule 用 textarea 自动换行（input 单行会截断长文） */
+.secret-draft-form .acd-schedule {
+  min-height: 0;
+}
+
+/* 正文可读性：大行高；阅读态保持全对比度（阅读态就是拿来读的，
+ * 不吃 fieldset[disabled] 的统一压灰） */
+.secret-draft-form .acd-secret-body {
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.architect-codex-draft-panel fieldset[disabled] .acd-secret-body {
+  color: var(--text-1);
+}
+
 .secret-draft-form .acd-label {
   display: block;
   margin-bottom: 7px;
@@ -518,5 +546,10 @@
 
   .acd-detail {
     padding: 21px 17px 30px;
+  }
+
+  .secret-draft-form .secret-meta-row {
+    grid-template-columns: 1fr;
+    gap: 0;
   }
 }
