@@ -902,6 +902,13 @@ export function ArchitectCodexDraftPanel({
               </>
             ) : selected.kind === "secret" ? (
               <>
+                {/* 信封字段置前（secret 定制：先看到标签/描述，再读草稿） */}
+                <EntryEnvelopeFields
+                  tags={selected.tags ?? []}
+                  description={selected.description ?? ""}
+                  notes={selected.notes ?? ""}
+                  onPatch={patchTopLevel}
+                />
                 <div className="block">
                   <div className="block-h">
                     <span className="ic" aria-hidden="true">
@@ -918,12 +925,6 @@ export function ArchitectCodexDraftPanel({
                     />
                   </div>
                 </div>
-                <EntryEnvelopeFields
-                  tags={selected.tags ?? []}
-                  description={selected.description ?? ""}
-                  notes={selected.notes ?? ""}
-                  onPatch={patchTopLevel}
-                />
               </>
             ) : null}
             </fieldset>

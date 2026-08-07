@@ -2,7 +2,7 @@
  * Architect-b secret author-confirmation editor.
  * authorApproved may become true only when revealSchedule is non-empty.
  */
-import { useCallback, useId, useMemo } from 'react'
+import { useCallback, useId } from 'react'
 import type { SecretCodexEntry } from '@muses/writing-contracts'
 
 const SECRET_KINDS = [
@@ -76,8 +76,6 @@ export function SecretDraftForm({
     [data, onChange, locked],
   )
 
-  const validation = useMemo(() => secretApprovalValidation(data), [data])
-
   return (
     <div
       className="secret-draft-form"
@@ -87,8 +85,8 @@ export function SecretDraftForm({
     >
       <fieldset className="secret-draft-fieldset" disabled={locked}>
         {/* 决策类字段先行：类型/状态/revealSchedule 在首屏可达，长正文 textarea
-         * 放最后。作者确认动作本身在 panel header（.secret-approve-btn），
-         * 这里只保留其状态提示。 */}
+         * 放最后。作者确认动作在 panel header（.secret-approve-btn），其
+         * title 携带 secretApprovalValidation 文案，表单内不再重复提示。 */}
         <div className="secret-meta-row">
           <div className="acd-field">
             <label className="acd-label" htmlFor={idKind}>
@@ -157,15 +155,6 @@ export function SecretDraftForm({
               }
             }}
           />
-          {/* 确认状态提示跟在 schedule 输入下——独立成字段会多一根分隔线 */}
-          <p
-            className="acd-validation"
-            data-testid="secret-approval-validation"
-            data-ok={validation.ok ? 'true' : 'false'}
-            role="status"
-          >
-            {validation.message}
-          </p>
         </div>
 
         <div className="acd-field">

@@ -505,16 +505,6 @@
   color: var(--accent-green);
 }
 
-.secret-draft-form .acd-validation {
-  margin: 8px 0 0;
-  font: 400 11.5px/1.55 var(--font-sans);
-  color: var(--text-4);
-}
-
-.secret-draft-form .acd-validation[data-ok="false"] {
-  color: var(--status-warn);
-}
-
 /* ── draft-viewer container bands (NOT viewport @media) ── */
 
 @container draft-viewer (min-width: 760px) {

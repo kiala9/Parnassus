@@ -21,18 +21,16 @@ const base: SecretDraftData = {
 }
 
 describe('SecretDraftForm', () => {
-  it('renders secret fields and validation state', () => {
+  it('renders secret fields', () => {
     render(<SecretDraftForm data={base} onChange={() => {}} />)
     expect(screen.getByTestId('secret-draft-form')).toBeInTheDocument()
     expect(screen.getByTestId('secret-text')).toHaveValue('真凶是王长老')
-    const validation = screen.getByTestId('secret-approval-validation')
-    expect(validation).toHaveTextContent('草稿未确认')
     expect(canApproveSecret(base)).toBe(false)
   })
 
-  it('shows 可确认 once revealSchedule is non-empty', () => {
+  it('edits revealSchedule through the textarea', () => {
     const onChange = vi.fn()
-    const { rerender } = render(<SecretDraftForm data={base} onChange={onChange} />)
+    render(<SecretDraftForm data={base} onChange={onChange} />)
 
     fireEvent.change(screen.getByTestId('secret-reveal-schedule'), {
       target: { value: '卷二中段' },
@@ -41,16 +39,6 @@ describe('SecretDraftForm', () => {
     const withSchedule = onChange.mock.calls.at(-1)![0] as SecretDraftData
     expect(withSchedule.revealSchedule).toBe('卷二中段')
     expect(canApproveSecret(withSchedule)).toBe(true)
-
-    rerender(
-      <SecretDraftForm
-        data={{ ...base, revealSchedule: '卷二中段' }}
-        onChange={onChange}
-      />,
-    )
-    expect(screen.getByTestId('secret-approval-validation')).toHaveTextContent(
-      '可确认：revealSchedule 已填写',
-    )
   })
 
   it('clears authorApproved when revealSchedule is wiped', () => {
@@ -131,14 +119,13 @@ describe('SecretDraftForm', () => {
     expect(labelB).toBeTruthy()
   })
 
-  it('places decision fields (kind/status/schedule/approval-state) before the long text', () => {
+  it('places decision fields (kind/status/schedule) before the long text', () => {
     render(<SecretDraftForm data={base} onChange={() => {}} />)
     const form = screen.getByTestId('secret-draft-form')
     const ids = [
       'secret-kind',
       'secret-status',
       'secret-reveal-schedule',
-      'secret-approval-validation',
       'secret-text',
     ]
     const els = ids.map((id) => {
