@@ -1,12 +1,8 @@
-import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useEffect, useRef, useState } from 'react'
 import { InlineSideChat } from './InlineSideChat'
 import { MessageActions } from './MessageActions'
-import { ThinkingBlock } from './ThinkingBlock'
-import { PlannerFilmCard } from './PlannerFilmCard'
-import { OracleCard } from './OracleCard'
-import { ToolCallCard } from './ToolCallCard'
+import { MessageChain, type ChainSegment } from './MessageChain'
+import { MsgContent } from './MsgContent'
 import type { ChatMessage, ChatMessageMetadata, ChatSegment } from '../../../../shared/session'
 
 export interface MessageProps {
@@ -27,68 +23,10 @@ export interface MessageProps {
 
 const EMPTY_MESSAGE_GROUPS = new Map<string, ChatMessage[]>()
 
-// Preprocess LLM-flavored chat markdown:
-//  - Lines starting with 「 (Chinese typographic quote, not standard markdown >) → blockquote
-//  - Section headings the planner emits as **方向X**: ... / **修订版**: ... → h3
-// Everything else flows through react-markdown + remark-gfm unchanged.
-function preprocessMarkdown(content: string): string {
-  return content
-    .split('\n')
-    .map((line) => {
-      if (line.startsWith('「')) return `> ${line}`
-      if (/^\*\*(方向|修订版)/.test(line)) {
-        return '### ' + line.replace(/\*\*/g, '')
-      }
-      return line
-    })
-    .join('\n')
-}
-
-// ReactMarkdown renders bare <a href=...>. Without an override, click =
-// BrowserWindow navigates away from the React app (main has no will-navigate
-// / setWindowOpenHandler guard installed). Route every link through
-// window.muses.shell.openExternal — main scheme-allowlists http(s)/mailto and
-// drops everything else, so model-supplied links can't pivot to file:/javascript:.
-function handleMarkdownLinkClick(
-  e: MouseEvent<HTMLAnchorElement>,
-  href: string | undefined,
-): void {
-  e.preventDefault()
-  e.stopPropagation()
-  if (!href) return
-  void window.muses?.shell.openExternal(href)
-}
-
-const markdownComponents = {
-  a: ({
-    href,
-    children,
-    ...rest
-  }: AnchorHTMLAttributes<HTMLAnchorElement>) => (
-    <a
-      {...rest}
-      href={href}
-      onClick={(e) => handleMarkdownLinkClick(e, href)}
-    >
-      {children}
-    </a>
-  ),
-} as const
-
 /** Extract the bare model slug from a "providerId::modelSlug" key. */
 export function modelSlugOf(respondedModel?: string): string | undefined {
   if (!respondedModel) return undefined
   return respondedModel.split('::')[1] ?? respondedModel
-}
-
-function MsgContent({ content }: { content: string }) {
-  return (
-    <div className="msg-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-        {preprocessMarkdown(content)}
-      </ReactMarkdown>
-    </div>
-  )
 }
 
 export function Message({
@@ -251,57 +189,41 @@ export function Message({
   const segments: ChatSegment[] = msg.segments ?? [{ kind: 'text', text: msg.content }]
   const isPending = msg.pending === true
 
+  // Ship 4 (方向 A): thinking/toolCall segments hoist OUT of the inline flow
+  // into ONE accordion chain rendered above the text (MessageChain). text
+  // segments stay inline through MsgContent; askQuestion stays inline exactly
+  // as before (out of scope for the chain).
+  const chainSegments: ChainSegment[] = segments.filter(
+    (s): s is ChainSegment => s.kind === 'thinking' || s.kind === 'toolCall',
+  )
+  const hasTextContent = segments.some(
+    (s) => s.kind === 'text' && s.text.trim().length > 0,
+  )
+  // Ship 4: the pending message's LAST text segment gets the render-only
+  // streaming-tail repair (unclosed ** / fence / $…$ closers).
+  let lastTextIndex = -1
+  segments.forEach((s, i) => {
+    if (s.kind === 'text') lastTextIndex = i
+  })
+
   const modelSlug = modelSlugOf(metadata?.respondedModel)
 
   return (
     <div className="msg msg-assistant" data-msg-id={msgId} data-pending={isPending}>
       <div className="msg-body">
         <div className="msg-segments">
+          {chainSegments.length > 0 && (
+            <MessageChain
+              segments={chainSegments}
+              isPending={isPending}
+              hasTextContent={hasTextContent}
+              onResolveToolCall={onResolveToolCall}
+            />
+          )}
           {segments.map((seg, i) => {
-            if (seg.kind === 'thinking') {
-              // P5-3 DRB fix 5: streaming = isPending (the whole message is in
-              // flight), NOT "this is the last segment". Spec says thinking
-              // blocks stay expanded while the message is pending; only collapse
-              // when the message is fully done. Earlier wiring tied `streaming`
-              // to "last segment" which collapsed mid-stream the moment a text
-              // segment started, hiding reasoning that's still relevant.
-              return (
-                <ThinkingBlock
-                  key={i}
-                  text={seg.text}
-                  {...(seg.title !== undefined ? { title: seg.title } : {})}
-                  defaultExpanded={isPending}
-                  streaming={isPending}
-                />
-              )
-            }
-            if (seg.kind === 'toolCall') {
-              // TBO Ship3 B7: a planner batch run in flight / archived gets the
-              // film-developing card. Consent (pending) and declined stay on
-              // ToolCallCard — declined never ran, so there is no film to show.
-              if (seg.agent === 'planner' && (seg.state === 'running' || seg.state === 'done')) {
-                return <PlannerFilmCard key={i} segment={seg} />
-              }
-              // P9 2B: Oracle film card for running/done; pending/declined stay ToolCallCard.
-              if (seg.agent === 'oracle' && (seg.state === 'running' || seg.state === 'done')) {
-                return <OracleCard key={i} segment={seg} />
-              }
-              return (
-                <ToolCallCard
-                  key={i}
-                  segment={seg}
-                  // A pending tool-call consent is the user's REQUIRED response, so it
-                  // must stay interactive even while the turn is `disabled` (= sending).
-                  // The turn is "sending" *because* it awaits this consent — gating the
-                  // consent buttons on `disabled` deadlocked the orchestrator (could not
-                  // approve -> turn never ends -> never un-disables). See Message.test.tsx.
-                  disabled={false}
-                  onApprove={() => void onResolveToolCall?.(seg.toolCallId, 'approve')}
-                  onEditApprove={(args) => void onResolveToolCall?.(seg.toolCallId, 'approve', args)}
-                  onDecline={() => void onResolveToolCall?.(seg.toolCallId, 'decline')}
-                />
-              )
-            }
+            // Ship 4: thinking/toolCall segments are hoisted into the chain
+            // block above — they never render inline here.
+            if (seg.kind === 'thinking' || seg.kind === 'toolCall') return null
             if (seg.kind === 'askQuestion') {
               return (
                 <div className="msg-text-segment msg-ask-summary" key={i}>
@@ -312,22 +234,21 @@ export function Message({
             const isLastTextSegment =
               i === segments.length - 1 && seg.kind === 'text'
             const cursorActive = isPending && isLastTextSegment
-            // P5-3 DRB fix 1: route text segments through MsgContent so
+            // P5-3 DRB fix 1: text segments route through MsgContent so
             // ReactMarkdown renders **bold** / headings / lists / code blocks.
-            // The earlier raw `<div>{text}</div>` lost formatting on every
-            // existing assistant message in saved sessions.
-            //
-            // P5-3 DRB fix 1 follow-up: a sibling cursor `<span>` ends up below
-            // the markdown block paragraph, not inline. Instead toggle a class
-            // and let CSS render the cursor as a blinking ::after on the
-            // markdown's last inline node so it appears at end-of-text.
+            // The cursor stays a CSS ::after on the markdown's last inline
+            // node (fix 1 follow-up). Ship 4 adds the render-only tail repair
+            // for the pending message's last text segment.
             return (
               <div
                 className={`msg-text-segment${cursorActive ? ' is-pending-last' : ''}`}
                 data-pending-last={cursorActive || undefined}
                 key={i}
               >
-                <MsgContent content={seg.text} />
+                <MsgContent
+                  content={seg.text}
+                  streamingTail={isPending && i === lastTextIndex}
+                />
               </div>
             )
           })}

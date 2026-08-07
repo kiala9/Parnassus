@@ -143,6 +143,11 @@
   --surface-hover:        rgba(255, 255, 255, 0.06);
   --surface-hover-strong: rgba(255, 255, 255, 0.09);
 
+  /* Ship 4: solid composite of --surface-hover over --color-app — the
+     timeline thinking-body background, pre-computed so the clamp fade mask
+     can gradient to it (CSS can't fade into a translucent var). */
+  --thinking-bg: #2a2725;
+
   /* Severity accents (used by marker cards, annotation editor decorations,
      batch progress, etc). Picked to read against the warm-stone surfaces.
      Soft / ring variants share the same hue at fixed alpha so callers can
@@ -210,6 +215,9 @@
   --surface-hover-subtle: rgba(41, 37, 36, 0.03);
   --surface-hover:        rgba(41, 37, 36, 0.05);
   --surface-hover-strong: rgba(41, 37, 36, 0.07);
+
+  /* Ship 4 (light): same composite as the dark block — hover over color-app. */
+  --thinking-bg: #f0efee;
 
   /* Severity accents — slightly darker for adequate contrast against
      the lighter panel/surface palette. Matches the dark-mode hue mapping. */

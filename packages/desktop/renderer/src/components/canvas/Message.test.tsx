@@ -176,7 +176,7 @@ describe('Message.tsx - assistant segments', () => {
     render(<Message msg={msg} onResolveToolCall={onResolveToolCall} />)
     fireEvent.click(screen.getByRole('button', { name: /改参数/ }))
     fireEvent.change(screen.getByLabelText(/chapterRange/i), { target: { value: '60-61' } })
-    fireEvent.click(screen.getByRole('button', { name: /确认/ }))
+    fireEvent.click(screen.getByRole('button', { name: '确认修改并执行' }))
     expect(onResolveToolCall).toHaveBeenCalledWith('c1', 'approve', { chapterRange: '60-61', brief: 'x' })
   })
 
@@ -192,11 +192,11 @@ describe('Message.tsx - assistant segments', () => {
     expect(container.textContent).not.toMatch(/\*\*bold\*\*/)
   })
 
-  it('thinking block stays expanded while message is pending even after a text segment follows', () => {
-    // Spec: thinking block stays expanded while the assistant message is still
-    // pending (the whole message is mid-stream). Earlier wiring tied "streaming"
-    // to "this is the last segment" — when text started arriving the prior
-    // thinking segment auto-collapsed mid-response. This test guards the fix.
+  it('auto-collapses the chain once text content arrives, even while still pending (Ship 4)', () => {
+    // Ship 4 (方向 A) supersedes P5-3 DRB fix 5: reasoning now lives in the
+    // accordion chain ABOVE the text flow, and the chain auto-collapses as
+    // soon as the first text segment arrives — mid-stream. Thinking content
+    // stays mounted (CSS-collapsed, expandable by hand).
     const msg = {
       id: 'm', role: 'assistant', content: '', createdAt: 't',
       segments: [
@@ -206,9 +206,11 @@ describe('Message.tsx - assistant segments', () => {
       pending: true,
     } as ChatMessage
     const { container } = render(<Message msg={msg} />)
-    // Thinking body content visible (would be hidden if auto-collapsed mid-stream)
+    const chain = container.querySelector('.chain')
+    expect(chain).toBeInTheDocument()
+    expect(chain?.getAttribute('data-open')).toBe('false')
+    // Thinking body still mounted (CSS collapse keeps the DOM), streaming meta.
     expect(screen.getByText(/analyzing the request/)).toBeInTheDocument()
-    // Chip label reflects streaming state (not "已推理")
     expect(container.textContent).toContain('思考中')
     expect(container.textContent).not.toContain('已推理')
   })
@@ -316,5 +318,103 @@ describe('Message.tsx - Ship 3 status chips', () => {
     render(<Message msg={msg} />)
     expect(screen.getByText(/已中止/)).toBeInTheDocument()
     expect(screen.queryByText(/上次中断已恢复/)).toBeNull()
+  })
+})
+
+describe('Message.tsx — Ship 4 chain hoisting (方向 A)', () => {
+  it('hoists thinking/toolCall segments into ONE chain block, never inline', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        { kind: 'thinking', text: 'reasoning here' },
+        {
+          kind: 'toolCall', toolCallId: 'r1', agent: 'orchestrator',
+          summary: 'readChapter · 第 12 章', args: null, state: 'done', readonly: true,
+        },
+        { kind: 'text', text: 'the answer' },
+      ],
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    const chains = container.querySelectorAll('.chain')
+    expect(chains).toHaveLength(1)
+    // The chain renders ABOVE the text flow.
+    const chain = chains[0]!
+    const textSeg = screen.getByText('the answer').closest('.msg-text-segment')
+    expect(textSeg).not.toBeNull()
+    expect(
+      chain.compareDocumentPosition(textSeg!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    // No legacy inline thinking block; the thinking body lives only in the chain.
+    expect(container.querySelector('.thinking-block')).toBeNull()
+    expect(container.querySelectorAll('.tl-body')).toHaveLength(1)
+  })
+
+  it('renders no chain block at all when the message has only text', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [{ kind: 'text', text: 'plain answer' }],
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(container.querySelector('.chain')).toBeNull()
+    expect(screen.getByText('plain answer')).toBeInTheDocument()
+  })
+
+  it('preserves text segment order around hoisted segments', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        { kind: 'text', text: 'part-one' },
+        { kind: 'thinking', text: 'mid reasoning' },
+        { kind: 'text', text: 'part-two' },
+      ],
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    const texts = Array.from(container.querySelectorAll('.msg-text-segment')).map(
+      (el) => el.textContent,
+    )
+    expect(texts).toEqual(['part-one', 'part-two'])
+  })
+
+  it('keeps askQuestion segments inline and out of the chain', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        { kind: 'thinking', text: 'reasoning' },
+        {
+          kind: 'askQuestion', toolCallId: 'aq1', questionId: 'q1',
+          question: '走哪条路？', options: [], revision: 0,
+          allowFreeform: true, allowSkip: true, allowCancel: true,
+          state: 'answered',
+        },
+      ],
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    const summary = container.querySelector('.msg-ask-summary')
+    expect(summary).toBeInTheDocument()
+    expect(summary?.closest('.chain')).toBeNull()
+  })
+
+  it('legacy message (no segments, content only) renders with no chain', () => {
+    const msg = { id: 'm', role: 'assistant', content: 'legacy body', createdAt: 't' } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(screen.getByText('legacy body')).toBeInTheDocument()
+    expect(container.querySelector('.chain')).toBeNull()
+  })
+
+  it('repairs the unclosed bold of the PENDING last text segment only', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [
+        { kind: 'text', text: 'done part' },
+        { kind: 'text', text: '锚点必须**一致' },
+      ],
+      pending: true,
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    const segs = container.querySelectorAll('.msg-text-segment')
+    const tail = segs[segs.length - 1]!
+    expect(tail.querySelector('strong')).toBeInTheDocument()
+    // The earlier (non-tail) segment renders untouched.
+    expect(segs[0]!.textContent).toBe('done part')
   })
 })

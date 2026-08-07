@@ -1,5 +1,8 @@
 import './styles/tokens.css'
 import './styles/globals.css'
+// Ship 4: KaTeX stylesheet for markdown math (loaded once, after our styles
+// so the .msg-content .katex size tweak in globals.css keeps the last word).
+import 'katex/dist/katex.min.css'
 import './styles/p1-additions.css'
 import './styles/workshop.css'
 import './styles/workshop-tokens.css'
