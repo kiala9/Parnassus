@@ -43,6 +43,19 @@ export interface ToolCallDeltaEvent {
   readonly rawDelta: string
 }
 
+/**
+ * Ship 5 layer-1: rollback notice for a failed streaming attempt. Fired when
+ * an attempt that delivered ONLY thinking deltas (zero text tokens, zero
+ * completed tool calls) dies with a transient-classified error and is about
+ * to be retried: the thinking it streamed live is being discarded.
+ */
+export interface AgentAttemptRollbackInfo {
+  /** 1-based number of the attempt being rolled back. */
+  readonly attempt: number
+  /** The classified failure's message (e.g. 'PiAiProviderError: terminated'). */
+  readonly reason: string
+}
+
 export interface AgentRuntimeStreamCallbacks {
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
@@ -50,6 +63,13 @@ export interface AgentRuntimeStreamCallbacks {
   onToolCall?: (call: ToolCall) => void
   /** Tool-argument increments. Only fires when the provider emits toolcall_start/delta. */
   onToolCallDelta?: (event: ToolCallDeltaEvent) => void
+  /**
+   * Ship 5 layer-1: a thinking-only attempt is being discarded for an
+   * automatic retry — truncate its trailing thinking. Optional: consumers
+   * that don't handle it behave exactly as before (the retried attempt's
+   * thinking simply appends).
+   */
+  onAttemptRollback?: (info: AgentAttemptRollbackInfo) => void
 }
 
 export interface AgentRuntime {

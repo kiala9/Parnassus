@@ -146,6 +146,7 @@ describe('useSession', () => {
         },
         onChatStreaming: vi.fn(() => () => {}),
         onChatStreamingDone: vi.fn(() => () => {}),
+        onChatStreamingRollback: vi.fn(() => () => {}),
       },
       chat: {
         resolveToolCall: vi.fn(async () => ({ ok: true })),
@@ -609,6 +610,42 @@ describe('useSession', () => {
       expect(result.current.streamingSegmentsByMsgId['m1']).toBeUndefined()
     })
 
+    it('Ship 5: chat-streaming-rollback drops the trailing thinking run from the buffer', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'thinking', delta: 'failed' })
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'thinking', delta: ' attempt' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        { kind: 'thinking', text: 'failed attempt' },
+      ])
+      act(() => {
+        emit('event:chat-streaming-rollback', { sessionId: 's1', messageId: 'm1' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([])
+      // The retried attempt streams fresh thinking into the cleared tail.
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'thinking', delta: 'recovered' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        { kind: 'thinking', text: 'recovered' },
+      ])
+    })
+
+    it('Ship 5: chat-streaming-rollback keeps a trailing text segment intact', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'text', delta: 'answer' })
+        emit('event:chat-streaming', { sessionId: 's1', messageId: 'm1', kind: 'thinking', delta: 'tail' })
+      })
+      act(() => {
+        emit('event:chat-streaming-rollback', { sessionId: 's1', messageId: 'm1' })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        { kind: 'text', text: 'answer' },
+      ])
+    })
+
     it('resolveVisible substitutes streaming segments for pending message', async () => {
       const { result, emit, seedSession } = renderUseSessionWithIpcMock()
       seedSession({
@@ -863,6 +900,7 @@ describe('useSession', () => {
         ...musesObj.events,
         onChatStreaming: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming', cb)),
         onChatStreamingDone: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming-done', cb)),
+        onChatStreamingRollback: vi.fn((cb: (...args: any[]) => void) => subscribe('event:chat-streaming-rollback', cb)),
       },
       chat: {
         ...musesObj.chat,

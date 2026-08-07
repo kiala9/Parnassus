@@ -14,6 +14,8 @@ export interface RunStreamingTurnArgs {
   request: AgentRuntimeRequest
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
+  /** Ship 5 layer-1: forwarded to the runtime stream callbacks verbatim. */
+  onAttemptRollback?: AgentRuntimeStreamCallbacks['onAttemptRollback']
   /** Idle/stall timeout (ms); defaults to STREAM_STALL_TIMEOUT_MS. */
   idleMs?: number
 }
@@ -79,6 +81,8 @@ export async function streamWithStallGuard(
     onTextDelta: (d) => { arm(); callbacks.onTextDelta?.(d) },
     onThinkingDelta: (d) => { arm(); callbacks.onThinkingDelta?.(d) },
     onToolCall: (call) => { arm(); callbacks.onToolCall?.(call) },
+    // A rollback means a bounded backoff + retry follows — still activity.
+    onAttemptRollback: (info) => { arm(); callbacks.onAttemptRollback?.(info) },
   }
   arm()
   const streamPromise = runtime.stream({ ...request, signal: composed }, wrapped)
@@ -116,6 +120,9 @@ export async function runStreamingTurn(
       {
         ...(args.onTextDelta ? { onTextDelta: args.onTextDelta } : {}),
         ...(args.onThinkingDelta ? { onThinkingDelta: args.onThinkingDelta } : {}),
+        ...(args.onAttemptRollback
+          ? { onAttemptRollback: args.onAttemptRollback }
+          : {}),
       },
       args.idleMs ?? STREAM_STALL_TIMEOUT_MS,
     )

@@ -1153,6 +1153,9 @@ const api = {
     onChatStreamingDone: (
       cb: (p: RendererEvents['event:chat-streaming-done']) => void,
     ): (() => void) => subscribe('event:chat-streaming-done', cb),
+    onChatStreamingRollback: (
+      cb: (p: RendererEvents['event:chat-streaming-rollback']) => void,
+    ): (() => void) => subscribe('event:chat-streaming-rollback', cb),
     onEditorStream: (
       cb: (p: RendererEvents['event:editor-stream']) => void,
     ): (() => void) => subscribe('event:editor-stream', cb),

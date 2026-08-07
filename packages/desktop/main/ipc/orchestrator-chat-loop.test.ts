@@ -308,4 +308,28 @@ describe('runOrchestratorTurn', () => {
       vi.useRealTimers()
     }
   })
+
+  it('Ship 5: onAttemptRollback is forwarded through the stall guard to the runtime stream callbacks', async () => {
+    const runtime = new MockAgentRuntime().setDefaultStream((_req, callbacks) => {
+      callbacks.onThinkingDelta?.('t')
+      callbacks.onAttemptRollback?.({ attempt: 1, reason: 'PiAiProviderError: terminated' })
+      return { content: 'recovered', sessionId: 's' }
+    })
+    const onAttemptRollback = vi.fn()
+    const result = await runOrchestratorTurn({
+      runtime,
+      baseRequest: { agent: 'chat', stage: 'chat', bookId: 'b1', messages: [{ role: 'user', content: 'hi' }], route: { matched: false, provider: 'p', model: 'm', temperature: 0.7 } },
+      tools: [],
+      dispatch: async () => ({ ok: true, result: {} }),
+      requestConsent: async () => ({ decision: 'approve' }),
+      onSegment: () => {},
+      onAttemptRollback,
+    })
+    expect(onAttemptRollback).toHaveBeenCalledTimes(1)
+    expect(onAttemptRollback).toHaveBeenCalledWith({
+      attempt: 1,
+      reason: 'PiAiProviderError: terminated',
+    })
+    expect(result.finalText).toBe('recovered')
+  })
 })

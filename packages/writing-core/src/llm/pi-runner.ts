@@ -2,6 +2,7 @@ import * as piAi from '@earendil-works/pi-ai'
 import { calculateCost, complete } from '@earendil-works/pi-ai'
 import type {
   AssistantMessage,
+  AssistantMessageDiagnostic,
   Context,
   Message,
   Model,
@@ -69,6 +70,13 @@ export const STREAM_TERMINAL_SENTINEL_SETTLE_TIMEOUT_MS =
   DEFAULT_WATCH_CONFIG.settleMs
 const STREAM_TERMINAL_SENTINEL_STOP_REASON =
   'stream_settled_after_terminal_sentinel'
+
+/**
+ * Ship 5 layer-1: total-attempt cap for thinking-only auto-retry (1 initial +
+ * 2 rollback-retries). Conservative vs Codex's 5 stream retries — WS
+ * transport / retry-budget parity is the separate layer-2 track.
+ */
+export const THINKING_ONLY_STREAM_MAX_ATTEMPTS = 3
 
 
 // ---------------------------------------------------------------------------
@@ -1038,12 +1046,19 @@ export async function executeStreamWithInstrumentation(
     )
     let apiKey = modelHandle.apiKey
     let finalMessage: AssistantMessage | undefined
-    // Once any delta has been forwarded to live consumers, a retry would
-    // re-stream from scratch and double-deliver into the renderer's draft —
-    // so retries are allowed only while nothing has been delivered yet.
-    let outputDelivered = false
 
     attempts: for (;;) {
+      // Ship 5 layer-1: PER-ATTEMPT delivery boundary (fresh per attempt). A
+      // retry re-streams from scratch, so any TEXT token or COMPLETED tool
+      // call that already reached live consumers keeps the attempt
+      // fail-closed (double-delivery / side-effect guard). Thinking deltas
+      // are delivered live too (P5-3 shipped UX — deliberately no
+      // buffer-then-flush), but a thinking-only attempt dying on a
+      // transient-classified error is rolled back via the onAttemptRollback
+      // signal and retried (THINKING_ONLY_STREAM_MAX_ATTEMPTS cap).
+      let attemptTextDelivered = false
+      let attemptThinkingDelivered = false
+      let attemptToolCallCompleted = false
       watch.start()
       emitLlmHealth(bus, req, watch, 'connecting')
       const streamController = new AbortController()
@@ -1109,7 +1124,7 @@ export async function executeStreamWithInstrumentation(
               }
               text += event.delta
               callbacks.onTextDelta?.(event.delta)
-              outputDelivered = true
+              attemptTextDelivered = true
               if (
                 !terminalSentinelSeen
                 && terminalSentinel !== undefined
@@ -1128,7 +1143,7 @@ export async function executeStreamWithInstrumentation(
               }
               thinking += event.delta
               callbacks.onThinkingDelta?.(event.delta)
-              outputDelivered = true
+              attemptThinkingDelivered = true
               throwIfAborted(req.signal)
               break
             }
@@ -1180,7 +1195,7 @@ export async function executeStreamWithInstrumentation(
             }
             case 'toolcall_end': {
               callbacks.onToolCall?.(event.toolCall)
-              outputDelivered = true
+              attemptToolCallCompleted = true
               break
             }
             case 'done': {
@@ -1218,7 +1233,7 @@ export async function executeStreamWithInstrumentation(
         // existing outer-catch semantics (no health noise for either).
         if (isAbortError(err)) throw err
         if (isStreamingUnsupportedError(err)) throw err
-        if (outputDelivered) {
+        const failTyped = (): never => {
           // Partial output already reached live consumers — retrying would
           // double-deliver. Fail typed; manual retry via existing affordances.
           emitLlmHealth(bus, req, watch, 'failed', {
@@ -1226,6 +1241,25 @@ export async function executeStreamWithInstrumentation(
             reason: err instanceof Error ? err.message : String(err),
           })
           throw err
+        }
+        if (attemptTextDelivered || attemptToolCallCompleted) {
+          failTyped()
+        }
+        if (attemptThinkingDelivered) {
+          // Ship 5 layer-1: thinking-only failure. Retry only on a
+          // transient-classified error within the attempt cap — anything else
+          // keeps the pre-Ship-5 typed-failure behavior (fail-closed). The
+          // attempt's thinking was streamed live, so the retry is preceded by
+          // an explicit rollback signal; consumers that don't handle it keep
+          // today's behavior (the retried attempt's thinking just appends).
+          const eligible =
+            classifyFailure(err) === 'transient'
+            && watch.snapshot().attempt < THINKING_ONLY_STREAM_MAX_ATTEMPTS
+          if (!eligible) failTyped()
+          callbacks.onAttemptRollback?.({
+            attempt: watch.snapshot().attempt,
+            reason: err instanceof Error ? err.message : String(err),
+          })
         }
         apiKey = await prepareWatchRetry(
           bus,
@@ -1236,7 +1270,8 @@ export async function executeStreamWithInstrumentation(
           err,
           apiKey,
         )
-        // Nothing was forwarded; discard attempt-local accumulation.
+        // Discard attempt-local accumulation before re-streaming (a rolled
+        // back attempt's live consumers were already signaled above).
         text = ''
         thinking = ''
         finalMessage = undefined
@@ -1457,12 +1492,68 @@ function makeAbortError(): Error {
   return err
 }
 
+/**
+ * Ship 5 layer-1: typed provider stream failure. pi-ai flattens the
+ * underlying transport error into `AssistantMessage.errorMessage` — the
+ * original Error (with its Undici `cause`) never leaves pi-ai — but pi-ai
+ * >=0.74 records structured `diagnostics` on some paths (e.g. a Codex
+ * transport failure carries the original error name/message/code). Whatever
+ * survived is chained onto `cause` so logs show the real underlying reason
+ * instead of a bare "terminated". The message keeps the historic
+ * `PiAiProviderError: ...` prefix — pipeline.ts cause-categorization and
+ * existing consumers match on it.
+ */
+export class PiAiProviderError extends Error {
+  override readonly name = 'PiAiProviderError'
+  constructor(
+    reason: string,
+    options?: {
+      readonly providerDiagnostics?: readonly AssistantMessageDiagnostic[]
+    },
+  ) {
+    super(`PiAiProviderError: ${reason}`)
+    const cause = diagnosticCauseChain(options?.providerDiagnostics)
+    if (cause !== undefined) this.cause = cause
+  }
+}
+
+/**
+ * Chain whatever pi-ai preserved about the underlying failure: the MOST
+ * RECENT diagnostic becomes the immediate cause, older entries chain below
+ * it. Undefined when pi-ai recorded nothing — today the SSE body-read path
+ * records none (the Undici cause is dropped inside pi-ai before Muses code
+ * runs; recovering it needs a pi-ai patch, a layer-2 item).
+ */
+function diagnosticCauseChain(
+  diagnostics: readonly AssistantMessageDiagnostic[] | undefined,
+): Error | undefined {
+  if (!diagnostics) return undefined
+  let cause: Error | undefined
+  for (const diagnostic of diagnostics) {
+    const info = diagnostic.error
+    if (!info) continue
+    const err = new Error(info.message)
+    err.name = info.name ?? 'ProviderDiagnosticError'
+    if (info.code !== undefined) {
+      ;(err as { code?: string | number }).code = info.code
+    }
+    if (typeof info.stack === 'string') err.stack = info.stack
+    if (cause !== undefined) err.cause = cause
+    cause = err
+  }
+  return cause
+}
+
 function assertProviderResponseOk(response: AssistantMessage): void {
   if (response.stopReason !== 'error' && response.stopReason !== 'aborted') {
     return
   }
   const reason = response.errorMessage?.trim() || response.stopReason
-  throw new Error(`PiAiProviderError: ${reason}`)
+  throw new PiAiProviderError(reason, {
+    ...(response.diagnostics !== undefined
+      ? { providerDiagnostics: response.diagnostics }
+      : {}),
+  })
 }
 
 function degradedProviderStopReason(

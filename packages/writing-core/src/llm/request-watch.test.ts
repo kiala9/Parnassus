@@ -217,6 +217,22 @@ describe('classification', () => {
       reason: 'DataInspectionFailed',
     })
   })
+
+  // Ship 5 layer-1: a confirmed mid-body SSE termination (Undici aborts a cut
+  // response-body read with `TypeError: terminated`) is transient — pi-ai only
+  // retries the connect phase, so the watch must own the mid-stream retry.
+  it('confirmed body termination (Undici `terminated`) is transient', () => {
+    expect(classifyFailure(new TypeError('terminated'))).toBe('transient')
+    expect(classifyFailure(new Error('terminated'))).toBe('transient')
+    // As wrapped by pi-runner's typed provider error.
+    expect(classifyFailure(new Error('PiAiProviderError: terminated'))).toBe('transient')
+  })
+
+  it('prose merely containing "terminated" is NOT the body-termination signature (fail-closed)', () => {
+    expect(classifyFailure(new Error('The request was terminated by policy'))).toBe('permanent')
+    expect(classifyFailure(new Error('account terminated'))).toBe('permanent')
+    expect(classifyFailure(new Error('terminated early due to content'))).toBe('permanent')
+  })
 })
 
 describe('backoff series', () => {

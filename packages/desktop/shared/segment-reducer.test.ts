@@ -3,6 +3,7 @@ import type { ChatSegment } from './session'
 import {
   appendStreamDelta,
   deriveThinkingTitle,
+  dropTrailingThinking,
   withThinkingTitles,
   THINKING_TITLE_MAX_LEN,
 } from './segment-reducer'
@@ -177,5 +178,64 @@ describe('withThinkingTitles', () => {
   it('leaves an underivable (empty) thinking segment untitled', () => {
     const segs: ChatSegment[] = [{ kind: 'thinking', text: '  \n ' }]
     expect(withThinkingTitles(segs)).toEqual(segs)
+  })
+})
+
+describe('dropTrailingThinking (Ship 5 rollback)', () => {
+  it('drops a trailing run of thinking segments', () => {
+    const segs: ChatSegment[] = [
+      { kind: 'text', text: '答' },
+      { kind: 'thinking', text: 't1' },
+      { kind: 'thinking', text: 't2' },
+    ]
+    expect(dropTrailingThinking(segs)).toEqual([{ kind: 'text', text: '答' }])
+  })
+
+  it('leaves a trailing text segment untouched', () => {
+    const segs: ChatSegment[] = [
+      { kind: 'thinking', text: '想' },
+      { kind: 'text', text: '答' },
+    ]
+    expect(dropTrailingThinking(segs)).toEqual(segs)
+  })
+
+  it('a trailing toolCall segment acts as a barrier (mixed tail untouched)', () => {
+    const segs: ChatSegment[] = [
+      { kind: 'thinking', text: '想' },
+      toolCallSeg('c1'),
+    ]
+    expect(dropTrailingThinking(segs)).toEqual(segs)
+  })
+
+  it('drops only the trailing run — earlier thinking survives behind a text barrier', () => {
+    const segs: ChatSegment[] = [
+      { kind: 'thinking', text: '保留' },
+      { kind: 'text', text: '答' },
+      { kind: 'thinking', text: '丢弃' },
+    ]
+    expect(dropTrailingThinking(segs)).toEqual([
+      { kind: 'thinking', text: '保留' },
+      { kind: 'text', text: '答' },
+    ])
+  })
+
+  it('handles empty and all-thinking inputs', () => {
+    expect(dropTrailingThinking([])).toEqual([])
+    expect(
+      dropTrailingThinking([
+        { kind: 'thinking', text: 'a' },
+        { kind: 'thinking', text: 'b' },
+      ]),
+    ).toEqual([])
+  })
+
+  it('does not mutate the input array', () => {
+    const segs: ChatSegment[] = [
+      { kind: 'text', text: '答' },
+      { kind: 'thinking', text: '想' },
+    ]
+    const next = dropTrailingThinking(segs)
+    expect(segs).toHaveLength(2)
+    expect(next).not.toBe(segs)
   })
 })

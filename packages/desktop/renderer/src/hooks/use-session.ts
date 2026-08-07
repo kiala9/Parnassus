@@ -6,7 +6,7 @@ import type {
   ChatSegment,
   Session,
 } from '../../../shared/session'
-import { appendStreamDelta } from '../../../shared/segment-reducer'
+import { appendStreamDelta, dropTrailingThinking } from '../../../shared/segment-reducer'
 import type { IpcRequest } from '../../../shared/ipc-contract'
 import type { MusesApi } from '../../../preload'
 
@@ -228,6 +228,17 @@ export function useSession(sessionId: string | null): UseSessionResult {
         return next
       })
     })
+    // Ship 5 layer-1: main auto-retried a thinking-only attempt — drop the
+    // failed attempt's trailing thinking run from the streaming buffer (the
+    // SAME shared dropTrailingThinking main applied to persisted segments).
+    const offRollback = window.muses!.events.onChatStreamingRollback((payload) => {
+      const { messageId } = payload
+      setStreamingSegmentsByMsgId((prev) => {
+        const segs = prev[messageId]
+        if (!segs) return prev
+        return { ...prev, [messageId]: dropTrailingThinking(segs) }
+      })
+    })
     // P7-1 Ship 3: orchestrator tool-call segments interleave into the same
     // streaming-segment buffer as text/thinking so the consent card renders
     // inline, in arrival order. A proposal appends (or replaces, if re-proposed)
@@ -285,6 +296,7 @@ export function useSession(sessionId: string | null): UseSessionResult {
     return () => {
       offStreaming()
       offDone()
+      offRollback()
       offProposal()
       offState()
     }

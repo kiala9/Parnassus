@@ -144,6 +144,15 @@ export function classifyFailure(e: unknown): FailureClass {
   ) {
     return 'transient'
   }
+  // Ship 5 layer-1: confirmed mid-body SSE termination. Undici aborts a cut
+  // response-body read with `TypeError: terminated`; pi-ai flattens it to the
+  // bare message (pi-runner re-wraps it as `PiAiProviderError: terminated`).
+  // pi-ai retries only the connect phase, so the watch must own this retry.
+  // Match ONLY the exact signature — prose containing "terminated" stays
+  // fail-closed (permanent).
+  if (/^(?:[\w$]*Error:\s*)?terminated$/i.test(message.trim())) {
+    return 'transient'
+  }
   if (
     /econnrefused|econnreset|etimedout|eai_again|epipe|socket hang up|fetch failed|network|und_err/i.test(
       message,

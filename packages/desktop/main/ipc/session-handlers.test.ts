@@ -1350,6 +1350,58 @@ describe('SessionHandlers (basic 6 channels)', () => {
       const done = broadcast.mock.calls.find((c) => c[0] === 'event:chat-streaming-done')
       expect(done?.[1]).toMatchObject({ ok: false, error: 'LLM down' })
     })
+
+    it('Ship 5: onAttemptRollback truncates the trailing thinking run, persists, and broadcasts the rollback', async () => {
+      const ref = await handlers.createScratch({ title: 't' })
+      pipelineHost.buildAgentRuntime = vi.fn(() => ({
+        execute: vi.fn(),
+        stream: vi.fn(async (
+          _req: AgentRuntimeRequest,
+          callbacks: AgentRuntimeStreamCallbacks,
+        ): Promise<AgentRuntimeResult> => {
+          // Simulates pi-runner's Ship-5 layer-1 flow: a thinking-only attempt
+          // dies mid-body (terminated), its thinking is rolled back, and the
+          // retried attempt streams to completion.
+          callbacks.onThinkingDelta?.('failed attempt thinking')
+          callbacks.onAttemptRollback?.({
+            attempt: 1,
+            reason: 'PiAiProviderError: terminated',
+          })
+          callbacks.onThinkingDelta?.('recovered thinking')
+          callbacks.onTextDelta?.('final answer')
+          return {
+            content: 'final answer',
+            sessionId: 'mock-session-stream',
+            tokens: { prompt: 1, completion: 2 },
+          }
+        }),
+      }))
+      const patchSpy = vi.spyOn(store, 'patchPendingAssistantSegments')
+      broadcast.mockClear()
+
+      await handlers.appendMessage({ sessionId: ref.id, text: 'hi', metadata: {} })
+
+      // Mid-flight: the rollback persisted the truncated (empty) segments.
+      expect(patchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ assistantMsgId: expect.any(String), segments: [] }),
+      )
+      // Renderer gets the rollback signal for the same message buffer.
+      const rollbackEvents = broadcast.mock.calls
+        .filter((c) => c[0] === 'event:chat-streaming-rollback')
+      expect(rollbackEvents).toHaveLength(1)
+      expect(rollbackEvents[0]?.[1]).toMatchObject({ sessionId: ref.id })
+
+      // Final transcript carries ONLY the successful attempt's thinking.
+      const final = store.read({ id: ref.id, scope: 'scratch' })!
+      const msg = final.messages[1]!
+      expect(msg.pending).toBe(false)
+      expect(
+        (msg.segments ?? [])
+          .filter((s) => s.kind === 'thinking')
+          .map((s) => s.text),
+      ).toEqual(['recovered thinking'])
+      expect(msg.content).toBe('final answer')
+    })
   })
 
   describe('session:stop-chat', () => {

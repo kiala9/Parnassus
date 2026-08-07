@@ -62,6 +62,22 @@ export function deriveThinkingTitle(text: string): string | undefined {
 }
 
 /**
+ * Ship 5 layer-1: drop the TRAILING run of thinking segments — the exact
+ * shape a rolled-back streaming attempt leaves behind (a rollback-eligible
+ * attempt delivered only thinking deltas, and toolCall/askQuestion segments
+ * act as natural barriers). Pure: returns a fresh array; input never mutated.
+ * Consumed by BOTH main (session-handlers onAttemptRollback) and renderer
+ * (use-session onChatStreamingRollback) — same parity rule as Ship 2.
+ */
+export function dropTrailingThinking(
+  segments: readonly ChatSegment[],
+): ChatSegment[] {
+  let end = segments.length
+  while (end > 0 && segments[end - 1]!.kind === 'thinking') end -= 1
+  return segments.slice(0, end)
+}
+
+/**
  * Finalization pass: fill in `title` on every thinking segment that lacks one
  * and can derive one. Called where the main side closes thinking segments —
  * the mid-flight patch points and the finalize intake — never per keystroke.

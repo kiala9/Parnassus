@@ -89,7 +89,7 @@ import type {
   ToolCallChecklistItem,
 } from '../../shared/session'
 import { FOUNDATION_ANCHOR_KEYS, FOUNDATION_FUSION_STRATEGIES } from '../../shared/session'
-import { appendStreamDelta, withThinkingTitles } from '../../shared/segment-reducer'
+import { appendStreamDelta, dropTrailingThinking, withThinkingTitles } from '../../shared/segment-reducer'
 import {
   createFoundationContract,
   renderFoundationBriefMarkdown,
@@ -1087,6 +1087,24 @@ async function runStreamingChatTurn(
     broadcast('event:chat-streaming', { sessionId, messageId: assistantMsgId, kind, delta })
   }
 
+  // Ship 5 layer-1: pi-runner auto-retries a thinking-only attempt that died
+  // on a transient stream error and signals the rollback here. Truncate the
+  // failed attempt's trailing thinking run from the pending message (persisted
+  // below) and from the renderer's streaming buffer (broadcast) — silent UX,
+  // no retry marker in v1. Rollback eligibility guarantees the trailing run is
+  // thinking-only; toolCall/askQuestion segments are natural barriers.
+  const onAttemptRollback = (): void => {
+    segments = dropTrailingThinking(segments)
+    store.patchPendingAssistantSegments({
+      id: sessionId,
+      scope: args.scope,
+      ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+      assistantMsgId,
+      segments: withThinkingTitles(segments),
+    })
+    broadcast('event:chat-streaming-rollback', { sessionId, messageId: assistantMsgId })
+  }
+
   const abortController = new AbortController()
   activeStreams.set(sessionId, abortController)
   let finalSession: Session | null = null
@@ -1328,6 +1346,7 @@ async function runStreamingChatTurn(
           },
           onTextDelta: (delta) => append('text', delta),
           onThinkingDelta: (delta) => append('thinking', delta),
+          onAttemptRollback,
         })
         const aggregate = aggregateRuntimeResults(runtimeResults)
         // Ship 3: the tools path runs MULTIPLE model calls; finish reflects
@@ -1390,6 +1409,7 @@ async function runStreamingChatTurn(
         },
         onTextDelta: (delta) => append('text', delta),
         onThinkingDelta: (delta) => append('thinking', delta),
+        onAttemptRollback,
       })
       if (turn.ok) {
         const { result } = turn

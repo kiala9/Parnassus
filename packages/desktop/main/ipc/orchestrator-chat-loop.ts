@@ -1,5 +1,5 @@
 import { parseChapterRange } from '@muses/writing-core'
-import type { AgentRuntime, AgentRuntimeRequest, AgentMessage } from '@muses/writing-core'
+import type { AgentRuntime, AgentRuntimeRequest, AgentMessage, AgentAttemptRollbackInfo } from '@muses/writing-core'
 import type { Tool, ToolCall } from '@earendil-works/pi-ai'
 import type { ToolCallChecklistItem } from '../../shared/session'
 import { streamWithStallGuard, STREAM_STALL_TIMEOUT_MS } from './streaming-turn'
@@ -51,6 +51,8 @@ export interface RunOrchestratorTurnArgs {
   readonly onSegment: (u: OrchestratorSegmentUpdate & { name: string; args: unknown }) => void
   readonly onTextDelta?: (d: string) => void
   readonly onThinkingDelta?: (d: string) => void
+  /** Ship 5 layer-1: forwarded to each round's runtime stream callbacks. */
+  readonly onAttemptRollback?: (info: AgentAttemptRollbackInfo) => void
   readonly maxRounds?: number
   /** Idle/stall timeout (ms) for each stream round; defaults to STREAM_STALL_TIMEOUT_MS. */
   readonly idleMs?: number
@@ -116,6 +118,9 @@ export async function runOrchestratorTurn(
       {
         ...(args.onTextDelta ? { onTextDelta: args.onTextDelta } : {}),
         ...(args.onThinkingDelta ? { onThinkingDelta: args.onThinkingDelta } : {}),
+        ...(args.onAttemptRollback
+          ? { onAttemptRollback: args.onAttemptRollback }
+          : {}),
       },
       args.idleMs ?? STREAM_STALL_TIMEOUT_MS,
     )

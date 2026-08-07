@@ -2378,6 +2378,13 @@ export interface RendererEvents {
     ok: boolean
     error?: string   // 'aborted' on user stop; LLM error message on failure
   }
+  // Ship 5 layer-1: a thinking-only attempt died mid-stream and is being
+  // retried — drop the trailing thinking run for this message's buffer
+  // (main persists the same truncation via patchPendingAssistantSegments).
+  'event:chat-streaming-rollback': {
+    sessionId: string
+    messageId: string
+  }
   'event:chat-token-update':  { sessionId: string; messageId: string; tokens: { prompt: number; completion: number } }
   'event:tool-call-proposal': {
     sessionId: string

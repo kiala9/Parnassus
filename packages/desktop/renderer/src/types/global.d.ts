@@ -695,6 +695,9 @@ declare global {
         onChatStreamingDone: (
           cb: (p: RendererEvents['event:chat-streaming-done']) => void,
         ) => () => void
+        onChatStreamingRollback: (
+          cb: (p: RendererEvents['event:chat-streaming-rollback']) => void,
+        ) => () => void
         onEditorStream: (
           cb: (p: RendererEvents['event:editor-stream']) => void,
         ) => () => void

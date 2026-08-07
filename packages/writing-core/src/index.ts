@@ -183,6 +183,7 @@ export {
   type AgentRuntimeRequest,
   type AgentRuntimeResult,
   type AgentRuntimeStreamCallbacks,
+  type AgentAttemptRollbackInfo,
   type ToolCallDeltaEvent,
   type AgentMessage,
   type VerboseCallHandler,
