@@ -181,3 +181,46 @@ describe('CommentRail closed-history presentation', () => {
     expect(within(tablist).getAllByRole('tab')).toHaveLength(2)
   })
 })
+
+describe('CommentRail tasks slot', () => {
+  const baseProps = {
+    section: 'codexEntries' as const,
+    open: true,
+    pinned: false,
+    onTogglePin: vi.fn(),
+    onEscape: vi.fn(),
+    onPointerEnter: vi.fn(),
+    onPointerLeave: vi.fn(),
+    onFocusCapture: vi.fn(),
+    onBlurCapture: vi.fn(),
+  }
+
+  it('renders tasks before issue cards', () => {
+    render(
+      <CommentRail
+        {...baseProps}
+        issues={[openIssue]}
+        tasks={<div data-testid="task-secret">秘密待确认</div>}
+        renderIssueCard={(issue) => <div data-testid={`card-${issue.id}`}>{issue.description}</div>}
+      />,
+    )
+    const task = screen.getByTestId('task-secret')
+    const card = screen.getByTestId('card-open-1')
+    expect(
+      task.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('suppresses the empty label when tasks exist without issues', () => {
+    render(
+      <CommentRail
+        {...baseProps}
+        issues={[]}
+        tasks={<div data-testid="task-secret">秘密待确认</div>}
+        renderIssueCard={() => null}
+      />,
+    )
+    expect(screen.getByTestId('task-secret')).toBeInTheDocument()
+    expect(screen.queryByText('本节无评论')).toBeNull()
+  })
+})

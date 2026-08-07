@@ -156,6 +156,8 @@ export interface SectionPanelProps {
   diagnosticIssues?: readonly MarkerIssue[]
   /** Wired to the existing re-audit action for the diagnostics card. */
   onReauditDraft?: () => void
+  /** 任务卡槽（如 secret 待确认卡），透传 CommentRail tasks；不计评论数。 */
+  railTasks?: ReactNode
 }
 
 export interface SectionPanelCustomBodyContext {
@@ -202,7 +204,7 @@ export function SectionPanel({
   onToggleEdit, collapsed = false, onToggleCollapse, collapsible = true, disabled, sectionStatus,
   markerIssues, markerIssueStates, markerSourceText, bookId, onAcceptRevision, onAcceptFormatFailure, formatSection,
   onLocalEditorStateChange, customBody, sectionIndex, sectionCount,
-  diagnosticIssues, onReauditDraft,
+  diagnosticIssues, onReauditDraft, railTasks,
 }: SectionPanelProps) {
   const markerCtx = useOptionalMarkerRevision()
   const commentOverlay = useOptionalCommentOverlay()
@@ -818,6 +820,7 @@ export function SectionPanel({
           open={railOpen}
           pinned={railPinned}
           diagnostics={railDiagnostics}
+          tasks={railTasks}
           historyView={railView}
           openCount={openIssueCount}
           closedCount={closedIssueCount}

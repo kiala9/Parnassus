@@ -410,6 +410,23 @@ describe('SectionDeck progress + edges (T2)', () => {
     expect(clearedTab.querySelector('.aw-progress-badge')).toBeNull()
   })
 
+
+  it('uses issueNote to break down the count composition in the tab aria-label', () => {
+    const notedMeta = {
+      ...SECTION_META,
+      roles: {
+        ...SECTION_META.roles,
+        issueCount: 3,
+        issueNote: '2 评论 + 1 秘密待确认',
+      },
+    }
+    render(deck('roles', vi.fn(), notedMeta))
+    const tab = within(progressNav()).getByRole('tab', {
+      name: '角色，3 条待处理（2 评论 + 1 秘密待确认）',
+    })
+    expect(tab.querySelector('.aw-progress-badge')).toHaveTextContent('3')
+  })
+
   it('keeps boundary edge controls visible and disabled as the boss exception', async () => {
     const onChange = vi.fn()
     const { rerender } = render(deck('storyFrame', onChange))

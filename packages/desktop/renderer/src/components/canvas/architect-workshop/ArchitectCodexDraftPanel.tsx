@@ -21,6 +21,7 @@ import { GlossaryForm } from "../outline-workshop/codex-detail/GlossaryForm.js";
 import { WorldRuleForm } from "../outline-workshop/codex-detail/WorldRuleForm.js";
 import { ChipList } from "../outline-workshop/codex-detail/fields/ChipList.js";
 import { SecretDraftForm, canApproveSecret, secretApprovalValidation } from "./SecretDraftForm.js";
+import { deriveSecretFinalizationTasks } from "./secret-finalization.js";
 import { centerElementLocally } from "./local-scroll.js";
 import "../outline-workshop/CodexDetail.css";
 import "./codex-draft-panel.css";
@@ -371,6 +372,16 @@ export function ArchitectCodexDraftPanel({
     return validEntries.find((entry) => entry.id === selectedId) ?? null;
   }, [validEntries, selectedId]);
 
+  // Secret 待确认通知 model：chip/行 badge 共用同一派生（确认后自动消失）
+  const secretTasks = useMemo(
+    () => deriveSecretFinalizationTasks(validEntries ?? []),
+    [validEntries],
+  );
+  const secretTaskByEntryId = useMemo(
+    () => new Map(secretTasks.map((task) => [task.entryId, task])),
+    [secretTasks],
+  );
+
   const [localName, setLocalName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>("all");
@@ -647,6 +658,15 @@ export function ArchitectCodexDraftPanel({
                 onClick={() => setCatalogFilter(filter.value)}
               >
                 {filter.label}
+                {filter.value === "secret" && secretTasks.length > 0 ? (
+                  <span
+                    className="acd-chip-badge"
+                    data-testid="acd-filter-secret-badge"
+                    aria-label={`${secretTasks.length} 条秘密待确认`}
+                  >
+                    {secretTasks.length}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -698,6 +718,15 @@ export function ArchitectCodexDraftPanel({
                                 </span>
                               ) : null}
                             </span>
+                            {entry.kind === "secret" && secretTaskByEntryId.has(entry.id) ? (
+                              <span
+                                className="acd-row-badge"
+                                data-testid={`acd-row-badge-${entry.id}`}
+                                aria-label="秘密待确认"
+                              >
+                                {secretTaskByEntryId.get(entry.id)!.reasons.length}
+                              </span>
+                            ) : null}
                             {isMajorCharacter(entry) ? (
                               <span className="acd-row-major" aria-label="主要角色">M</span>
                             ) : null}

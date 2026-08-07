@@ -203,7 +203,8 @@ describe("ArchitectCodexDraftPanel", () => {
     expect(
       within(screen.getByLabelText("Codex 草稿筛选"))
         .getAllByRole("button")
-        .map((button) => button.textContent),
+        // label 是首个文本节点；chip badge（秘密待确认数）不参与此断言
+        .map((button) => button.firstChild?.textContent),
     ).toEqual(["全部", "角色", "规则", "金手指", "术语", "秘密"]);
     expect(screen.getByTestId("acd-row-codex:character:shen")).toHaveTextContent("沈白");
     expect(screen.getByText(/主角 · DRAFT/)).toBeInTheDocument();
@@ -424,6 +425,43 @@ describe("ArchitectCodexDraftPanel", () => {
     fireEvent.click(btn);
     expect(onChange).not.toHaveBeenCalled();
     expect(onApprove).toHaveBeenCalledWith("codex:secret:ash", true);
+  });
+
+  it("shows secret finalization badges on the filter chip and entry row", () => {
+    render(
+      <ArchitectCodexDraftPanel
+        entries={entries}
+        selectedId="codex:secret:ash"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    // fixture ash：无 schedule + 未确认 → 1 个 task / 2 条 reasons
+    expect(screen.getByTestId("acd-filter-secret-badge")).toHaveTextContent("1");
+    expect(
+      screen.getByTestId("acd-row-badge-codex:secret:ash"),
+    ).toHaveTextContent("2");
+  });
+
+  it("hides secret badges once approved with a schedule", () => {
+    const approvedEntries = entries.map((e) =>
+      e.id === "codex:secret:ash" && e.kind === "secret"
+        ? {
+            ...e,
+            data: { ...e.data, revealSchedule: "第 80 章", authorApproved: true },
+          }
+        : e,
+    );
+    render(
+      <ArchitectCodexDraftPanel
+        entries={approvedEntries}
+        selectedId="codex:secret:ash"
+        onSelect={() => {}}
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("acd-filter-secret-badge")).toBeNull();
+    expect(screen.queryByTestId("acd-row-badge-codex:secret:ash")).toBeNull();
   });
 
   it("name edit preserves id and kind", () => {

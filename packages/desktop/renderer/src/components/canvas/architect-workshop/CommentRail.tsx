@@ -31,6 +31,11 @@ export interface CommentRailProps {
    * an issue, and supplied only while the rail is open/pinned.
    */
   diagnostics?: ReactNode
+  /**
+   * 任务卡槽（如 secret 待确认），渲染在 diagnostics 之后、评论卡之前；
+   * 存在时抑制 empty label。不计入评论数（类型可区分）。
+   */
+  tasks?: ReactNode
   /** Controlled history tab. When set with counts + callback, compact tabs render. */
   historyView?: CommentRailHistoryView
   openCount?: number
@@ -122,9 +127,10 @@ export const CommentRail = forwardRef<HTMLElement, CommentRailProps>(
           </div>
         )}
         {props.diagnostics ?? null}
-        {props.issues.length === 0 ? (
+        {props.tasks ?? null}
+        {props.issues.length === 0 && props.tasks == null ? (
           <div className="aw-comment-rail-empty">{emptyLabel}</div>
-        ) : (
+        ) : props.issues.length === 0 ? null : (
           <ul className="aw-comment-rail-list">
             {props.issues.map((issue) => (
               <li key={issue.id} className="aw-comment-rail-item">

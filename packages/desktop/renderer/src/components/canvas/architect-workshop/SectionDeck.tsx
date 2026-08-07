@@ -21,6 +21,8 @@ export type SectionDeckMeta = {
   label: string
   issueCount: number
   sectionStatus?: 'empty' | 'partial' | 'complete'
+  /** 计数构成分解（如 "3 评论 + 1 秘密待确认"），进 tab aria-label */
+  issueNote?: string
 }
 
 export interface DraftViewerMeta {
@@ -345,7 +347,9 @@ export function SectionDeck<TField extends WorkshopSectionField = EditableField>
                 const unavailable = isUnavailable(field)
                 const inProgress = isInProgress(field)
                 const baseLabel = meta.issueCount > 0
-                  ? `${meta.label}，${meta.issueCount} 条待处理建议`
+                  ? (meta.issueNote
+                      ? `${meta.label}，${meta.issueCount} 条待处理（${meta.issueNote}）`
+                      : `${meta.label}，${meta.issueCount} 条待处理建议`)
                   : meta.label
                 const accessibleLabel = unavailable
                   ? `${baseLabel}（尚未生成）`

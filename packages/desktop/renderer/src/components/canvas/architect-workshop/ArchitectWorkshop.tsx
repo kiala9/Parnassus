@@ -36,6 +36,7 @@ import { useWorkshopAuditTab } from '../../../hooks/useWorkshopAuditTab'
 import {
   IconCheck,
   IconEye,
+  IconLock,
   IconRetry,
   IconSparkle,
   IconX,
@@ -64,6 +65,10 @@ import {
   type ArchitectCodexMarkerPresentation,
   type ArchitectCodexSemanticHighlight,
 } from './ArchitectCodexDraftPanel'
+import {
+  deriveSecretFinalizationTasks,
+  SECRET_FINALIZATION_REASON_LABEL,
+} from './secret-finalization'
 import { AuditPanel } from './AuditPanel'
 import { AuditPreviewIsland } from './AuditPreviewIsland'
 import { WorkshopFooter } from './WorkshopFooter'
@@ -2413,6 +2418,11 @@ function ArchitectWorkshopBody({
   const viewedRevision = activeDraft?.revisions?.find(
     (revision) => revision.version === viewerRevision,
   )
+  // Secret 待确认通知 model：deck tab / Comment Rail 任务卡共用同一派生
+  const secretFinalizationTasks = useMemo(() => {
+    if (!viewedEditable || !isFoundationV2Content(viewedEditable)) return []
+    return deriveSecretFinalizationTasks(viewedEditable.codex_entries)
+  }, [viewedEditable])
   const independentSynopsisPresent = independentSynopsis.version > 0
   const viewedDraftSynopsis =
     viewedEditable && isFoundationV2Content(viewedEditable)
@@ -3110,12 +3120,19 @@ function ArchitectWorkshopBody({
       const sectionStatus = mergedProgress !== null
         ? generatingSectionStatus(field, workshopFields, mergedProgress)
         : sectionProgress?.[field]
+      const commentCount = issues.filter(
+        (issue) => issue.section === field &&
+          (issueStates[issue.id] ?? 'open') === 'open',
+      ).length
+      // codexEntries：评论 + 秘密待确认合算总数，issueNote 分类型进 aria-label
+      const secretTaskCount =
+        field === 'codexEntries' ? secretFinalizationTasks.length : 0
       return {
         label: SECTION_LABELS[field],
-        issueCount: issues.filter(
-          (issue) => issue.section === field &&
-            (issueStates[issue.id] ?? 'open') === 'open',
-        ).length,
+        issueCount: commentCount + secretTaskCount,
+        ...(secretTaskCount > 0
+          ? { issueNote: `${commentCount} 评论 + ${secretTaskCount} 秘密待确认` }
+          : {}),
         ...(sectionStatus ? { sectionStatus } : {}),
       }
     }
@@ -3128,7 +3145,7 @@ function ArchitectWorkshopBody({
       codexEntries: makeMeta('codexEntries'),
       pendingHooks: makeMeta('pendingHooks'),
     }
-  }, [markerState, sectionProgress, activeDraft, workshopFields])
+  }, [markerState, sectionProgress, activeDraft, workshopFields, secretFinalizationTasks])
 
   // Compute a sidecar-vs-baseRevision diff + harness result. Used in two
   // places: WorkshopFooter gates 申请重审 by passed/!passed; AuditPanel
@@ -4019,6 +4036,44 @@ function ArchitectWorkshopBody({
                             onReauditDraft: () => {
                               void handleReauditDraft()
                             },
+                          }
+                        : {})}
+                      {...(field === 'codexEntries' && secretFinalizationTasks.length > 0
+                        ? {
+                            railTasks: (
+                              <>
+                                {secretFinalizationTasks.map((task) => (
+                                  <div
+                                    key={task.entryId}
+                                    className="aw-secret-task"
+                                    data-kind="secret-finalization"
+                                    data-testid={`secret-task-${task.entryId}`}
+                                  >
+                                    <span className="aw-secret-task-ic" aria-hidden>
+                                      <IconLock size={12} />
+                                    </span>
+                                    <div className="aw-secret-task-body">
+                                      <b>秘密待确认：{task.entryName}</b>
+                                      <p>
+                                        {task.reasons
+                                          .map((reason) => SECRET_FINALIZATION_REASON_LABEL[reason])
+                                          .join('；')}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="aw-secret-task-cta"
+                                      onClick={() => {
+                                        setActiveSection('codexEntries')
+                                        setSelectedCodexEntryId(task.entryId)
+                                      }}
+                                    >
+                                      前往处理
+                                    </button>
+                                  </div>
+                                ))}
+                              </>
+                            ),
                           }
                         : {})}
                     />

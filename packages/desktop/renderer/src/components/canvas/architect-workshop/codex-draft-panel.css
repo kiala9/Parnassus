@@ -425,6 +425,29 @@
   border-top: 0;
 }
 
+/* Secret 待确认 badge —— 与 .aw-progress-badge 同族（brand pill） */
+.acd-chip-badge,
+.acd-row-badge {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  font: 600 9px/14px var(--font-mono);
+  text-align: center;
+  color: var(--text-1);
+  background: var(--brand);
+}
+
+.acd-chip-badge {
+  margin-left: 5px;
+}
+
+.acd-row-badge {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: 8px;
+}
+
 /* 作者确认 —— 详情 dhead 主行动按钮。未确认态参考 .aw-version-save（brand
  * soft ghost），已确认态参考 .aw-viewer-status-chip[audited]（绿 soft pill）。 */
 .secret-approve-btn {
