@@ -36,7 +36,6 @@ import {
   type RuntimeStateDelta,
   type StagedOutline,
 } from '@muses/writing-contracts'
-import { getModel as piGetModel } from '@earendil-works/pi-ai'
 import {
   AskQuestionResponseSchema,
   AskUserQuestionParamsSchema,
@@ -104,7 +103,6 @@ import {
   summarizeToolCall,
 } from '../sessions/orchestrator-tools'
 import { executeReadTool } from '../sessions/orchestrator-read-tools'
-import { PRESET_CATALOG } from '../providers/preset-catalog'
 import { isAbortError, runStreamingTurn } from './streaming-turn'
 import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
 import {
@@ -155,12 +153,6 @@ import {
   withFoundationBriefLifecycle,
 } from '../sessions/foundation-brief-lifecycle'
 import { isSafeFoundationV3Text } from '../sessions/foundation-session-normalize'
-
-type LooseGetModelForApi = (
-  provider: string,
-  modelId: string,
-) => { api?: string } | undefined
-const looseGetModelForApi = piGetModel as unknown as LooseGetModelForApi
 
 const activeStreams = new Map<string, AbortController>()
 const readUsageBuffer = new Map<string, FactUsageEvent[]>()
@@ -292,6 +284,10 @@ interface ProviderStoreLike {
 }
 interface PipelineHostLike {
   buildAgentRuntime(bus: EventBus): AgentRuntime
+  resolveRuntimeModel?: (
+    providerId: string,
+    modelSlug: string,
+  ) => { readonly api: string } | undefined
 }
 
 function activeMessages(session: Session): ChatMessage[] {
@@ -840,8 +836,29 @@ function assertNever(value: never): never {
 
 function selectedModelExplicitlyLacksTools(provider: ProviderLike, modelSlug: string): boolean {
   const model = provider.models?.find((candidate) => candidate.slug === modelSlug)
-  return model?.metadataStatus === 'complete'
+  return model !== undefined
+    && (provider.kind === 'preset' || model.metadataStatus === 'complete')
     && !(model.capabilities ?? []).includes('工具')
+}
+
+function composerModelSupportsTools(
+  pipelineHost: PipelineHostLike,
+  provider: ProviderLike,
+  modelSlug: string,
+): boolean {
+  if (selectedModelExplicitlyLacksTools(provider, modelSlug)) return false
+
+  const runtimeApi = pipelineHost.resolveRuntimeModel?.(provider.id, modelSlug)?.api
+  if (runtimeApi) return modelSupportsTools(runtimeApi)
+
+  // Compatibility for lightweight test/legacy hosts that do not expose the
+  // runtime resolver yet. Complete fetched metadata is authoritative; custom
+  // OpenAI-compatible profiles retain their historical tool-capable default.
+  const model = provider.models?.find((candidate) => candidate.slug === modelSlug)
+  if (model?.metadataStatus === 'complete') {
+    return (model.capabilities ?? []).includes('工具')
+  }
+  return provider.kind === 'custom' && modelSupportsTools('openai-completions')
 }
 
 function findAskOption(
@@ -1547,7 +1564,7 @@ export class SessionHandlers {
     const original = resolveModelOverride(message.metadata?.respondedModel, this.deps.providerStore)
     const provider = original?.provider ?? activeProvider
     const model = original?.modelSlug ?? activeProvider.defaultModel
-    const toolsActive = modelSupportsTools(resolveModelHandleApi(provider, model) ?? '')
+    const toolsActive = composerModelSupportsTools(this.deps.pipelineHost, provider, model)
     const reasoningEffort = mapReasoningEffort(
       resolveDefaultReasoningLevel(undefined, provider, model),
     )
@@ -2370,7 +2387,11 @@ export class SessionHandlers {
         effectiveModel,
       ),
     )
-    const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
+    const toolsActive = composerModelSupportsTools(
+      this.deps.pipelineHost,
+      effectiveProvider,
+      effectiveModel,
+    )
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
     const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
     const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
@@ -2480,7 +2501,11 @@ export class SessionHandlers {
         retryModel,
       ),
     )
-    const toolsActive = modelSupportsTools(resolveModelHandleApi(retryProvider, retryModel) ?? '')
+    const toolsActive = composerModelSupportsTools(
+      this.deps.pipelineHost,
+      retryProvider,
+      retryModel,
+    )
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
     const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
     const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
@@ -2581,7 +2606,11 @@ export class SessionHandlers {
     if (!remaining) throw new Error(`Session vanished mid-edit: ${session.id}`)
     const runtime = this.deps.pipelineHost.buildAgentRuntime(this.deps.bus)
     const history = takeLastTurns(activeMessages(remaining), 20)
-    const toolsActive = modelSupportsTools(resolveModelHandleApi(effectiveProvider, effectiveModel) ?? '')
+    const toolsActive = composerModelSupportsTools(
+      this.deps.pipelineHost,
+      effectiveProvider,
+      effectiveModel,
+    )
     const projState = runtimeStateFromBookManager(this.deps.bookManager)
     const projectHeader = await buildProjectHeaderForSession(this.deps, projState, session.bookId ?? 'scratch')
     const systemMsg = `${projectHeader}\n\n${appendOrchestratorSuffix(
@@ -3999,22 +4028,6 @@ function emitSessionUpdated(
   const session = readSessionByScope(store, id, scope, bookRoot)
   broadcast('event:session-updated', { id, ref: sessionToRef(session) })
   return session
-}
-
-function resolveModelHandleApi(profile: ProviderLike, modelSlug: string): string | null {
-  if (!profile.kind) return null
-  const preset =
-    profile.kind === 'preset' && profile.presetId
-      ? PRESET_CATALOG.find((candidate) => candidate.id === profile.presetId)
-      : undefined
-  if (profile.useOauth && profile.oauthTokenRef && preset?.oauthProviderKey) {
-    return looseGetModelForApi(preset.oauthProviderKey, modelSlug)?.api ?? null
-  }
-  if (profile.kind === 'preset' && profile.presetId) {
-    const piHit = looseGetModelForApi(profile.presetId, modelSlug)
-    if (piHit?.api === 'anthropic-messages') return 'anthropic-messages'
-  }
-  return 'openai-completions'
 }
 
 function plannerGoal(out: PlannerOutputLike): string {

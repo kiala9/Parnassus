@@ -167,6 +167,20 @@ export class PipelineHost {
   }
 
   /**
+   * Resolve a Composer-selected model through the same adapter-owned path used
+   * by PiAiAgentRuntime. Keeping capability gating on this resolution prevents
+   * a newly fetched OAuth model from working at dispatch time while being
+   * incorrectly treated as tool-less by a stale pinned pi-ai registry.
+   */
+  resolveRuntimeModel(
+    providerId: string,
+    modelSlug: string,
+  ): RuntimeModelResolution | undefined {
+    return new ProviderStoreAdapter(providerStore, this.oauthStore)
+      .resolveRuntimeModel(providerId, modelSlug)
+  }
+
+  /**
    * Register or replace generation readiness for a book.
    * BookManager (later) will set `blocked` on load, then `complete` after ensure.
    */

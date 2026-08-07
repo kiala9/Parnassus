@@ -194,6 +194,141 @@ describe('session-handlers orchestrator tool-call gate', () => {
     }
   }
 
+  it('uses the runtime model resolution for a live OAuth model and executes readBible', async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'openai',
+      defaultModel: 'gpt-5.6-sol',
+      temperature: 0.7,
+      kind: 'preset' as const,
+      presetId: 'openai',
+      useOauth: true,
+      oauthTokenRef: 'oauth-openai',
+      models: [{
+        slug: 'gpt-5.6-sol',
+        name: 'GPT-5.6 Sol',
+        enabled: true,
+        capabilities: ['CTX:272K', '推理', '工具', '视觉'],
+        metadataStatus: 'complete' as const,
+      }],
+    }
+    const state = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 1 },
+      bookBible: {
+        storyFrame: '罪神注销令的真实故事框架',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        rawPendingHooks: '',
+      },
+    }
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'book-live-model' },
+      codexStore: { list: () => [] },
+      pipeline: { runtimeState: () => state },
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [{
+            type: 'toolCall',
+            id: 'call-read-bible',
+            name: 'readBible',
+            arguments: {},
+          }],
+        }
+      }
+      return {
+        content: req.messages.at(-1)?.content ?? '',
+        sessionId: 's',
+      }
+    })
+    const resolveRuntimeModel = vi.fn(() => ({ api: 'openai-codex-responses' }))
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => currentBook } as never,
+      providerStore: {
+        getActive: () => provider,
+        list: () => [provider],
+      } as never,
+      pipelineHost: {
+        buildAgentRuntime: () => runtime,
+        resolveRuntimeModel,
+      },
+      bus,
+      broadcast: vi.fn() as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    const appended = await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: '读取本书 Bible 后再回答',
+    })
+
+    expect(resolveRuntimeModel).toHaveBeenCalledWith('openai', 'gpt-5.6-sol')
+    expect(requests[0]?.tools?.map((tool) => tool.name)).toContain('readBible')
+    expect(requests[1]?.messages.at(-1)?.content).toContain('罪神注销令的真实故事框架')
+    expect((appended as { assistantMsg: { content: string } }).assistantMsg.content)
+      .toContain('罪神注销令的真实故事框架')
+  })
+
+  it('does not enable tools for a preset model whose catalog capabilities exclude tools', async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'deepseek',
+      defaultModel: 'deepseek-reasoner',
+      temperature: 0.7,
+      kind: 'preset' as const,
+      presetId: 'deepseek',
+      models: [{
+        slug: 'deepseek-reasoner',
+        name: 'DeepSeek Reasoner',
+        enabled: true,
+        capabilities: ['CTX:64K', '推理'],
+      }],
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      return { content: '纯对话回复', sessionId: 's' }
+    })
+    const resolveRuntimeModel = vi.fn(() => ({ api: 'openai-completions' }))
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => null } as never,
+      providerStore: {
+        getActive: () => provider,
+        list: () => [provider],
+      } as never,
+      pipelineHost: {
+        buildAgentRuntime: () => runtime,
+        resolveRuntimeModel,
+      },
+      bus,
+      broadcast: vi.fn() as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: '普通聊天',
+    })
+
+    expect(resolveRuntimeModel).not.toHaveBeenCalled()
+    expect(requests[0]?.tools).toBeUndefined()
+  })
+
   it('surfaces a plan proposal, dispatches on approval, feeds result, and finalizes the resumed assistant text', async () => {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
     const bus = new EventBus()
