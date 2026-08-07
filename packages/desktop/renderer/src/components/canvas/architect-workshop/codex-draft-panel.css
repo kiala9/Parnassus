@@ -453,6 +453,18 @@
   border-top: 0;
 }
 
+/* secret 分支块间去重：前块结尾是底线 textarea（描述/正文），
+ * underline 即分隔线，后块不再画 border-top */
+.architect-codex-draft-panel .block-secret,
+.architect-codex-draft-panel .block-notes {
+  border-top: 0;
+}
+
+/* secret 表单内同理：textarea 字段之后的字段顶线折叠 */
+.secret-draft-form .acd-field:has(.acd-textarea) + .acd-field {
+  border-top: 0;
+}
+
 /* Secret 待确认 badge —— 与 .aw-progress-badge 同族（brand pill） */
 .acd-chip-badge,
 .acd-row-badge {

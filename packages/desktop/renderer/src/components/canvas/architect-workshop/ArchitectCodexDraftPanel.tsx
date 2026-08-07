@@ -289,11 +289,36 @@ function CharacterDraftAdapter({
  * real semantic hosts for marker locate — no hidden spans anywhere. Rendered
  * for every kind so the detail matches the canonical Codex envelope layout.
  */
+function EntryNotesField({
+  notes,
+  onPatch,
+}: {
+  readonly notes: string;
+  readonly onPatch: (partial: { notes?: string }) => void;
+}) {
+  return (
+    <div className="field" data-semantic-field="notes">
+      <label className="label" htmlFor="acd-entry-notes">
+        备注
+      </label>
+      <textarea
+        id="acd-entry-notes"
+        className="inp"
+        aria-label="词条备注"
+        data-testid="acd-notes-input"
+        value={notes}
+        onChange={(event) => onPatch({ notes: event.currentTarget.value })}
+      />
+    </div>
+  );
+}
+
 function EntryEnvelopeFields({
   tags,
   description,
   notes,
   onPatch,
+  notesPlacement = "inline",
 }: {
   readonly tags: readonly string[];
   readonly description: string;
@@ -301,6 +326,8 @@ function EntryEnvelopeFields({
   readonly onPatch: (
     partial: { description?: string; notes?: string; tags?: string[] },
   ) => void;
+  /** 'end'：备注不内联，由调用方在末尾渲染（secret 分支定制）。 */
+  readonly notesPlacement?: "inline" | "end";
 }) {
   return (
     <div className="block" data-testid="acd-top-level-fields">
@@ -331,19 +358,9 @@ function EntryEnvelopeFields({
             onChange={(event) => onPatch({ description: event.currentTarget.value })}
           />
         </div>
-        <div className="field" data-semantic-field="notes">
-          <label className="label" htmlFor="acd-entry-notes">
-            备注
-          </label>
-          <textarea
-            id="acd-entry-notes"
-            className="inp"
-            aria-label="词条备注"
-            data-testid="acd-notes-input"
-            value={notes}
-            onChange={(event) => onPatch({ notes: event.currentTarget.value })}
-          />
-        </div>
+        {notesPlacement === "inline" ? (
+          <EntryNotesField notes={notes} onPatch={onPatch} />
+        ) : null}
       </div>
     </div>
   );
@@ -902,14 +919,16 @@ export function ArchitectCodexDraftPanel({
               </>
             ) : selected.kind === "secret" ? (
               <>
-                {/* 信封字段置前（secret 定制：先看到标签/描述，再读草稿） */}
+                {/* 信封字段置前（secret 定制：先看到标签/描述，再读草稿，
+                 * 备注拖到最后） */}
                 <EntryEnvelopeFields
                   tags={selected.tags ?? []}
                   description={selected.description ?? ""}
                   notes={selected.notes ?? ""}
                   onPatch={patchTopLevel}
+                  notesPlacement="end"
                 />
-                <div className="block">
+                <div className="block block-secret">
                   <div className="block-h">
                     <span className="ic" aria-hidden="true">
                       <IconLock size={15} />
@@ -922,6 +941,20 @@ export function ArchitectCodexDraftPanel({
                       onChange={formOnChange}
                       readOnly={false}
                       disabled={false}
+                    />
+                  </div>
+                </div>
+                <div className="block block-notes">
+                  <div className="block-h">
+                    <span className="ic" aria-hidden="true">
+                      <IconFileText size={15} />
+                    </span>
+                    <h5>备注</h5>
+                  </div>
+                  <div className="block-b">
+                    <EntryNotesField
+                      notes={selected.notes ?? ""}
+                      onPatch={patchTopLevel}
                     />
                   </div>
                 </div>
