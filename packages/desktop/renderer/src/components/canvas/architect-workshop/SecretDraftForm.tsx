@@ -155,9 +155,7 @@ export function SecretDraftForm({
               }
             }}
           />
-        </div>
-
-        <div className="acd-field">
+          {/* 确认状态提示跟在 schedule 输入下——独立成字段会多一根分隔线 */}
           <p
             className="acd-validation"
             data-testid="secret-approval-validation"

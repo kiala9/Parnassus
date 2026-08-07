@@ -420,6 +420,11 @@
   color: var(--text-1);
 }
 
+/* dhead 已有底线，首个 block 顶线删除（同 CodexDetail.css cheat-def 先例） */
+.architect-codex-draft-panel .acd-detail-fieldset > .block:first-of-type {
+  border-top: 0;
+}
+
 /* 作者确认 —— 详情 dhead 主行动按钮。未确认态参考 .aw-version-save（brand
  * soft ghost），已确认态参考 .aw-viewer-status-chip[audited]（绿 soft pill）。 */
 .secret-approve-btn {
