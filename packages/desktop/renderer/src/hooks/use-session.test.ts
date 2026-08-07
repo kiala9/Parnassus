@@ -758,6 +758,40 @@ describe('useSession', () => {
       expect(segs?.map((s) => s.kind)).toEqual(['text', 'toolCall'])
     })
 
+    it('Ship 2: readonly read-tool proposal lands as a consent-free segment and transitions to done', async () => {
+      const { result, emit } = renderUseSessionWithIpcMock()
+      act(() => {
+        emit('event:tool-call-proposal', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'r1',
+          agent: 'orchestrator',
+          summary: '读取设定圣经',
+          args: {},
+          readonly: true,
+        })
+        emit('event:tool-call-state', {
+          sessionId: 's1',
+          messageId: 'm1',
+          toolCallId: 'r1',
+          state: 'done',
+          resultText: '圣经内容',
+        })
+      })
+      expect(result.current.streamingSegmentsByMsgId['m1']).toEqual([
+        {
+          kind: 'toolCall',
+          toolCallId: 'r1',
+          agent: 'orchestrator',
+          summary: '读取设定圣经',
+          args: {},
+          state: 'done',
+          resultText: '圣经内容',
+          readonly: true,
+        },
+      ])
+    })
+
     it('resolveToolCall forwards decision + editedArgs to the preload', async () => {
       const { result } = renderUseSessionWithIpcMock()
       await act(async () => {

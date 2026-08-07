@@ -89,6 +89,7 @@ import type {
   ToolCallChecklistItem,
 } from '../../shared/session'
 import { FOUNDATION_ANCHOR_KEYS, FOUNDATION_FUSION_STRATEGIES } from '../../shared/session'
+import { appendStreamDelta, withThinkingTitles } from '../../shared/segment-reducer'
 import {
   createFoundationContract,
   renderFoundationBriefMarkdown,
@@ -1057,16 +1058,13 @@ async function runStreamingChatTurn(
   // started, and consent arriving after a book switch must not retarget.
   const turnAuthorBookId = turnOracleBook?.id ?? ''
 
-  const segments: ChatSegment[] = []
-  let lastKind: 'text' | 'thinking' | null = null
+  // Ship 2: the streaming merge rule lives in shared/segment-reducer.ts and is
+  // consumed verbatim by the renderer's use-session buffer — one
+  // implementation, parity locked by shared/segment-reducer.test.ts.
+  let segments: ChatSegment[] = []
   const append = (kind: 'text' | 'thinking', delta: string): void => {
-    const last = segments[segments.length - 1]
-    if (lastKind === kind && last && (last.kind === 'text' || last.kind === 'thinking')) {
-      last.text += delta
-    } else {
-      segments.push({ kind, text: delta })
-      lastKind = kind
-    }
+    if (!delta) return
+    segments = appendStreamDelta(segments, kind, delta)
     broadcast('event:chat-streaming', { sessionId, messageId: assistantMsgId, kind, delta })
   }
 
@@ -1117,13 +1115,12 @@ async function runStreamingChatTurn(
               toolCallId: call.id,
               params: parsed.data,
             }))
-            lastKind = null
             store.patchPendingAssistantSegments({
               id: sessionId,
               scope: args.scope,
               ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
               assistantMsgId,
-              segments: [...segments],
+              segments: withThinkingTitles(segments),
             })
             return true
           },
@@ -1143,6 +1140,9 @@ async function runStreamingChatTurn(
               currentChapter: state.worldClock.currentChapter,
               ...(current?.codexStore ? { codexEntries: current.codexStore.list() } : {}),
               ...(outlineDocument ? { outlineDocument } : {}),
+              // Ship 2: chapter tools read committed prose from the active
+              // book's root; absent (no open book) they answer "未绑定书籍".
+              ...(current?.summary.path ? { bookRoot: current.summary.path } : {}),
             })
             bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
             return { text: r.text }
@@ -1199,14 +1199,13 @@ async function runStreamingChatTurn(
               state: 'pending',
             }
             segments.push(pendingSeg)
-            lastKind = null
             // Durable pending on disk (not only memory/broadcast).
             store.patchPendingAssistantSegments({
               id: sessionId,
               scope: args.scope,
               ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
               assistantMsgId,
-              segments: [...segments],
+              segments: withThinkingTitles(segments),
             })
             // Gate BEFORE broadcast so sync approve cannot miss (#98379 C).
             // Normal approve must pin enriched Oracle args as editedArgs so
@@ -1235,10 +1234,43 @@ async function runStreamingChatTurn(
             return decision
           },
           onSegment: (update) => {
-            const segment = segments.find(
+            let segment = segments.find(
               (candidate): candidate is Extract<ChatSegment, { kind: 'toolCall' }> =>
                 candidate.kind === 'toolCall' && candidate.toolCallId === update.toolCallId,
             )
+            // Ship 2: consent-free read tools never pass requestConsent, so no
+            // segment exists when their first update arrives. Auto-create one
+            // (agent 'orchestrator', readonly) and publish a proposal-shaped
+            // event so the renderer consumes it through the same uniform
+            // proposal -> state channel as consent-gated calls.
+            if (!segment && isReadTool(update.name)) {
+              const call = {
+                type: 'toolCall',
+                id: update.toolCallId,
+                name: update.name,
+                arguments: (update.args ?? {}) as Record<string, unknown>,
+              } as const
+              const summary = summarizeToolCall(call)
+              segment = {
+                kind: 'toolCall',
+                toolCallId: update.toolCallId,
+                agent: summary.agent,
+                summary: summary.summary,
+                args: update.args,
+                state: update.state,
+                readonly: true,
+              }
+              segments.push(segment)
+              broadcast('event:tool-call-proposal', {
+                sessionId,
+                messageId: assistantMsgId,
+                toolCallId: segment.toolCallId,
+                agent: segment.agent,
+                summary: segment.summary,
+                args: segment.args,
+                readonly: true,
+              })
+            }
             if (segment) {
               segment.state = update.state
               segment.args = update.args
@@ -1258,7 +1290,7 @@ async function runStreamingChatTurn(
               scope: args.scope,
               ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
               assistantMsgId,
-              segments: [...segments],
+              segments: withThinkingTitles(segments),
             })
             const broadcastRunId =
               update.runId
@@ -1284,7 +1316,7 @@ async function runStreamingChatTurn(
           scope: args.scope,
           ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
           assistantMsgId,
-          segments,
+          segments: withThinkingTitles(segments),
           ...(aggregate.tokens ? { tokens: aggregate.tokens } : {}),
           ...(aggregate.cost !== undefined ? { cost: aggregate.cost } : {}),
           llmCallDetail: {
@@ -1306,7 +1338,7 @@ async function runStreamingChatTurn(
           scope: args.scope,
           ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
           assistantMsgId,
-          segments,
+          segments: withThinkingTitles(segments),
           outcome: isAbortError(err)
             ? { kind: 'aborted' }
             : { kind: 'error', message: err instanceof Error ? err.message : String(err) },
@@ -1343,7 +1375,7 @@ async function runStreamingChatTurn(
           scope: args.scope,
           ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
           assistantMsgId,
-          segments,
+          segments: withThinkingTitles(segments),
           ...(result.tokens ? { tokens: result.tokens } : {}),
           ...(result.cost !== undefined ? { cost: result.cost } : {}),
           llmCallDetail: {
@@ -1365,7 +1397,7 @@ async function runStreamingChatTurn(
           scope: args.scope,
           ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
           assistantMsgId,
-          segments,
+          segments: withThinkingTitles(segments),
           outcome: turn.aborted ? { kind: 'aborted' } : { kind: 'error', message: turn.error },
         })
         broadcast('event:chat-streaming-done', {

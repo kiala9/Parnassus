@@ -166,6 +166,27 @@ export function ToolCallCard({
   const [chapterRange, setChapterRange] = useState(planArgs?.chapterRange ?? '')
   const [brief, setBrief] = useState(planArgs?.brief ?? '')
 
+  // Ship 2: a consent-free read-tool call renders compact — auto-done, no
+  // consent summary or action buttons (consent is meaningless for it).
+  if (segment.readonly) {
+    const active = state === 'pending' || state === 'running'
+    return (
+      <div className={`toolcard readonly${active ? ' running' : ' done'}`} data-state={state}>
+        <div className="tc-head">
+          <span className={`tc-glyph${active ? '' : ' ok'}`}>
+            {active ? <span className="spin" /> : <GlyphCheck />}
+          </span>
+          <span className="tc-title">{summary}</span>
+          <span className="tc-tag-slot">
+            <span className={`card-badge card-badge--${active ? 'info' : 'neutral'}`}>
+              {active ? '读取中' : '已读取'}
+            </span>
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   const items = checklistFor(segment)
 
   const title =

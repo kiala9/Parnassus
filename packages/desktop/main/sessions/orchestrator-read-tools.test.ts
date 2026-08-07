@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { executeReadTool } from './orchestrator-read-tools'
 import { emptyRuntimeState, type ChapterSummary, type CodexEntry, type OutlineDocument, type RuntimeState, type TemporalFact } from '@muses/writing-contracts'
 
@@ -385,4 +388,91 @@ it('PM-6 getSecrets filters by status', () => {
 
   expect(out.text).toContain('已揭晓秘密')
   expect(out.text).not.toContain('未揭晓秘密')
+})
+
+describe('Ship 2 chapter tools (readChapter / searchChapters)', () => {
+  let tmp: string
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'muses-read-chapters-'))
+  })
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  function writeChapter(bookRoot: string, chapter: number, text: string): void {
+    const dir = join(bookRoot, '.swarm', 'chapters', String(chapter).padStart(4, '0'))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'text.md'), text, 'utf8')
+  }
+
+  function ctx(bookRoot?: string) {
+    return {
+      state: emptyRuntimeState(),
+      currentChapter: 9,
+      ...(bookRoot !== undefined ? { bookRoot } : {}),
+    }
+  }
+
+  it('readChapter returns the chapter text', () => {
+    writeChapter(tmp, 3, '第三章正文内容')
+    const out = executeReadTool('readChapter', { chapter: 3 }, ctx(tmp))
+    expect(out.text).toBe('第三章正文内容')
+    expect(out.usedFactIds).toEqual([])
+  })
+
+  it('readChapter reports a missing chapter without throwing', () => {
+    const out = executeReadTool('readChapter', { chapter: 42 }, ctx(tmp))
+    expect(out.text).toContain('第 42 章')
+    expect(out.text).toContain('不存在')
+  })
+
+  it('readChapter without a book root returns a clear not-bound error', () => {
+    const out = executeReadTool('readChapter', { chapter: 3 }, ctx())
+    expect(out.text).toContain('未绑定书籍')
+  })
+
+  it('readChapter rejects a non-positive / non-integer chapter arg', () => {
+    expect(executeReadTool('readChapter', { chapter: 0 }, ctx(tmp)).text).toContain('正整数章节号')
+    expect(executeReadTool('readChapter', { chapter: 'x' }, ctx(tmp)).text).toContain('正整数章节号')
+  })
+
+  it('readChapter truncates a very long chapter with a marker', () => {
+    writeChapter(tmp, 1, '长'.repeat(5000))
+    const out = executeReadTool('readChapter', { chapter: 1 }, ctx(tmp))
+    expect(out.text.length).toBeLessThan(5000)
+    expect(out.text).toContain('截断')
+  })
+
+  it('searchChapters ranks by hit count and respects the limit', () => {
+    writeChapter(tmp, 1, '黑衣人出现了。后来黑衣人离开。')
+    writeChapter(tmp, 2, '没有相关内容')
+    writeChapter(tmp, 3, '黑衣人。黑衣人。黑衣人。')
+    writeChapter(tmp, 4, '黑衣人一次')
+    const out = executeReadTool('searchChapters', { query: '黑衣人', limit: 2 }, ctx(tmp))
+    const lines = out.text.split('\n')
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain('第 3 章')
+    expect(lines[0]).toContain('3 次')
+    expect(lines[1]).toContain('第 1 章')
+  })
+
+  it('searchChapters includes a snippet around the first hit', () => {
+    writeChapter(tmp, 5, '前文铺垫。关键台词在此出现。后文发展。')
+    const out = executeReadTool('searchChapters', { query: '关键台词' }, ctx(tmp))
+    expect(out.text).toContain('第 5 章')
+    expect(out.text).toContain('关键台词')
+  })
+
+  it('searchChapters with no match returns a clean message', () => {
+    writeChapter(tmp, 1, '一些正文')
+    expect(executeReadTool('searchChapters', { query: '不存在词' }, ctx(tmp)).text).toContain('没有章节')
+  })
+
+  it('searchChapters rejects an empty query', () => {
+    expect(executeReadTool('searchChapters', { query: '  ' }, ctx(tmp)).text).toContain('关键词')
+  })
+
+  it('searchChapters without a book root returns a clear not-bound error', () => {
+    expect(executeReadTool('searchChapters', { query: 'x' }, ctx()).text).toContain('未绑定书籍')
+  })
 })

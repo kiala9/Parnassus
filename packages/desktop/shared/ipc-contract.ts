@@ -2386,6 +2386,8 @@ export interface RendererEvents {
     agent: 'planner' | 'auditor' | 'orchestrator' | 'oracle'
     summary: string
     args: unknown
+    /** Ship 2: set on auto-created consent-free read-tool proposals (compact card). */
+    readonly?: true
   }
   'event:tool-call-state': {
     sessionId: string

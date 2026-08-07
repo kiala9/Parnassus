@@ -269,6 +269,7 @@ export function Message({
                 <ThinkingBlock
                   key={i}
                   text={seg.text}
+                  {...(seg.title !== undefined ? { title: seg.title } : {})}
                   defaultExpanded={isPending}
                   streaming={isPending}
                 />

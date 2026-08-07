@@ -1347,3 +1347,36 @@ describe('SessionStore auto title (Ship 1)', () => {
     expect(after.titleAuto).toBeUndefined()
   })
 })
+
+describe('Ship 2: legacy thinking segment load', () => {
+  it('a persisted bare thinking segment (no title) loads unchanged', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-legacy-thinking-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const path = join(scratchDir, `${ref.id}.json`)
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      // A pre-Ship-2 assistant message: thinking segments had no `title` field.
+      ;(raw['messages'] as unknown[]).push({
+        id: 'msg-legacy',
+        role: 'assistant',
+        content: '答',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        segments: [
+          { kind: 'thinking', text: '旧式推理，没有标题' },
+          { kind: 'text', text: '答' },
+        ],
+      })
+      writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      const msg = loaded.messages.find((m) => m.id === 'msg-legacy')!
+      expect(msg.segments).toEqual([
+        { kind: 'thinking', text: '旧式推理，没有标题' },
+        { kind: 'text', text: '答' },
+      ])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})

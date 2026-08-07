@@ -6,6 +6,7 @@ import type {
   ChatSegment,
   Session,
 } from '../../../shared/session'
+import { appendStreamDelta } from '../../../shared/segment-reducer'
 import type { IpcRequest } from '../../../shared/ipc-contract'
 import type { MusesApi } from '../../../preload'
 
@@ -212,14 +213,12 @@ export function useSession(sessionId: string | null): UseSessionResult {
     const offStreaming = window.muses!.events.onChatStreaming((payload) => {
       const { messageId, kind, delta } = payload
       if (!kind || !delta) return
-      setStreamingSegmentsByMsgId((prev) => {
-        const segs = prev[messageId] ?? []
-        const last = segs[segs.length - 1]
-        if (last && last.kind === kind) {
-          return { ...prev, [messageId]: [...segs.slice(0, -1), { kind: last.kind, text: last.text + delta }] }
-        }
-        return { ...prev, [messageId]: [...segs, { kind, text: delta }] }
-      })
+      // Ship 2: the merge rule is shared/segment-reducer.appendStreamDelta —
+      // the SAME implementation main uses to build persisted segments.
+      setStreamingSegmentsByMsgId((prev) => ({
+        ...prev,
+        [messageId]: appendStreamDelta(prev[messageId] ?? [], kind, delta),
+      }))
     })
     const offDone = window.muses!.events.onChatStreamingDone((payload) => {
       const { messageId } = payload
@@ -246,6 +245,8 @@ export function useSession(sessionId: string | null): UseSessionResult {
           summary: p.summary,
           args: p.args,
           state: 'pending',
+          // Ship 2: consent-free read-tool cards render compact (no consent buttons).
+          ...(p.readonly ? { readonly: true as const } : {}),
         }
         const idx = segs.findIndex(
           (s) => s.kind === 'toolCall' && s.toolCallId === p.toolCallId,

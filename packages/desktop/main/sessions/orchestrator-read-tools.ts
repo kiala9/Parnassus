@@ -5,12 +5,19 @@ import {
   type NarrativeReadModel, type RankedFact,
 } from '@muses/writing-core'
 import type { RuntimeState, ContextItem, CodexEntry, OutlineDocument } from '@muses/writing-contracts'
+import { listChapterNumbers, readChapterText } from '../book/chapter-text'
 
 export interface ReadToolContext {
   readonly state: RuntimeState
   readonly currentChapter: number
   readonly codexEntries?: readonly CodexEntry[]
   readonly outlineDocument?: OutlineDocument
+  /**
+   * Ship 2: book root for chapter tools (readChapter / searchChapters).
+   * Absent when no book is bound — the chapter executors answer with a clean
+   * "未绑定书籍" error instead of throwing.
+   */
+  readonly bookRoot?: string
 }
 export interface ReadToolResult {
   readonly text: string
@@ -135,6 +142,67 @@ function getSecrets(args: { status?: string }, ctx: ReadToolContext): ReadToolRe
   return { text: lines.join('\n') || '（暂无秘密账本）', usedFactIds: [] }
 }
 
+/** Ship 2: cap a returned chapter body so one tool result cannot flood the turn. */
+const CHAPTER_TEXT_MAX_LEN = 4000
+
+function readChapter(args: { chapter?: number }, ctx: ReadToolContext): ReadToolResult {
+  if (!ctx.bookRoot) return { text: '（当前会话未绑定书籍，无法读取章节）', usedFactIds: [] }
+  const chapter = args.chapter
+  if (typeof chapter !== 'number' || !Number.isInteger(chapter) || chapter < 1) {
+    return { text: '（readChapter 需要正整数章节号）', usedFactIds: [] }
+  }
+  const text = readChapterText(ctx.bookRoot, chapter)
+  if (!text.trim()) return { text: `（第 ${chapter} 章不存在或尚未成文）`, usedFactIds: [] }
+  if (text.length > CHAPTER_TEXT_MAX_LEN) {
+    return {
+      text: `${text.slice(0, CHAPTER_TEXT_MAX_LEN)}\n\n…（章节过长，已截断，全文 ${text.length} 字）`,
+      usedFactIds: [],
+    }
+  }
+  return { text, usedFactIds: [] }
+}
+
+/** Snippet half-width around the first search hit. */
+const SEARCH_SNIPPET_RADIUS = 30
+
+function searchChapters(args: { query?: string; limit?: number }, ctx: ReadToolContext): ReadToolResult {
+  if (!ctx.bookRoot) return { text: '（当前会话未绑定书籍，无法搜索章节）', usedFactIds: [] }
+  const query = (args.query ?? '').trim()
+  if (!query) return { text: '（searchChapters 需要非空关键词）', usedFactIds: [] }
+  const limit =
+    typeof args.limit === 'number' && Number.isInteger(args.limit) && args.limit > 0
+      ? args.limit
+      : 5
+  // Naive substring match across committed chapters, ranked by hit count.
+  const hits: Array<{ chapter: number; count: number; firstIdx: number; text: string }> = []
+  for (const chapter of listChapterNumbers(ctx.bookRoot)) {
+    const text = readChapterText(ctx.bookRoot, chapter)
+    if (!text) continue
+    let count = 0
+    let firstIdx = -1
+    let from = 0
+    for (;;) {
+      const idx = text.indexOf(query, from)
+      if (idx < 0) break
+      count += 1
+      if (firstIdx < 0) firstIdx = idx
+      from = idx + 1
+    }
+    if (count > 0) hits.push({ chapter, count, firstIdx, text })
+  }
+  hits.sort((a, b) => b.count - a.count || a.chapter - b.chapter)
+  const top = hits.slice(0, limit)
+  if (top.length === 0) return { text: `（没有章节正文包含「${query}」）`, usedFactIds: [] }
+  const lines = top.map((hit) => {
+    const start = Math.max(0, hit.firstIdx - SEARCH_SNIPPET_RADIUS)
+    const end = Math.min(hit.text.length, hit.firstIdx + query.length + SEARCH_SNIPPET_RADIUS)
+    const snippet =
+      `${start > 0 ? '…' : ''}${hit.text.slice(start, end).replace(/\s+/g, ' ')}${end < hit.text.length ? '…' : ''}`
+    return `- 第 ${hit.chapter} 章（命中 ${hit.count} 次）：${snippet}`
+  })
+  return { text: lines.join('\n'), usedFactIds: [] }
+}
+
 export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolContext): ReadToolResult {
   const args = (rawArgs ?? {}) as Record<string, unknown>
   switch (name) {
@@ -145,6 +213,8 @@ export function executeReadTool(name: string, rawArgs: unknown, ctx: ReadToolCon
     case 'getRecentDecisions': return getRecentDecisions(args, ctx)
     case 'getTasteRules': return getTasteRules(args, ctx)
     case 'getSecrets': return getSecrets(args, ctx)
+    case 'readChapter': return readChapter(args, ctx)
+    case 'searchChapters': return searchChapters(args, ctx)
     default: return { text: `（未知只读工具：${name}）`, usedFactIds: [] }
   }
 }

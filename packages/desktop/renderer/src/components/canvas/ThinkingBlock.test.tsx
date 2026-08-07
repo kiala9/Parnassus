@@ -65,4 +65,19 @@ describe('ThinkingBlock', () => {
     rerender(<ThinkingBlock text="t" defaultExpanded={true} streaming={false} />)
     expect(getBlock(container)).toHaveAttribute('data-expanded', 'false')
   })
+
+  it('Ship 2: renders the derived title in place of the fallback label', () => {
+    render(
+      <ThinkingBlock text="推理正文" title="分析章节结构" defaultExpanded={false} streaming={false} />,
+    )
+    expect(screen.getByText(/分析章节结构/)).toBeInTheDocument()
+    expect(screen.queryByText(/已推理/)).not.toBeInTheDocument()
+    // char count is kept alongside the title
+    expect(screen.getByText(/4 字/)).toBeInTheDocument()
+  })
+
+  it('Ship 2: falls back to the streaming/done label when no title is present', () => {
+    render(<ThinkingBlock text="推理正文" defaultExpanded={false} streaming={false} />)
+    expect(screen.getByText(/已推理/)).toBeInTheDocument()
+  })
 })

@@ -260,4 +260,49 @@ describe('ToolCallCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /同意并执行/ }))
     expect(onApprove).not.toHaveBeenCalled()
   })
+
+  it('Ship 2: readonly read-tool card renders compact — no consent buttons even when pending', () => {
+    render(
+      <ToolCallCard
+        segment={{
+          kind: 'toolCall',
+          toolCallId: 'r1',
+          agent: 'orchestrator',
+          summary: '读取设定圣经',
+          args: {},
+          state: 'pending',
+          readonly: true,
+        }}
+        onApprove={noop}
+        onEditApprove={noop}
+        onDecline={noop}
+      />,
+    )
+    expect(screen.getByText('读取设定圣经')).toBeInTheDocument()
+    expect(screen.queryByText('同意并执行')).not.toBeInTheDocument()
+    expect(screen.queryByText('不用')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('tc-consent-summary')).not.toBeInTheDocument()
+  })
+
+  it('Ship 2: readonly read-tool card shows 已读取 once done', () => {
+    render(
+      <ToolCallCard
+        segment={{
+          kind: 'toolCall',
+          toolCallId: 'r2',
+          agent: 'orchestrator',
+          summary: '读取第 3 章',
+          args: { chapter: 3 },
+          state: 'done',
+          readonly: true,
+        }}
+        onApprove={noop}
+        onEditApprove={noop}
+        onDecline={noop}
+      />,
+    )
+    expect(screen.getByText('已读取')).toBeInTheDocument()
+    expect(screen.getByText('读取第 3 章')).toBeInTheDocument()
+    expect(screen.queryByText('同意并执行')).not.toBeInTheDocument()
+  })
 })

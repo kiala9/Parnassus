@@ -196,7 +196,16 @@ export interface ToolCallChecklistItem {
 
 export type ChatSegment =
   | { kind: 'text';     text: string }
-  | { kind: 'thinking'; text: string }
+  | {
+      kind: 'thinking'
+      text: string
+      /**
+       * Ship 2: short derived label (see shared/segment-reducer.ts
+       * deriveThinkingTitle). Optional — legacy persisted thinking segments
+       * have no title and must load unchanged.
+       */
+      title?: string
+    }
   | AskQuestionSegment
   | {
       kind: 'toolCall'
@@ -205,6 +214,12 @@ export type ChatSegment =
       summary: string
       args: unknown
       state: ToolCallSegmentState
+      /**
+       * Ship 2: auto-created segment for a consent-free read tool (readBible,
+       * readChapter, …). Renders as a compact auto-done card — no consent
+       * buttons. Absent on consent-gated dispatches.
+       */
+      readonly?: true
       items?: ToolCallChecklistItem[]
       resultText?: string
       /**

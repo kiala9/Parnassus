@@ -46,16 +46,30 @@ describe('orchestrator-tools', () => {
 describe('PM-4 read tools', () => {
   it('exposes read tools, all distinct from write tools', () => {
     const names = READ_TOOLS.map((t) => t.name)
-    expect(names).toEqual(['getProjectContext', 'getFactsAbout', 'readBible', 'readHooksNear', 'getRecentDecisions', 'getTasteRules', 'getSecrets'])
+    expect(names).toEqual(['getProjectContext', 'getFactsAbout', 'readBible', 'readHooksNear', 'getRecentDecisions', 'getTasteRules', 'getSecrets', 'readChapter', 'searchChapters'])
   })
   it('isReadTool classifies read vs write', () => {
     expect(isReadTool('getProjectContext')).toBe(true)
     expect(isReadTool('getTasteRules')).toBe(true)
     expect(isReadTool('getSecrets')).toBe(true)
+    expect(isReadTool('readChapter')).toBe(true)
+    expect(isReadTool('searchChapters')).toBe(true)
     expect(isReadTool('plan')).toBe(false)
     expect(isReadTool('audit')).toBe(false)
     expect(isReadTool('recordTaste')).toBe(false)
     expect(isReadTool('recordSecret')).toBe(false)
+  })
+
+  it('Ship 2: summarizeToolCall maps read tools to orchestrator labels', () => {
+    const bible = summarizeToolCall({ type: 'toolCall', id: 'r1', name: 'readBible', arguments: {} })
+    expect(bible.agent).toBe('orchestrator')
+    expect(bible.summary).toContain('设定圣经')
+    const chapter = summarizeToolCall({ type: 'toolCall', id: 'r2', name: 'readChapter', arguments: { chapter: 3 } })
+    expect(chapter.agent).toBe('orchestrator')
+    expect(chapter.summary).toContain('第 3 章')
+    const search = summarizeToolCall({ type: 'toolCall', id: 'r3', name: 'searchChapters', arguments: { query: '黑衣人' } })
+    expect(search.agent).toBe('orchestrator')
+    expect(search.summary).toContain('黑衣人')
   })
 })
 

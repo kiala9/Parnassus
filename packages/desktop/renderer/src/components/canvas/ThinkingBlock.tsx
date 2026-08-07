@@ -3,11 +3,13 @@ import { IconChevronDown, IconChevronRight } from '../icons'
 
 export interface ThinkingBlockProps {
   text: string
+  /** Ship 2: derived segment title; falls back to the streaming/done label. */
+  title?: string
   defaultExpanded: boolean
   streaming: boolean
 }
 
-export function ThinkingBlock({ text, defaultExpanded, streaming }: ThinkingBlockProps) {
+export function ThinkingBlock({ text, title, defaultExpanded, streaming }: ThinkingBlockProps) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -28,7 +30,7 @@ export function ThinkingBlock({ text, defaultExpanded, streaming }: ThinkingBloc
   }, [streaming])
 
   const charLen = text.length
-  const label = streaming ? '思考中' : '已推理'
+  const label = title ?? (streaming ? '思考中' : '已推理')
   const dots = streaming ? '...' : ''
 
   return (

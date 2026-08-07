@@ -280,6 +280,107 @@ describe('session-handlers orchestrator tool-call gate', () => {
       .toContain('罪神注销令的真实故事框架')
   })
 
+  it('Ship 2: a readBible call auto-creates a persisted readonly toolCall segment without consent', async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const providerStore = {
+      getActive: () => provider,
+      list: () => [provider],
+    }
+    const state = {
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 1 },
+      bookBible: {
+        storyFrame: '寂静岭编年史的故事框架',
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        rawPendingHooks: '',
+      },
+    }
+    const currentBook = {
+      summary: { path: join(tmp, 'book'), bookId: 'b1' },
+      codexStore: { list: () => [] },
+      pipeline: { runtimeState: () => state },
+    }
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [{ type: 'toolCall', id: 'call-rb', name: 'readBible', arguments: {} }],
+        }
+      }
+      return { content: '基于圣经的回答', sessionId: 's' }
+    })
+    const proposalPayloads: unknown[] = []
+    const statePayloads: unknown[] = []
+    // NOTE: deliberately no chat:resolve-tool-call wiring — a consent-free read
+    // tool must complete the turn without any consent gate resolving.
+    const broadcast = vi.fn((channel: string, payload: unknown) => {
+      if (channel === 'event:tool-call-proposal') proposalPayloads.push(payload)
+      if (channel === 'event:tool-call-state') statePayloads.push(payload)
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent: () => currentBook } as never,
+      providerStore: providerStore as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus,
+      broadcast: broadcast as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    const appended = await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: '看一下设定圣经',
+    })
+
+    // The auto-created segment is published through the same proposal channel
+    // the renderer already consumes, flagged readonly (compact card).
+    expect(proposalPayloads).toHaveLength(1)
+    expect(proposalPayloads[0]).toMatchObject({
+      sessionId,
+      toolCallId: 'call-rb',
+      agent: 'orchestrator',
+      readonly: true,
+    })
+    const states = statePayloads.map((p) => (p as { state?: string }).state)
+    expect(states).toContain('running')
+    expect(states).toContain('done')
+    expect((appended as { assistantMsg: { content: string } }).assistantMsg.content)
+      .toBe('基于圣经的回答')
+
+    // Persisted running→done on the assistant message; survives a fresh reload.
+    const reloaded = store.read({ id: sessionId, scope: 'scratch' })!
+    const assistant = reloaded.messages.find((m) => m.role === 'assistant')!
+    const seg = assistant.segments?.find(
+      (s) => s.kind === 'toolCall' && s.toolCallId === 'call-rb',
+    )
+    expect(seg).toMatchObject({
+      kind: 'toolCall',
+      agent: 'orchestrator',
+      state: 'done',
+      readonly: true,
+    })
+    expect((seg as { resultText?: string } | undefined)?.resultText)
+      .toContain('寂静岭编年史的故事框架')
+  })
+
   it('does not enable tools for a preset model whose catalog capabilities exclude tools', async () => {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
     const bus = new EventBus()
@@ -469,11 +570,13 @@ describe('session-handlers orchestrator tool-call gate', () => {
       'oracle',
       'plan',
       'readBible',
+      'readChapter',
       'readHooksNear',
       'recordClue',
       'recordDecision',
       'recordSecret',
       'recordTaste',
+      'searchChapters',
     ])
     expect(requests[0]!.messages[0]!.content).toContain('# 当前项目')
     expect(requests[0]!.messages[0]!.content).toContain('灵脉纪元')

@@ -1,6 +1,4 @@
 import { ipcMain, BrowserWindow } from 'electron'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   buildNarrativeReadModel,
   genId,
@@ -42,23 +40,10 @@ import type {
   RendererEvents,
 } from '../../shared/ipc-contract'
 import { validateEditorOutput } from './editor-output-guard.js'
+import { readChapterText } from '../book/chapter-text'
 
 /** Single-flight registry: only one in-place editor rewrite at a time (D8). */
 const activeEditorStreams = new Map<string, AbortController>()
-
-/** Read a chapter's text.md by number. Path is built from the integer chapter
- * (no user-controlled path segment), so no traversal risk; '' on any error. */
-function readChapterText(bookRoot: string, chapter: number): string {
-  const padded = String(chapter).padStart(4, '0')
-  try {
-    return readFileSync(
-      join(bookRoot, '.swarm', 'chapters', padded, 'text.md'),
-      'utf-8',
-    )
-  } catch {
-    return ''
-  }
-}
 
 /** Shared assemble path for both editor-prompt:assemble and :run. */
 async function assembleForBook(

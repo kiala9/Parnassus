@@ -170,6 +170,12 @@ export const READ_TOOLS: Tool[] = [
   { name: 'getSecrets',
     description: '列出当前本格秘密&伏笔账本（隐藏真相/揭示章/已埋伏笔，含 id 供 recordClue 引用）。只读、自动执行。',
     parameters: { type: 'object', properties: { status: { type: 'string', enum: ['hidden', 'revealed'] } } } as unknown as Tool['parameters'] },
+  { name: 'readChapter',
+    description: '读取指定章节的正文原文。需要回看某章实际成文内容时调用。只读、自动执行。',
+    parameters: { type: 'object', properties: { chapter: { type: 'number', description: '章节号（正整数）' } }, required: ['chapter'] } as unknown as Tool['parameters'] },
+  { name: 'searchChapters',
+    description: '在全书章节正文中检索关键词，按命中次数排序返回章节号与片段。需要定位“某个情节/台词出现在哪章”时调用。只读、自动执行。',
+    parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number', description: '返回条数上限，默认 5' } }, required: ['query'] } as unknown as Tool['parameters'] },
 ]
 
 const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.name))
@@ -180,7 +186,41 @@ export interface ToolCallSummary {
   readonly summary: string
 }
 
+/**
+ * Ship 2: short card labels for consent-free read tools (orchestrator-local).
+ * Returns null for non-read tools so consent-path naming below is untouched.
+ */
+function summarizeReadToolCall(call: ToolCall): ToolCallSummary | null {
+  if (!isReadTool(call.name)) return null
+  const args = (call.arguments ?? {}) as Record<string, unknown>
+  switch (call.name) {
+    case 'getProjectContext': return { agent: 'orchestrator', summary: '读取项目上下文' }
+    case 'getFactsAbout': {
+      const subject = typeof args['subject'] === 'string' ? args['subject'] : ''
+      return { agent: 'orchestrator', summary: subject ? `检索事实：${subject}` : '检索事实' }
+    }
+    case 'readBible': return { agent: 'orchestrator', summary: '读取设定圣经' }
+    case 'readHooksNear': return { agent: 'orchestrator', summary: '查看活跃伏笔' }
+    case 'getRecentDecisions': return { agent: 'orchestrator', summary: '查看近期决策' }
+    case 'getTasteRules': return { agent: 'orchestrator', summary: '查看口味规则' }
+    case 'getSecrets': return { agent: 'orchestrator', summary: '查看秘密账本' }
+    case 'readChapter': {
+      const chapter = typeof args['chapter'] === 'number' ? args['chapter'] : undefined
+      return { agent: 'orchestrator', summary: chapter !== undefined ? `读取第 ${chapter} 章` : '读取章节' }
+    }
+    case 'searchChapters': {
+      const query = typeof args['query'] === 'string' ? args['query'] : ''
+      return { agent: 'orchestrator', summary: `搜索章节：${query.slice(0, 24)}` }
+    }
+    default: return { agent: 'orchestrator', summary: call.name }
+  }
+}
+
 export function summarizeToolCall(call: ToolCall): ToolCallSummary {
+  // Ship 2: read tools never reach consent; without this branch they would
+  // fall through to the audit fallback with the wrong agent/summary.
+  const read = summarizeReadToolCall(call)
+  if (read) return read
   if (call.name === 'plan') {
     const range = String((call.arguments as { chapterRange?: unknown }).chapterRange ?? '?')
     return { agent: 'planner', summary: `出第 ${range} 章细纲` }
