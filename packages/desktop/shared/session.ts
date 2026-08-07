@@ -810,6 +810,16 @@ export interface Session {
   id: string
   /** Default 'untitled'; auto-derived from first user message in main. */
   title: string
+  /**
+   * Auto-title ownership flag (Ship 1 — 自动标题).
+   * - true: title is the machine placeholder from deriveTitle(); the one-shot
+   *   auto-title call may overwrite it.
+   * - false: title is locked — renamed manually or already replaced by the
+   *   one-shot auto title. The machine must never overwrite it again.
+   * - absent: legacy session (or explicit creation title); the auto-title
+   *   pipeline never touches it.
+   */
+  titleAuto?: boolean
   /** null iff scope === 'scratch'. */
   bookId: string | null
   scope: SessionScope

@@ -222,6 +222,9 @@ export class SessionStore {
         )
         if (session.title === DEFAULT_TITLE && session.messages.filter((m) => m.role === 'user').length === 1) {
           session.title = deriveTitle(userMsg.content)
+          // Ship 1: the placeholder is machine-made — the one-shot auto-title
+          // call may overwrite it (until rename / setAutoTitle locks it).
+          session.titleAuto = true
         }
         session.updatedAt = nowIso()
       },
@@ -272,6 +275,8 @@ export class SessionStore {
       // Parity with appendMessages: derive title from the first user message.
       if (session.title === DEFAULT_TITLE && session.messages.filter((m) => m.role === 'user').length === 1) {
         session.title = deriveTitle(userMsg.content)
+        // Ship 1 parity: flag the placeholder as machine-overwritable.
+        session.titleAuto = true
       }
       session.updatedAt = now
     })
@@ -672,8 +677,37 @@ export class SessionStore {
     assertValidSessionId(input.id)
     const session = this.requireRead(this.locFrom(input))
     session.title = input.title
+    // Ship 1: a manual rename locks the title forever — the machine must
+    // never overwrite it (makes today's implicit precedence explicit).
+    session.titleAuto = false
     session.updatedAt = nowIso()
     this.writeBack(this.locFrom(input), session)
+    return this.toRef(session)
+  }
+
+  /**
+   * Ship 1 (auto title): replace the machine placeholder with the generated
+   * title. Refuses (returns null) unless titleAuto === true — a manual
+   * rename or a legacy session (field absent) is never overwritten. On
+   * success the title locks (titleAuto = false): the one-shot is spent and
+   * the machine never touches the title again.
+   */
+  setAutoTitle(input: {
+    id: string
+    scope: SessionScope
+    bookRoot?: string
+    title: string
+  }): SessionRef | null {
+    assertValidSessionId(input.id)
+    const loc = this.locFrom(input)
+    const session = this.requireRead(loc)
+    if (session.titleAuto !== true) return null
+    const title = sanitizeAutoTitle(input.title)
+    if (!title) return null
+    session.title = title
+    session.titleAuto = false
+    session.updatedAt = nowIso()
+    this.writeBack(loc, session)
     return this.toRef(session)
   }
 
@@ -1069,6 +1103,24 @@ export class SessionStore {
     }
     return refs
   }
+}
+
+/**
+ * Ship 1: clean raw model output into a persistable session title.
+ * First line only (chatty models append explanations), surrounding quote /
+ * book-title wrappers and edge punctuation stripped, whitespace collapsed,
+ * TITLE_MAX_LEN enforced with deriveTitle's ellipsis rule. Returns '' when
+ * nothing usable remains (empty / punctuation-only) — caller keeps the
+ * placeholder.
+ */
+function sanitizeAutoTitle(raw: string): string {
+  const firstLine = (raw.split(/\r?\n/, 1)[0] ?? '').replace(/\s+/g, ' ').trim()
+  const stripped = firstLine
+    .replace(/^[「」『』"“”'‘’`《》〈〉【】<>«»]+|[「」『』"“”'‘’`《》〈〉【】<>«»。．.!！?？:：;；,，、~～…—-]+$/g, '')
+    .trim()
+  if (!/[\p{L}\p{N}]/u.test(stripped)) return ''
+  if (stripped.length <= TITLE_MAX_LEN) return stripped
+  return stripped.slice(0, TITLE_MAX_LEN) + '…'
 }
 
 function deriveTitle(text: string): string {

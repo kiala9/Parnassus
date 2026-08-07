@@ -1206,3 +1206,144 @@ describe('finalizePendingAssistant', () => {
     expect(store.getSession(session.id).activeVersionByGroup ?? {}).toEqual({})
   })
 })
+
+describe('SessionStore auto title (Ship 1)', () => {
+  let tmp: string
+  let scratchDir: string
+  let store: SessionStore
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'muses-session-autotitle-test-'))
+    scratchDir = join(tmp, 'scratch-sessions')
+    store = new SessionStore({ scratchRoot: scratchDir })
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('appendMessages on an untitled session derives the placeholder AND flags titleAuto', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({
+      id: ref.id, scope: 'scratch',
+      userText: '帮我看看这个开头', assistantText: 'reply',
+    })
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('帮我看看这个开头')
+    expect(session.titleAuto).toBe(true)
+  })
+
+  it('beginPendingAssistant on an untitled session keeps parity (placeholder + titleAuto)', () => {
+    const ref = store.createScratch({})
+    store.beginPendingAssistant({ id: ref.id, scope: 'scratch', userText: '讲讲大纲结构' })
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('讲讲大纲结构')
+    expect(session.titleAuto).toBe(true)
+  })
+
+  it('an explicit creation title is treated as manual: no placeholder, no titleAuto', () => {
+    const ref = store.createScratch({ title: '我的设定讨论' })
+    store.appendMessages({
+      id: ref.id, scope: 'scratch',
+      userText: 'something', assistantText: 'reply',
+    })
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('我的设定讨论')
+    expect(session.titleAuto).toBeUndefined()
+  })
+
+  it('rename flips titleAuto to false (manual wins forever) and persists it', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.titleAuto).toBe(true)
+    store.rename({ id: ref.id, scope: 'scratch', title: '手动标题' })
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('手动标题')
+    expect(session.titleAuto).toBe(false)
+  })
+
+  it('setAutoTitle replaces an auto-flagged title and locks titleAuto (one-shot spent)', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    const updated = store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '龙族复仇计划' })
+    expect(updated).not.toBeNull()
+    expect(updated!.title).toBe('龙族复仇计划')
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('龙族复仇计划')
+    expect(session.titleAuto).toBe(false)
+  })
+
+  it('setAutoTitle refuses when titleAuto is false (manual rename wins)', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    store.rename({ id: ref.id, scope: 'scratch', title: '手动标题' })
+    const result = store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '机器标题' })
+    expect(result).toBeNull()
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('手动标题')
+  })
+
+  it('setAutoTitle refuses when titleAuto is absent (explicit-title / legacy session)', () => {
+    const ref = store.createScratch({ title: '我的设定讨论' })
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    const result = store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '机器标题' })
+    expect(result).toBeNull()
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('我的设定讨论')
+  })
+
+  it('setAutoTitle refuses a second call after a successful one (one-shot at store level)', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    expect(store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '第一个机器标题' })).not.toBeNull()
+    expect(store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '第二个机器标题' })).toBeNull()
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('第一个机器标题')
+  })
+
+  it('setAutoTitle sanitizes: first line only, wrappers stripped, whitespace collapsed', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    const updated = store.setAutoTitle({
+      id: ref.id, scope: 'scratch',
+      title: '  《龙族  复仇计划》。\n这是模型多给的解释，必须被丢掉',
+    })
+    expect(updated!.title).toBe('龙族 复仇计划')
+  })
+
+  it('setAutoTitle enforces TITLE_MAX_LEN with the same ellipsis rule as deriveTitle', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    const updated = store.setAutoTitle({
+      id: ref.id, scope: 'scratch',
+      title: '机器生成的一个标题'.repeat(3),
+    })
+    expect(updated!.title).toHaveLength(25) // 24 chars + ellipsis
+    expect(updated!.title.endsWith('…')).toBe(true)
+  })
+
+  it('setAutoTitle keeps the placeholder when the model returns only punctuation/quotes/space', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: '原占位', assistantText: 'a' })
+    expect(store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '「」' })).toBeNull()
+    expect(store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '。。。' })).toBeNull()
+    expect(store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '   ' })).toBeNull()
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('原占位')
+    // A rejected write does not spend the flag — a later valid title still lands.
+    expect(session.titleAuto).toBe(true)
+  })
+
+  it('a legacy on-disk session without titleAuto loads untouched and refuses setAutoTitle', () => {
+    const ref = store.createScratch({})
+    store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+    // Simulate a legacy file: strip the field entirely.
+    const path = join(scratchDir, `${ref.id}.json`)
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    delete raw['titleAuto']
+    writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+    const legacy = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(legacy.titleAuto).toBeUndefined()
+    expect(store.setAutoTitle({ id: ref.id, scope: 'scratch', title: '机器标题' })).toBeNull()
+    const after = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(after.title).toBe(legacy.title)
+    expect(after.titleAuto).toBeUndefined()
+  })
+})

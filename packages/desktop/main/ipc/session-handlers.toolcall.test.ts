@@ -454,7 +454,10 @@ describe('session-handlers orchestrator tool-call gate', () => {
       status: 'staged',
       stagedAtChapter: 8,
     })
-    expect(requests).toHaveLength(2)
+    // requests[2] is the Ship-1 auto-title one-shot (no tools, title prompt),
+    // fired after the first ok finalize of this untitled session.
+    expect(requests).toHaveLength(3)
+    expect(requests[2]!.tools).toBeUndefined()
     expect(requests[0]!.tools?.map((t) => t.name).sort()).toEqual([
       'ask_user_question',
       'audit',

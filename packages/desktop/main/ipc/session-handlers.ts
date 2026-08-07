@@ -156,11 +156,17 @@ import { isSafeFoundationV3Text } from '../sessions/foundation-session-normalize
 
 const activeStreams = new Map<string, AbortController>()
 const readUsageBuffer = new Map<string, FactUsageEvent[]>()
+/** Ship 1: sessions whose one-shot auto-title call already fired (in-process). */
+const autoTitleFired = new Set<string>()
 const SCRATCH_ASK_TOOL = toPiAiTool(askUserQuestionTool)
 
 const SCRATCH_ASK_PROMPT = `Scratch 可以使用 ask_user_question 向作者提出一个真正需要作者判断的问题。
 一次只问一道；提供 2-3 个互斥候选，并允许自由回答、跳过或取消。不要用它替代普通澄清，也不要连续批量提问。
 当用户输入 /grill 时，由应用进入专用立项访谈；普通对话不要假装执行 /grill。`
+
+const AUTO_TITLE_PROMPT = '为以下对话起一个不超过16个字的标题。只输出标题本身，不要解释、不要引号。'
+/** Each side of the conversation fed to the title call, whitespace-collapsed. */
+const AUTO_TITLE_SOURCE_MAX_LEN = 400
 
 type DispatchableToolAgent = 'planner' | 'auditor'
 type StandaloneDispatchStage = 'planning' | 'auditing'
@@ -926,6 +932,66 @@ function sameIds(left: readonly string[] | undefined, right: readonly string[] |
   return leftSet.size === rightSet.size && [...leftSet].every((id) => rightSet.has(id))
 }
 
+/**
+ * Ship 1 (auto title): after the FIRST ok finalize of a session whose title
+ * is still the machine placeholder (titleAuto === true), fire ONE non-blocking,
+ * lightweight call on the composer's runtime/route (no tools) and persist the
+ * result via store.setAutoTitle, broadcasting on the same channel rename uses.
+ * Failure / empty output keeps the placeholder silently. One-shot per session
+ * per process — the session is marked BEFORE firing so success and failure
+ * alike never auto-retry (避免每轮烧 token). A successful write also locks the
+ * title durably (titleAuto = false), so a completed one-shot never re-fires
+ * after a restart; a failed one may fire once more after a full app restart —
+ * a cheap second chance, not a per-turn burn.
+ *
+ * Must never throw: a failure here would otherwise turn an ok chat turn into
+ * an error finalize in the caller's catch.
+ */
+function maybeAutoTitle(args: RunStreamingChatTurnArgs, assistantMsgId: string): void {
+  try {
+    if (autoTitleFired.has(args.sessionId)) return
+    const session = readSessionByScope(args.store, args.sessionId, args.scope, args.bookRoot)
+    if (session.titleAuto !== true) return
+    autoTitleFired.add(args.sessionId)
+    const firstUser = session.messages.find((m) => m.role === 'user')
+    const assistant = session.messages.find((m) => m.id === assistantMsgId)
+    if (!firstUser || !assistant) return
+    const snippet = (text: string): string => {
+      const flat = text.replace(/\s+/g, ' ').trim()
+      return flat.length > AUTO_TITLE_SOURCE_MAX_LEN
+        ? flat.slice(0, AUTO_TITLE_SOURCE_MAX_LEN) + '…'
+        : flat
+    }
+    void (async () => {
+      const result = await args.runtime.execute({
+        agent: 'chat',
+        stage: 'chat',
+        bookId: args.bookId,
+        messages: [
+          { role: 'system', content: AUTO_TITLE_PROMPT },
+          {
+            role: 'user',
+            content: `用户：${snippet(firstUser.content)}\n\n助手：${snippet(assistant.content)}`,
+          },
+        ],
+        route: args.route,
+      })
+      const ref = args.store.setAutoTitle({
+        id: args.sessionId,
+        scope: args.scope,
+        ...(args.bookRoot !== undefined ? { bookRoot: args.bookRoot } : {}),
+        title: result.content,
+      })
+      if (ref) args.broadcast('event:session-updated', { id: args.sessionId, ref })
+    })().catch((err: unknown) => {
+      console.error(`[session] auto title call failed for ${args.sessionId}:`, err)
+    })
+  } catch (err) {
+    // Never disturb the chat turn — the placeholder simply stays.
+    console.error(`[session] auto title trigger failed for ${args.sessionId}:`, err)
+  }
+}
+
 async function runStreamingChatTurn(
   args: RunStreamingChatTurnArgs,
 ): Promise<RunStreamingChatTurnResult> {
@@ -1230,6 +1296,9 @@ async function runStreamingChatTurn(
           assistantMetadata: { respondedModel: args.respondedModelKey },
           outcome: { kind: 'ok' },
         })
+        // Ship 1: fire the one-shot, non-blocking auto-title call (no-op
+        // unless this is the first ok finalize of an auto-titled session).
+        maybeAutoTitle(args, assistantMsgId)
         broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
       } catch (err) {
         store.finalizePendingAssistant({
@@ -1286,6 +1355,9 @@ async function runStreamingChatTurn(
           assistantMetadata: { respondedModel: args.respondedModelKey },
           outcome: { kind: 'ok' },
         })
+        // Ship 1: fire the one-shot, non-blocking auto-title call (no-op
+        // unless this is the first ok finalize of an auto-titled session).
+        maybeAutoTitle(args, assistantMsgId)
         broadcast('event:chat-streaming-done', { sessionId, messageId: assistantMsgId, ok: true })
       } else {
         store.finalizePendingAssistant({

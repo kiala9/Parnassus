@@ -512,7 +512,7 @@ describe('SessionHandlers (basic 6 channels)', () => {
         cost: 0.012,
       }
     })
-    const execute = vi.fn(async (): Promise<AgentRuntimeResult> => ({
+    const execute = vi.fn(async (_req: AgentRuntimeRequest): Promise<AgentRuntimeResult> => ({
       content: 'mocked reply',
       sessionId: 'mock-session-1',
       tokens: { prompt: 5, completion: 3 },
@@ -541,7 +541,12 @@ describe('SessionHandlers (basic 6 channels)', () => {
         onThinkingDelta: expect.any(Function),
       }),
     )
-    expect(execute).not.toHaveBeenCalled()
+    // The raw streaming turn itself uses stream(); the single execute() call
+    // is the Ship-1 auto-title one-shot (untitled session, first ok finalize).
+    expect(execute).toHaveBeenCalledTimes(1)
+    const autoTitleReq = execute.mock.calls[0]![0]
+    expect(autoTitleReq.tools).toBeUndefined()
+    expect(autoTitleReq.messages[0]!.content).toContain('标题')
     const session = store.read({ id: ref.id, scope: 'scratch' })!
     expect(session.events.at(-1)?.detail).toMatchObject({
       model: 'gpt-mock',
@@ -4183,5 +4188,256 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     expect(result.foundationInterview?.status).toBe('error')
     expect(result.foundationInterview?.briefDraft).toBeUndefined()
     expect(result.foundationInterview?.error).toContain('当前 comment 与选中决定之外的证据')
+  })
+})
+
+describe('Ship 1 auto session title', () => {
+  let tmp: string
+  let store: SessionStore
+  let bus: EventBus
+  let broadcast: ReturnType<typeof vi.fn>
+  let providerStore: {
+    getActive: () => {
+      id: string
+      defaultModel: string
+      temperature: number
+      kind?: 'preset' | 'custom'
+      models?: ReadonlyArray<{
+        slug: string
+        capabilities?: string[]
+        metadataStatus?: 'complete' | 'partial'
+      }>
+    } | null
+  }
+  let pipelineHost: { buildAgentRuntime: (bus: EventBus) => AgentRuntime }
+  let handlers: SessionHandlers
+
+  const plainProvider = { id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 }
+  const toolCapableProvider = {
+    id: 'provider-1',
+    defaultModel: 'gpt-mock',
+    temperature: 0.7,
+    kind: 'preset' as const,
+    models: [{ slug: 'gpt-mock', capabilities: ['工具'], metadataStatus: 'complete' as const }],
+  }
+
+  function makeTurnRuntime(input: {
+    reply: string
+    execute: AgentRuntime['execute']
+  }): { execute: ReturnType<typeof vi.fn>; stream: ReturnType<typeof vi.fn> } {
+    const stream = vi.fn(async (
+      _req: AgentRuntimeRequest,
+      callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => {
+      callbacks.onTextDelta?.(input.reply)
+      return { content: input.reply, sessionId: 'mock-session-stream' }
+    })
+    return { execute: vi.fn(input.execute), stream }
+  }
+
+  async function flushMicrotasks(times = 20): Promise<void> {
+    for (let i = 0; i < times; i++) await Promise.resolve()
+  }
+
+  beforeEach(() => {
+    ipcHandlers.clear()
+    tmp = mkdtempSync(join(tmpdir(), 'muses-autotitle-test-'))
+    store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    bus = new EventBus()
+    broadcast = vi.fn()
+    providerStore = { getActive: () => plainProvider }
+    pipelineHost = { buildAgentRuntime: () => makeMockRuntime() }
+    handlers = new SessionHandlers({
+      store,
+      bookManager: { getCurrent: () => null } as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('fires a one-shot title call after the first ok finalize (raw streaming path)', async () => {
+    const ref = await handlers.createScratch({})
+    const { execute, stream } = makeTurnRuntime({
+      reply: '好的，我们来分析这个开头。',
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: '龙族复仇计划',
+        sessionId: 'title-call',
+      }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: '帮我分析这个开头' })
+
+    // The title call is fire-and-forget, but the execute() invocation itself
+    // happens synchronously within the turn.
+    expect(execute).toHaveBeenCalledTimes(1)
+    const titleReq = execute.mock.calls[0]![0] as AgentRuntimeRequest
+    expect(titleReq.agent).toBe('chat')
+    expect(titleReq.tools).toBeUndefined()
+    expect(titleReq.messages[0]).toMatchObject({ role: 'system' })
+    expect(titleReq.messages[0]!.content).toContain('标题')
+    expect(titleReq.messages.at(-1)!.content).toContain('帮我分析这个开头')
+    expect(titleReq.messages.at(-1)!.content).toContain('好的，我们来分析这个开头。')
+    expect(titleReq.route).toMatchObject({ provider: 'provider-1', model: 'gpt-mock' })
+
+    await vi.waitFor(() => {
+      expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('龙族复仇计划')
+    })
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.titleAuto).toBe(false)
+    expect(broadcast).toHaveBeenCalledWith('event:session-updated', expect.objectContaining({
+      id: ref.id,
+      ref: expect.objectContaining({ title: '龙族复仇计划' }),
+    }))
+  })
+
+  it('fires the title call on the orchestrator (tools) finalize path too', async () => {
+    providerStore.getActive = () => toolCapableProvider
+    const ref = await handlers.createScratch({})
+    const { execute, stream } = makeTurnRuntime({
+      reply: 'orchestrator reply',
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: '工具路径标题',
+        sessionId: 'title-call',
+      }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'tools turn' })
+
+    // Sanity: the tools path really ran (stream received tool definitions).
+    expect(stream).toHaveBeenCalled()
+    expect((stream.mock.calls[0]![0] as AgentRuntimeRequest).tools).toBeDefined()
+    // The only execute() call is the auto-title one-shot.
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect((execute.mock.calls[0]![0] as AgentRuntimeRequest).tools).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('工具路径标题')
+    })
+  })
+
+  it('does NOT fire when the user renamed the session before the first finalize', async () => {
+    const ref = await handlers.createScratch({})
+    await handlers.rename({ id: ref.id, title: '手动标题' })
+    const { execute, stream } = makeTurnRuntime({
+      reply: 'reply',
+      execute: async (): Promise<AgentRuntimeResult> => ({ content: '机器标题', sessionId: 't' }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+
+    expect(execute).not.toHaveBeenCalled()
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('手动标题')
+  })
+
+  it('a rename landing while the title call is in flight still wins (write-time guard)', async () => {
+    const ref = await handlers.createScratch({})
+    let resolveTitle: ((result: AgentRuntimeResult) => void) | undefined
+    const { execute, stream } = makeTurnRuntime({
+      reply: 'reply',
+      execute: (): Promise<AgentRuntimeResult> => new Promise((resolve) => {
+        resolveTitle = resolve
+      }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+    // The title call is now in flight; the user renames before it resolves.
+    expect(execute).toHaveBeenCalledTimes(1)
+    await handlers.rename({ id: ref.id, title: '用户定名' })
+    resolveTitle!({ content: '机器标题', sessionId: 't' })
+    await flushMicrotasks()
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('用户定名')
+    expect(session.titleAuto).toBe(false)
+  })
+
+  it('keeps the placeholder when the title call fails, and never auto-retries', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const ref = await handlers.createScratch({})
+      const { execute, stream } = makeTurnRuntime({
+        reply: 'reply one',
+        execute: async (): Promise<AgentRuntimeResult> => {
+          throw new Error('llm down')
+        },
+      })
+      pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+      await handlers.appendMessage({ sessionId: ref.id, text: '原始占位标题' })
+      expect(execute).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(consoleError).toHaveBeenCalled())
+
+      const after = store.read({ id: ref.id, scope: 'scratch' })!
+      expect(after.title).toBe('原始占位标题')
+      expect(after.titleAuto).toBe(true)
+
+      // One-shot: the next ok finalize must NOT fire another title call.
+      await handlers.appendMessage({ sessionId: ref.id, text: '第二条消息' })
+      expect(execute).toHaveBeenCalledTimes(1)
+      expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('原始占位标题')
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it('keeps the placeholder when the model returns only quotes/punctuation/whitespace', async () => {
+    const ref = await handlers.createScratch({})
+    const { execute, stream } = makeTurnRuntime({
+      reply: 'reply',
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: '「」\n这里是解释废话',
+        sessionId: 't',
+      }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: '原占位' })
+    expect(execute).toHaveBeenCalledTimes(1)
+    await flushMicrotasks()
+
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    expect(session.title).toBe('原占位')
+    expect(session.titleAuto).toBe(true)
+  })
+
+  it('sanitizes noisy model output before persisting (wrappers + explanation lines)', async () => {
+    const ref = await handlers.createScratch({})
+    const { execute, stream } = makeTurnRuntime({
+      reply: 'reply',
+      execute: async (): Promise<AgentRuntimeResult> => ({
+        content: '「龙族复仇计划」。\n这是一个关于复仇的故事',
+        sessionId: 't',
+      }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+
+    await vi.waitFor(() => {
+      expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('龙族复仇计划')
+    })
+  })
+
+  it('never fires for sessions without titleAuto (explicit creation title = manual)', async () => {
+    const ref = await handlers.createScratch({ title: '我的设定讨论' })
+    const { execute, stream } = makeTurnRuntime({
+      reply: 'reply',
+      execute: async (): Promise<AgentRuntimeResult> => ({ content: '机器标题', sessionId: 't' }),
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => ({ execute, stream }))
+
+    await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+
+    expect(execute).not.toHaveBeenCalled()
+    expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('我的设定讨论')
   })
 })
