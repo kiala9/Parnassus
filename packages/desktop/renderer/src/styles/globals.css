@@ -3873,6 +3873,13 @@ option{background-color:var(--color-panel-muted);color:var(--text-1)}
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
+/* Ship 3: degraded/length finish chip — warning tone on the msg-status family. */
+.msg-status-warning {
+  color: var(--accent-amber);
+  background: color-mix(in srgb, var(--accent-amber) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 30%, transparent);
+}
+
 /* ===== P7-1 Ship 3 — orchestrator consent card (ToolCallCard) =====
  * Ported from the approved mock
  * docs/superpowers/design/2026-06-02-p7-1-ship3-consent-card-mock.html.

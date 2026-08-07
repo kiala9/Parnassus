@@ -335,7 +335,9 @@ export function Message({
             <div className="msg-text-segment msg-text-placeholder">...</div>
           )}
         </div>
-        {msg.aborted && <span className="msg-status msg-status-aborted">⏸ 已中止</span>}
+        {!msg.recovered && msg.aborted && <span className="msg-status msg-status-aborted">⏸ 已中止</span>}
+        {msg.recovered && <span className="msg-status msg-status-aborted">⏸ 上次中断已恢复</span>}
+        {msg.finish && <span className="msg-status msg-status-warning">⚠ 输出可能被截断</span>}
         {msg.error && <span className="msg-status msg-status-error">✗ 流式中断: {msg.error}</span>}
         {/* Byline footer: model slug · cost · time, one muted row. The
          * `·` dividers are CSS pseudo-elements between present items, so

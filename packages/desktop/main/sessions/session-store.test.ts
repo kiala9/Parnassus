@@ -951,7 +951,7 @@ type TestFinalizePendingAssistantInput = {
   llmCallDetail?: SessionEvent['detail']
   assistantMetadata?: LooseMessageMetadata
   outcome:
-    | { kind: 'ok' }
+    | { kind: 'ok'; finish?: ChatMessage['finish'] }
     | { kind: 'aborted' }
     | { kind: 'error'; message: string }
 }
@@ -1375,6 +1375,223 @@ describe('Ship 2: legacy thinking segment load', () => {
         { kind: 'thinking', text: '旧式推理，没有标题' },
         { kind: 'text', text: '答' },
       ])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('Ship 3: finalize finish mapping', () => {
+  it('ok outcome without finish writes no finish field', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'full answer' }],
+      outcome: { kind: 'ok' },
+    })
+    const msg = store.getSession(session.id).messages[1]!
+    expect(msg.pending).toBe(false)
+    expect(msg.finish).toBeUndefined()
+  })
+
+  it('ok outcome carrying finish (length) persists it and survives reload', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'truncated…' }],
+      outcome: { kind: 'ok', finish: { status: 'length', stopReason: 'length' } },
+    })
+    const msg = store.getSession(session.id).messages[1]!
+    expect(msg.pending).toBe(false)
+    expect(msg.finish).toEqual({ status: 'length', stopReason: 'length' })
+    // Reload from disk: the field round-trips.
+    const reloaded = store.getSession(session.id).messages[1]!
+    expect(reloaded.finish).toEqual({ status: 'length', stopReason: 'length' })
+  })
+
+  it('ok outcome carrying finish (degraded, no stopReason) persists status only', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'fallback answer' }],
+      outcome: { kind: 'ok', finish: { status: 'degraded' } },
+    })
+    expect(store.getSession(session.id).messages[1]!.finish).toEqual({ status: 'degraded' })
+  })
+
+  it('aborted outcome never gains a finish field', async () => {
+    const store = await createStore()
+    const session = await store.createSession({ scope: 'scratch', title: 't' })
+    const { assistantMsgId } = store.beginPendingAssistant({
+      id: session.id, scope: 'scratch', userText: 'q',
+    })
+    store.finalizePendingAssistant({
+      id: session.id,
+      assistantMsgId,
+      segments: [{ kind: 'text', text: 'partial' }],
+      outcome: { kind: 'aborted' },
+    })
+    expect(store.getSession(session.id).messages[1]!.finish).toBeUndefined()
+  })
+})
+
+describe('Ship 3: orphan pending recovery at read time', () => {
+  it('normalizes an orphan pending message in memory without rewriting the file', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-orphan-pending-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const path = join(scratchDir, `${ref.id}.json`)
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      // Crash artifact: the process died between beginPendingAssistant and
+      // finalizePendingAssistant, leaving pending:true on disk forever. Never
+      // begun in THIS process, so the store sees it as an orphan.
+      ;(raw['messages'] as unknown[]).push(
+        { id: 'msg-user', role: 'user', content: '问', createdAt: '2026-08-07T00:00:00.000Z' },
+        {
+          id: 'msg-orphan', role: 'assistant', content: '',
+          createdAt: '2026-08-07T00:00:01.000Z', pending: true, segments: [],
+        },
+      )
+      writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      const orphan = loaded.messages.find((m) => m.id === 'msg-orphan')!
+      expect(orphan.pending).toBe(false)
+      expect(orphan.aborted).toBe(true)
+      expect(orphan.recovered).toBe(true)
+      // Normal messages gain no new fields.
+      const user = loaded.messages.find((m) => m.id === 'msg-user')!
+      expect(user).toEqual({
+        id: 'msg-user', role: 'user', content: '问', createdAt: '2026-08-07T00:00:00.000Z',
+      })
+
+      // Read-time normalization is in-memory only: the file is untouched
+      // until the next natural write-back.
+      const onDisk = JSON.parse(readFileSync(path, 'utf8')) as Session
+      expect(onDisk.messages.find((m) => m.id === 'msg-orphan')?.pending).toBe(true)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('normalizes multiple orphans and keeps their segments', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-orphan-multi-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const path = join(scratchDir, `${ref.id}.json`)
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      ;(raw['messages'] as unknown[]).push(
+        {
+          id: 'msg-orphan-1', role: 'assistant', content: 'partial one',
+          createdAt: '2026-08-07T00:00:01.000Z', pending: true,
+          segments: [{ kind: 'text', text: 'partial one' }],
+        },
+        {
+          id: 'msg-orphan-2', role: 'assistant', content: '',
+          createdAt: '2026-08-07T00:00:02.000Z', pending: true,
+          segments: [
+            { kind: 'thinking', text: '推理到一半' },
+            { kind: 'text', text: '半截回答' },
+          ],
+        },
+      )
+      writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      const first = loaded.messages.find((m) => m.id === 'msg-orphan-1')!
+      const second = loaded.messages.find((m) => m.id === 'msg-orphan-2')!
+      for (const orphan of [first, second]) {
+        expect(orphan.pending).toBe(false)
+        expect(orphan.aborted).toBe(true)
+        expect(orphan.recovered).toBe(true)
+      }
+      // Segments (incl. thinking) survive the normalization untouched.
+      expect(first.segments).toEqual([{ kind: 'text', text: 'partial one' }])
+      expect(second.segments).toEqual([
+        { kind: 'thinking', text: '推理到一半' },
+        { kind: 'text', text: '半截回答' },
+      ])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('a session without orphans loads byte-identical (no recovered fields appear)', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-orphan-clean-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      store.appendMessages({ id: ref.id, scope: 'scratch', userText: 'q', assistantText: 'a' })
+      const path = join(scratchDir, `${ref.id}.json`)
+      const onDisk = JSON.parse(readFileSync(path, 'utf8')) as Session
+
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      expect(loaded.messages).toEqual(onDisk.messages)
+      expect(loaded.messages.every((m) => m.recovered === undefined)).toBe(true)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('the in-memory normalization persists on the next natural write-back', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-orphan-writeback-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const path = join(scratchDir, `${ref.id}.json`)
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      ;(raw['messages'] as unknown[]).push({
+        id: 'msg-orphan', role: 'assistant', content: '',
+        createdAt: '2026-08-07T00:00:01.000Z', pending: true, segments: [],
+      })
+      writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+
+      store.appendMessages({ id: ref.id, scope: 'scratch', userText: '下一条', assistantText: '答' })
+      const onDisk = JSON.parse(readFileSync(path, 'utf8')) as Session
+      const orphan = onDisk.messages.find((m) => m.id === 'msg-orphan')!
+      expect(orphan.pending).toBe(false)
+      expect(orphan.aborted).toBe(true)
+      expect(orphan.recovered).toBe(true)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('a pending message begun by THIS process is live, not an orphan', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-orphan-live-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const { assistantMsgId } = store.beginPendingAssistant({
+        id: ref.id, scope: 'scratch', userText: 'q',
+      })
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      const live = loaded.messages.find((m) => m.id === assistantMsgId)!
+      expect(live.pending).toBe(true)
+      expect(live.aborted).toBeUndefined()
+      expect(live.recovered).toBeUndefined()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

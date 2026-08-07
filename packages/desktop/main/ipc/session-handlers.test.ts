@@ -4441,3 +4441,156 @@ describe('Ship 1 auto session title', () => {
     expect(store.read({ id: ref.id, scope: 'scratch' })!.title).toBe('我的设定讨论')
   })
 })
+
+describe('Ship 3 finish status on finalized messages', () => {
+  let tmp: string
+  let store: SessionStore
+  let bus: EventBus
+  let broadcast: ReturnType<typeof vi.fn>
+  let providerStore: {
+    getActive: () => {
+      id: string
+      defaultModel: string
+      temperature: number
+      kind?: 'preset' | 'custom'
+      models?: ReadonlyArray<{
+        slug: string
+        capabilities?: string[]
+        metadataStatus?: 'complete' | 'partial'
+      }>
+    } | null
+  }
+  let pipelineHost: { buildAgentRuntime: (bus: EventBus) => AgentRuntime }
+  let handlers: SessionHandlers
+
+  const plainProvider = { id: 'provider-1', defaultModel: 'gpt-mock', temperature: 0.7 }
+  const toolCapableProvider = {
+    id: 'provider-1',
+    defaultModel: 'gpt-mock',
+    temperature: 0.7,
+    kind: 'preset' as const,
+    models: [{ slug: 'gpt-mock', capabilities: ['工具'], metadataStatus: 'complete' as const }],
+  }
+
+  function makeRuntime(result: AgentRuntimeResult): {
+    execute: ReturnType<typeof vi.fn>
+    stream: ReturnType<typeof vi.fn>
+  } {
+    const stream = vi.fn(async (
+      _req: AgentRuntimeRequest,
+      callbacks: AgentRuntimeStreamCallbacks,
+    ): Promise<AgentRuntimeResult> => {
+      callbacks.onTextDelta?.(result.content)
+      return result
+    })
+    // The only execute() call a chat turn makes is the Ship-1 auto-title
+    // one-shot; give it a benign title so it stays silent.
+    const execute = vi.fn(async (): Promise<AgentRuntimeResult> => ({
+      content: '机器标题',
+      sessionId: 'title-call',
+    }))
+    return { execute, stream }
+  }
+
+  beforeEach(() => {
+    ipcHandlers.clear()
+    tmp = mkdtempSync(join(tmpdir(), 'muses-finish-test-'))
+    store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    bus = new EventBus()
+    broadcast = vi.fn()
+    providerStore = { getActive: () => plainProvider }
+    pipelineHost = { buildAgentRuntime: () => makeMockRuntime() }
+    handlers = new SessionHandlers({
+      store,
+      bookManager: { getCurrent: () => null } as never,
+      providerStore: providerStore as never,
+      pipelineHost: pipelineHost as never,
+      bus,
+      broadcast,
+    })
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('raw streaming path: degraded+length result lands finish on the finalized message', async () => {
+    const ref = await handlers.createScratch({})
+    pipelineHost.buildAgentRuntime = vi.fn(() => makeRuntime({
+      content: 'truncated reply',
+      sessionId: 'mock-session-length',
+      status: 'degraded',
+      stopReason: 'length',
+    }))
+
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+
+    expect(result.assistantMsg.pending).toBe(false)
+    expect(result.assistantMsg.finish).toEqual({ status: 'length', stopReason: 'length' })
+    // Persisted: a fresh read from disk carries the same finish.
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const persisted = session.messages.find((m) => m.id === result.assistantMsg.id)!
+    expect(persisted.finish).toEqual({ status: 'length', stopReason: 'length' })
+  })
+
+  it('raw streaming path: degraded with a non-length stopReason maps to degraded finish', async () => {
+    const ref = await handlers.createScratch({})
+    pipelineHost.buildAgentRuntime = vi.fn(() => makeRuntime({
+      content: '',
+      sessionId: 'mock-session-silent',
+      status: 'degraded',
+      stopReason: 'silent_failure',
+    }))
+
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+
+    expect(result.assistantMsg.finish).toEqual({ status: 'degraded', stopReason: 'silent_failure' })
+  })
+
+  it('raw streaming path: a clean result writes no finish field', async () => {
+    const ref = await handlers.createScratch({})
+    pipelineHost.buildAgentRuntime = vi.fn(() => makeRuntime({
+      content: 'full reply',
+      sessionId: 'mock-session-ok',
+    }))
+
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'hi' })
+
+    expect(result.assistantMsg.pending).toBe(false)
+    expect(result.assistantMsg.finish).toBeUndefined()
+    const session = store.read({ id: ref.id, scope: 'scratch' })!
+    const persisted = session.messages.find((m) => m.id === result.assistantMsg.id)!
+    expect(persisted.finish).toBeUndefined()
+  })
+
+  it('orchestrator (tools) path: the final runtime result status lands finish', async () => {
+    providerStore.getActive = () => toolCapableProvider
+    const ref = await handlers.createScratch({})
+    const runtime = makeRuntime({
+      content: 'orchestrator truncated',
+      sessionId: 'mock-session-tools',
+      status: 'degraded',
+      stopReason: 'length',
+    })
+    pipelineHost.buildAgentRuntime = vi.fn(() => runtime)
+
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'tools turn' })
+
+    // Sanity: the tools path really ran (stream received tool definitions).
+    expect((runtime.stream.mock.calls[0]![0] as AgentRuntimeRequest).tools).toBeDefined()
+    expect(result.assistantMsg.finish).toEqual({ status: 'length', stopReason: 'length' })
+  })
+
+  it('orchestrator (tools) path: a clean final result writes no finish field', async () => {
+    providerStore.getActive = () => toolCapableProvider
+    const ref = await handlers.createScratch({})
+    pipelineHost.buildAgentRuntime = vi.fn(() => makeRuntime({
+      content: 'orchestrator full reply',
+      sessionId: 'mock-session-tools-ok',
+    }))
+
+    const result = await handlers.appendMessage({ sessionId: ref.id, text: 'tools turn' })
+
+    expect(result.assistantMsg.finish).toBeUndefined()
+  })
+})

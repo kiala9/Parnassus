@@ -788,6 +788,20 @@ export interface ChatMessage {
   aborted?: boolean
   /** Partial because stream threw (network / LLM error msg). */
   error?: string
+  /**
+   * Ship 3: terminal finish state of the completed turn — written ONLY when
+   * the turn was not fully ok (`length` = truncated by the provider's max
+   * tokens; `degraded` = completed via a fallback/degraded path, stopReason
+   * carries the machine cause when known). A plain ok turn writes nothing.
+   */
+  finish?: { status: 'degraded' | 'length'; stopReason?: string }
+  /**
+   * Ship 3: stamped when an orphan `pending: true` message (the process died
+   * mid-stream, so no finalize ever landed) is normalized at read time to
+   * `pending: false, aborted: true`. Distinguishes crash-recovered partials
+   * from user-stopped aborts (`aborted` alone).
+   */
+  recovered?: true
 }
 
 export interface FoundationRecoveryStateV1 {

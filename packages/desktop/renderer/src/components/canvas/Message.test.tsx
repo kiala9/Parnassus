@@ -251,3 +251,70 @@ describe('Message.tsx - assistant segments', () => {
     expect(chip?.getAttribute('title')).toBe('本次响应费用')
   })
 })
+
+describe('Message.tsx - Ship 3 status chips', () => {
+  it('renders truncation warning chip when finish.status is length', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: 'truncated', createdAt: 't',
+      segments: [{ kind: 'text', text: 'truncated' }],
+      finish: { status: 'length', stopReason: 'length' },
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    const chip = container.querySelector('.msg-status-warning')
+    expect(chip).toBeInTheDocument()
+    expect(chip?.textContent).toContain('输出可能被截断')
+  })
+
+  it('renders truncation warning chip when finish.status is degraded', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: '', createdAt: 't',
+      segments: [{ kind: 'text', text: '' }],
+      finish: { status: 'degraded' },
+    } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText(/输出可能被截断/)).toBeInTheDocument()
+  })
+
+  it('renders no warning chip for a clean message (no finish field)', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: 'full', createdAt: 't',
+      segments: [{ kind: 'text', text: 'full' }],
+    } as ChatMessage
+    const { container } = render(<Message msg={msg} />)
+    expect(container.querySelector('.msg-status-warning')).toBeNull()
+  })
+
+  it('renders the recovered chip for a crash-recovered message', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: 'partial', createdAt: 't',
+      segments: [{ kind: 'text', text: 'partial' }],
+      aborted: true,
+      recovered: true,
+    } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText(/上次中断已恢复/)).toBeInTheDocument()
+  })
+
+  it('recovered + aborted shows ONLY the recovered chip, not the user-abort one', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: 'partial', createdAt: 't',
+      segments: [{ kind: 'text', text: 'partial' }],
+      aborted: true,
+      recovered: true,
+    } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText(/上次中断已恢复/)).toBeInTheDocument()
+    expect(screen.queryByText(/已中止/)).toBeNull()
+  })
+
+  it('plain user abort (aborted without recovered) keeps the 已中止 chip', () => {
+    const msg = {
+      id: 'm', role: 'assistant', content: 'partial', createdAt: 't',
+      segments: [{ kind: 'text', text: 'partial' }],
+      aborted: true,
+    } as ChatMessage
+    render(<Message msg={msg} />)
+    expect(screen.getByText(/已中止/)).toBeInTheDocument()
+    expect(screen.queryByText(/上次中断已恢复/)).toBeNull()
+  })
+})

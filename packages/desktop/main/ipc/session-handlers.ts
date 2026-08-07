@@ -433,6 +433,25 @@ function aggregateRuntimeResults(results: readonly AgentRuntimeResult[]): {
   }
 }
 
+/**
+ * Ship 3: map a runtime result's terminal status onto the ChatMessage
+ * `finish` field. pi-runner attaches `status` only to degraded completions
+ * (stopReason 'length' = truncated by max tokens; other stopReasons such as
+ * 'silent_failure' stay 'degraded'); a clean result carries no status and
+ * maps to no finish field at all.
+ */
+function finishFromRuntimeResult(
+  result: AgentRuntimeResult | undefined,
+): ChatMessage['finish'] | undefined {
+  if (result?.status !== 'degraded') return undefined
+  return result.stopReason === 'length'
+    ? { status: 'length', stopReason: result.stopReason }
+    : {
+        status: 'degraded',
+        ...(result.stopReason !== undefined ? { stopReason: result.stopReason } : {}),
+      }
+}
+
 function emptyFoundationUsage(): FoundationInterviewV1['usage'] {
   return {
     calls: 0,
@@ -1311,6 +1330,10 @@ async function runStreamingChatTurn(
           onThinkingDelta: (delta) => append('thinking', delta),
         })
         const aggregate = aggregateRuntimeResults(runtimeResults)
+        // Ship 3: the tools path runs MULTIPLE model calls; finish reflects
+        // the FINAL assistant-facing result. An earlier degraded call
+        // followed by a clean final one stays invisible by design (v1).
+        const finish = finishFromRuntimeResult(runtimeResults.at(-1))
         store.finalizePendingAssistant({
           id: sessionId,
           scope: args.scope,
@@ -1326,7 +1349,7 @@ async function runStreamingChatTurn(
             ...(aggregate.cost !== undefined ? { cost: aggregate.cost } : {}),
           },
           assistantMetadata: { respondedModel: args.respondedModelKey },
-          outcome: { kind: 'ok' },
+          outcome: { kind: 'ok', ...(finish ? { finish } : {}) },
         })
         // Ship 1: fire the one-shot, non-blocking auto-title call (no-op
         // unless this is the first ok finalize of an auto-titled session).
@@ -1370,6 +1393,7 @@ async function runStreamingChatTurn(
       })
       if (turn.ok) {
         const { result } = turn
+        const finish = finishFromRuntimeResult(result)
         store.finalizePendingAssistant({
           id: sessionId,
           scope: args.scope,
@@ -1385,7 +1409,7 @@ async function runStreamingChatTurn(
             ...(result.cost !== undefined ? { cost: result.cost } : {}),
           },
           assistantMetadata: { respondedModel: args.respondedModelKey },
-          outcome: { kind: 'ok' },
+          outcome: { kind: 'ok', ...(finish ? { finish } : {}) },
         })
         // Ship 1: fire the one-shot, non-blocking auto-title call (no-op
         // unless this is the first ok finalize of an auto-titled session).

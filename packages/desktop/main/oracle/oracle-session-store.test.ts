@@ -82,7 +82,13 @@ describe('Oracle SessionStore disk reopen', () => {
     const session = reopened.read({ id: ref.id, scope: 'scratch' })
     expect(session).toBeTruthy()
     const msg = session!.messages.find((m) => m.id === assistantMsgId)
-    expect(msg?.pending).toBe(true)
+    // Ship 3: a brand-new store instance means the in-memory stream died with
+    // the last process, so the message normalizes as a crash orphan
+    // (pending:false + aborted:true + recovered:true). The durable toolCall
+    // SEGMENT itself still survives the reopen without reverse-parse.
+    expect(msg?.pending).toBe(false)
+    expect(msg?.aborted).toBe(true)
+    expect(msg?.recovered).toBe(true)
     const seg = msg?.segments?.[0] as Extract<ChatSegment, { kind: 'toolCall' }> | undefined
     expect(seg?.state).toBe('pending')
     expect(seg?.agent).toBe('oracle')

@@ -118,6 +118,15 @@ const DEFAULT_TITLE = 'untitled'
 
 export class SessionStore {
   private readonly scratchRoot: string
+  /**
+   * Ship 3: ids of assistant pending placeholders begun by THIS process and
+   * not yet finalized. A `pending: true` message on disk whose id is absent
+   * here is a crash/kill orphan — the in-memory stream died with the last
+   * process — and readFile normalizes it in memory. Ids present here are
+   * live mid-stream turns (patched via patchPendingAssistantSegments) and
+   * must load untouched.
+   */
+  private readonly livePendingAssistantIds = new Set<string>()
 
   constructor(opts: SessionStoreOptions) {
     this.scratchRoot = opts.scratchRoot
@@ -280,6 +289,7 @@ export class SessionStore {
       }
       session.updatedAt = now
     })
+    this.livePendingAssistantIds.add(assistantMsg.id)
     return {
       userMsgId: userMsg.id,
       assistantMsgId: assistantMsg.id,
@@ -316,6 +326,7 @@ export class SessionStore {
       })
       session.updatedAt = now
     })
+    this.livePendingAssistantIds.add(assistantMsg.id)
     return {
       assistantMsgId: assistantMsg.id,
       assistantCreatedAt: assistantMsg.createdAt,
@@ -466,7 +477,7 @@ export class SessionStore {
     llmCallDetail?: SessionEvent['detail']
     assistantMetadata?: ChatMessageMetadata
     outcome:
-      | { kind: 'ok' }
+      | { kind: 'ok'; finish?: ChatMessage['finish'] }
       | { kind: 'aborted' }
       | { kind: 'error'; message: string }
   }): void {
@@ -487,6 +498,11 @@ export class SessionStore {
           : {}),
         ...(input.outcome.kind === 'aborted' ? { aborted: true } : {}),
         ...(input.outcome.kind === 'error' ? { error: input.outcome.message } : {}),
+        // Ship 3: a not-fully-ok completion (degraded/length) stamps finish;
+        // a plain ok turn writes nothing.
+        ...(input.outcome.kind === 'ok' && input.outcome.finish !== undefined
+          ? { finish: input.outcome.finish }
+          : {}),
       }
       session.messages[idx] = merged
       session.updatedAt = new Date().toISOString()
@@ -512,6 +528,10 @@ export class SessionStore {
         session.activeVersionByGroup[merged.versionGroupId] = merged.versionIndex
       }
     })
+    // Ship 3: the turn is over — only NOW does the placeholder stop counting
+    // as a live stream. Deleting before the mutate would let the mutate-time
+    // re-read normalize this very message as a crash orphan.
+    this.livePendingAssistantIds.delete(input.assistantMsgId)
   }
 
   /**
@@ -879,7 +899,7 @@ export class SessionStore {
             // readable even if the primary file cannot be sanitized yet.
           }
         }
-        return sanitized
+        return this.normalizeOrphanPendingMessages(sanitized)
       }
       if (foundationInterview) {
         const restored = {
@@ -888,7 +908,7 @@ export class SessionStore {
         }
         delete restored.foundationRecovery
         delete restored.foundationRecoveryError
-        return restored
+        return this.normalizeOrphanPendingMessages(restored)
       }
       if (candidate['foundationRecovery'] !== undefined || candidate['foundationRecoveryError'] !== undefined) {
         const declared = this.normalizeRecoveryState(candidate['foundationRecovery'])
@@ -912,14 +932,35 @@ export class SessionStore {
           // Recovery remains visible in memory; a read-only filesystem should
           // not make the entire Scratch session disappear.
         }
-        return sanitized
+        return this.normalizeOrphanPendingMessages(sanitized)
       }
-      return {
+      return this.normalizeOrphanPendingMessages({
         ...(candidate as unknown as Session),
-      }
+      })
     } catch {
       return null
     }
+  }
+
+  /**
+   * Ship 3: orphan pending recovery. A message still `pending: true` whose
+   * begin did not happen in THIS process (see livePendingAssistantIds) is a
+   * crash/kill leftover — the in-memory stream died with the last process,
+   * so no finalize will ever land on it. Normalize it in memory at read
+   * time (`pending: false, aborted: true, recovered: true`); the repair
+   * rides the next natural write-back, so the file itself is never rewritten
+   * here. Sessions without orphans are returned as the same object — no new
+   * fields appear on normal messages.
+   */
+  private normalizeOrphanPendingMessages(session: Session): Session {
+    let touched = false
+    const messages = session.messages.map((msg) => {
+      if (msg.pending !== true || this.livePendingAssistantIds.has(msg.id)) return msg
+      touched = true
+      return { ...msg, pending: false, aborted: true, recovered: true as const }
+    })
+    if (!touched) return session
+    return { ...session, messages }
   }
 
   private writeFile(path: string, session: Session): void {
