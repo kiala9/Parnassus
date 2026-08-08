@@ -89,6 +89,21 @@ describe("emergency prompt receipt", () => {
     expect(reverse).toEqual(forward);
   });
 
+  it("normalizes padded identities once and round-trips them", () => {
+    const required = [projection("  ref-a  ", "A", "  projection-v1  ")];
+    const built = finalizeEmergencyPrompt({
+      promptPrefix: "",
+      promptSuffix: "",
+      requiredProjections: required,
+      promptSerializationVersion: "  prompt-v1  ",
+      rendererRegistry,
+    });
+    expect(built.receipt.promptSerializationVersion).toBe("prompt-v1");
+    expect(built.receipt.requiredRefs[0]!.refId).toBe("ref-a");
+    expect(built.receipt.requiredRefs[0]!.projectionRendererVersion).toBe("projection-v1");
+    expect(verifyEmergencyContextReceipt(built.finalPrompt, built.receipt, required, rendererRegistry)).toEqual({ ok: true });
+  });
+
   it("fails closed for missing renderers and duplicate or blank identities", () => {
     expect(() => finalizeEmergencyPrompt({
       promptPrefix: "",
@@ -181,6 +196,75 @@ describe("emergency prompt receipt", () => {
     expectMismatch(verifyEmergencyContextReceipt(built.finalPrompt, built.receipt, [...required, projection("c", "C")], rendererRegistry));
     expectMismatch(verifyEmergencyContextReceipt(built.finalPrompt, built.receipt, [required[0]!, required[0]!], rendererRegistry));
     expectMismatch(verifyEmergencyContextReceipt(built.finalPrompt, built.receipt, required, {}));
+  });
+
+  it("rejects a stale extra reserved frame injected through the prefix", () => {
+    const stale = finalizeEmergencyPrompt({
+      promptPrefix: "",
+      promptSuffix: "",
+      requiredProjections: [projection("b", "stale B")],
+      promptSerializationVersion: "prompt-v1",
+      rendererRegistry,
+    });
+    expect(() => finalizeEmergencyPrompt({
+      promptPrefix: stale.finalPrompt,
+      promptSuffix: "",
+      requiredProjections: [projection("a", "current A")],
+      promptSerializationVersion: "prompt-v1",
+      rendererRegistry,
+    })).toThrow(/actual reserved frame identity set mismatch/);
+
+    const current = finalizeEmergencyPrompt({
+      promptPrefix: "",
+      promptSuffix: "",
+      requiredProjections: [projection("a", "current A")],
+      promptSerializationVersion: "prompt-v1",
+      rendererRegistry,
+    });
+    const combinedPrompt = stale.finalPrompt + current.finalPrompt;
+    const vulnerableReceipt = cloneReceipt(current.receipt);
+    vulnerableReceipt.finalPromptHash = sha256Utf8(combinedPrompt);
+    vulnerableReceipt.requiredRefs[0]!.byteStart += Buffer.byteLength(stale.finalPrompt, "utf8");
+    expectMismatch(verifyEmergencyContextReceipt(
+      combinedPrompt,
+      vulnerableReceipt,
+      [projection("a", "current A")],
+      rendererRegistry,
+    ));
+  });
+
+  it.each([
+    ["malformed header", "<<<MUSES_REQUIRED_PROJECTION:not-a-frame:BEGIN>>>\ntext"],
+    ["orphan footer", "<<<MUSES_REQUIRED_PROJECTION_END:phase-1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>>>"],
+    ["missing footer", "<<<MUSES_REQUIRED_PROJECTION:phase-1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:BEGIN>>>\ntext"],
+    ["nested frame", "<<<MUSES_REQUIRED_PROJECTION:phase-1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:BEGIN>>>\n<<<MUSES_REQUIRED_PROJECTION:phase-1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:BEGIN>>>\ntext"],
+  ])("rejects reserved-frame parser case: %s", (_label, reservedPrefix) => {
+    expect(() => finalizeEmergencyPrompt({
+      promptPrefix: reservedPrefix,
+      promptSuffix: "",
+      requiredProjections: [projection("a", "A")],
+      promptSerializationVersion: "prompt-v1",
+      rendererRegistry,
+    })).toThrow(/reserved frame/);
+  });
+
+  it("rejects duplicate reserved frame identities", () => {
+    const built = finalizeEmergencyPrompt({
+      promptPrefix: "",
+      promptSuffix: "",
+      requiredProjections: [projection("a", "A")],
+      promptSerializationVersion: "prompt-v1",
+      rendererRegistry,
+    });
+    const duplicatePrompt = built.finalPrompt + built.finalPrompt;
+    const receipt = cloneReceipt(built.receipt);
+    receipt.finalPromptHash = sha256Utf8(duplicatePrompt);
+    expectMismatch(verifyEmergencyContextReceipt(
+      duplicatePrompt,
+      receipt,
+      [projection("a", "A")],
+      rendererRegistry,
+    ));
   });
 
   it("rejects receipt schema corruption and projection hash tampering", () => {

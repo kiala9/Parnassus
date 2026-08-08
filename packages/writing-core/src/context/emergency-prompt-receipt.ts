@@ -61,12 +61,110 @@ interface RenderedProjection extends NormalizedProjection {
   readonly frameFooter: string;
 }
 
+interface DiscoveredFrame {
+  readonly framedSegmentId: string;
+  readonly byteStart: number;
+  readonly byteLength: number;
+}
+
 const BEGIN = "<<<MUSES_REQUIRED_PROJECTION";
 const END = "<<<MUSES_REQUIRED_PROJECTION_END";
+const RESERVED_MARKER_BYTES = Buffer.from(BEGIN, "ascii");
+const END_MARKER_BYTES = Buffer.from(END, "ascii");
+const MARKER_TERMINATOR_BYTES = Buffer.from(">>>", "ascii");
+const FRAME_ID_PATTERN = /^phase-1-[0-9a-f]{64}$/;
+const HEADER_PATTERN = /^<<<MUSES_REQUIRED_PROJECTION:(phase-1-[0-9a-f]{64}):BEGIN>>>\n$/;
+const FOOTER_PATTERN = /^<<<MUSES_REQUIRED_PROJECTION_END:(phase-1-[0-9a-f]{64})>>>$/;
 
 function nonBlank(value: string, label: string): string {
-  if (value.trim().length === 0) throw new TypeError(`${label} must be non-blank`);
-  return value;
+  const normalized = value.trim();
+  if (normalized.length === 0) throw new TypeError(`${label} must be non-blank`);
+  return normalized;
+}
+
+function scanReservedFrames(promptBytes: Buffer): ReadonlyArray<DiscoveredFrame> {
+  const frames: DiscoveredFrame[] = [];
+  const seen = new Set<string>();
+  let open:
+    | {
+        readonly framedSegmentId: string;
+        readonly byteStart: number;
+      }
+    | undefined;
+  let cursor = 0;
+
+  while (cursor < promptBytes.length) {
+    const markerStart = promptBytes.indexOf(RESERVED_MARKER_BYTES, cursor);
+    if (markerStart === -1) break;
+
+    if (promptBytes.subarray(markerStart, markerStart + END_MARKER_BYTES.length).equals(END_MARKER_BYTES)) {
+      const markerEnd = promptBytes.indexOf(MARKER_TERMINATOR_BYTES, markerStart);
+      if (markerEnd === -1) throw new TypeError("malformed reserved frame footer");
+      const footerEnd = markerEnd + 3;
+      const footer = promptBytes.subarray(markerStart, footerEnd).toString("utf8");
+      const match = FOOTER_PATTERN.exec(footer);
+      if (!match || !FRAME_ID_PATTERN.test(match[1]!)) {
+        throw new TypeError("malformed reserved frame footer");
+      }
+      if (!open) throw new TypeError("reserved frame footer has no opening header");
+      if (match[1] !== open.framedSegmentId) {
+        throw new TypeError("reserved frame footer identity mismatch");
+      }
+      if (markerStart === 0 || promptBytes[markerStart - 1] !== 0x0a) {
+        throw new TypeError("reserved frame footer is missing its framing newline");
+      }
+      const contentEnd = markerStart - 1;
+      if (contentEnd < open.byteStart) throw new TypeError("reserved frame has invalid byte bounds");
+      frames.push({
+        framedSegmentId: open.framedSegmentId,
+        byteStart: open.byteStart,
+        byteLength: contentEnd - open.byteStart,
+      });
+      open = undefined;
+      cursor = footerEnd;
+      continue;
+    }
+
+    const lineEnd = promptBytes.indexOf(0x0a, markerStart);
+    if (lineEnd === -1) throw new TypeError("malformed reserved frame header");
+    const header = promptBytes.subarray(markerStart, lineEnd + 1).toString("utf8");
+    const match = HEADER_PATTERN.exec(header);
+    if (!match || !FRAME_ID_PATTERN.test(match[1]!)) {
+      throw new TypeError("malformed reserved frame header");
+    }
+    if (open) throw new TypeError("nested reserved frame header");
+    const framedSegmentId = match[1]!;
+    if (seen.has(framedSegmentId)) throw new TypeError("duplicate reserved frame identity");
+    seen.add(framedSegmentId);
+    open = { framedSegmentId, byteStart: lineEnd + 1 };
+    cursor = lineEnd + 1;
+  }
+
+  if (open) throw new TypeError("reserved frame is missing its footer");
+  return frames;
+}
+
+function assertCanonicalFrameOrder(
+  discovered: ReadonlyArray<DiscoveredFrame>,
+  expectedIds: ReadonlyArray<string>,
+): void {
+  if (discovered.some((frame, index) => frame.framedSegmentId !== expectedIds[index])) {
+    throw new TypeError("actual reserved frame order mismatch");
+  }
+}
+
+function assertExactFrameIdentitySet(
+  discovered: ReadonlyArray<DiscoveredFrame>,
+  expectedIds: ReadonlyArray<string>,
+): void {
+  const actual = discovered.map((frame) => frame.framedSegmentId).sort();
+  const expected = [...expectedIds].sort();
+  if (
+    actual.length !== expected.length ||
+    actual.some((framedSegmentId, index) => framedSegmentId !== expected[index])
+  ) {
+    throw new TypeError("actual reserved frame identity set mismatch");
+  }
 }
 
 function deepFreeze(value: JsonValue): JsonValue {
@@ -200,6 +298,16 @@ export function finalizeEmergencyPrompt(
   }
   finalPrompt += input.promptSuffix;
 
+  const discovered = scanReservedFrames(Buffer.from(finalPrompt, "utf8"));
+  assertExactFrameIdentitySet(
+    discovered,
+    rendered.map((projection) => projection.framedSegmentId),
+  );
+  assertCanonicalFrameOrder(
+    discovered,
+    rendered.map((projection) => projection.framedSegmentId),
+  );
+
   const receipt = EmergencyContextReceiptSchema.parse({
     promptSerializationVersion,
     requiredRefSetHash: requiredRefSetHash(normalized),
@@ -243,6 +351,26 @@ export function verifyEmergencyContextReceipt(
     typeof finalPrompt === "string" ? Buffer.from(finalPrompt, "utf8") : Buffer.from(finalPrompt);
   const promptHash = sha256Bytes(promptBytes);
   if (promptHash !== receipt.finalPromptHash) return mismatch("final prompt hash mismatch");
+  let discovered: ReadonlyArray<DiscoveredFrame>;
+  try {
+    discovered = scanReservedFrames(promptBytes);
+    assertExactFrameIdentitySet(
+      discovered,
+      rendered.map((projection) => projection.framedSegmentId),
+    );
+    assertExactFrameIdentitySet(
+      discovered,
+      receipt.requiredRefs.map((entry) => entry.framedSegmentId),
+    );
+    assertCanonicalFrameOrder(
+      discovered,
+      rendered.map((projection) => projection.framedSegmentId),
+    );
+  } catch (error) {
+    return mismatch(
+      `reserved frame verification failed: ${error instanceof Error ? error.message : "unknown"}`,
+    );
+  }
   if (requiredRefSetHash(normalized) !== receipt.requiredRefSetHash) {
     return mismatch("required ref set hash mismatch");
   }
@@ -254,6 +382,7 @@ export function verifyEmergencyContextReceipt(
   }
 
   const receiptByRef = new Map(receipt.requiredRefs.map((entry) => [entry.refId, entry]));
+  const discoveredById = new Map(discovered.map((frame) => [frame.framedSegmentId, frame]));
   for (const projection of rendered) {
     const entry = receiptByRef.get(projection.refId);
     if (!entry) return mismatch(`missing receipt projection: ${projection.refId}`);
@@ -271,6 +400,14 @@ export function verifyEmergencyContextReceipt(
     }
     if (entry.canonicalEmittedBytesHash !== projection.emittedHash) {
       return mismatch(`emitted bytes hash mismatch: ${projection.refId}`);
+    }
+    const discoveredFrame = discoveredById.get(projection.framedSegmentId);
+    if (!discoveredFrame) return mismatch(`missing actual frame: ${projection.refId}`);
+    if (
+      discoveredFrame.byteStart !== entry.byteStart ||
+      discoveredFrame.byteLength !== entry.byteLength
+    ) {
+      return mismatch(`actual frame byte range mismatch: ${projection.refId}`);
     }
     const end = entry.byteStart + entry.byteLength;
     if (end > promptBytes.length) return mismatch(`byte range out of bounds: ${projection.refId}`);
