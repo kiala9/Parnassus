@@ -69,7 +69,7 @@ import type {
   SynopsisWorksetBinding,
   SynopsisWorkset,
 } from '@muses/writing-contracts'
-import type { DraftAppliedEdit } from '@muses/writing-core'
+import type { DraftAppliedEdit, PipelineLengthValidationSnapshot } from '@muses/writing-core'
 import type {
   ChatMessage,
   ChatMessageMetadata,
@@ -2106,6 +2106,7 @@ export interface RendererEvents {
     phase: string
     pending: unknown
     delegatedContinuityIssueIds?: string[]
+    lengthValidation?: PipelineLengthValidationSnapshot
   }
 
   // P1
@@ -2149,6 +2150,9 @@ export interface RendererEvents {
     pendingDecisions?: ReadonlyArray<{ warningId: string; action: 'accept-new' }>
     riskBrief: RiskBrief
     continuitySettled: boolean
+    /** Explicit per-run action advertisement. Older archived payloads omit it. */
+    availableActions?: Array<'run' | 'revert' | 'revert-best' | 'skip'>
+    lengthValidation?: PipelineLengthValidationSnapshot
     continuityPatchGuard?: {
       status: 'passed' | 'unresolved'
       unresolved: Array<{ issueId: string; reason: string; detail: string }>

@@ -2822,6 +2822,9 @@ type FullChapterPipeline = {
   installSynthesizedAudit: ReturnType<typeof vi.fn>
   loadRevisionSnapshot: ReturnType<typeof vi.fn>
   approveConsolidation: ReturnType<typeof vi.fn>
+  pinLengthContract: ReturnType<typeof vi.fn>
+  currentLengthValidation: ReturnType<typeof vi.fn>
+  assertArtifactAcceptable: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -3028,6 +3031,7 @@ function makeFullChapterPipeline(options: {
     attached?: boolean
     requiresSecondConfirmation?: boolean
   }
+  lengthInvalid?: boolean
 }): FullChapterPipeline {
   const bus = new EventBus()
   let phase = 'idle'
@@ -3075,6 +3079,37 @@ function makeFullChapterPipeline(options: {
     get pendingContinuityFailure() { return pendingContinuityFailure },
     phase: vi.fn(() => phase),
     chapter: vi.fn(() => 12),
+    pinLengthContract: vi.fn((contract: unknown) => contract),
+    currentLengthValidation: vi.fn(() => options.lengthInvalid
+      ? {
+          coverage: 'AVAILABLE' as const,
+          contract: {
+            target: 2500,
+            minAcceptable: 2125,
+            metric: 'CJK_CONTENT_CHARS' as const,
+            includePunctuation: false,
+            countingPolicyVersion: 'cjk-content-chars-v1',
+          },
+          actualCount: 2071,
+          valid: false,
+          violation: { code: 'LENGTH_FAIL' as const, evidenceSpans: [], overridePolicy: 'NEVER' as const },
+        }
+      : {
+          coverage: 'AVAILABLE' as const,
+          contract: {
+            target: 2500,
+            minAcceptable: 2125,
+            metric: 'CJK_CONTENT_CHARS' as const,
+            includePunctuation: false,
+            countingPolicyVersion: 'cjk-content-chars-v1',
+          },
+          actualCount: 2500,
+          valid: true,
+        }),
+    assertArtifactAcceptable: vi.fn(() => {
+      if (options.lengthInvalid) throw new Error('LENGTH_FAIL: chapter length 2071 is below required minimum 2125')
+      return undefined
+    }),
     isContinuityAuditDue: vi.fn(() => options.isContinuityAuditDue?.() ?? false),
     // Component 5 v4 surface. The fake chain stays permanently idle →
     // chainFresh is never true → these scripted runs exercise the repair
@@ -3845,13 +3880,77 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       "plan",
       "composer-context",
       "chapter-draft",
+      "length-validation",
       "audit-report",
       "extractor-output",
       "reconciler-proposal",
     ]);
     const events = store.readEvents(runId).filter((e) => e.type === "checkpoint-written");
-    expect(events).toHaveLength(6);
+    expect(events).toHaveLength(7);
   });
+
+  it('does not advertise or resolve live revise skip under LENGTH_FAIL', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store, lengthInvalid: true })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const { runId } = await handlers.get('pipeline:begin-chapter-full-run')!(
+      null,
+      { chapter: 12 },
+    ) as { runId: string }
+    await waitForReviseGatePending()
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      runId,
+      availableActions: ['run', 'revert', 'revert-best'],
+      lengthValidation: {
+        coverage: 'AVAILABLE',
+        actualCount: 2071,
+        valid: false,
+        violation: { code: 'LENGTH_FAIL', overridePolicy: 'NEVER' },
+      },
+    })
+    await expect(handlers.get('pipeline:resolve-revise-gate')!(
+      null,
+      { runId, action: 'skip' },
+    )).rejects.toThrow(/LENGTH_FAIL.*2071.*2125/)
+    expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
+    await handlers.get('pipeline:abort')!(null, { runId })
+  })
+
+  it('rejects staged revise skip before seeding recovery under LENGTH_FAIL', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const pipeline = makeFullChapterPipeline({ store, lengthInvalid: true })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+    const runId = 'staged-length-fail'
+    store.beginRun(stagedRunMeta({
+      runId,
+      startedAt: 1000,
+      phase: 'awaiting_decisions',
+      gateSurface: {
+        lengthValidation: {
+          coverage: 'AVAILABLE',
+          contract: {
+            target: 2500,
+            minAcceptable: 2125,
+            metric: 'CJK_CONTENT_CHARS',
+            includePunctuation: false,
+            countingPolicyVersion: 'cjk-content-chars-v1',
+          },
+          actualCount: 2071,
+          valid: false,
+          violation: { code: 'LENGTH_FAIL', evidenceSpans: [], overridePolicy: 'NEVER' },
+        },
+      },
+    }))
+    writeCompletedChapterCheckpoints(store, runId)
+
+    await expect(handlers.get('pipeline:resolve-revise-gate')!(
+      null,
+      { runId, action: 'skip' },
+    )).rejects.toThrow(/LENGTH_FAIL/)
+    expect(pipeline.pinLengthContract).toHaveBeenCalledTimes(1)
+    expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
+  })
 
   it('writes approved chapter and consolidation summaries to the outline bridge first', async () => {
     const store = new InMemoryRunArchiveStore()
@@ -5019,6 +5118,43 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       'continue despite sidecar crash',
     )
     expect(store.readMeta(runId).status).toBe('completed')
+  })
+
+  it('does not let continuity terminal acceptance bypass LENGTH_FAIL', async () => {
+    const store = new InMemoryRunArchiveStore()
+    let resolveSidecar: ((result: {
+      attached: boolean
+      pendingFailure?: ReturnType<typeof providerFailurePending>
+    }) => void) | undefined
+    const sidecarPromise = new Promise<{
+      attached: boolean
+      pendingFailure?: ReturnType<typeof providerFailurePending>
+    }>((resolve) => { resolveSidecar = resolve })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      lengthInvalid: true,
+      isContinuityAuditDue: () => true,
+      runContinuitySidecar: async () => sidecarPromise,
+      audit: async () => {
+        resolveSidecar?.({ attached: false, pendingFailure: providerFailurePending() })
+        await Promise.resolve()
+        return auditWithIssues(false)
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const { runId } = await handlers.get('pipeline:begin-chapter-full-run')!(
+      null,
+      { chapter: 12 },
+    ) as { runId: string }
+    await waitForContinuityGatePending()
+    await expect(handlers.get('continuity:resolve-gate')!(null, {
+      runId,
+      action: 'skip-once',
+      reason: 'must not bypass length',
+    })).rejects.toThrow(/LENGTH_FAIL/)
+    expect(pipeline.skipContinuityGateOnce).not.toHaveBeenCalled()
+    await handlers.get('pipeline:abort')!(null, { runId })
   })
 
   it('reruns a provider-failure sidecar gate without leaving the revise gate', async () => {

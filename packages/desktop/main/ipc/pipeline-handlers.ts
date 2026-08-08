@@ -22,6 +22,7 @@ import {
   applyDelta,
   applyChapterApproval,
   applyWordCountIssue,
+  createDefaultLengthContract,
   addPlan,
   buildNarrativeReadModel,
   buildPlannerInput,
@@ -737,6 +738,50 @@ function reviseGateFromGateSurface(
   return Array.isArray(reviseGate.reviseIssues)
     ? reviseGate as RendererEvents['event:revise-gate-pending']
     : undefined
+}
+
+function assertStagedGateArtifactAcceptable(
+  pipeline: Pipeline,
+  meta: RunMeta | undefined,
+  store: RunArchiveStore,
+): void {
+  if (!meta?.staged?.gateSurface) {
+    pipeline.assertArtifactAcceptable()
+    return
+  }
+  const surface = meta.staged.gateSurface as {
+    kind?: unknown
+    reviseGate?: unknown
+    lengthValidation?: unknown
+  }
+  const candidate = surface.kind === 'coexisting-gates'
+    ? surface.reviseGate
+    : surface
+  const validation = typeof candidate === 'object' && candidate !== null
+    ? (candidate as { lengthValidation?: unknown }).lengthValidation
+    : undefined
+  if (typeof validation !== 'object' || validation === null) {
+    // Compatibility-only archived gates predate the invariant and remain
+    // explicitly coverage-unavailable rather than being fabricated as valid.
+    pipeline.assertArtifactAcceptable()
+    return
+  }
+  const record = validation as { coverage?: unknown; contract?: unknown }
+  if (record.coverage !== 'AVAILABLE' || record.contract === undefined) {
+    pipeline.assertArtifactAcceptable()
+    return
+  }
+  pipeline.pinLengthContract(record.contract)
+  const checkpoints = store.readCheckpoints(meta.runId)
+  const product = (kind: CheckpointProductKind): unknown => {
+    const checkpoint = latestCheckpoint(checkpoints, kind)
+    return checkpoint ? store.readCheckpointProduct(meta.runId, checkpoint.productRef) : undefined
+  }
+  const text = latestBaseTextFromCheckpoints(product)
+  if (text === undefined) {
+    throw new Error(`LENGTH_FAIL: staged run ${meta.runId} has no current draft text to validate`)
+  }
+  pipeline.assertArtifactAcceptable(text)
 }
 
 /**
@@ -2500,11 +2545,13 @@ export function registerPipelineHandlers(
         input.runId,
       )
       const pipeline = located.pipeline
+      const locatedInternals = pipeline as unknown as PipelineInternals
 
       const resolver = pendingReviseGates.get(input.runId)
       if (resolver) {
         // Live resolver — existing path (unchanged behavior).
         const payload = pendingReviseGatePayloads.get(input.runId)
+        if (input.action === 'skip') pipeline.assertArtifactAcceptable()
         if (
           input.action === 'skip'
           && payload?.continuityAuditDue
@@ -2531,6 +2578,14 @@ export function registerPipelineHandlers(
           resolver(input.action)
         }
         return
+      }
+
+      if (input.action === 'skip') {
+        assertStagedGateArtifactAcceptable(
+          pipeline,
+          located.meta,
+          locatedInternals.runArchiveStore,
+        )
       }
 
       // SP-D round-3 Important C: staged revise `run` must validate
@@ -2686,6 +2741,7 @@ export function registerPipelineHandlers(
         input.runId,
       )
       const pipeline = located.pipeline
+      const locatedInternals = pipeline as unknown as PipelineInternals
 
       const continuityResolver = pendingContinuityGates.get(input.runId)
 
@@ -2697,6 +2753,16 @@ export function registerPipelineHandlers(
         input.action === 'skip-once'
         || input.action === 'retry'
         || input.action === 'approve'
+      const isTerminalAcceptance = input.action === 'skip-once' || input.action === 'approve'
+
+      if (isTerminalAcceptance) {
+        if (continuityResolver) pipeline.assertArtifactAcceptable()
+        else assertStagedGateArtifactAcceptable(
+          pipeline,
+          located.meta,
+          locatedInternals.runArchiveStore,
+        )
+      }
 
       if (continuityResolver) {
         // Live resolver — existing path.
@@ -4555,6 +4621,7 @@ async function runWithActiveRun<T>(
     } else {
       errorReported = true
     }
+
     throw error
   } finally {
     try {
@@ -7004,7 +7071,7 @@ export async function runFullChapter(
     productText?: string,
   ): void => {
     const attempt = nextAttemptFor(productKind)
-    const productRef = productKind === 'continuity-patch-guard'
+    const productRef = productKind === 'continuity-patch-guard' || productKind === 'length-validation'
       ? `checkpoints/${stage}-${productKind}-attempt-${attempt}.json`
       : `checkpoints/${stage}-attempt-${attempt}.json`
     activeRecorder?.checkpoint({
@@ -7120,6 +7187,13 @@ export async function runFullChapter(
       )
     }
 
+    // Restore the invariant before deciding whether writing itself is skipped.
+    if (typeof summary.chapterWordCount === 'number' && summary.chapterWordCount > 0) {
+      callPipelineSync(() =>
+        pipeline.pinLengthContract(createDefaultLengthContract(summary.chapterWordCount)),
+      )
+    }
+
     if (emitAbortIfRequested(runId, win, pipeline)) return
 
     const runPlanning = shouldRun('planning') && stagedSource.source === 'none'
@@ -7232,6 +7306,7 @@ export async function runFullChapter(
         } as WriterOutput)
     if (shouldRun('writing')) {
       recordCheckpoint('writing', 'writer', 'chapter-draft', writerOutput, writerOutput.chapterText)
+      recordCheckpoint('writing', 'length-validator', 'length-validation', pipeline.currentLengthValidation())
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -7589,6 +7664,7 @@ export async function runFullChapter(
       effectiveChapterText = reviserOutput.revisedText
       latestRevisingText = reviserOutput.revisedText
       recordCheckpoint('revising', 'reviser', 'revision-draft', reviserOutput, reviserOutput.revisedText)
+      recordCheckpoint('revising', 'length-validator', 'length-validation', pipeline.currentLengthValidation())
       latestContinuityPatchGuard = toReviseGateContinuityPatchGuard(
         reviserOutput.continuityPatchGuard,
       )
@@ -8486,6 +8562,7 @@ function buildReviseGatePayload(
   smallCa?: NonNullable<RendererEvents['event:revise-gate-pending']['smallCa']>,
 ): RendererEvents['event:revise-gate-pending'] {
   const storyConflicts = proposalStoryConflicts(currentProposal)
+  const lengthValidation = pipeline.currentLengthValidation()
   return {
     runId,
     chapter,
@@ -8495,6 +8572,10 @@ function buildReviseGatePayload(
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
     continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+    availableActions: lengthValidation.coverage === 'AVAILABLE' && !lengthValidation.valid
+      ? ['run', 'revert', 'revert-best']
+      : ['run', 'revert', 'revert-best', 'skip'],
+    lengthValidation,
     ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
     continuityAuditDue,
     ...(smallCa !== undefined ? { smallCa } : {}),
@@ -8528,6 +8609,7 @@ function broadcastContinuityGateState(
     phase: pipeline.phase(),
     pending,
     delegatedContinuityIssueIds: delegatedContinuityIssueIdsFor(runId),
+    lengthValidation: pipeline.currentLengthValidation(),
   }
   if (pendingContinuityGates.has(runId)) {
     pendingContinuityGatePayloads.set(runId, payload)
@@ -8547,6 +8629,7 @@ function refreshReviseGateContinuityState(
     ...existing,
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     continuitySettled: continuitySettledForReviseGate(pipeline, existing.continuityAuditDue),
+    lengthValidation: pipeline.currentLengthValidation(),
   }
   pendingReviseGatePayloads.set(runId, payload)
   broadcast(win, 'event:revise-gate-pending', payload)
@@ -8746,6 +8829,7 @@ function buildLiveReviseGateSurface(
   const view = reviseGateView(rounds, currentIndex)
   const storyConflicts = proposalStoryConflicts(currentProposal)
   const continuityAuditDue = pipeline.isContinuityAuditDue()
+  const lengthValidation = pipeline.currentLengthValidation()
   return {
     runId,
     chapter,
@@ -8755,6 +8839,10 @@ function buildLiveReviseGateSurface(
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
     continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
+    availableActions: lengthValidation.coverage === 'AVAILABLE' && !lengthValidation.valid
+      ? ['run', 'revert', 'revert-best']
+      : ['run', 'revert', 'revert-best', 'skip'],
+    lengthValidation,
     ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
     continuityAuditDue,
     suggestedReviseMode: 'instruct',
@@ -8775,6 +8863,7 @@ function buildContinuityGatePayload(
     phase: pipeline.phase(),
     pending,
     delegatedContinuityIssueIds: delegatedContinuityIssueIdsFor(runId),
+    lengthValidation: pipeline.currentLengthValidation(),
   }
 }
 

@@ -17,7 +17,7 @@
  * extra revise rounds over a few dozen missing words.
  */
 import type { AuditIssue, AuditReport } from "@muses/writing-contracts";
-import { countChineseLikeWords } from "./word-count.js";
+import { countLength, createDefaultLengthContract } from "./length-contract.js";
 
 export const WORD_COUNT_ISSUE_ID = "wc-001";
 
@@ -28,9 +28,10 @@ export function applyWordCountIssue(
 ): AuditReport {
   if (!(typeof targetWords === "number" && targetWords > 0)) return report;
 
-  const softMin = Math.floor(targetWords * 0.85);
+  const contract = createDefaultLengthContract(targetWords);
+  const softMin = contract.minAcceptable;
   const resolveThreshold = Math.ceil(softMin * 0.95);
-  const wordCount = countChineseLikeWords(chapterText);
+  const wordCount = countLength(chapterText, contract);
   const hadIssue = report.issues.some((i) => i.id === WORD_COUNT_ISSUE_ID);
   const threshold = hadIssue ? resolveThreshold : softMin;
 

@@ -101,6 +101,7 @@ export function ReviewBoardGates({
               onJumpToProse={onJumpToProse}
               issues={[]}
               continuitySettled={state.reviseGate!.continuitySettled}
+              availableActions={state.reviseGate!.availableActions}
               smallCa={state.reviseGate!.smallCa}
               continuityGatePending={state.continuityGate != null && state.continuityGate.pending != null}
             />

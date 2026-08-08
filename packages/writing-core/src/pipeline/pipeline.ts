@@ -48,6 +48,7 @@ import type {
   CodexOp,
   CodexMutationIntent,
   CodexAutoJournalEntry,
+  LengthContract,
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
@@ -177,6 +178,13 @@ import type {
   PipelineDraftEventSink,
 } from "./draft-events.js";
 import { createHash, randomUUID } from "node:crypto";
+import {
+  LengthValidationError,
+  assertSupportedLengthContract,
+  createDefaultLengthContract,
+  type PipelineLengthValidationSnapshot,
+  validateLength,
+} from "./length-contract.js";
 
 /** TBO Ship1 B4 — classify a thrown stage error into a causeCategory.
  *  PiAiProviderError is a message-prefixed plain Error (pi-runner.ts). */
@@ -559,6 +567,7 @@ export class Pipeline {
   private latestExtractorCandidates: unknown = undefined;
   private latestChapterTitle: string | undefined = undefined;
   private latestChapterText: string | undefined = undefined;
+  private lengthContract: LengthContract | undefined = undefined;
   /**
    * Subproject E: the planner's output, cached between plan() and the
    * subsequent approve/reject decision. While set, the pipeline sits in
@@ -675,6 +684,40 @@ export class Pipeline {
 
   phase(): PipelinePhase {
     return this.sm.phase();
+  }
+
+  /** Pin the one length policy for this chapter cycle. Identical recovery
+   * re-pins are idempotent; any conflicting policy fails closed. */
+  pinLengthContract(input: unknown): LengthContract {
+    const contract = assertSupportedLengthContract(input);
+    if (this.lengthContract !== undefined) {
+      if (!sameLengthContract(this.lengthContract, contract)) {
+        throw new Error("Pipeline.pinLengthContract: conflicting contract for current chapter cycle");
+      }
+      return this.lengthContract;
+    }
+    this.lengthContract = contract;
+    return contract;
+  }
+
+  currentLengthValidation(text: string | undefined = this.latestChapterText): PipelineLengthValidationSnapshot {
+    if (this.lengthContract === undefined) {
+      return { coverage: "UNAVAILABLE", valid: false, reason: "NO_LENGTH_CONTRACT" };
+    }
+    if (text === undefined) {
+      return { coverage: "UNAVAILABLE", valid: false, reason: "NO_DRAFT_TEXT" };
+    }
+    return { coverage: "AVAILABLE", ...validateLength(text, this.lengthContract) };
+  }
+
+  /** Last acceptance fence. Legacy/imported cycles without a pinned contract
+   * remain inspectable as coverage-unavailable; live generated cycles pin one. */
+  assertArtifactAcceptable(text?: string): PipelineLengthValidationSnapshot {
+    const validation = this.currentLengthValidation(text);
+    if (validation.coverage === "AVAILABLE" && !validation.valid && validation.violation) {
+      throw new LengthValidationError({ ...validation, violation: validation.violation });
+    }
+    return validation;
   }
 
   /**
@@ -1807,6 +1850,7 @@ export class Pipeline {
     this.clearPendingApproveTransaction();
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
+    this.lengthContract = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
@@ -1851,6 +1895,7 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
+    this.lengthContract = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
@@ -1869,7 +1914,7 @@ export class Pipeline {
    * Pre: phase === idle/completed/failed.
    * Post: phase === awaiting_review, latestChapterText = text, chapter set.
    */
-  importChapter(input: { chapter: number; text: string; tag?: ChapterTag }): void {
+  importChapter(input: { chapter: number; text: string; tag?: ChapterTag; lengthContract?: LengthContract }): void {
     this.assertNoFrozenTransaction("importChapter");
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") {
@@ -1892,6 +1937,8 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.latestChapterTitle = undefined;
     this.latestChapterText = input.text;
+    this.lengthContract = undefined;
+    if (input.lengthContract !== undefined) this.pinLengthContract(input.lengthContract);
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
@@ -2351,6 +2398,10 @@ export class Pipeline {
 
   async write(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.assertNoFrozenTransaction("write");
+    const writerTargetWords = readWriterTargetWords(input);
+    if (writerTargetWords !== undefined) {
+      this.pinLengthContract(createDefaultLengthContract(writerTargetWords));
+    }
     const phase = this.sm.phase();
     if (phase === "awaiting_review" || phase === "awaiting_decisions") {
       this.pendingProposal = undefined;
@@ -3329,6 +3380,7 @@ export class Pipeline {
           + "Pipeline is globally read-only until it resolves (fail-closed)",
       );
     }
+    this.assertArtifactAcceptable();
     this.lastApproveCodexChangedIds = [];
     this.lastApproveReconciliationDiagnostics = [];
     if (!this.pendingProposal || !this.pendingAudit) {
@@ -3824,6 +3876,7 @@ export class Pipeline {
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
     this.latestChapterTitle = undefined;
+    this.lengthContract = undefined;
     this.clearPendingContinuityGate();
     this.bumpChapterCycleNonce();
     this.sm.transitionTo("idle", "user-invoke");
@@ -3855,6 +3908,7 @@ export class Pipeline {
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
     this.latestChapterTitle = undefined;
+    this.lengthContract = undefined;
     this.lastVerificationScope = undefined;
     this.extractionChain = { status: "idle", conflicts: 0 };
     this.bumpChapterCycleNonce();
@@ -3879,6 +3933,7 @@ export class Pipeline {
     extractorCandidates?: unknown;
     reconcilerProposal?: StatePatchProposal;
     auditReport?: AuditReport;
+    lengthContract?: LengthContract;
   }): void {
     this.assertNoFrozenTransaction("rehydrateForRetry");
     const reconcilerProposal = input.reconcilerProposal === undefined
@@ -3900,6 +3955,8 @@ export class Pipeline {
         ? input.chapterTitle.trim()
         : undefined;
     this.latestChapterText = input.chapterText;
+    this.lengthContract = undefined;
+    if (input.lengthContract !== undefined) this.pinLengthContract(input.lengthContract);
     this.latestExtractorCandidates = input.extractorCandidates;
     this.pendingProposal = reconcilerProposal;
     this.pendingAudit = input.auditReport;
@@ -3927,6 +3984,7 @@ export class Pipeline {
     auditReport: AuditReport;
     continuityReview: ContinuityAuditReview;
     preflightWarnings?: readonly StoryConflictWarning[];
+    lengthContract?: LengthContract;
   }): void {
     this.assertNoFrozenTransaction("rehydrateContinuityGate");
     this.rehydrateForRetry({
@@ -3940,6 +3998,7 @@ export class Pipeline {
         : {}),
       reconcilerProposal: input.reconcilerProposal,
       auditReport: input.auditReport,
+      ...(input.lengthContract !== undefined ? { lengthContract: input.lengthContract } : {}),
     });
     this.pendingContinuityAudit = input.continuityReview;
     this.pendingContinuityPreflightWarnings = [...(input.preflightWarnings ?? [])];
@@ -6900,6 +6959,25 @@ export function extractionCacheKey(chapterText: string, state: unknown): string 
     .update("\0")
     .update(JSON.stringify(state) ?? "")
     .digest("hex");
+}
+
+function readWriterTargetWords(input: unknown): number | undefined {
+  if (typeof input !== "object" || input === null || !("targetWords" in input)) {
+    return undefined;
+  }
+  const targetWords = (input as { readonly targetWords: unknown }).targetWords;
+  if (!Number.isInteger(targetWords) || (targetWords as number) <= 0) {
+    throw new Error("Pipeline.write: Writer targetWords must be a positive integer");
+  }
+  return targetWords as number;
+}
+
+function sameLengthContract(left: LengthContract, right: LengthContract): boolean {
+  return left.target === right.target
+    && left.minAcceptable === right.minAcceptable
+    && left.metric === right.metric
+    && left.includePunctuation === right.includePunctuation
+    && left.countingPolicyVersion === right.countingPolicyVersion;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

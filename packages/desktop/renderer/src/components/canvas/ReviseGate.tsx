@@ -22,6 +22,7 @@ export interface ReviseGateProps {
   continuityGatePending?: boolean
   /** Background 小CA extraction/reconcile status for normal chapters. */
   smallCa?: RendererEvents['event:revise-gate-pending']['smallCa']
+  availableActions?: RendererEvents['event:revise-gate-pending']['availableActions']
   onResolve: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   onOpenComments?: () => void
 }
@@ -46,6 +47,7 @@ export function ReviseGate({
   continuitySettled = true,
   continuityGatePending = true,
   smallCa,
+  availableActions,
   onResolve,
   onOpenComments,
 }: ReviseGateProps) {
@@ -210,7 +212,7 @@ export function ReviseGate({
             )}
           </div>
         )}
-        <button
+        {(availableActions === undefined || availableActions.includes('skip')) && <button
           type="button"
           className="rev-btn rev-accept"
           onClick={() => onResolve('skip')}
@@ -219,7 +221,7 @@ export function ReviseGate({
         >
           <IconCheck size={15} />
           <span className="rev-btn-label">接受现稿</span>
-        </button>
+        </button>}
         {!continuitySettled && (
           <p className={`rev-continuity-hint ${continuityGatePending ? 'is-action' : 'is-waiting'}`}>
             {continuityGatePending ? '请先处理上方连贯性' : '等待连续性审计返回…'}

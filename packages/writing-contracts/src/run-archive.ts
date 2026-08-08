@@ -124,6 +124,7 @@ export const CheckpointProductKindSchema = z.enum([
   "continuity-review",
   "draft-snapshot",
   "revision-attempt",
+  "length-validation",
 ]);
 export type CheckpointProductKind = z.infer<typeof CheckpointProductKindSchema>;
 

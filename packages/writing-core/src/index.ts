@@ -264,6 +264,7 @@ export * from "./pipeline/issue-picker.js";
 export * from "./pipeline/inconsistency-router.js";
 export * from "./pipeline/revise-verification.js";
 export * from "./pipeline/word-count.js";
+export * from "./pipeline/length-contract.js";
 export * from "./pipeline/word-count-governance.js";
 export * from "./pipeline/extraction-workspace.js";
 export * from "./pipeline/feed-dog-queue.js";

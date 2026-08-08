@@ -65,6 +65,19 @@ describe('ReviseGate', () => {
     expect(screen.getByText('运行 Revise')).toBeInTheDocument()
   })
 
+  it('omits accept when the gate does not advertise skip', () => {
+    render(
+      <ReviseGate
+        runId="run-test"
+        auditReport={SAMPLE_REPORT as any}
+        availableActions={['run', 'revert', 'revert-best']}
+        onResolve={() => {}}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '接受现稿' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '运行 Revise' })).toBeInTheDocument()
+  })
+
   it('calls onResolve with "skip" when 接受现稿 is clicked', async () => {
     const onResolve = vi.fn()
     render(<ReviseGate runId="run-test" auditReport={SAMPLE_REPORT as any} onResolve={onResolve} />)

@@ -22,7 +22,8 @@ import type {
 } from "@muses/writing-core";
 import {
   ContractViolationError,
-  countChineseLikeWords,
+  countLength,
+  createDefaultLengthContract,
   createEmptyPhase1RequiredContext,
   finalizeEmergencyPrompt,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
@@ -171,7 +172,8 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
     input: WriterInput,
     requiredProjections: ReadonlyArray<FrozenRequiredProjection>,
   ): { readonly promptPrefix: string; readonly promptSuffix: string } {
-    const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
+    const lengthContract = createDefaultLengthContract(input.targetWords);
+    const softMin = input.softMin ?? lengthContract.minAcceptable;
     const softMax = input.softMax ?? Math.ceil(input.targetWords * 1.15);
     const lines = [
       `请写一章正文。`,
@@ -338,7 +340,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
     // blocking rewrite for every draft; true truncation is already caught
     // by the missing-CHAPTER_END structural check before word counting.
     const hardMin = Math.floor(input.targetWords * 0.50);
-    const wordCount = countChineseLikeWords(chapterText);
+    const wordCount = countLength(chapterText, createDefaultLengthContract(input.targetWords));
     if (wordCount < hardMin) {
       throw new ContractViolationError(
         `WriterAgent: chapterText below hardMin (${wordCount} < ${hardMin})`,
