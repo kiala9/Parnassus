@@ -130,6 +130,24 @@ function isTrustedMachineString(value: string, authority: TrustedMachineStringV0
   return authority instanceof Set && authority.has(value);
 }
 
+function isExactProjectedTextV0(value: object): boolean {
+  if (!isDescriptorSafePlainData(value)) return false;
+  const audience = Object.getOwnPropertyDescriptor(value, "targetAudience");
+  if (
+    audience === undefined ||
+    !("value" in audience) ||
+    !audience.enumerable ||
+    (audience.value !== "PROSE_GENERATOR" && audience.value !== "AUDITOR")
+  ) {
+    return false;
+  }
+  const schema = audience.value === "PROSE_GENERATOR"
+    ? ProseGeneratorProjectedTextSchema
+    : AuditorProjectedTextSchema;
+  const parsed = schema.safeParse(value);
+  return parsed.success && exactPlainStructure(value, parsed.data);
+}
+
 function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeafV0[] | undefined {
   const leaves: AgentMachineTokenLeafV0[] = [];
   const stack: Array<{
@@ -170,8 +188,7 @@ function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeaf
       const keys = Reflect.ownKeys(current.value);
       if (keys.length > 10_001 || entries + keys.length > 50_000) return undefined;
       stack.push({ ...current, exit: true });
-      const record = current.value as Record<string, unknown>;
-      const projectedText = record.targetAudience === "PROSE_GENERATOR" || record.targetAudience === "AUDITOR";
+      const projectedText = isExactProjectedTextV0(current.value);
       for (const key of keys) {
         if (Array.isArray(current.value) && key === "length") continue;
         if (typeof key !== "string") return undefined;

@@ -476,4 +476,50 @@ describe("M1 agent bundle contract shapes", () => {
     expect(validateAgentMachineTokensV0({ kind: "future-secret-culprit-is-X" }, registry)).toBe(false);
     expect(validateAgentMachineTokensV0({ executionContextId: "sha256:not-a-hash" }, registry)).toBe(false);
   });
+
+  it("exempts text only for exact descriptor-safe ProjectedText objects", () => {
+    const registry = tokenRegistry({
+      sourceSpanId: ["span-1"],
+      derivationId: ["renderer-v1"],
+    });
+    const proseGenerator = text("合法正文");
+    const auditor = { ...text("合法审计正文"), targetAudience: "AUDITOR" as const };
+    expect(validateAgentMachineTokensV0(proseGenerator, registry)).toBe(true);
+    expect(validateAgentMachineTokensV0(auditor, registry)).toBe(true);
+    expect(validateAgentMachineTokensV0({ nested: [proseGenerator, auditor] }, registry)).toBe(true);
+
+    for (const targetAudience of ["PROSE_GENERATOR", "AUDITOR"] as const) {
+      expect(validateAgentMachineTokensV0({
+        targetAudience,
+        text: "future secret: culprit is X",
+      }, registry)).toBe(false);
+      expect(validateAgentMachineTokensV0({
+        ...text("future secret: culprit is X"),
+        targetAudience,
+        rawFutureField: "future-secret-culprit-is-X",
+      }, registry)).toBe(false);
+    }
+    const missingDerivation = structuredClone(proseGenerator) as Partial<ProjectedText<"PROSE_GENERATOR">>;
+    delete missingDerivation.derivationId;
+    expect(validateAgentMachineTokensV0(missingDerivation, registry)).toBe(false);
+
+    let getterCalls = 0;
+    const accessor = Object.defineProperty(
+      { text: "future secret: culprit is X" },
+      "targetAudience",
+      {
+        enumerable: true,
+        get() {
+          getterCalls += 1;
+          return "AUDITOR";
+        },
+      },
+    );
+    expect(validateAgentMachineTokensV0(accessor, registry)).toBe(false);
+    expect(getterCalls).toBe(0);
+
+    expect(validateAgentMachineTokensV0({
+      nested: Array.from({ length: 10_001 }, () => proseGenerator),
+    }, registry)).toBe(false);
+  });
 });
