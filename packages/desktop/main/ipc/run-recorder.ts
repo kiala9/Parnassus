@@ -39,6 +39,8 @@ export interface RunRecorderOptions {
   readonly now?: () => number
   /** Existing run start time when reopening a staged run for retry. */
   readonly startedAt?: number
+  /** Sticky completeness from archived metadata when reconstructing a recorder. */
+  readonly priorRecordingComplete?: boolean
   /** schedule a flush; default setTimeout(fn, 33). Injectable for tests. */
   readonly scheduleFlush?: (fn: () => void) => NodeJS.Timeout
   readonly clearFlush?: (h: NodeJS.Timeout) => void
@@ -106,7 +108,7 @@ export class RunRecorder {
   private pending: PendingSeg | null = null
   private flushHandle: NodeJS.Timeout | null = null
   private flushScheduled = false
-  private recordingComplete = true
+  private recordingComplete: boolean
   private store: RunArchiveStore
   private pendingPhaseMirror: { phase: string; seq: number } | null = null
   private latestCommittedDraftAttemptId: string | undefined
@@ -120,6 +122,7 @@ export class RunRecorder {
     }
     this.store = options.store
     this.startedAt = options.startedAt ?? this.o.now()
+    this.recordingComplete = options.priorRecordingComplete ?? true
     this.seq = Math.max(0, options.initialSeq ?? nextSeqFromArchive(options.store, options.runId))
   }
 

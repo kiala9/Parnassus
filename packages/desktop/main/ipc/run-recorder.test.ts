@@ -897,6 +897,65 @@ describe('RunRecorder', () => {
     expect(() => rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: 'x' })).not.toThrow()
   })
 
+  it.each([
+    { mode: 'retry' as const, prior: false },
+    { mode: 'resume' as const, prior: false },
+    { mode: 'retry' as const, prior: true },
+    { mode: 'resume' as const, prior: true },
+  ])('keeps archive completeness sticky across reconstructed $mode recorders (prior=$prior)', ({ mode, prior }) => {
+    const store = new InMemoryRunArchiveStore()
+    const runId = `sticky-${mode}-${String(prior)}`
+    store.beginRun({
+      runId,
+      chapter: 12,
+      bookId: 'b1',
+      startedAt: 1000,
+      endedAt: 1005,
+      status: 'staged',
+      staged: {
+        reason: 'stage-error',
+        phase: 'writing',
+        recoverable: true,
+        availableActions: ['resume', 'retry', 'purge'],
+      },
+      recordingComplete: prior,
+    })
+    const rec = new RunRecorder({
+      runId,
+      chapter: 12,
+      bookId: 'b1',
+      store,
+      broadcast: vi.fn(),
+      startedAt: 1000,
+      priorRecordingComplete: prior,
+      now: () => 1010,
+    })
+
+    if (mode === 'retry') {
+      rec.reopenForRetry({ stage: 'writing', previousAttempt: 1, nextAttempt: 2 })
+    } else {
+      rec.reopenForResume({ stage: 'writing', attempt: 2, degraded: false })
+    }
+    rec.phase1Guardrail({
+      ...blockedPhase1Snapshot(runId),
+      stage: 'writing',
+      blocker: {
+        code: 'LENGTH_FAIL',
+        reason: 'still short',
+        actualCount: 100,
+        requiredMinimum: 200,
+      },
+      writerInvocationCount: 1,
+    })
+    rec.finalize('completed', {
+      tokens: { prompt: 1, completion: 1 },
+      cost: 0,
+      durationMs: 10,
+    })
+
+    expect(store.readMeta(runId).recordingComplete).toBe(prior)
+  })
+
   it('marks the actual Fs archive incomplete when a missing run dir drops guardrail evidence', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'muses-run-recorder-'))
     try {

@@ -6803,6 +6803,7 @@ function launchRecoveryRun(args: {
       store: internals.runArchiveStore,
       broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
       startedAt: meta.startedAt,
+      priorRecordingComplete: meta.recordingComplete,
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
       ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
     })

@@ -74,6 +74,7 @@ describe('pipeline handler wiring', () => {
     expect(runSource).toContain("internals.bus.on(\n    'pipeline.phase1Guardrail'")
     expect(runSource).toContain('if (event.snapshot.runId !== runId) return')
     expect(runSource).toContain('activeRecorder?.phase1Guardrail(event.snapshot)')
+    expect(source).toContain('priorRecordingComplete: meta.recordingComplete')
     const finallySource = runSource.slice(runSource.lastIndexOf('} finally {'))
     expect(finallySource).toContain('unsubscribePhase1Guardrail()')
   })
