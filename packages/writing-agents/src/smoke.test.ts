@@ -327,7 +327,7 @@ function buildBook(): {
             id: "writer-opening",
             provider: "mock",
             model: "mock-opus",
-            primary: false,
+            primary: true,
             tags: ["opening"],
             temperature: 0.8,
           },
@@ -626,12 +626,12 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
     );
   });
 
-  it("emits a degradation event when no route matches", async () => {
+  it("keeps the configured writer primary when the legacy chapter tag differs", async () => {
     const book = buildBook();
     smokeDisposers.push(book.dispose);
     const { pipeline, bus } = book;
-    // Use a non-opening tag — the writer route is opening-only, so other
-    // chapter tags will hit the router fallback.
+    // The legacy tag differs from the model's retained compatibility tag, but
+    // Phase -1 routing must still use the configured primary.
     pipeline.beginChapter(1, "buildup");
     const planResult = (await pipeline.plan({
       chapterNumber: 1,
@@ -649,12 +649,11 @@ describe("Muses P0 smoke test — full chain end-to-end", () => {
       targetWords: 150,
       softMin: 80,
     });
-    const degradations = bus.historyOf("degradation");
-    // Writer call for buildup chapter has no matching route → fallback.
-    expect(degradations.length).toBeGreaterThan(0);
-    const writerDeg = degradations.find((d) =>
+    const writerDeg = bus.historyOf("degradation").find((d) =>
       d.attemptedAction.includes("writer"),
     );
-    expect(writerDeg).toBeDefined();
+    expect(writerDeg).toBeUndefined();
+    const writerCall = bus.historyOf("llm.call").find((event) => event.agent === "writer");
+    expect(writerCall?.route).toMatchObject({ matched: true, model: "mock-opus" });
   });
 });

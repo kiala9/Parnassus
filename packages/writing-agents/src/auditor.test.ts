@@ -2,7 +2,7 @@
  * AuditorAgent unit tests (Subproject F).
  *
  * Covers the orchestrator's three responsibilities:
- *   1. profile → module list resolution + auto-upgrade rule
+ *   1. explicit profile → module list resolution
  *   2. per-module data-dependency contract (prose-surface must NOT need
  *      memo/truth; structural must NOT need memo etc.)
  *   3. merge: issues concatenated + module tags stamped + score aggregated
@@ -21,7 +21,6 @@ import {
   AUDIT_MODULE_TO_CATEGORY,
   type AuditIssue,
   type AuditModule,
-  type ChapterTag,
   type RouteSpec,
   type RuntimeState,
   emptyRuntimeState,
@@ -32,7 +31,6 @@ import {
   buildSharedBundle,
   profileToModules,
   type AuditorInput,
-  type AuditProfile,
 } from "./auditor.js";
 import { ScriptedRuntime } from "./test-runtime.js";
 
@@ -187,7 +185,7 @@ describe("AuditorAgent readModel routing", () => {
 });
 
 // ---------------------------------------------------------------------------
-// profileToModules / auto-upgrade
+// profileToModules
 // ---------------------------------------------------------------------------
 
 describe("profileToModules", () => {
@@ -233,50 +231,12 @@ describe("profileToModules", () => {
     ]);
   });
 
-  it.each<[ChapterTag, AuditProfile]>([
-    ["climax", "prose-only"],
-    ["climax", "quick"],
-    ["climax", "memo-compliance"],
-    ["opening", "prose-only"],
-    ["opening", "quick"],
-    ["opening", "structural"],
-  ])(
-    "chapterTag=%s with profile=%s auto-upgrades to full",
-    (tag, profile) => {
-      const r = profileToModules(profile, tag);
-      expect(r.modules).toEqual([
-        "prose-surface",
-        "memo-compliance",
-        "continuity",
-        "structural",
-        "fair-play",
-      ]);
-      expect(r.effectiveProfile).toBe("full");
-      expect(r.autoUpgradedFrom).toBe(profile);
-    },
-  );
-
-  it("chapterTag=climax with profile=full does NOT trigger auto-upgrade noise", () => {
-    const r = profileToModules("full", "climax");
-    expect(r.modules).toHaveLength(5);
-    expect(r.effectiveProfile).toBe("full");
-    // No upgrade — full was already requested
+  it("returns the requested profile without an implicit upgrade", () => {
+    const r = profileToModules("prose-only");
+    expect(r.modules).toEqual(["prose-surface"]);
+    expect(r.effectiveProfile).toBe("prose-only");
     expect(r.autoUpgradedFrom).toBeUndefined();
   });
-
-  it.each<[ChapterTag, AuditProfile]>([
-    ["buildup", "prose-only"],
-    ["aftermath", "quick"],
-    ["transit", "memo-compliance"],
-    ["filler", "structural"],
-  ])(
-    "chapterTag=%s with profile=%s does NOT auto-upgrade",
-    (tag, profile) => {
-      const r = profileToModules(profile, tag);
-      expect(r.effectiveProfile).toBe(profile);
-      expect(r.autoUpgradedFrom).toBeUndefined();
-    },
-  );
 });
 
 // ---------------------------------------------------------------------------
@@ -350,22 +310,22 @@ describe("AuditorAgent.invoke — profile-driven dispatch", () => {
     );
   });
 
-  it("chapterTag=climax auto-upgrades non-full profile to full", async () => {
+  it("legacy chapterTag=climax cannot upgrade a prose-only profile", async () => {
     const { ctx, provider, bus } = buildHarness();
     wireAllModules(provider);
     const agent = new AuditorAgent();
-    // Caller asked for prose-only, but climax should upgrade to full.
     const report = await agent.invoke(
       buildInput({ profile: "prose-only", chapterTag: "climax" }),
       ctx,
     );
     const calls = bus.historyOf("llm.call");
-    expect(calls).toHaveLength(5);
-    expect(report.summary).toContain("auto-upgraded");
-    expect(report.summary).toContain("full");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.agent).toBe("auditor-prose-surface");
+    expect(report.summary).not.toContain("auto-upgraded");
+    expect(report.summary).toContain("profile: prose-only");
   });
 
-  it("chapterTag=opening auto-upgrades non-full profile to full", async () => {
+  it("legacy chapterTag=opening cannot upgrade a structural profile", async () => {
     const { ctx, provider, bus } = buildHarness();
     wireAllModules(provider);
     const agent = new AuditorAgent();
@@ -373,10 +333,12 @@ describe("AuditorAgent.invoke — profile-driven dispatch", () => {
       buildInput({ profile: "structural", chapterTag: "opening" }),
       ctx,
     );
-    expect(bus.historyOf("llm.call")).toHaveLength(5);
+    const calls = bus.historyOf("llm.call");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.agent).toBe("auditor-structural");
   });
 
-  it("chapterTag=buildup does NOT auto-upgrade", async () => {
+  it("other legacy chapter tags also remain display-only", async () => {
     const { ctx, provider, bus } = buildHarness();
     wireAllModules(provider);
     const agent = new AuditorAgent();
@@ -855,7 +817,7 @@ describe("AuditorAgent.invoke — shared bundle + module tail shape (v1)", () =>
     expect(sink.tail).toContain("密室是通风管诡计");
   });
 
-  it("structural module tail receives style baseline when frozen", async () => {
+  it("structural module tail receives style baseline but not the legacy chapterTag", async () => {
     const { ctx, provider } = buildHarness();
     const sink = { bundle: "", tail: "", system: "" };
     captureModule(
@@ -881,7 +843,7 @@ describe("AuditorAgent.invoke — shared bundle + module tail shape (v1)", () =>
     );
     expect(sink.tail).toContain("paragraphLengthAvg=60");
     expect(sink.tail).toContain("dialogueRatio=0.3");
-    expect(sink.tail).toContain("chapterTag: buildup");
+    expect(sink.tail).not.toContain("\n- chapterTag:");
   });
 
   it("structural module gracefully degrades when style baseline is not frozen", async () => {
@@ -919,7 +881,7 @@ describe("AuditorAgent.invoke — explicit modules subset", () => {
     );
   });
 
-  it("wins over the chapterTag auto-upgrade (first audits never pass modules)", async () => {
+  it("explicit module subset wins over profile while chapterTag remains display-only", async () => {
     const { ctx, provider, bus } = buildHarness();
     wireAllModules(provider);
     const agent = new AuditorAgent();

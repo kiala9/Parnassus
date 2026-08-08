@@ -59,15 +59,15 @@ function makeBus(): { bus: EventBus; events: MusesEvent[] } {
 }
 
 describe("Router", () => {
-  it("selects a chapter beat tagged model before the primary model", () => {
+  it("ignores a legacy chapter tag and selects the configured primary model", () => {
     const router = new Router(makeSelectionConfig());
     const resolved = router.resolve({ agent: "writer", chapterTag: "climax" });
 
     expect(resolved.matched).toBe(true);
-    expect(resolved.model).toBe("B");
+    expect(resolved.model).toBe("A");
   });
 
-  it("falls back to the primary model when no chapter beat model matches", () => {
+  it("ignores an unmatched legacy chapter tag and selects the primary model", () => {
     const router = new Router(makeSelectionConfig());
     const resolved = router.resolve({ agent: "writer", chapterTag: "filler" });
 
@@ -104,10 +104,10 @@ describe("Router", () => {
     expect(alternates[0]!.temperature).toBe(0.8);
   });
 
-  it("alternates: chapterTag winner excluded, primary becomes first alternate", () => {
+  it("alternates: chapterTag cannot change the primary or alternate order", () => {
     const router = new Router(makeSelectionConfig());
     const alternates = router.alternates({ agent: "writer", chapterTag: "climax" });
-    expect(alternates.map((r) => r.model)).toEqual(["A", "D"]);
+    expect(alternates.map((r) => r.model)).toEqual(["B", "D"]);
   });
 
   it("alternates: agent with no configured models has none (defaults IS the route)", () => {
@@ -125,7 +125,7 @@ describe("Router", () => {
     expect(alternates.map((r) => r.model)).toEqual(["B"]);
   });
 
-  it("selects the first matching tagged model in array order", () => {
+  it("does not select legacy tag-scoped models when no primary is configured", () => {
     const router = new Router(
       makeConfig({
         agents: {
@@ -153,9 +153,10 @@ describe("Router", () => {
       }),
     );
 
-    expect(router.resolve({ agent: "writer", chapterTag: "climax" }).model).toBe(
-      "first",
-    );
+    expect(router.resolve({ agent: "writer", chapterTag: "climax" })).toMatchObject({
+      matched: false,
+      model: "D",
+    });
   });
 
   it("carries optional model fields into the resolved route", () => {
@@ -336,6 +337,11 @@ describe("Router.resolve emit", () => {
     expect(decisions[0]!.reason).toBe("matched-route");
     expect(decisions[0]!.resolved.model).toBe("A");
     expect(decisions[0]!.bookId).toBe("book-1");
+    expect(decisions[0]!.routeAuthority).toEqual({
+      owner: "router-config",
+      version: 2,
+    });
+    expect(router.routeAuthority()).toEqual(decisions[0]!.routeAuthority);
   });
 
   it("emits router.decision reason=defaults-fallback on miss", () => {

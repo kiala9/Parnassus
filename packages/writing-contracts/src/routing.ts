@@ -2,9 +2,11 @@
  * RouterConfig v2 — each agent owns a list of candidate models.
  *
  * Resolution order:
- *   1. If query.chapterTag is set, use the first model tagged for that beat.
- *   2. Otherwise use the agent's primary model.
- *   3. If no agent model applies, use defaults and emit a degradation event.
+ *   1. Use the agent's configured primary model.
+ *   2. If no agent primary applies, use defaults and emit a degradation event.
+ *
+ * Legacy model tags and RouteQuery.chapterTag remain parseable for display and
+ * telemetry compatibility, but are not route-selection inputs.
  */
 
 import { z } from "zod";
@@ -105,9 +107,29 @@ export type RouterDefaults = z.infer<typeof RouterDefaultsSchema>;
 export type RouterConfig = z.infer<typeof RouterConfigSchema>;
 export type ChapterTag = z.infer<typeof ChapterTagSchema>;
 
+/**
+ * Phase -1 route authority exposed in router traces and guardrail telemetry.
+ * RouterConfig v2 is the sole runtime owner; this descriptor is deliberately
+ * fixed and contains no selectable alternate owner.
+ */
+export const Phase1RouteAuthorityDescriptorSchema = z.object({
+  owner: z.literal("router-config"),
+  version: z.literal(2),
+});
+
+export type Phase1RouteAuthorityDescriptor = z.infer<
+  typeof Phase1RouteAuthorityDescriptorSchema
+>;
+
+export const PHASE1_ROUTE_AUTHORITY: Phase1RouteAuthorityDescriptor = Object.freeze({
+  owner: "router-config",
+  version: 2,
+});
+
 /** Input to the resolver — describes the call site enough to match a route. */
 export const RouteQuerySchema = z.object({
   agent: AgentNameSchema,
+  /** @deprecated Display/telemetry compatibility only; Router ignores it. */
   chapterTag: ChapterTagSchema.optional(),
   chapterNumber: z.number().int().nonnegative().optional(),
   mode: z.string().optional(),

@@ -1,9 +1,10 @@
 /**
  * Router — per-agent multi-model routing resolver.
  *
- * Agent models are selected by chapter beat first, then primary model.
- * RouteQuery.mode / intentTag remain on the public type for compatibility,
- * but v2 selection intentionally ignores them.
+ * Agent models are selected by configured primary model only.
+ * RouteQuery.chapterTag / mode / intentTag remain on the public type for
+ * compatibility and telemetry, but Phase -1 selection intentionally ignores
+ * them.
  *
  * No match → returns the resolved defaults with `matched: false`. The
  * caller is responsible for emitting a DegradationEvent
@@ -24,7 +25,9 @@ import type {
   RouteQuery,
   RouterConfig,
   RouterDecisionEvent,
+  Phase1RouteAuthorityDescriptor,
 } from "@muses/writing-contracts";
+import { PHASE1_ROUTE_AUTHORITY } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import { isProseAgent, modelClassOf } from "./model-classes.js";
 import { genId } from "../util/id.js";
@@ -49,13 +52,7 @@ export class Router {
 
   private resolveInternal(query: RouteQuery): ResolvedRoute {
     const models = this.config.agents?.[query.agent]?.models ?? [];
-    let chosen: ModelRoute | undefined;
-    if (models.length) {
-      if (query.chapterTag) {
-        chosen = models.find((m) => m.tags.includes(query.chapterTag!));
-      }
-      if (!chosen) chosen = models.find((m) => m.primary);
-    }
+    const chosen: ModelRoute | undefined = models.find((m) => m.primary);
     if (!chosen) return this.fallback();
     const resolved: ResolvedRoute = {
       matched: true,
@@ -83,6 +80,7 @@ export class Router {
       query,
       resolved,
       reason: resolved.matched ? "matched-route" : "defaults-fallback",
+      routeAuthority: this.routeAuthority(),
     };
     bus.emit(event);
   }
@@ -97,11 +95,7 @@ export class Router {
   alternates(query: RouteQuery): ResolvedRoute[] {
     const models = this.config.agents?.[query.agent]?.models ?? [];
     if (models.length === 0) return [];
-    let chosen: ModelRoute | undefined;
-    if (query.chapterTag) {
-      chosen = models.find((m) => m.tags.includes(query.chapterTag!));
-    }
-    if (!chosen) chosen = models.find((m) => m.primary);
+    const chosen: ModelRoute | undefined = models.find((m) => m.primary);
     const out: ResolvedRoute[] = [];
     for (const m of models) {
       if (m === chosen) continue;
@@ -151,6 +145,11 @@ export class Router {
       (sum, agent) => sum + agent.models.length,
       0,
     );
+  }
+
+  /** Deterministic Phase -1 owner/version for guardrail telemetry. */
+  routeAuthority(): Phase1RouteAuthorityDescriptor {
+    return PHASE1_ROUTE_AUTHORITY;
   }
 
   /**

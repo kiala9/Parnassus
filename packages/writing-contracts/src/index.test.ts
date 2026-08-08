@@ -22,6 +22,8 @@ import {
   RouterDecisionEventSchema,
   RouterDecisionEvent,
   RouterConfigSchema,
+  Phase1RouteAuthorityDescriptorSchema,
+  PHASE1_ROUTE_AUTHORITY,
   OutlineNodeSchema,
   DraftProposalSchema,
   OutlinerProposalSchema,
@@ -559,11 +561,24 @@ describe("RouterDecisionEvent", () => {
       temperature: 0.8,
     },
     reason: "matched-route" as const,
+    routeAuthority: PHASE1_ROUTE_AUTHORITY,
   };
 
   it("parses a valid matched-route event", () => {
     const parsed = RouterDecisionEventSchema.safeParse(validEvent);
     expect(parsed.success).toBe(true);
+  });
+
+  it("exports the fixed Phase -1 RouterConfig authority descriptor", () => {
+    expect(Phase1RouteAuthorityDescriptorSchema.parse(PHASE1_ROUTE_AUTHORITY)).toEqual({
+      owner: "router-config",
+      version: 2,
+    });
+  });
+
+  it("keeps persisted legacy events without routeAuthority parseable", () => {
+    const { routeAuthority: _routeAuthority, ...legacyEvent } = validEvent;
+    expect(RouterDecisionEventSchema.safeParse(legacyEvent).success).toBe(true);
   });
 
   it("parses a defaults-fallback event", () => {

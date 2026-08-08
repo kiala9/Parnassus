@@ -46,9 +46,6 @@ export async function dispatchAgent(
   if (req.chapter !== undefined && req.chapter > 0) {
     query.chapterNumber = req.chapter
   }
-  if (req.chapterTag !== undefined) {
-    query.chapterTag = req.chapterTag
-  }
   const route = deps.router.resolve(query)
   // Ship4 B2: content-filter reroute candidates (no route override exists on
   // the standalone dispatch path).

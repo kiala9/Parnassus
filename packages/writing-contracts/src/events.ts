@@ -13,7 +13,11 @@
 
 import { z } from "zod";
 import { PipelinePhaseSchema, TransitionTriggerSchema } from "./pipeline.js";
-import { ResolvedRouteSchema, RouteQuerySchema } from "./routing.js";
+import {
+  Phase1RouteAuthorityDescriptorSchema,
+  ResolvedRouteSchema,
+  RouteQuerySchema,
+} from "./routing.js";
 import { TokenUsageSchema } from "./agent.js";
 import { StyleDriftSchema } from "./style.js";
 
@@ -280,6 +284,8 @@ export const RouterDecisionEventSchema = z.object({
   query: RouteQuerySchema,
   resolved: ResolvedRouteSchema,
   reason: RouterDecisionReasonSchema,
+  /** Present on Phase -1 runtime traces; optional for persisted legacy events. */
+  routeAuthority: Phase1RouteAuthorityDescriptorSchema.optional(),
 });
 
 export type RouterDecisionReason = z.infer<typeof RouterDecisionReasonSchema>;

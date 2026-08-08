@@ -58,7 +58,7 @@ describe('dispatchAgent', () => {
     expect(spy).toHaveBeenCalledWith({ agent: 'planner' })
   })
 
-  it('builds the route query with chapter and chapterTag', async () => {
+  it('keeps chapterTag as request metadata but omits it from the route query', async () => {
     const deps = buildDeps()
     const spy = vi.spyOn(deps.router, 'resolve')
     deps.registry.register({ name: 'auditor', invoke: async () => ({}) })
@@ -74,7 +74,6 @@ describe('dispatchAgent', () => {
     expect(spy).toHaveBeenCalledWith({
       agent: 'auditor',
       chapterNumber: 7,
-      chapterTag: 'climax',
     })
   })
 

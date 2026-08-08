@@ -4392,9 +4392,6 @@ export class Pipeline {
 
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "architect" };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
-    if (this.currentChapterTag !== undefined) {
-      queryArgs.chapterTag = this.currentChapterTag;
-    }
     const route = this.resolveRoute(queryArgs);
     const ctx: AgentContext = {
       runtime: this.runtime,
@@ -5375,9 +5372,6 @@ export class Pipeline {
     const handler = this.registry.require(name);
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
-    if (this.currentChapterTag !== undefined) {
-      queryArgs.chapterTag = this.currentChapterTag;
-    }
     const route = this.resolveRoute(queryArgs);
     // Ship4 B2: reroute candidates for content-filter rejections. Skipped
     // while a per-run route override pins the model (the override IS the
@@ -5419,9 +5413,6 @@ export class Pipeline {
   private continuityAttemptModelTrace(): ContinuityModelTrace {
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: "auditor-consistency" };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
-    if (this.currentChapterTag !== undefined) {
-      queryArgs.chapterTag = this.currentChapterTag;
-    }
     const route = this.resolveRoute(queryArgs);
     return {
       provider: route.provider,
@@ -6564,9 +6555,6 @@ export class Pipeline {
 
     const queryArgs: Parameters<Router['resolve']>[0] = { agent: 'synopsis' };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
-    if (this.currentChapterTag !== undefined) {
-      queryArgs.chapterTag = this.currentChapterTag;
-    }
     const route = this.resolveRoute(queryArgs);
     const alternateRoutes =
       this.routeOverride === undefined ? this.router.alternates(queryArgs) : [];

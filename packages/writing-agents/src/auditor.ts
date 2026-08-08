@@ -73,14 +73,11 @@ export interface AuditorInput {
   readonly currentTruth: RuntimeState;
   /**
    * Optional. Controls which sub-modules run. Defaults to "full".
-   * Auto-upgrades to "full" when chapterTag is "opening" or "climax".
    */
   readonly profile?: AuditProfile;
   /**
-   * Optional. Forwarded to the auto-upgrade check. The pipeline already
-   * passes its `currentChapterTag` into the registry context; the orchestrator
-   * accepts it here as input so unit tests can drive the upgrade rule
-   * without spinning up a full Pipeline.
+   * Legacy display/debug context only. It never changes module selection,
+   * validation, pass/fail, candidate state, or acceptance.
    */
   readonly chapterTag?: ChapterTag;
   /**
@@ -91,10 +88,8 @@ export interface AuditorInput {
   readonly styleBaseline?: StyleBaselineSnapshot;
   /**
    * Audit Token Economy v1: explicit module subset (re-audit scoping).
-   * When present and non-empty it wins over `profile` AND the chapterTag
-   * auto-upgrade — the first audit of an opening/climax chapter was
-   * already full; a scoped re-audit re-runs only what the revision
-   * touched. First audits never pass this field.
+   * When present and non-empty it wins over `profile`; a scoped re-audit
+   * re-runs only what the revision touched. First audits never pass this field.
    */
   readonly modules?: ReadonlyArray<AuditModule>;
   readonly codex?: readonly CodexEntry[];
@@ -209,19 +204,16 @@ const RUNNER_BY_MODULE: ReadonlyMap<AuditModule, AuditModuleRunner> = new Map(
 // ---------------------------------------------------------------------------
 
 /**
- * Map a user-requested profile to the concrete module list. Applies the
- * auto-upgrade rule: chapterTag "opening" / "climax" forces "full" regardless
- * of the requested profile, because these chapters carry the highest stakes
- * and the cost of skipping a module exceeds the cost of the extra LLM calls.
+ * Map a user-requested profile to the concrete module list. The explicit
+ * profile is the sole selector; legacy chapter tags are display-only.
  *
  * Returns:
  *   - `modules`     — the modules to run
- *   - `effectiveProfile` — what the caller actually got after auto-upgrade
- *   - `autoUpgradedFrom` — set when an upgrade fired, undefined otherwise
+ *   - `effectiveProfile` — the selected explicit profile
+ *   - `autoUpgradedFrom` — retained for report compatibility; always undefined
  */
 export function profileToModules(
   profile: AuditProfile,
-  chapterTag?: ChapterTag,
 ): {
   readonly modules: ReadonlyArray<AuditModule>;
   readonly effectiveProfile: AuditProfile;
@@ -234,16 +226,6 @@ export function profileToModules(
     "structural",
     "fair-play",
   ];
-  if (
-    (chapterTag === "opening" || chapterTag === "climax")
-    && profile !== "full"
-  ) {
-    return {
-      modules: fullModules,
-      effectiveProfile: "full",
-      autoUpgradedFrom: profile,
-    };
-  }
   let modules: ReadonlyArray<AuditModule>;
   switch (profile) {
     case "prose-only":
@@ -286,14 +268,13 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
 
   async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport> {
     const profile = input.profile ?? "full";
-    const tag = input.chapterTag;
     const basePlan = input.modules !== undefined && input.modules.length > 0
       ? {
           modules: input.modules,
           effectiveProfile: profile,
           autoUpgradedFrom: undefined,
         }
-      : profileToModules(profile, tag);
+      : profileToModules(profile);
     // A scoped re-audit cannot accidentally drop the contract verifier.
     // Contract progress is authoritative only when memo-compliance has looked
     // at the revised prose, never from deterministic span disappearance.
@@ -696,9 +677,6 @@ export function buildModuleTail(
   if (runner.needsStyleBaseline) {
     lines.push(`## 章节结构上下文`);
     lines.push(`- chapterNumber: ${input.chapterNumber}`);
-    if (input.chapterTag !== undefined) {
-      lines.push(`- chapterTag: ${input.chapterTag}`);
-    }
     const baseline = input.styleBaseline;
     if (baseline?.frozen) {
       const parts: string[] = ["- styleBaseline: frozen"];
