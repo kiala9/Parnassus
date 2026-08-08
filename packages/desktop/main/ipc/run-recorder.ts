@@ -18,6 +18,7 @@ import type {
   AgentDelta,
   RunArchiveEvent,
   RunArchiveStore,
+  RunArchiveWriteOutcome,
   RunCheckpointInput,
   RunMeta,
 } from '@muses/writing-core'
@@ -58,6 +59,12 @@ type EditOpInput = Omit<EditOpEvent, 'type' | 't' | 'runId' | 'seq'>
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never
 type DraftAttemptInput = DistributiveOmit<DraftAttemptEvent, 'type' | 't' | 'runId' | 'seq'>
 type AuditReportInput = { readonly attemptId?: string }
+
+function archiveWriteFailed(
+  outcome: void | RunArchiveWriteOutcome,
+): outcome is Extract<RunArchiveWriteOutcome, { readonly ok: false }> {
+  return outcome !== undefined && !outcome.ok
+}
 
 function buildDraftAttemptEvent(
   input: DraftAttemptInput,
@@ -122,7 +129,9 @@ export class RunRecorder {
 
   private append(event: RunArchiveEvent): void {
     try {
-      this.store.appendEvent(this.o.runId, event)
+      if (archiveWriteFailed(this.store.appendEvent(this.o.runId, event))) {
+        this.recordingComplete = false
+      }
     } catch {
       this.recordingComplete = false
     }
@@ -148,7 +157,9 @@ export class RunRecorder {
       recordingComplete: true,
     }
     try {
-      this.store.beginRun(meta)
+      if (archiveWriteFailed(this.store.beginRun(meta))) {
+        this.recordingComplete = false
+      }
     } catch {
       this.recordingComplete = false
     }
@@ -405,22 +416,18 @@ export class RunRecorder {
     this.flush()
     this.appendSequenced({ type: 'run-ended', t: this.rel(), terminated, totals })
     const endedAt = this.o.now()
-    try {
-      this.store.finalizeRun({
-        runId: this.o.runId,
-        chapter: this.o.chapter,
-        bookId: this.o.bookId,
-        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
-        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
-        startedAt: this.startedAt,
-        endedAt,
-        status: terminated,
-        totals,
-        recordingComplete: this.recordingComplete,
-      })
-    } catch {
-      this.recordingComplete = false
-    }
+    this.finalizeMeta({
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      bookId: this.o.bookId,
+      ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+      ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      startedAt: this.startedAt,
+      endedAt,
+      status: terminated,
+      totals,
+      recordingComplete: this.recordingComplete,
+    })
     this.safeBroadcast('event:pipeline-stream-done', {
       runId: this.o.runId,
       ok: terminated === 'completed',
@@ -450,23 +457,19 @@ export class RunRecorder {
     })
     this.appendSequenced({ type: 'run-ended', t: this.rel(), terminated: 'staged', totals })
     const endedAt = this.o.now()
-    try {
-      this.store.finalizeRun({
-        runId: this.o.runId,
-        chapter: this.o.chapter,
-        bookId: this.o.bookId,
-        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
-        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
-        startedAt: this.startedAt,
-        endedAt,
-        status: 'staged',
-        staged,
-        totals,
-        recordingComplete: this.recordingComplete,
-      })
-    } catch {
-      this.recordingComplete = false
-    }
+    this.finalizeMeta({
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      bookId: this.o.bookId,
+      ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+      ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      startedAt: this.startedAt,
+      endedAt,
+      status: 'staged',
+      staged,
+      totals,
+      recordingComplete: this.recordingComplete,
+    })
     this.safeBroadcast('event:pipeline-stream-done', {
       runId: this.o.runId,
       ok: false,
@@ -492,20 +495,16 @@ export class RunRecorder {
       previousAttempt: input.previousAttempt,
       nextAttempt: input.nextAttempt,
     })
-    try {
-      this.store.finalizeRun({
-        runId: this.o.runId,
-        chapter: this.o.chapter,
-        bookId: this.o.bookId,
-        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
-        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
-        startedAt: this.startedAt,
-        status: 'running',
-        recordingComplete: this.recordingComplete,
-      })
-    } catch {
-      this.recordingComplete = false
-    }
+    this.finalizeMeta({
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      bookId: this.o.bookId,
+      ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+      ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      startedAt: this.startedAt,
+      status: 'running',
+      recordingComplete: this.recordingComplete,
+    })
   }
 
   reopenForResume(input: { stage: string; attempt: number; degraded: boolean }): void {
@@ -526,19 +525,34 @@ export class RunRecorder {
       attempt: input.attempt,
       degraded: input.degraded,
     })
+    this.finalizeMeta({
+      runId: this.o.runId,
+      chapter: this.o.chapter,
+      bookId: this.o.bookId,
+      ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
+      ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      startedAt: this.startedAt,
+      status: 'running',
+      recordingComplete: this.recordingComplete,
+    })
+  }
+
+  private finalizeMeta(meta: RunMeta): void {
     try {
-      this.store.finalizeRun({
-        runId: this.o.runId,
-        chapter: this.o.chapter,
-        bookId: this.o.bookId,
-        ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
-        ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
-        startedAt: this.startedAt,
-        status: 'running',
-        recordingComplete: this.recordingComplete,
-      })
+      const outcome = this.store.finalizeRun(meta)
+      if (!archiveWriteFailed(outcome)) return
+      this.recordingComplete = false
     } catch {
       this.recordingComplete = false
+    }
+
+    // A transient terminal-meta failure must never leave a later successful
+    // write certifying an incomplete event stream as complete. Retry once with
+    // the degraded bit already set; recording remains best-effort/nonthrowing.
+    try {
+      this.store.finalizeRun({ ...meta, recordingComplete: false })
+    } catch {
+      // Best-effort archive only.
     }
   }
 }

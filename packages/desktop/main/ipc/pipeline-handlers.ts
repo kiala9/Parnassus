@@ -232,6 +232,7 @@ import {
   extractStagePartial,
   isReleasableDraft,
   latestCheckpoint,
+  latestPhase1GuardrailFromArchive,
   stageProductKind,
   type ResumePlan,
 } from './retry-staged.js'
@@ -6751,6 +6752,14 @@ function launchRecoveryRun(args: {
     | { readonly kind: 'gate' }
 }): void {
   const { runId, meta } = args
+  const archivedPhase1Guardrail = latestPhase1GuardrailFromArchive(
+    (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
+    runId,
+    meta.chapter,
+  )
+  const resume = archivedPhase1Guardrail === undefined
+    ? args.resume
+    : { ...args.resume, phase1Guardrail: archivedPhase1Guardrail }
   const controller = new AbortController()
   const startedAt = Date.now()
   activeRun = {
@@ -6858,7 +6867,7 @@ function launchRecoveryRun(args: {
     args.current,
     focusedWindow,
     controller.signal,
-    args.resume,
+    resume,
     meta.staged?.gateSurface,
     args.dependencies,
   ).finally(() => {
@@ -7174,6 +7183,9 @@ export async function runFullChapter(
             ...resume.rehydrate,
             ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
           })
+        }
+        if (resume.phase1Guardrail !== undefined) {
+          pipeline.rehydratePhase1GuardrailSnapshot(resume.phase1Guardrail)
         }
         rehydrateStoryConflictDecisionsFromGateSurface(pipeline, stagedGateSurface)
         rehydrateContinuityDelegationsFromGateSurface(runId, stagedGateSurface)

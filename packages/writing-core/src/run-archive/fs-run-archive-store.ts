@@ -28,6 +28,7 @@ import {
 } from "@muses/writing-contracts";
 import type {
   RunArchiveStore,
+  RunArchiveWriteOutcome,
   RunCheckpointInput,
   RunPurgeResult,
 } from "./run-archive-store.js";
@@ -59,6 +60,10 @@ function countFiles(dir: string): number {
   return count;
 }
 
+function errorReason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export class FsRunArchiveStore implements RunArchiveStore {
   private readonly runsDir: string;
   private readonly droppedRunWarned = new Set<string>();
@@ -88,19 +93,21 @@ export class FsRunArchiveStore implements RunArchiveStore {
     return path.join(this.checkpointsDirOf(runId), safe);
   }
 
-  beginRun(meta: RunMeta): void {
+  beginRun(meta: RunMeta): RunArchiveWriteOutcome {
     try {
       const dir = this.dirOf(meta.runId);
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
+      return { ok: true };
     } catch (e) {
       console.warn(`FsRunArchiveStore.beginRun failed for ${meta.runId}:`, e);
       // allow-silent-fallback: run archive writes are best-effort; the
       // recorder leaves recordingComplete=false when persistence degrades.
+      return { ok: false, operation: "begin", reason: errorReason(e) };
     }
   }
 
-  appendEvent(runId: string, event: RunArchiveEvent): void {
+  appendEvent(runId: string, event: RunArchiveEvent): RunArchiveWriteOutcome {
     try {
       const dir = this.dirOf(runId);
       if (!existsSync(dir)) {
@@ -116,25 +123,33 @@ export class FsRunArchiveStore implements RunArchiveStore {
             `FsRunArchiveStore.appendEvent: run dir missing for ${runId} at ${dir} — events are being dropped`,
           );
         }
-        return;
+        return {
+          ok: false,
+          operation: "append",
+          reason: `run dir missing for ${runId} at ${dir}`,
+        };
       }
       appendFileSync(path.join(dir, "events.jsonl"), JSON.stringify(event) + "\n", "utf-8");
+      return { ok: true };
     } catch (e) {
       console.warn(`FsRunArchiveStore.appendEvent failed for ${runId}:`, e);
       // allow-silent-fallback: run archive writes are best-effort; the
       // recorder leaves recordingComplete=false when persistence degrades.
+      return { ok: false, operation: "append", reason: errorReason(e) };
     }
   }
 
-  finalizeRun(meta: RunMeta): void {
+  finalizeRun(meta: RunMeta): RunArchiveWriteOutcome {
     try {
       const dir = this.dirOf(meta.runId);
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
+      return { ok: true };
     } catch (e) {
       console.warn(`FsRunArchiveStore.finalizeRun failed for ${meta.runId}:`, e);
       // allow-silent-fallback: run archive writes are best-effort; the
       // recorder leaves recordingComplete=false when persistence degrades.
+      return { ok: false, operation: "finalize", reason: errorReason(e) };
     }
   }
 

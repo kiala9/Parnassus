@@ -26,7 +26,11 @@ function receipt() {
   }).receipt;
 }
 
-function emitWriterCall(ctx: AgentContext, index: number): void {
+function emitWriterCall(
+  ctx: AgentContext,
+  index: number,
+  providerRequestCount = 1,
+): void {
   ctx.bus.emit({
     type: "llm.call",
     eventId: `writer-${index}`,
@@ -39,6 +43,7 @@ function emitWriterCall(ctx: AgentContext, index: number): void {
     promptHash: `prompt-${index}`,
     durationMs: 1,
     status: "success",
+    providerRequestCount,
   });
 }
 
@@ -107,7 +112,7 @@ describe("Pipeline Phase -1 guardrail evidence", () => {
       async () => ({ phase1RequiredContext }),
       async (ctx) => {
         emitWriterCall(ctx, 1);
-        emitWriterCall(ctx, 2);
+        emitWriterCall(ctx, 2, 3);
         return {
           chapterTitle: "短稿",
           chapterText: "字".repeat(2071),
@@ -121,7 +126,7 @@ describe("Pipeline Phase -1 guardrail evidence", () => {
     expect(pipeline.latestPhase1GuardrailSnapshot()).toMatchObject({
       lifecycleStatus: "PROMPT_VERIFIED",
       writerInvocationCount: 1,
-      writerModelCallCount: 2,
+      writerModelCallCount: 4,
       validatorCoverage: { receiptByteVerification: "AVAILABLE" },
       selectedRoute: { model: "phase1-model" },
     });
@@ -162,7 +167,7 @@ describe("Pipeline Phase -1 guardrail evidence", () => {
     const evidence = bus.historyOf("pipeline.phase1Guardrail").map((event) => event.snapshot);
     expect(evidence.some((item) => item.writerInvocationCount === 1 && item.writerModelCallCount === 0)).toBe(true);
     expect(evidence.some((item) => item.writerModelCallCount === 1)).toBe(true);
-    expect(evidence.some((item) => item.writerModelCallCount === 2)).toBe(true);
+    expect(evidence.some((item) => item.writerModelCallCount === 4)).toBe(true);
   });
 
   it("keeps formal/model counts observable on unrelated Writer failure", async () => {
@@ -201,5 +206,68 @@ describe("Pipeline Phase -1 guardrail evidence", () => {
       writerInvocationCount: 1,
       writerModelCallCount: 0,
     });
+  });
+
+  it("rehydrates cold-restart evidence before writing and preserves cumulative attempts", async () => {
+    const previousReceipt = receipt();
+    const { pipeline, bus } = harness(
+      async () => ({ phase1RequiredContext: createEmptyPhase1RequiredContext() }),
+      async (ctx) => {
+        emitWriterCall(ctx, 1, 2);
+        return {
+          chapterTitle: "恢复稿",
+          chapterText: "字".repeat(2500),
+          emergencyContextReceipt: previousReceipt,
+        };
+      },
+    );
+    pipeline.resetAfterAbort();
+    pipeline.rehydrateForRetry({ chapter: 1, targetPhase: "awaiting_write" });
+    pipeline.rehydratePhase1GuardrailSnapshot({
+      schemaVersion: 1,
+      runId: "phase1-run",
+      chapter: 1,
+      lifecycleStatus: "BLOCKED",
+      stage: "awaiting_decisions",
+      resolvedRefIds: [],
+      requiredRefSetHash: previousReceipt.requiredRefSetHash,
+      emergencyContextReceipt: previousReceipt,
+      blocker: {
+        code: "LENGTH_FAIL",
+        reason: "old short draft",
+        actualCount: 2071,
+        requiredMinimum: 2125,
+      },
+      validatorCoverage: {
+        requiredRefResolution: "AVAILABLE",
+        receiptByteVerification: "AVAILABLE",
+        lengthPolicy: {
+          coverage: "AVAILABLE",
+          countingPolicyVersion: "cjk-content-chars-v1",
+          actualCount: 2071,
+          minimumRequired: 2125,
+        },
+      },
+      routeAuthority: { owner: "router-config", version: 2 },
+      writerInvocationCount: 1,
+      writerModelCallCount: 3,
+    });
+
+    expect(Object.isFrozen(pipeline.latestPhase1GuardrailSnapshot())).toBe(true);
+    await pipeline.write({ targetWords: 2500 });
+
+    expect(pipeline.latestPhase1GuardrailSnapshot()).toMatchObject({
+      lifecycleStatus: "PROMPT_VERIFIED",
+      writerInvocationCount: 2,
+      writerModelCallCount: 5,
+      emergencyContextReceipt: previousReceipt,
+      selectedRoute: { model: "phase1-model" },
+    });
+    expect(pipeline.latestPhase1GuardrailSnapshot()?.blocker).toBeUndefined();
+    const recoveredCounts = bus.historyOf("pipeline.phase1Guardrail").map((event) =>
+      event.snapshot.writerModelCallCount);
+    expect(recoveredCounts[0]).toBe(3);
+    expect(recoveredCounts).toContain(5);
+    expect(recoveredCounts.at(-1)).toBe(5);
   });
 });

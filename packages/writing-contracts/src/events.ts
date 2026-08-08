@@ -53,6 +53,8 @@ export const LlmCallEventSchema = z.object({
   cost: z.number().nonnegative().optional(),
   durationMs: z.number().nonnegative(),
   status: LlmCallStatusSchema,
+  /** Exact number of provider request attempts represented by this envelope. */
+  providerRequestCount: z.number().int().nonnegative().optional(),
   stopReason: z.string().optional(),
   errorMessage: z.string().optional(),
   /** Optional model-session id associated with this call. */

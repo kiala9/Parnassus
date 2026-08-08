@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryRunArchiveStore } from "@muses/writing-core";
-import type { AuditIssue, AuditReport } from "@muses/writing-contracts";
+import {
+  AgentRegistry,
+  EventBus,
+  finalizeEmergencyPrompt,
+  InMemoryRunArchiveStore,
+  InMemorySnapshotStore,
+  MockAgentRuntime,
+  Pipeline,
+  Router,
+} from "@muses/writing-core";
+import type {
+  AuditIssue,
+  AuditReport,
+  Phase1GuardrailSnapshot,
+  RouterConfig,
+} from "@muses/writing-contracts";
+import { RunRecorder } from "./run-recorder.js";
 import {
   latestCheckpoint,
   buildResumeFromCheckpoints,
@@ -118,6 +133,27 @@ function auditIssue(id = "i1"): AuditIssue {
   };
 }
 
+function phase1Snapshot(runId: string): Phase1GuardrailSnapshot {
+  const hash = `sha256:${"a".repeat(64)}` as const;
+  return {
+    schemaVersion: 1,
+    runId,
+    chapter: 12,
+    lifecycleStatus: "CONTEXT_READY",
+    stage: "writing",
+    resolvedRefIds: [],
+    requiredRefSetHash: hash,
+    validatorCoverage: {
+      requiredRefResolution: "AVAILABLE",
+      receiptByteVerification: "UNAVAILABLE",
+      lengthPolicy: { coverage: "UNAVAILABLE" },
+    },
+    routeAuthority: { owner: "router-config", version: 2 },
+    writerInvocationCount: 1,
+    writerModelCallCount: 2,
+  };
+}
+
 describe("latestCheckpoint", () => {
   it("returns the highest-attempt checkpoint for a productKind regardless of read order", () => {
     const store = new InMemoryRunArchiveStore();
@@ -182,6 +218,170 @@ describe("isReleasableDraft", () => {
 });
 
 describe("buildResumeFromCheckpoints", () => {
+  it("appends cumulative receipt/route/count evidence after a cold writing restart", async () => {
+    const store = new InMemoryRunArchiveStore();
+    const runId = "cold-writing";
+    const oldRecorder = new RunRecorder({
+      runId,
+      chapter: 12,
+      bookId: "b1",
+      store,
+      broadcast: () => {},
+      now: () => 1000,
+    });
+    oldRecorder.begin();
+    const archived = phase1Snapshot(runId);
+    oldRecorder.phase1Guardrail(archived);
+    for (const [stage, productKind, productJson] of [
+      ["planning", "plan", { body: "memo" }],
+      ["composing", "composer-context", { phase1RequiredContext: {} }],
+    ] as const) {
+      oldRecorder.checkpoint({
+        checkpoint: {
+          runId,
+          chapter: 12,
+          stage,
+          agent: stage,
+          attempt: 1,
+          status: "completed",
+          productKind,
+          productRef: `checkpoints/${stage}-attempt-1.json`,
+          startedAt: 0,
+        },
+        productJson,
+      });
+    }
+    oldRecorder.stage({
+      reason: "stage-error",
+      phase: "writing",
+      recoverable: true,
+      availableActions: ["retry", "purge"],
+    }, { tokens: { prompt: 0, completion: 0 }, cost: 0, durationMs: 1 });
+
+    const resume = buildResumeFromCheckpoints(store, runId, "writing");
+    const receipt = finalizeEmergencyPrompt({
+      promptPrefix: "prefix",
+      promptSuffix: "suffix",
+      requiredProjections: [],
+      promptSerializationVersion: "phase-1-restart-v1",
+      rendererRegistry: {},
+    }).receipt;
+    const bus = new EventBus();
+    const registry = new AgentRegistry();
+    registry.register({
+      name: "writer",
+      invoke: async (_input, ctx) => {
+        ctx.bus.emit({
+          type: "llm.call",
+          eventId: "cold-provider",
+          timestamp: "2026-08-09T00:00:00.000Z",
+          bookId: ctx.bookId,
+          chapter: ctx.chapter,
+          agent: "writer",
+          stage: "writing",
+          route: ctx.route,
+          promptHash: "cold-prompt",
+          durationMs: 1,
+          status: "success",
+          providerRequestCount: 2,
+        });
+        return {
+          chapterTitle: "恢复稿",
+          chapterText: "字".repeat(2500),
+          emergencyContextReceipt: receipt,
+        };
+      },
+    });
+    const pipeline = new Pipeline({
+      bus,
+      router: new Router({
+        schemaVersion: 2,
+        agents: {},
+        defaults: { provider: "mock", model: "restart-model", temperature: 0 },
+        allowStyleClassMixing: false,
+      } satisfies RouterConfig),
+      snapshotStore: new InMemorySnapshotStore(),
+      registry,
+      runtime: new MockAgentRuntime(),
+      bookId: "b1",
+    });
+    pipeline.setActiveRunId(runId);
+    pipeline.rehydrateForRetry(resume.rehydrate);
+    pipeline.rehydratePhase1GuardrailSnapshot(resume.phase1Guardrail!);
+    const restartRecorder = new RunRecorder({
+      runId,
+      chapter: 12,
+      bookId: "b1",
+      store,
+      broadcast: () => {},
+      startedAt: 1000,
+      now: () => 1010,
+    });
+    restartRecorder.reopenForRetry({ stage: "writing", previousAttempt: 1, nextAttempt: 2 });
+    const unsubscribe = bus.on("pipeline.phase1Guardrail", (event) =>
+      restartRecorder.phase1Guardrail(event.snapshot));
+    try {
+      await pipeline.write({ targetWords: 2500 });
+    } finally {
+      unsubscribe();
+    }
+
+    const guardrails = store.readEvents(runId).filter(
+      (event): event is Extract<typeof event, { type: "phase1-guardrail" }> =>
+        event.type === "phase1-guardrail",
+    );
+    expect(guardrails[0]?.snapshot).toEqual(archived);
+    expect(guardrails.at(-1)?.snapshot).toMatchObject({
+      lifecycleStatus: "PROMPT_VERIFIED",
+      writerInvocationCount: 2,
+      writerModelCallCount: 4,
+      selectedRoute: { model: "restart-model" },
+      emergencyContextReceipt: receipt,
+    });
+    expect(guardrails.at(-1)?.seq).toBeGreaterThan(guardrails[0]?.seq ?? -1);
+  });
+
+  it("includes the latest validated Phase -1 archive snapshot in resume planning", () => {
+    const store = new InMemoryRunArchiveStore();
+    seedRun(store, "r1");
+    store.appendEvent("r1", {
+      type: "phase1-guardrail",
+      t: 10,
+      snapshot: phase1Snapshot("r1"),
+    });
+    store.appendEvent("r1", {
+      type: "phase1-guardrail",
+      t: 20,
+      snapshot: {
+        ...phase1Snapshot("r1"),
+        writerInvocationCount: 2,
+        writerModelCallCount: 4,
+      },
+    });
+
+    const resume = buildResumeFromCheckpoints(store, "r1", "writing");
+
+    expect(resume.phase1Guardrail).toMatchObject({
+      runId: "r1",
+      chapter: 12,
+      writerInvocationCount: 2,
+      writerModelCallCount: 4,
+    });
+  });
+
+  it("rejects an archived Phase -1 snapshot for another run or chapter", () => {
+    const store = new InMemoryRunArchiveStore();
+    seedRun(store, "r1");
+    store.appendEvent("r1", {
+      type: "phase1-guardrail",
+      t: 10,
+      snapshot: phase1Snapshot("other-run"),
+    });
+
+    expect(() => buildResumeFromCheckpoints(store, "r1", "writing"))
+      .toThrow(/guardrail identity mismatch/);
+  });
+
   it("reconstructs auditing-retry rehydration + inputs (v3: no proposal rehydration)", () => {
     const store = new InMemoryRunArchiveStore();
     seedRun(store, "r1");

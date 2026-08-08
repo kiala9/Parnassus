@@ -748,6 +748,7 @@ export async function executeWithInstrumentation(
   req: AgentRuntimeRequest,
   apiCallLogHandler?: ApiCallLogHandler,
   oauthStore?: OauthStore,
+  priorProviderRequestCount = 0,
 ): Promise<AgentRuntimeResult> {
   const profile = providerStore.get(req.route.provider)
   if (!profile) {
@@ -791,6 +792,7 @@ export async function executeWithInstrumentation(
   }
 
   const sessionId = req.sessionId ?? genId('session')
+  let providerRequestCount = priorProviderRequestCount
 
   emitApiCallLog(
     apiCallLogHandler,
@@ -824,6 +826,7 @@ export async function executeWithInstrumentation(
         : attemptController.signal
       const attemptReq: AgentRuntimeRequest = { ...req, signal: attemptSignal }
       try {
+        providerRequestCount += 1
         const attempt = complete(
           modelHandle.model,
           toPiAiContext(attemptReq, modelHandle),
@@ -906,6 +909,7 @@ export async function executeWithInstrumentation(
       promptTokens: artifacts.promptTokens,
       completionTokens: artifacts.completionTokens,
       cost: artifacts.cost,
+      providerRequestCount,
     })
     bus.emit(event)
 
@@ -960,6 +964,7 @@ export async function executeWithInstrumentation(
       promptHash,
       start,
       status: 'failed',
+      providerRequestCount,
       errorMessage: err instanceof Error ? err.message : String(err),
     })
     bus.emit(event)
@@ -1018,6 +1023,7 @@ export async function executeStreamWithInstrumentation(
   }
 
   const sessionId = req.sessionId ?? genId('session')
+  let providerRequestCount = 0
 
   emitApiCallLog(
     apiCallLogHandler,
@@ -1071,6 +1077,7 @@ export async function executeStreamWithInstrumentation(
         signal: streamSignal,
       }
       try {
+        providerRequestCount += 1
         const stream = piAi.stream(
           modelHandle.model,
           toPiAiContext(streamReq, modelHandle),
@@ -1360,6 +1367,7 @@ export async function executeStreamWithInstrumentation(
       promptTokens: artifacts.promptTokens,
       completionTokens: artifacts.completionTokens,
       cost: artifacts.cost,
+      providerRequestCount,
     })
     bus.emit(event)
 
@@ -1416,6 +1424,7 @@ export async function executeStreamWithInstrumentation(
         promptHash,
         start,
         status: 'failed',
+        providerRequestCount,
         errorMessage: err.message,
       })
       bus.emit(event)
@@ -1447,6 +1456,8 @@ export async function executeStreamWithInstrumentation(
         verboseHandler,
         req,
         apiCallLogHandler,
+        oauthStore,
+        providerRequestCount,
       )
       if (result.content) callbacks.onTextDelta?.(result.content)
       return result
@@ -1457,6 +1468,7 @@ export async function executeStreamWithInstrumentation(
       promptHash,
       start,
       status: 'failed',
+      providerRequestCount,
       errorMessage: err instanceof Error ? err.message : String(err),
     })
     bus.emit(event)
@@ -1834,6 +1846,7 @@ function makeLlmCallEvent(opts: {
   readonly promptTokens?: number | undefined
   readonly completionTokens?: number | undefined
   readonly cost?: number | undefined
+  readonly providerRequestCount: number
   readonly stopReason?: string | undefined
   readonly errorMessage?: string | undefined
 }): LlmCallEvent {
@@ -1849,6 +1862,7 @@ function makeLlmCallEvent(opts: {
     promptHash: opts.promptHash,
     durationMs: Date.now() - opts.start,
     status: opts.status,
+    providerRequestCount: opts.providerRequestCount,
     ...(opts.stopReason !== undefined ? { stopReason: opts.stopReason } : {}),
     ...(opts.usage
       ? {

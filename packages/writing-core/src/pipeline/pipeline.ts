@@ -1819,6 +1819,21 @@ export class Pipeline {
       : freezePhase1GuardrailSnapshot(this.phase1Guardrail);
   }
 
+  rehydratePhase1GuardrailSnapshot(snapshot: Phase1GuardrailSnapshot): void {
+    const frozen = freezePhase1GuardrailSnapshot(snapshot);
+    if (frozen.chapter !== this.chapter()) {
+      throw new Error(
+        `Pipeline.rehydratePhase1GuardrailSnapshot: chapter ${frozen.chapter} does not match ${this.chapter()}`,
+      );
+    }
+    if (this.activeRunId !== null && frozen.runId !== this.activeRunId) {
+      throw new Error(
+        `Pipeline.rehydratePhase1GuardrailSnapshot: run ${frozen.runId} does not match ${this.activeRunId}`,
+      );
+    }
+    this.phase1Guardrail = frozen;
+  }
+
   private emitPhase1Guardrail(snapshot: Phase1GuardrailSnapshot): void {
     const frozen = freezePhase1GuardrailSnapshot(snapshot);
     this.phase1Guardrail = frozen;
@@ -2564,7 +2579,8 @@ export class Pipeline {
         this.emitPhase1Guardrail({
           ...this.phase1Guardrail,
           selectedRoute: event.route,
-          writerModelCallCount: this.phase1Guardrail.writerModelCallCount + 1,
+          writerModelCallCount:
+            this.phase1Guardrail.writerModelCallCount + (event.providerRequestCount ?? 1),
         });
       }
     });

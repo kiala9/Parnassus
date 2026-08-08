@@ -155,7 +155,7 @@ describe('complete() path with watch', () => {
       nextRetryMs: 2_000,
     })
     const llmCall = events.find((e) => e.type === 'llm.call')
-    expect(llmCall).toMatchObject({ status: 'success' })
+    expect(llmCall).toMatchObject({ status: 'success', providerRequestCount: 2 })
   })
 
   it('Architect complete() must not inherit streaming output-idle (6min still under hard cap)', async () => {
@@ -229,7 +229,7 @@ describe('complete() path with watch', () => {
     expect(expensiveRetrying).toMatchObject({ attempt: 2, maxAttempts: 2 })
     expect(failed).toMatchObject({ maxAttempts: 2 })
     const llmCall = events.find((e) => e.type === 'llm.call')
-    expect(llmCall).toMatchObject({ status: 'failed' })
+    expect(llmCall).toMatchObject({ status: 'failed', providerRequestCount: 2 })
   })
 
   it('permanent 400 fails immediately with zero retries', async () => {
@@ -552,7 +552,7 @@ describe('stream path with watch', () => {
         })()
       },
     )
-    const { bus } = makeBus()
+    const { bus, events } = makeBus()
 
     const result = await executeStreamWithInstrumentation(
       oauthProviderStore,
@@ -568,6 +568,10 @@ describe('stream path with watch', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(piAiMocks.stream).toHaveBeenCalledTimes(2)
     expect(keysSeen[1]).toBe('at-fresh')
+    expect(events.find((event) => event.type === 'llm.call')).toMatchObject({
+      status: 'success',
+      providerRequestCount: 2,
+    })
   })
 
   it('pre-output transient stream failure retries and delivers clean content once', async () => {

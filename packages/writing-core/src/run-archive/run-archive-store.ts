@@ -25,6 +25,16 @@ export interface RunPurgeResult {
   readonly purgedRefs: number;
 }
 
+export type RunArchiveWriteOperation = "begin" | "append" | "finalize";
+
+export type RunArchiveWriteOutcome =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly operation: RunArchiveWriteOperation;
+      readonly reason: string;
+    };
+
 export interface RunCheckpointInput {
   /** Metadata envelope. `productRef` is the run-relative path of the json file. */
   readonly checkpoint: RunStageCheckpoint;
@@ -36,11 +46,11 @@ export interface RunCheckpointInput {
 
 export interface RunArchiveStore {
   /** Create the run dir + write meta.json (status: running). */
-  beginRun(meta: RunMeta): void;
+  beginRun(meta: RunMeta): void | RunArchiveWriteOutcome;
   /** Append one event line to the run's events.jsonl. */
-  appendEvent(runId: string, event: RunArchiveEvent): void;
+  appendEvent(runId: string, event: RunArchiveEvent): void | RunArchiveWriteOutcome;
   /** Rewrite meta.json with terminal status + totals. */
-  finalizeRun(meta: RunMeta): void;
+  finalizeRun(meta: RunMeta): void | RunArchiveWriteOutcome;
   /** Tombstone a staged run and remove recovery-only artifacts. */
   purgeRun(runId: string): RunPurgeResult;
   /** Persist a stage product as a recovery checkpoint. Best-effort; never throws. */
@@ -59,9 +69,9 @@ export interface RunArchiveStore {
 
 /** Default when no book is active (scratch). Swallows everything. */
 export class NoopRunArchiveStore implements RunArchiveStore {
-  beginRun(_meta: RunMeta): void {}
-  appendEvent(_runId: string, _event: RunArchiveEvent): void {}
-  finalizeRun(_meta: RunMeta): void {}
+  beginRun(_meta: RunMeta): RunArchiveWriteOutcome { return { ok: true }; }
+  appendEvent(_runId: string, _event: RunArchiveEvent): RunArchiveWriteOutcome { return { ok: true }; }
+  finalizeRun(_meta: RunMeta): RunArchiveWriteOutcome { return { ok: true }; }
   purgeRun(_runId: string): RunPurgeResult {
     return { purgedRefs: 0 };
   }
@@ -90,17 +100,20 @@ export class InMemoryRunArchiveStore implements RunArchiveStore {
   private readonly checkpoints = new Map<string, RunStageCheckpoint[]>();
   private readonly products = new Map<string, unknown>();
 
-  beginRun(meta: RunMeta): void {
+  beginRun(meta: RunMeta): RunArchiveWriteOutcome {
     this.metas.set(meta.runId, meta);
     if (!this.events.has(meta.runId)) this.events.set(meta.runId, []);
+    return { ok: true };
   }
-  appendEvent(runId: string, event: RunArchiveEvent): void {
+  appendEvent(runId: string, event: RunArchiveEvent): RunArchiveWriteOutcome {
     const arr = this.events.get(runId) ?? [];
     arr.push(event);
     this.events.set(runId, arr);
+    return { ok: true };
   }
-  finalizeRun(meta: RunMeta): void {
+  finalizeRun(meta: RunMeta): RunArchiveWriteOutcome {
     this.metas.set(meta.runId, meta);
+    return { ok: true };
   }
   purgeRun(runId: string): RunPurgeResult {
     const meta = this.readMeta(runId);

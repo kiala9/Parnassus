@@ -1,10 +1,12 @@
 import type {
   AuditReport,
   CheckpointProductKind,
+  Phase1GuardrailSnapshot,
   PipelinePhase,
   RunStageCheckpoint,
   StatePatchProposal,
 } from "@muses/writing-contracts";
+import { Phase1GuardrailSnapshotSchema } from "@muses/writing-contracts";
 import type { RunArchiveStore } from "@muses/writing-core";
 
 /** Minimum chapterText length (chars) for a writer draft to be releasable. */
@@ -63,6 +65,7 @@ export interface ResumePlan {
   readonly chapter: number;
   readonly fromStage: PipelinePhase;
   readonly targetPhase: PipelinePhase;
+  readonly phase1Guardrail?: Phase1GuardrailSnapshot;
   readonly rehydrate: {
     chapter: number;
     targetPhase: PipelinePhase;
@@ -82,6 +85,25 @@ export interface ResumePlan {
     extractorCandidates?: unknown;
   };
   readonly recoveryReviseInput?: unknown;
+}
+
+export function latestPhase1GuardrailFromArchive(
+  store: RunArchiveStore,
+  runId: string,
+  chapter: number,
+): Phase1GuardrailSnapshot | undefined {
+  let latest: Phase1GuardrailSnapshot | undefined;
+  for (const event of store.readEvents(runId)) {
+    if (event.type !== "phase1-guardrail") continue;
+    const snapshot = Phase1GuardrailSnapshotSchema.parse(event.snapshot);
+    if (snapshot.runId !== runId || snapshot.chapter !== chapter) {
+      throw new Error(
+        `retry: Phase -1 guardrail identity mismatch for ${runId} chapter ${chapter}`,
+      );
+    }
+    latest = snapshot;
+  }
+  return latest;
 }
 
 const TARGET_PHASE: Partial<Record<PipelinePhase, PipelinePhase>> = {
@@ -130,6 +152,11 @@ export function buildResumeFromCheckpoints(
   if (!targetPhase) {
     throw new Error(`retry: stage "${fromStage}" is not retriable`);
   }
+  const phase1Guardrail = latestPhase1GuardrailFromArchive(
+    store,
+    runId,
+    meta.chapter,
+  );
 
   const planProduct = product("plan") as { body?: string } | undefined;
   const composerProduct = product("composer-context");
@@ -230,6 +257,7 @@ export function buildResumeFromCheckpoints(
     chapter: meta.chapter,
     fromStage,
     targetPhase,
+    ...(phase1Guardrail !== undefined ? { phase1Guardrail } : {}),
     rehydrate,
     products,
     ...(fromStage === "revising"

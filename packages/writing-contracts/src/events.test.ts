@@ -21,13 +21,31 @@ describe("Audit Token Economy v1: four-class TokenUsage", () => {
       },
       promptHash: "h1",
       tokens: { prompt: 1000, completion: 200, cacheRead: 800, cacheWrite: 150 },
-      durationMs: 1200, status: "success",
+      durationMs: 1200, status: "success", providerRequestCount: 3,
     });
     expect(ev.type).toBe("llm.call");
     if (ev.type === "llm.call") {
       expect(ev.tokens?.cacheRead).toBe(800);
       expect(ev.tokens?.cacheWrite).toBe(150);
+      expect(ev.providerRequestCount).toBe(3);
     }
+  });
+
+  it("keeps provider attempt counts optional for legacy events and rejects invalid deltas", () => {
+    const base = {
+      type: "llm.call" as const,
+      eventId: "legacy",
+      timestamp: "2026-06-11T00:00:00Z",
+      bookId: "b1",
+      agent: "writer",
+      stage: "writing" as const,
+      route: { provider: "p", model: "m", temperature: 0, matched: true },
+      promptHash: "h",
+      durationMs: 1,
+      status: "success" as const,
+    };
+    expect(MusesEventSchema.safeParse(base).success).toBe(true);
+    expect(MusesEventSchema.safeParse({ ...base, providerRequestCount: -1 }).success).toBe(false);
   });
 });
 

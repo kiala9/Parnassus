@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { RunRecorder } from './run-recorder.js'
-import { InMemoryRunArchiveStore } from '@muses/writing-core'
+import { FsRunArchiveStore, InMemoryRunArchiveStore } from '@muses/writing-core'
 import type {
   AuditReport,
   Phase1GuardrailSnapshot,
@@ -892,5 +895,64 @@ describe('RunRecorder', () => {
       throw new Error('disk full')
     }
     expect(() => rec.record({ agent: 'writer', stage: 'writing', kind: 'text', delta: 'x' })).not.toThrow()
+  })
+
+  it('marks the actual Fs archive incomplete when a missing run dir drops guardrail evidence', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'muses-run-recorder-'))
+    try {
+      const store = new FsRunArchiveStore({ rootDir: root })
+      const rec = new RunRecorder({
+        runId: 'r-fs-missing',
+        chapter: 12,
+        bookId: 'b1',
+        store,
+        broadcast: vi.fn(),
+        now: () => 1000,
+      })
+      rec.begin()
+      rmSync(path.join(root, '.swarm', 'runs', 'r-fs-missing'), {
+        recursive: true,
+        force: true,
+      })
+
+      expect(() => {
+        rec.phase1Guardrail(blockedPhase1Snapshot('r-fs-missing'))
+        rec.finalize('errored', {
+          tokens: { prompt: 0, completion: 0 },
+          cost: 0,
+          durationMs: 1,
+        })
+      }).not.toThrow()
+
+      expect(store.readMeta('r-fs-missing').recordingComplete).toBe(false)
+      expect(() => store.readEvents('r-fs-missing')).toThrow(/no events/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('retries a transient explicit finalize failure with incomplete metadata', () => {
+    const { store, rec } = setup()
+    rec.begin()
+    const persist = store.finalizeRun.bind(store)
+    let attempts = 0
+    const finalizeRun = vi.spyOn(store, 'finalizeRun').mockImplementation((meta) => {
+      attempts += 1
+      if (attempts === 1) {
+        return { ok: false, operation: 'finalize', reason: 'transient disk error' }
+      }
+      return persist(meta)
+    })
+
+    expect(() => rec.finalize('completed', {
+      tokens: { prompt: 0, completion: 0 },
+      cost: 0,
+      durationMs: 1,
+    })).not.toThrow()
+
+    expect(finalizeRun).toHaveBeenCalledTimes(2)
+    expect(finalizeRun.mock.calls[0]?.[0].recordingComplete).toBe(true)
+    expect(finalizeRun.mock.calls[1]?.[0].recordingComplete).toBe(false)
+    expect(store.readMeta('r1').recordingComplete).toBe(false)
   })
 })
