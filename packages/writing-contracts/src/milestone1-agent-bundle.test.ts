@@ -8,6 +8,7 @@ import {
   AuditorBundlePayloadSchema,
   BoundDraftIdentitySchema,
   ProseGeneratorContextPayloadSchema,
+  ReviserBundlePayloadSchema,
   ReviserTaskSetPayloadSchema,
   WriterChapterProjectionSchema,
   type AgentConstraintProjection,
@@ -180,6 +181,57 @@ describe("M1 agent bundle contract shapes", () => {
       auditorAgentContextId: HASH_A,
       auditorInvocationHash: HASH_A,
       auditorBundleHash: HASH_A,
+      issues: [{
+        ...issue,
+        continuityPatchContext: {
+          reviewId: "review-1",
+          sourceIssueId: "issue-1",
+          bridgeIssueId: "bridge-1",
+          kind: "direct_contradiction",
+          title: "title",
+          description: "description",
+          suggestedAction: "action",
+          evidence: [],
+          relatedFactIds: [],
+          relatedHookIds: [],
+          recalledFactExcerpts: [],
+          tokenHints: [],
+        },
+      }],
+    }).success).toBe(true);
+    expect(AuditIssueSetPayloadSchema.safeParse({
+      auditedDraftIdentityHash: HASH_A,
+      auditorAgentContextId: HASH_A,
+      auditorInvocationHash: HASH_A,
+      auditorBundleHash: HASH_A,
+      issues: [{
+        ...issue,
+        anchor: { matchQuality: "exact", rawNestedField: "must-not-be-stripped" },
+      }],
+    }).success).toBe(false);
+    expect(AuditIssueSetPayloadSchema.safeParse({
+      auditedDraftIdentityHash: HASH_A,
+      auditorAgentContextId: HASH_A,
+      auditorInvocationHash: HASH_A,
+      auditorBundleHash: HASH_A,
+      issues: [{
+        ...issue,
+        continuityPatchContext: {
+          reviewId: "review-1",
+          sourceIssueId: "issue-1",
+          bridgeIssueId: "bridge-1",
+          kind: "direct_contradiction",
+          title: "title",
+          description: "description",
+          suggestedAction: "action",
+        },
+      }],
+    }).success).toBe(false);
+    expect(AuditIssueSetPayloadSchema.safeParse({
+      auditedDraftIdentityHash: HASH_A,
+      auditorAgentContextId: HASH_A,
+      auditorInvocationHash: HASH_A,
+      auditorBundleHash: HASH_A,
       issues: [issue, { ...issue }],
     }).success).toBe(false);
     expect(ReviserTaskSetPayloadSchema.safeParse({
@@ -253,5 +305,81 @@ describe("M1 agent bundle contract shapes", () => {
       ...invocation,
       payload: { ...invocation.payload, frozenToolCatalog: ["tool"] },
     }).success).toBe(false);
+  });
+
+  it("rejects prose injected into every known formal-bundle machine string leaf", () => {
+    const identity = {
+      artifactId: "draft-1",
+      draftContentHash: HASH_A,
+      executionContextId: HASH_A,
+      sourceBundleHash: HASH_A,
+      sourceAgentContextId: HASH_A,
+      producerContextHash: HASH_A,
+    };
+    const proseDraft = { identityHash: HASH_A, identity, content: text("待修正文") };
+    const auditorDraft = {
+      identityHash: HASH_A,
+      identity,
+      content: { ...text("审计正文"), targetAudience: "AUDITOR" as const },
+    };
+    const taskSet = {
+      taskSetHash: HASH_A,
+      payload: {
+        sourceIssueSetHash: HASH_A,
+        targetDraftIdentityHash: HASH_A,
+        taskProjectorVersion: "projector-v1",
+        tasks: [{
+          taskId: "task-1",
+          sourceIssueId: "issue-1",
+          instruction: text("修正期限"),
+          allowedEvidenceSpanIds: ["span-1"],
+        }],
+      },
+    };
+    const cases = [
+      [ProseGeneratorContextPayloadSchema, proseContext()],
+      [ReviserBundlePayloadSchema, {
+        schemaVersion: "m1-v0",
+        proseContext: proseContext(),
+        targetDraft: proseDraft,
+        taskSet,
+      }],
+      [AuditorBundlePayloadSchema, {
+        schemaVersion: "m1-v0",
+        proseContext: proseContext(),
+        auditedDraft: auditorDraft,
+        auditOnlyProjections: [],
+      }],
+    ] as const;
+
+    function machineStringPaths(value: unknown, path: (string | number)[] = []): (string | number)[][] {
+      if (value === null || typeof value !== "object") return [];
+      if (Array.isArray(value)) {
+        return value.flatMap((entry, index) => machineStringPaths(entry, [...path, index]));
+      }
+      const record = value as Record<string, unknown>;
+      const projectedText = record.targetAudience === "PROSE_GENERATOR" || record.targetAudience === "AUDITOR";
+      return Object.entries(record).flatMap(([key, entry]) => {
+        if (typeof entry === "string") {
+          return projectedText && key === "text" ? [] : [[...path, key]];
+        }
+        return machineStringPaths(entry, [...path, key]);
+      });
+    }
+
+    for (const [schema, value] of cases) {
+      expect(schema.safeParse(value).success).toBe(true);
+      const paths = machineStringPaths(value);
+      expect(paths.length).toBeGreaterThan(10);
+      for (const path of paths) {
+        const mutated = structuredClone(value) as unknown;
+        let target = mutated as Record<string | number, unknown>;
+        for (const segment of path.slice(0, -1)) {
+          target = target[segment] as Record<string | number, unknown>;
+        }
+        target[path[path.length - 1]!] = "raw future secret: culprit is X";
+        expect(schema.safeParse(mutated).success, path.join(".")).toBe(false);
+      }
+    }
   });
 });

@@ -13,6 +13,7 @@ import {
   ProseGeneratorProjectedTextSchema,
   ReviserTaskSetEnvelopeSchema,
   ReviserTaskSetPayloadSchema,
+  Sha256Schema,
   auditModelVisibleLeavesV0,
   type AgentBundleEnvelope,
   type AgentBundlePayload,
@@ -30,7 +31,7 @@ import {
   type Sha256,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   canonicalJsonStringify,
@@ -51,8 +52,54 @@ export class AgentBundleV0Error extends TypeError {
 
 export interface BuiltAgentInvocationV0 {
   readonly invocationHash: Sha256;
+  readonly bundleHash: Sha256;
+  readonly agentContextId: Sha256;
+  readonly executionContextId: Sha256;
   readonly payload: AgentInvocationPayload;
 }
+
+export interface WriterBundleAuthorityV0 {
+  readonly targetAgent: "WRITER";
+}
+
+export interface DraftProducerBindingV0 {
+  readonly sourceEnvelope: unknown;
+  readonly sourceAgentContextKey: unknown;
+  readonly sourceInvocation: unknown;
+  readonly sourceBundleAuthority: AgentBundleAuthorityV0;
+}
+
+export interface AuditorBundleAuthorityV0 {
+  readonly targetAgent: "AUDITOR";
+  readonly auditedDraftProducer: DraftProducerBindingV0;
+}
+
+export interface AuditIssueSetAuthorityV0 {
+  readonly auditorEnvelope: unknown;
+  readonly auditorAgentContextKey: unknown;
+  readonly auditorInvocation: unknown;
+  readonly auditorBundleAuthority: AuditorBundleAuthorityV0;
+}
+
+export interface ReviserTaskSetAuthorityV0 {
+  readonly targetDraft: unknown;
+  readonly targetDraftProducer: DraftProducerBindingV0;
+  readonly sourceIssueSet: unknown;
+  readonly sourceIssueSetAuthority: AuditIssueSetAuthorityV0;
+}
+
+export interface ReviserBundleAuthorityV0 extends ReviserTaskSetAuthorityV0 {
+  readonly targetAgent: "REVISER";
+}
+
+export type AgentBundleAuthorityV0 =
+  | WriterBundleAuthorityV0
+  | AuditorBundleAuthorityV0
+  | ReviserBundleAuthorityV0;
+
+const MAX_SAFE_ENTRIES = 50_000;
+const MAX_CONTAINER_WIDTH = 10_000;
+const MAX_AUTHORITY_DEPTH = 64;
 
 function fail(code: WriterContextErrorCode, message: string): never {
   throw new AgentBundleV0Error(code, message);
@@ -62,7 +109,7 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
   type Frame = { value: unknown; exit: boolean };
   const stack: Frame[] = [{ value: input, exit: false }];
   const active = new Set<object>();
-  let nodes = 0;
+  let entries = 0;
   try {
     while (stack.length > 0) {
       const { value, exit } = stack.pop()!;
@@ -70,6 +117,8 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
         active.delete(value as object);
         continue;
       }
+      entries += 1;
+      if (entries > MAX_SAFE_ENTRIES) return false;
       if (
         value === null ||
         typeof value === "string" ||
@@ -78,8 +127,7 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
       ) continue;
       if (typeof value !== "object" || active.has(value)) return false;
       active.add(value);
-      nodes += 1;
-      if (nodes > 50_000 || (requireFrozen && !Object.isFrozen(value))) return false;
+      if (requireFrozen && !Object.isFrozen(value)) return false;
       const prototype = Object.getPrototypeOf(value);
       if (
         prototype !== Object.prototype &&
@@ -87,7 +135,6 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
         prototype !== Array.prototype
       ) return false;
       if (Array.isArray(value) && prototype !== Array.prototype) return false;
-      const keys = Reflect.ownKeys(value);
       if (Array.isArray(value)) {
         const length = Object.getOwnPropertyDescriptor(value, "length");
         if (
@@ -95,8 +142,15 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
           !("value" in length) ||
           !Number.isInteger(length.value) ||
           length.value < 0 ||
-          keys.length !== length.value + 1
+          length.value > MAX_CONTAINER_WIDTH
         ) return false;
+      }
+      const keys = Reflect.ownKeys(value);
+      if (keys.length > MAX_CONTAINER_WIDTH + (Array.isArray(value) ? 1 : 0)) return false;
+      if (entries + keys.length > MAX_SAFE_ENTRIES) return false;
+      if (Array.isArray(value)) {
+        const length = Object.getOwnPropertyDescriptor(value, "length")!;
+        if (keys.length !== (length as PropertyDescriptor & { value: number }).value + 1) return false;
       }
       stack.push({ value, exit: true });
       for (const key of keys) {
@@ -270,22 +324,13 @@ function auditLeaves<A extends ProjectionAudience>(
   }
 }
 
-function verifyBoundDraft<A extends ProjectionAudience>(
-  draft: BoundDraftInput<A>,
-  expectedExecutionContextId?: string,
-): void {
+function verifyBoundDraftHashes<A extends ProjectionAudience>(draft: BoundDraftInput<A>): void {
   const identityHash = boundDraftIdentityHashV0(draft.identity);
   if (identityHash !== draft.identityHash) {
     fail("CONTEXT_HASH_MISMATCH", "Bound draft identity hash mismatch");
   }
   if (sha256Utf8(draft.content.text) !== draft.identity.draftContentHash) {
     fail("CONTEXT_HASH_MISMATCH", "Bound draft content UTF-8 hash mismatch");
-  }
-  if (
-    expectedExecutionContextId !== undefined &&
-    draft.identity.executionContextId !== expectedExecutionContextId
-  ) {
-    fail("CONTRACT_EDGE_MISMATCH", "Bound draft execution context mismatch");
   }
 }
 
@@ -309,53 +354,6 @@ function projectedTextSchema<A extends ProjectionAudience>(
     return AuditorProjectedTextSchema as unknown as z.ZodType<ProjectedText<A>>;
   }
   return fail("PROJECTION_PERIMETER_VIOLATION", "Unsupported projected-text audience");
-}
-
-export function buildBoundDraftInputV0<A extends ProjectionAudience>(
-  audience: A,
-  identityCandidate: unknown,
-  contentCandidate: unknown,
-): Readonly<BoundDraftInput<A>> {
-  const identity = parseCanonical(
-    identityCandidate,
-    BoundDraftIdentitySchema,
-    "bound draft identity",
-  );
-  const content = parseCanonical(
-    contentCandidate,
-    projectedTextSchema(audience),
-    "bound draft projected content",
-    "PROJECTION_PERIMETER_VIOLATION",
-  );
-  if (sha256Utf8(content.text) !== identity.draftContentHash) {
-    fail("CONTEXT_HASH_MISMATCH", "Bound draft content UTF-8 hash mismatch");
-  }
-  const draft = parseCanonical(
-    {
-      identityHash: boundDraftIdentityHashV0(identity),
-      identity,
-      content,
-    },
-    boundDraftSchema(audience),
-    "bound draft input",
-    "PROJECTION_PERIMETER_VIOLATION",
-  );
-  return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
-}
-
-export function verifyBoundDraftInputV0<A extends ProjectionAudience>(
-  audience: A,
-  draftCandidate: unknown,
-  expectedExecutionContextId?: string,
-): Readonly<BoundDraftInput<A>> {
-  const draft = parseCanonical(
-    draftCandidate,
-    boundDraftSchema(audience),
-    "bound draft input",
-    "PROJECTION_PERIMETER_VIOLATION",
-  );
-  verifyBoundDraft(draft, expectedExecutionContextId);
-  return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
 }
 
 function auditBundlePayload(
@@ -404,22 +402,209 @@ export function agentContextIdV0(keyCandidate: unknown): Sha256 {
   return hashJson(key);
 }
 
+const BuiltAgentInvocationSchema = z
+  .object({
+    invocationHash: Sha256Schema,
+    bundleHash: Sha256Schema,
+    agentContextId: Sha256Schema,
+    executionContextId: Sha256Schema,
+    payload: AgentInvocationPayloadSchema,
+  })
+  .strict();
+
+function requireAuthorityDepth(depth: number): void {
+  if (depth > MAX_AUTHORITY_DEPTH) {
+    fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent authority graph exceeds the bounded depth");
+  }
+}
+
+function exactCanonicalEqual(left: unknown, right: unknown, label: string): boolean {
+  return canonicalInput(left, `${label} left`) === canonicalInput(right, `${label} right`);
+}
+
+function authorityRecord<T>(candidate: T, label: string): T {
+  canonicalInput(candidate, label);
+  return candidate;
+}
+
+function verifyDraftProducerBindingInternal(
+  bindingCandidate: DraftProducerBindingV0,
+  snapshotCandidate: unknown,
+  depth: number,
+): {
+  envelope: Readonly<AgentBundleEnvelope>;
+  key: AgentContextKey;
+  invocation: Readonly<BuiltAgentInvocationV0>;
+} {
+  requireAuthorityDepth(depth);
+  const binding = authorityRecord(bindingCandidate, "draft producer binding");
+  const key = parseCanonical(binding.sourceAgentContextKey, AgentContextKeySchema, "producer agent context key");
+  if (key.targetAgent !== "WRITER" && key.targetAgent !== "REVISER") {
+    fail("CONTRACT_EDGE_MISMATCH", "Only Writer or Reviser may produce a bound draft");
+  }
+  const envelope = verifyAgentBundleEnvelopeInternal(
+    binding.sourceEnvelope,
+    key,
+    snapshotCandidate,
+    binding.sourceBundleAuthority,
+    depth + 1,
+  );
+  const built = parseCanonical(
+    binding.sourceInvocation,
+    BuiltAgentInvocationSchema,
+    "producer invocation",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const invocation = verifyAgentInvocationInternal(
+    built,
+    envelope,
+    key,
+    snapshotCandidate,
+    binding.sourceBundleAuthority,
+    depth + 1,
+  );
+  return { envelope, key, invocation };
+}
+
+function verifyBoundDraftAuthority<A extends ProjectionAudience>(
+  draft: BoundDraftInput<A>,
+  producerBinding: DraftProducerBindingV0,
+  snapshotCandidate: unknown,
+  depth: number,
+): void {
+  verifyBoundDraftHashes(draft);
+  const snapshot = parseAuditSnapshot(snapshotCandidate);
+  if (draft.content.projectionPolicyHash !== snapshot.projectionPolicyHash) {
+    fail("PROJECTION_PERIMETER_VIOLATION", "Bound draft projection policy hash mismatch");
+  }
+  auditLeaves([draft.content], draft.content.targetAudience, snapshot, "bound draft");
+  const producer = verifyDraftProducerBindingInternal(producerBinding, snapshotCandidate, depth + 1);
+  const identity = draft.identity;
+  if (
+    identity.sourceBundleHash !== producer.envelope.bundleHash ||
+    identity.sourceAgentContextId !== producer.envelope.agentContextId ||
+    identity.producerContextHash !== producer.invocation.invocationHash ||
+    identity.executionContextId !== producer.envelope.executionContextId ||
+    producer.key.executionContextId !== identity.executionContextId
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Bound draft provenance does not match its verified producer");
+  }
+}
+
+export function buildBoundDraftInputV0<A extends ProjectionAudience>(
+  audience: A,
+  identityCandidate: unknown,
+  contentCandidate: unknown,
+  producerBinding: DraftProducerBindingV0,
+  auditSnapshotCandidate: unknown,
+): Readonly<BoundDraftInput<A>> {
+  const identity = parseCanonical(identityCandidate, BoundDraftIdentitySchema, "bound draft identity");
+  const content = parseCanonical(
+    contentCandidate,
+    projectedTextSchema(audience),
+    "bound draft projected content",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const draft = parseCanonical(
+    { identityHash: boundDraftIdentityHashV0(identity), identity, content },
+    boundDraftSchema(audience),
+    "bound draft input",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  verifyBoundDraftAuthority(draft, producerBinding, auditSnapshotCandidate, 0);
+  return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
+}
+
+export function verifyBoundDraftInputV0<A extends ProjectionAudience>(
+  audience: A,
+  draftCandidate: unknown,
+  producerBinding: DraftProducerBindingV0,
+  auditSnapshotCandidate: unknown,
+): Readonly<BoundDraftInput<A>> {
+  const draft = parseCanonical(
+    draftCandidate,
+    boundDraftSchema(audience),
+    "bound draft input",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  verifyBoundDraftAuthority(draft, producerBinding, auditSnapshotCandidate, 0);
+  return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
+}
+
+function verifyAuditIssueSetAuthority(
+  envelope: AuditIssueSetEnvelope,
+  authorityCandidate: AuditIssueSetAuthorityV0,
+  snapshotCandidate: unknown,
+  depth: number,
+): void {
+  requireAuthorityDepth(depth);
+  const authority = authorityRecord(authorityCandidate, "audit issue-set authority");
+  const key = parseCanonical(
+    authority.auditorAgentContextKey,
+    AgentContextKeySchema,
+    "auditor agent context key",
+  );
+  if (key.targetAgent !== "AUDITOR") {
+    fail("CONTRACT_EDGE_MISMATCH", "Audit issue set must be authorized by an Auditor key");
+  }
+  const auditorEnvelope = verifyAgentBundleEnvelopeInternal(
+    authority.auditorEnvelope,
+    key,
+    snapshotCandidate,
+    authority.auditorBundleAuthority,
+    depth + 1,
+  );
+  const built = parseCanonical(
+    authority.auditorInvocation,
+    BuiltAgentInvocationSchema,
+    "auditor invocation",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const invocation = verifyAgentInvocationInternal(
+    built,
+    auditorEnvelope,
+    key,
+    snapshotCandidate,
+    authority.auditorBundleAuthority,
+    depth + 1,
+  );
+  if (auditorEnvelope.payload.targetAgent !== "AUDITOR") {
+    fail("CONTRACT_EDGE_MISMATCH", "Audit issue-set authority is not an Auditor bundle");
+  }
+  const payload = envelope.payload;
+  if (
+    payload.auditedDraftIdentityHash !== key.auditedDraftIdentityHash ||
+    payload.auditedDraftIdentityHash !== auditorEnvelope.payload.payload.auditedDraft.identityHash ||
+    payload.auditorAgentContextId !== auditorEnvelope.agentContextId ||
+    payload.auditorInvocationHash !== invocation.invocationHash ||
+    payload.auditorBundleHash !== auditorEnvelope.bundleHash
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Audit issue set does not match its verified Auditor authority");
+  }
+}
+
 export function buildAuditIssueSetEnvelopeV0(
   payloadCandidate: unknown,
+  authority: AuditIssueSetAuthorityV0,
+  auditSnapshotCandidate: unknown,
 ): Readonly<AuditIssueSetEnvelope> {
   const payload = parseCanonical(
     payloadCandidate,
     AuditIssueSetPayloadSchema,
     "audit issue-set payload",
   );
-  return deepFreeze({
+  const envelope = parseCanonical({
     issueSetHash: hashJson(payload),
     payload,
-  }) as Readonly<AuditIssueSetEnvelope>;
+  }, AuditIssueSetEnvelopeSchema, "audit issue-set envelope");
+  verifyAuditIssueSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
+  return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
 }
 
 export function verifyAuditIssueSetEnvelopeV0(
   envelopeCandidate: unknown,
+  authority: AuditIssueSetAuthorityV0,
+  auditSnapshotCandidate: unknown,
 ): Readonly<AuditIssueSetEnvelope> {
   const envelope = parseCanonical(
     envelopeCandidate,
@@ -429,11 +614,79 @@ export function verifyAuditIssueSetEnvelopeV0(
   if (hashJson(envelope.payload) !== envelope.issueSetHash) {
     fail("CONTEXT_HASH_MISMATCH", "Audit issue-set hash mismatch");
   }
+  verifyAuditIssueSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
   return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
+}
+
+function verifyReviserTaskSetAuthority(
+  envelope: ReviserTaskSetEnvelope,
+  authorityCandidate: ReviserTaskSetAuthorityV0,
+  snapshotCandidate: unknown,
+  depth: number,
+): void {
+  requireAuthorityDepth(depth);
+  const authority = authorityRecord(authorityCandidate, "reviser task-set authority");
+  const targetDraft = verifyBoundDraftInputInternal(
+    "PROSE_GENERATOR",
+    authority.targetDraft,
+    authority.targetDraftProducer,
+    snapshotCandidate,
+    depth + 1,
+  );
+  const issueSet = verifyAuditIssueSetEnvelopeInternal(
+    authority.sourceIssueSet,
+    authority.sourceIssueSetAuthority,
+    snapshotCandidate,
+    depth + 1,
+  );
+  if (
+    envelope.payload.sourceIssueSetHash !== issueSet.issueSetHash ||
+    envelope.payload.targetDraftIdentityHash !== targetDraft.identityHash ||
+    issueSet.payload.auditedDraftIdentityHash !== targetDraft.identityHash
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Reviser task set does not bind its issue set and target draft");
+  }
+  const issueIds = new Set(issueSet.payload.issues.map((issue) => issue.id));
+  if (envelope.payload.tasks.some((task) => !issueIds.has(task.sourceIssueId))) {
+    fail("CONTRACT_EDGE_MISMATCH", "Reviser task references an issue outside its source issue set");
+  }
+}
+
+function verifyAuditIssueSetEnvelopeInternal(
+  envelopeCandidate: unknown,
+  authority: AuditIssueSetAuthorityV0,
+  snapshotCandidate: unknown,
+  depth: number,
+): Readonly<AuditIssueSetEnvelope> {
+  const envelope = parseCanonical(envelopeCandidate, AuditIssueSetEnvelopeSchema, "audit issue-set envelope");
+  if (hashJson(envelope.payload) !== envelope.issueSetHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Audit issue-set hash mismatch");
+  }
+  verifyAuditIssueSetAuthority(envelope, authority, snapshotCandidate, depth);
+  return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
+}
+
+function verifyBoundDraftInputInternal<A extends ProjectionAudience>(
+  audience: A,
+  draftCandidate: unknown,
+  producerBinding: DraftProducerBindingV0,
+  snapshotCandidate: unknown,
+  depth: number,
+): Readonly<BoundDraftInput<A>> {
+  const draft = parseCanonical(
+    draftCandidate,
+    boundDraftSchema(audience),
+    "bound draft input",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  verifyBoundDraftAuthority(draft, producerBinding, snapshotCandidate, depth);
+  return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
 }
 
 export function buildReviserTaskSetEnvelopeV0(
   payloadCandidate: unknown,
+  authority: ReviserTaskSetAuthorityV0,
+  auditSnapshotCandidate: unknown,
 ): Readonly<ReviserTaskSetEnvelope> {
   const payload = parseCanonical(
     payloadCandidate,
@@ -441,14 +694,18 @@ export function buildReviserTaskSetEnvelopeV0(
     "reviser task-set payload",
     "PROJECTION_PERIMETER_VIOLATION",
   );
-  return deepFreeze({
+  const envelope = parseCanonical({
     taskSetHash: hashJson(payload),
     payload,
-  }) as Readonly<ReviserTaskSetEnvelope>;
+  }, ReviserTaskSetEnvelopeSchema, "reviser task-set envelope", "PROJECTION_PERIMETER_VIOLATION");
+  verifyReviserTaskSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
+  return deepFreeze(envelope) as Readonly<ReviserTaskSetEnvelope>;
 }
 
 export function verifyReviserTaskSetEnvelopeV0(
   envelopeCandidate: unknown,
+  authority: ReviserTaskSetAuthorityV0,
+  auditSnapshotCandidate: unknown,
 ): Readonly<ReviserTaskSetEnvelope> {
   const envelope = parseCanonical(
     envelopeCandidate,
@@ -459,13 +716,19 @@ export function verifyReviserTaskSetEnvelopeV0(
   if (hashJson(envelope.payload) !== envelope.taskSetHash) {
     fail("CONTEXT_HASH_MISMATCH", "Reviser task-set hash mismatch");
   }
+  verifyReviserTaskSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
   return deepFreeze(envelope) as Readonly<ReviserTaskSetEnvelope>;
 }
 
 function assertBundleEdges(
   envelope: AgentBundleEnvelope,
   key: AgentContextKey,
+  snapshotCandidate: unknown,
+  authorityCandidate: AgentBundleAuthorityV0,
+  depth: number,
 ): void {
+  requireAuthorityDepth(depth);
+  const authority = authorityRecord(authorityCandidate, "agent bundle authority");
   if (
     envelope.targetAgent !== key.targetAgent ||
     envelope.payload.targetAgent !== key.targetAgent
@@ -479,16 +742,22 @@ function assertBundleEdges(
     fail("CONTEXT_HASH_MISMATCH", "Agent context ID does not match its key");
   }
 
-  if (key.targetAgent === "AUDITOR" && envelope.payload.targetAgent === "AUDITOR") {
+  if (key.targetAgent !== authority.targetAgent) {
+    fail("CONTRACT_EDGE_MISMATCH", "Bundle authority target does not match the agent key");
+  }
+  if (key.targetAgent === "AUDITOR" && envelope.payload.targetAgent === "AUDITOR" && authority.targetAgent === "AUDITOR") {
     const draft = envelope.payload.payload.auditedDraft;
-    verifyBoundDraft(draft, key.executionContextId);
+    verifyBoundDraftAuthority(draft, authority.auditedDraftProducer, snapshotCandidate, depth + 1);
     if (draft.identityHash !== key.auditedDraftIdentityHash) {
       fail("CONTRACT_EDGE_MISMATCH", "Auditor key does not bind the audited draft");
     }
-  } else if (key.targetAgent === "REVISER" && envelope.payload.targetAgent === "REVISER") {
+  } else if (key.targetAgent === "REVISER" && envelope.payload.targetAgent === "REVISER" && authority.targetAgent === "REVISER") {
     const { targetDraft, taskSet } = envelope.payload.payload;
-    verifyBoundDraft(targetDraft, key.executionContextId);
-    verifyReviserTaskSetEnvelopeV0(taskSet);
+    if (!exactCanonicalEqual(targetDraft, authority.targetDraft, "reviser authority target draft")) {
+      fail("CONTRACT_EDGE_MISMATCH", "Reviser authority target draft differs from its bundle");
+    }
+    verifyBoundDraftAuthority(targetDraft, authority.targetDraftProducer, snapshotCandidate, depth + 1);
+    verifyReviserTaskSetAuthority(taskSet, authority, snapshotCandidate, depth + 1);
     if (
       targetDraft.identityHash !== key.targetDraftIdentityHash ||
       taskSet.taskSetHash !== key.taskSetHash ||
@@ -499,11 +768,36 @@ function assertBundleEdges(
   }
 }
 
+function verifyAgentBundleEnvelopeInternal(
+  envelopeCandidate: unknown,
+  keyCandidate: unknown,
+  auditSnapshotCandidate: unknown,
+  authority: AgentBundleAuthorityV0,
+  depth: number,
+): Readonly<AgentBundleEnvelope> {
+  requireAuthorityDepth(depth);
+  const envelope = parseCanonical(
+    envelopeCandidate,
+    AgentBundleEnvelopeSchema,
+    "agent bundle envelope",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const key = parseCanonical(keyCandidate, AgentContextKeySchema, "agent context key");
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  if (hashJson(envelope.payload) !== envelope.bundleHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Agent bundle hash mismatch");
+  }
+  auditBundlePayload(envelope.payload, snapshot);
+  assertBundleEdges(envelope, key, auditSnapshotCandidate, authority, depth);
+  return deepFreeze(envelope) as Readonly<AgentBundleEnvelope>;
+}
+
 export function buildAgentBundleEnvelopeV0(
   bundleId: string,
   keyCandidate: unknown,
   payloadCandidate: unknown,
   auditSnapshotCandidate: unknown,
+  authority: AgentBundleAuthorityV0,
 ): Readonly<AgentBundleEnvelope> {
   const key = parseCanonical(keyCandidate, AgentContextKeySchema, "agent context key");
   const payload = parseCanonical(
@@ -526,7 +820,7 @@ export function buildAgentBundleEnvelopeV0(
   };
   const envelope = parseCanonical(candidate, AgentBundleEnvelopeSchema, "agent bundle envelope");
   auditBundlePayload(payload, snapshot);
-  assertBundleEdges(envelope, key);
+  assertBundleEdges(envelope, key, auditSnapshotCandidate, authority, 0);
   return deepFreeze(envelope) as Readonly<AgentBundleEnvelope>;
 }
 
@@ -534,6 +828,7 @@ export function verifyAgentBundleEnvelopeV0(
   envelopeCandidate: unknown,
   keyCandidate: unknown,
   auditSnapshotCandidate: unknown,
+  authority: AgentBundleAuthorityV0,
 ): Readonly<AgentBundleEnvelope> {
   canonicalInput(
     envelopeCandidate,
@@ -562,33 +857,58 @@ export function verifyAgentBundleEnvelopeV0(
       fail("CONTRACT_EDGE_MISMATCH", "Envelope and payload targetAgent do not agree");
     }
   }
-  const envelope = parseCanonical(
+  return verifyAgentBundleEnvelopeInternal(
     envelopeCandidate,
-    AgentBundleEnvelopeSchema,
-    "agent bundle envelope",
-    "PROJECTION_PERIMETER_VIOLATION",
+    keyCandidate,
+    auditSnapshotCandidate,
+    authority,
+    0,
   );
-  const key = parseCanonical(keyCandidate, AgentContextKeySchema, "agent context key");
-  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
-  if (hashJson(envelope.payload) !== envelope.bundleHash) {
-    fail("CONTEXT_HASH_MISMATCH", "Agent bundle hash mismatch");
-  }
-  auditBundlePayload(envelope.payload, snapshot);
-  assertBundleEdges(envelope, key);
-  return deepFreeze(envelope) as Readonly<AgentBundleEnvelope>;
 }
 
-function verifyInvocationPayloadEdges(payload: AgentInvocationPayload): void {
-  if (payload.targetAgent === "AUDITOR") {
-    verifyBoundDraft(payload.payload.bundlePayload.auditedDraft);
-  } else if (payload.targetAgent === "REVISER") {
-    const bundle = payload.payload.bundlePayload;
-    verifyBoundDraft(bundle.targetDraft);
-    const taskSet = verifyReviserTaskSetEnvelopeV0(bundle.taskSet);
-    if (taskSet.payload.targetDraftIdentityHash !== bundle.targetDraft.identityHash) {
-      fail("CONTRACT_EDGE_MISMATCH", "Invocation task set does not bind its target draft");
-    }
+function verifyAgentInvocationInternal(
+  invocationCandidate: unknown,
+  expectedEnvelopeCandidate: unknown,
+  expectedKeyCandidate: unknown,
+  auditSnapshotCandidate: unknown,
+  authority: AgentBundleAuthorityV0,
+  depth: number,
+): Readonly<BuiltAgentInvocationV0> {
+  requireAuthorityDepth(depth);
+  const envelope = verifyAgentBundleEnvelopeInternal(
+    expectedEnvelopeCandidate,
+    expectedKeyCandidate,
+    auditSnapshotCandidate,
+    authority,
+    depth + 1,
+  );
+  const built = parseCanonical(
+    invocationCandidate,
+    BuiltAgentInvocationSchema,
+    "built agent invocation",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const payload = built.payload;
+  if (
+    payload.targetAgent !== envelope.targetAgent ||
+    !exactCanonicalEqual(payload.payload.bundlePayload, envelope.payload.payload, "invocation bundle payload") ||
+    built.bundleHash !== envelope.bundleHash ||
+    built.agentContextId !== envelope.agentContextId ||
+    built.executionContextId !== envelope.executionContextId
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Invocation is not authorized by the expected bundle and key");
   }
+  const invocationHash = hashJson(payload);
+  if (built.invocationHash !== invocationHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Agent invocation hash mismatch");
+  }
+  return deepFreeze({
+    invocationHash,
+    bundleHash: envelope.bundleHash,
+    agentContextId: envelope.agentContextId,
+    executionContextId: envelope.executionContextId,
+    payload,
+  }) as Readonly<BuiltAgentInvocationV0>;
 }
 
 export function buildAgentInvocationV0(
@@ -597,11 +917,13 @@ export function buildAgentInvocationV0(
   promptTemplateVersion: string,
   modelRoute: string,
   auditSnapshotCandidate: unknown,
+  authority: AgentBundleAuthorityV0,
 ): Readonly<BuiltAgentInvocationV0> {
   const envelope = verifyAgentBundleEnvelopeV0(
     envelopeCandidate,
     keyCandidate,
     auditSnapshotCandidate,
+    authority,
   );
   const payloadCandidate = {
     targetAgent: envelope.targetAgent,
@@ -618,36 +940,30 @@ export function buildAgentInvocationV0(
     "agent invocation payload",
     "PROJECTION_PERIMETER_VIOLATION",
   );
-  verifyInvocationPayloadEdges(payload);
   return deepFreeze({
     invocationHash: hashJson(payload),
+    bundleHash: envelope.bundleHash,
+    agentContextId: envelope.agentContextId,
+    executionContextId: envelope.executionContextId,
     payload,
   }) as Readonly<BuiltAgentInvocationV0>;
 }
 
 export function verifyAgentInvocationV0(
   invocationCandidate: unknown,
-  expectedInvocationHash: unknown,
+  expectedEnvelopeCandidate: unknown,
+  expectedKeyCandidate: unknown,
   auditSnapshotCandidate: unknown,
+  authority: AgentBundleAuthorityV0,
 ): Readonly<BuiltAgentInvocationV0> {
-  const payload = parseCanonical(
+  return verifyAgentInvocationInternal(
     invocationCandidate,
-    AgentInvocationPayloadSchema,
-    "agent invocation payload",
-    "PROJECTION_PERIMETER_VIOLATION",
+    expectedEnvelopeCandidate,
+    expectedKeyCandidate,
+    auditSnapshotCandidate,
+    authority,
+    0,
   );
-  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
-  const bundlePayload: AgentBundlePayload = {
-    targetAgent: payload.targetAgent,
-    payload: payload.payload.bundlePayload,
-  } as AgentBundlePayload;
-  auditBundlePayload(bundlePayload, snapshot);
-  verifyInvocationPayloadEdges(payload);
-  const invocationHash = hashJson(payload);
-  if (expectedInvocationHash !== invocationHash) {
-    fail("CONTEXT_HASH_MISMATCH", "Agent invocation hash mismatch");
-  }
-  return deepFreeze({ invocationHash, payload }) as Readonly<BuiltAgentInvocationV0>;
 }
 
 export const computeBoundDraftIdentityHashV0 = boundDraftIdentityHashV0;

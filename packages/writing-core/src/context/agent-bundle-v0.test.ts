@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type {
   AgentBundleProjectionAuditSnapshotV0,
   AgentConstraintProjection,
-  AgentInvocationPayload,
   BoundDraftIdentity,
   ProjectedText,
   ProseGeneratorContextPayload,
@@ -23,15 +22,16 @@ import {
   verifyAuditIssueSetEnvelopeV0,
   verifyBoundDraftInputV0,
   verifyReviserTaskSetEnvelopeV0,
+  type AuditIssueSetAuthorityV0,
+  type DraftProducerBindingV0,
+  type ReviserBundleAuthorityV0,
 } from "./agent-bundle-v0.js";
-import {
-  buildAgentBundleEnvelopeV0 as exportedBuildAgentBundleEnvelopeV0,
-  verifyAgentInvocationV0 as exportedVerifyAgentInvocationV0,
-} from "../index.js";
 
 const EXECUTION = sha256Utf8("execution");
+const OTHER_EXECUTION = sha256Utf8("other-execution");
 const POLICY = sha256Utf8("projection-policy");
 const HASH_A = sha256Utf8("a");
+const WRITER_AUTHORITY = { targetAgent: "WRITER" as const };
 
 function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
@@ -41,10 +41,7 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function text<A extends "PROSE_GENERATOR" | "AUDITOR">(
-  value: string,
-  audience: A,
-): ProjectedText<A> {
+function text<A extends "PROSE_GENERATOR" | "AUDITOR">(value: string, audience: A): ProjectedText<A> {
   return {
     text: value,
     sourceSpanIds: ["span-1"],
@@ -80,11 +77,7 @@ function proseContext(): ProseGeneratorContextPayload {
     projectionPolicyHash: POLICY,
     chapter: {
       writerObjective: text("完成场景", "PROSE_GENERATOR"),
-      writerBeats: [{
-        beatId: "beat-1",
-        instruction: text("推开门", "PROSE_GENERATOR"),
-        required: true,
-      }],
+      writerBeats: [{ beatId: "beat-1", instruction: text("推开门", "PROSE_GENERATOR"), required: true }],
       narrativeFunctions: ["ESCALATION"],
       focalization: {
         mode: "SINGLE",
@@ -104,24 +97,12 @@ function proseContext(): ProseGeneratorContextPayload {
     hintOnly: [],
     forbiddenSurfaceClaims: [text("不得泄露未来", "PROSE_GENERATOR")],
     continuity: {
-      stateAtoms: [{
-        stateAtomId: "state-1",
-        canonicalValueHash: HASH_A,
-        renderedText: text("门已打开", "PROSE_GENERATOR"),
-      }],
+      stateAtoms: [{ stateAtomId: "state-1", canonicalValueHash: HASH_A, renderedText: text("门已打开", "PROSE_GENERATOR") }],
     },
     proseAnchors: [{ anchorId: "anchor-1", text: text("雨声", "PROSE_GENERATOR") }],
     styleRules: [text("保持紧凑", "PROSE_GENERATOR")],
-    optionalEnrichment: [{
-      referenceId: "ref-1",
-      text: text("旧雨气息", "PROSE_GENERATOR"),
-      nonCanonicalFlavor: true,
-    }],
-    finalChecklist: [{
-      requirementId: "req-1",
-      usage: "MUST_CONSTRAIN",
-      surface: "EXPLICIT_ALLOWED",
-    }],
+    optionalEnrichment: [{ referenceId: "ref-1", text: text("旧雨气息", "PROSE_GENERATOR"), nonCanonicalFlavor: true }],
+    finalChecklist: [{ requirementId: "req-1", usage: "MUST_CONSTRAIN", surface: "EXPLICIT_ALLOWED" }],
   };
 }
 
@@ -131,21 +112,6 @@ function auditSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
     registeredDerivationIds: ["renderer-v1"],
     registeredSourceSpanIds: ["span-1"],
   });
-}
-
-function draftIdentity(content: string): BoundDraftIdentity {
-  return {
-    artifactId: "draft-1",
-    draftContentHash: sha256Utf8(content),
-    executionContextId: EXECUTION,
-    sourceBundleHash: HASH_A,
-    sourceAgentContextId: HASH_A,
-    producerContextHash: HASH_A,
-  };
-}
-
-function boundDraft<A extends "PROSE_GENERATOR" | "AUDITOR">(content: string, audience: A) {
-  return buildBoundDraftInputV0(audience, draftIdentity(content), text(content, audience));
 }
 
 function expectCode(action: () => unknown, code: string): void {
@@ -158,358 +124,378 @@ function expectCode(action: () => unknown, code: string): void {
   }
 }
 
-describe("M1 canonical agent identities and set envelopes", () => {
-  it("exports the public builders and verifiers from writing-core", () => {
-    expect(exportedBuildAgentBundleEnvelopeV0).toBe(buildAgentBundleEnvelopeV0);
-    expect(exportedVerifyAgentInvocationV0).toBe(verifyAgentInvocationV0);
-  });
+function writerProducer(executionContextId = EXECUTION) {
+  const key = { targetAgent: "WRITER" as const, executionContextId };
+  const envelope = buildAgentBundleEnvelopeV0(
+    `bundle-${executionContextId.slice(-8)}`,
+    key,
+    { targetAgent: "WRITER", payload: proseContext() },
+    auditSnapshot(),
+    WRITER_AUTHORITY,
+  );
+  const invocation = buildAgentInvocationV0(
+    envelope,
+    key,
+    "writer-v1",
+    "route-writer",
+    auditSnapshot(),
+    WRITER_AUTHORITY,
+  );
+  const binding: DraftProducerBindingV0 = {
+    sourceEnvelope: envelope,
+    sourceAgentContextKey: key,
+    sourceInvocation: invocation,
+    sourceBundleAuthority: WRITER_AUTHORITY,
+  };
+  return { key, envelope, invocation, binding };
+}
 
-  it("hashes complete draft identities and agent-specific context keys canonically", () => {
-    const identity = draftIdentity("正文");
-    expect(boundDraftIdentityHashV0({
-      producerContextHash: identity.producerContextHash,
-      artifactId: identity.artifactId,
-      sourceAgentContextId: identity.sourceAgentContextId,
-      executionContextId: identity.executionContextId,
-      draftContentHash: identity.draftContentHash,
-      sourceBundleHash: identity.sourceBundleHash,
-    })).toBe(boundDraftIdentityHashV0(identity));
-    const writerKey = { targetAgent: "WRITER" as const, executionContextId: EXECUTION };
-    expect(agentContextIdV0(writerKey)).toBe(
-      sha256CanonicalJson(writerKey as unknown as JsonValue),
+function draftIdentity(content: string, producer: ReturnType<typeof writerProducer>): BoundDraftIdentity {
+  return {
+    artifactId: "draft-1",
+    draftContentHash: sha256Utf8(content),
+    executionContextId: producer.envelope.executionContextId,
+    sourceBundleHash: producer.envelope.bundleHash,
+    sourceAgentContextId: producer.envelope.agentContextId,
+    producerContextHash: producer.invocation.invocationHash,
+  };
+}
+
+function pairedDrafts(content = "正文") {
+  const producer = writerProducer();
+  const identity = draftIdentity(content, producer);
+  return {
+    producer,
+    prose: buildBoundDraftInputV0(
+      "PROSE_GENERATOR",
+      identity,
+      text(content, "PROSE_GENERATOR"),
+      producer.binding,
+      auditSnapshot(),
+    ),
+    auditor: buildBoundDraftInputV0(
+      "AUDITOR",
+      identity,
+      text(content, "AUDITOR"),
+      producer.binding,
+      auditSnapshot(),
+    ),
+  };
+}
+
+function auditorChain(content = "正文") {
+  const drafts = pairedDrafts(content);
+  const key = {
+    targetAgent: "AUDITOR" as const,
+    executionContextId: EXECUTION,
+    auditedDraftIdentityHash: drafts.auditor.identityHash,
+  };
+  const bundleAuthority = {
+    targetAgent: "AUDITOR" as const,
+    auditedDraftProducer: drafts.producer.binding,
+  };
+  const envelope = buildAgentBundleEnvelopeV0(
+    "bundle-auditor",
+    key,
+    {
+      targetAgent: "AUDITOR",
+      payload: {
+        schemaVersion: "m1-v0",
+        proseContext: proseContext(),
+        auditedDraft: drafts.auditor,
+        auditOnlyProjections: [projection("AUDITOR")],
+      },
+    },
+    auditSnapshot(),
+    bundleAuthority,
+  );
+  const invocation = buildAgentInvocationV0(
+    envelope,
+    key,
+    "auditor-v1",
+    "route-auditor",
+    auditSnapshot(),
+    bundleAuthority,
+  );
+  const issueAuthority: AuditIssueSetAuthorityV0 = {
+    auditorEnvelope: envelope,
+    auditorAgentContextKey: key,
+    auditorInvocation: invocation,
+    auditorBundleAuthority: bundleAuthority,
+  };
+  const issueSet = buildAuditIssueSetEnvelopeV0({
+    auditedDraftIdentityHash: drafts.auditor.identityHash,
+    auditorAgentContextId: envelope.agentContextId,
+    auditorInvocationHash: invocation.invocationHash,
+    auditorBundleHash: envelope.bundleHash,
+    issues: [{ id: "issue-1", severity: "warn", dimension: "continuity", description: "machine-only raw issue prose" }],
+  }, issueAuthority, auditSnapshot());
+  return { ...drafts, key, bundleAuthority, envelope, invocation, issueAuthority, issueSet };
+}
+
+function reviserChain(content = "待修正文") {
+  const audited = auditorChain(content);
+  const taskAuthority = {
+    targetDraft: audited.prose,
+    targetDraftProducer: audited.producer.binding,
+    sourceIssueSet: audited.issueSet,
+    sourceIssueSetAuthority: audited.issueAuthority,
+  };
+  const taskSet = buildReviserTaskSetEnvelopeV0({
+    sourceIssueSetHash: audited.issueSet.issueSetHash,
+    targetDraftIdentityHash: audited.prose.identityHash,
+    taskProjectorVersion: "projector-v1",
+    tasks: [{
+      taskId: "task-1",
+      sourceIssueId: "issue-1",
+      instruction: text("修正期限", "PROSE_GENERATOR"),
+      allowedEvidenceSpanIds: ["evidence-1"],
+    }],
+  }, taskAuthority, auditSnapshot());
+  const authority: ReviserBundleAuthorityV0 = { targetAgent: "REVISER", ...taskAuthority };
+  const key = {
+    targetAgent: "REVISER" as const,
+    executionContextId: EXECUTION,
+    targetDraftIdentityHash: audited.prose.identityHash,
+    taskSetHash: taskSet.taskSetHash,
+  };
+  const envelope = buildAgentBundleEnvelopeV0(
+    "bundle-reviser",
+    key,
+    {
+      targetAgent: "REVISER",
+      payload: { schemaVersion: "m1-v0", proseContext: proseContext(), targetDraft: audited.prose, taskSet },
+    },
+    auditSnapshot(),
+    authority,
+  );
+  const invocation = buildAgentInvocationV0(
+    envelope,
+    key,
+    "reviser-v1",
+    "route-reviser",
+    auditSnapshot(),
+    authority,
+  );
+  return { audited, taskAuthority, taskSet, authority, key, envelope, invocation };
+}
+
+describe("M1 authenticated draft and task authorities", () => {
+  it("hashes full identities and builds fresh immutable provenance-bound drafts", () => {
+    const pair = pairedDrafts();
+    expect(boundDraftIdentityHashV0(pair.prose.identity)).toBe(pair.prose.identityHash);
+    expect(agentContextIdV0(pair.producer.key)).toBe(pair.producer.envelope.agentContextId);
+    const verified = verifyBoundDraftInputV0(
+      "PROSE_GENERATOR",
+      structuredClone(pair.prose),
+      pair.producer.binding,
+      auditSnapshot(),
     );
+    expect(verified).toEqual(pair.prose);
+    expect(verified).not.toBe(pair.prose);
+    expect(Object.isFrozen(verified.content)).toBe(true);
   });
 
-  it("builds and verifies fresh immutable audience-bound draft inputs", () => {
-    for (const audience of ["PROSE_GENERATOR", "AUDITOR"] as const) {
-      const identity = draftIdentity("正文");
-      const rawContent = text("正文", audience);
-      const built = buildBoundDraftInputV0(audience, identity, rawContent);
-      expect(built.identityHash).toBe(boundDraftIdentityHashV0(identity));
-      expect(built.content).not.toBe(rawContent);
-      expect(Object.isFrozen(built)).toBe(true);
-      expect(Object.isFrozen(built.content)).toBe(true);
-      const verified = verifyBoundDraftInputV0(audience, structuredClone(built), EXECUTION);
-      expect(verified).toEqual(built);
-      expect(verified).not.toBe(built);
-    }
-  });
-
-  it("rejects bound draft byte drift, identity drift, audience drift, cycles, and accessors", () => {
-    expectCode(
-      () => buildBoundDraftInputV0(
+  it("rejects content drift, fake producer hashes, wrong execution, cycles, and accessors", () => {
+    const producer = writerProducer();
+    for (const field of ["sourceBundleHash", "sourceAgentContextId", "producerContextHash"] as const) {
+      expectCode(() => buildBoundDraftInputV0(
         "PROSE_GENERATOR",
-        draftIdentity("正文"),
-        text("正文!", "PROSE_GENERATOR"),
-      ),
-      "CONTEXT_HASH_MISMATCH",
-    );
-    const built = boundDraft("正文", "PROSE_GENERATOR");
-    const identityDrift = structuredClone(built);
-    identityDrift.identity.artifactId = "draft-2";
-    expectCode(
-      () => verifyBoundDraftInputV0("PROSE_GENERATOR", identityDrift),
-      "CONTEXT_HASH_MISMATCH",
-    );
-    expectCode(
-      () => verifyBoundDraftInputV0("AUDITOR", built),
-      "PROJECTION_PERIMETER_VIOLATION",
-    );
+        { ...draftIdentity("正文", producer), [field]: HASH_A },
+        text("正文", "PROSE_GENERATOR"),
+        producer.binding,
+        auditSnapshot(),
+      ), "CONTRACT_EDGE_MISMATCH");
+    }
+    expectCode(() => buildBoundDraftInputV0(
+      "PROSE_GENERATOR",
+      draftIdentity("正文", producer),
+      text("正文!", "PROSE_GENERATOR"),
+      producer.binding,
+      auditSnapshot(),
+    ), "CONTEXT_HASH_MISMATCH");
+    const other = writerProducer(OTHER_EXECUTION);
+    const pair = pairedDrafts();
+    expectCode(() => verifyBoundDraftInputV0(
+      "PROSE_GENERATOR",
+      pair.prose,
+      other.binding,
+      auditSnapshot(),
+    ), "CONTRACT_EDGE_MISMATCH");
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
-    expectCode(
-      () => verifyBoundDraftInputV0("PROSE_GENERATOR", cyclic),
-      "PROJECTION_PERIMETER_VIOLATION",
-    );
+    expectCode(() => verifyBoundDraftInputV0(
+      "PROSE_GENERATOR",
+      cyclic,
+      producer.binding,
+      auditSnapshot(),
+    ), "PROJECTION_PERIMETER_VIOLATION");
     let accessed = false;
     const accessor = Object.defineProperty({}, "identity", {
       enumerable: true,
-      get() {
-        accessed = true;
-        throw new Error("must not run");
-      },
+      get() { accessed = true; throw new Error("must not run"); },
     });
-    expectCode(
-      () => verifyBoundDraftInputV0("PROSE_GENERATOR", accessor),
-      "PROJECTION_PERIMETER_VIOLATION",
-    );
+    expectCode(() => verifyBoundDraftInputV0(
+      "PROSE_GENERATOR",
+      accessor,
+      producer.binding,
+      auditSnapshot(),
+    ), "PROJECTION_PERIMETER_VIOLATION");
     expect(accessed).toBe(false);
   });
 
-  it("builds exact issue/task payload hashes and rejects one-byte drift", () => {
-    const issueSet = buildAuditIssueSetEnvelopeV0({
-      auditedDraftIdentityHash: HASH_A,
-      auditorAgentContextId: HASH_A,
-      auditorInvocationHash: HASH_A,
-      auditorBundleHash: HASH_A,
-      issues: [{
-        id: "issue-1",
-        severity: "warn",
-        dimension: "continuity",
-        description: "machine-only issue prose",
-      }],
-    });
-    expect(verifyAuditIssueSetEnvelopeV0(issueSet)).toEqual(issueSet);
-    const badIssueSet = structuredClone(issueSet);
-    badIssueSet.issueSetHash = sha256Utf8("drift");
-    expectCode(() => verifyAuditIssueSetEnvelopeV0(badIssueSet), "CONTEXT_HASH_MISMATCH");
+  it("authenticates issue sets and task sets against exact draft and source issues", () => {
+    const chain = reviserChain();
+    expect(verifyAuditIssueSetEnvelopeV0(
+      chain.audited.issueSet,
+      chain.audited.issueAuthority,
+      auditSnapshot(),
+    )).toEqual(chain.audited.issueSet);
+    expect(verifyReviserTaskSetEnvelopeV0(
+      chain.taskSet,
+      chain.taskAuthority,
+      auditSnapshot(),
+    )).toEqual(chain.taskSet);
 
-    const draft = boundDraft("原稿", "PROSE_GENERATOR");
-    const taskSet = buildReviserTaskSetEnvelopeV0({
-      sourceIssueSetHash: issueSet.issueSetHash,
-      targetDraftIdentityHash: draft.identityHash,
-      taskProjectorVersion: "projector-v1",
-      tasks: [{
-        taskId: "task-1",
-        sourceIssueId: "issue-1",
-        instruction: text("只修正追责期限", "PROSE_GENERATOR"),
-        allowedEvidenceSpanIds: ["evidence-1"],
-      }],
-    });
-    expect(verifyReviserTaskSetEnvelopeV0(taskSet)).toEqual(taskSet);
+    const missing = structuredClone(chain.taskSet);
+    missing.payload.tasks[0]!.sourceIssueId = "missing-issue";
+    missing.taskSetHash = sha256CanonicalJson(missing.payload as unknown as JsonValue);
+    expectCode(() => verifyReviserTaskSetEnvelopeV0(
+      missing,
+      chain.taskAuthority,
+      auditSnapshot(),
+    ), "CONTRACT_EDGE_MISMATCH");
+
+    const other = auditorChain("另一份原稿");
+    expectCode(() => verifyReviserTaskSetEnvelopeV0(
+      chain.taskSet,
+      { ...chain.taskAuthority, sourceIssueSet: other.issueSet, sourceIssueSetAuthority: other.issueAuthority },
+      auditSnapshot(),
+    ), "CONTRACT_EDGE_MISMATCH");
   });
 });
 
-describe("M1 Writer, Auditor, and Reviser bundles", () => {
-  it("builds and verifies all discriminants with exact context bindings", () => {
-    const writerKey = { targetAgent: "WRITER" as const, executionContextId: EXECUTION };
-    const writer = buildAgentBundleEnvelopeV0(
+describe("M1 authenticated bundles and invocations", () => {
+  it("builds and verifies Writer, Auditor, and Reviser graphs", () => {
+    const writer = writerProducer();
+    expect(verifyAgentBundleEnvelopeV0(
+      writer.envelope,
+      writer.key,
+      auditSnapshot(),
+      WRITER_AUTHORITY,
+    )).toEqual(writer.envelope);
+    const auditor = auditorChain();
+    expect(verifyAgentBundleEnvelopeV0(
+      auditor.envelope,
+      auditor.key,
+      auditSnapshot(),
+      auditor.bundleAuthority,
+    )).toEqual(auditor.envelope);
+    const reviser = reviserChain();
+    expect(verifyAgentBundleEnvelopeV0(
+      reviser.envelope,
+      reviser.key,
+      auditSnapshot(),
+      reviser.authority,
+    )).toEqual(reviser.envelope);
+    expect(Object.isFrozen(reviser.envelope.payload.payload)).toBe(true);
+  });
+
+  it("binds standalone invocation authorization to exact envelope and execution key", () => {
+    const first = writerProducer(EXECUTION);
+    const second = writerProducer(OTHER_EXECUTION);
+    expect(first.invocation.invocationHash).toBe(second.invocation.invocationHash);
+    expect(verifyAgentInvocationV0(
+      first.invocation,
+      first.envelope,
+      first.key,
+      auditSnapshot(),
+      WRITER_AUTHORITY,
+    )).toEqual(first.invocation);
+    expectCode(() => verifyAgentInvocationV0(
+      first.invocation,
+      second.envelope,
+      second.key,
+      auditSnapshot(),
+      WRITER_AUTHORITY,
+    ), "CONTRACT_EDGE_MISMATCH");
+  });
+
+  it("requires Reviser authorities for invocation verification and rejects bundle replay", () => {
+    const reviser = reviserChain();
+    expect(verifyAgentInvocationV0(
+      reviser.invocation,
+      reviser.envelope,
+      reviser.key,
+      auditSnapshot(),
+      reviser.authority,
+    )).toEqual(reviser.invocation);
+    const other = reviserChain("另一份待修正文");
+    expectCode(() => verifyAgentInvocationV0(
+      reviser.invocation,
+      other.envelope,
+      other.key,
+      auditSnapshot(),
+      other.authority,
+    ), "CONTRACT_EDGE_MISMATCH");
+  });
+
+  it("hashes the complete route/template/tools payload and rejects nonempty tools", () => {
+    const writer = writerProducer();
+    expect(writer.invocation.invocationHash).toBe(
+      sha256CanonicalJson(writer.invocation.payload as unknown as JsonValue),
+    );
+    const tools = structuredClone(writer.invocation) as unknown as {
+      payload: { payload: { frozenToolCatalog: string[] } };
+    };
+    tools.payload.payload.frozenToolCatalog.push("read");
+    expectCode(() => verifyAgentInvocationV0(
+      tools,
+      writer.envelope,
+      writer.key,
+      auditSnapshot(),
+      WRITER_AUTHORITY,
+    ), "PROJECTION_PERIMETER_VIOLATION");
+  });
+
+  it("rejects machine prose, over-wide primitive arrays, mutable snapshots, and accessors", () => {
+    const context = proseContext();
+    context.proseAnchors[0]!.anchorId = "raw future secret: culprit is X";
+    expectCode(() => buildAgentBundleEnvelopeV0(
       "bundle-writer",
-      writerKey,
-      { targetAgent: "WRITER", payload: proseContext() },
+      { targetAgent: "WRITER", executionContextId: EXECUTION },
+      { targetAgent: "WRITER", payload: context },
       auditSnapshot(),
-    );
-    expect(verifyAgentBundleEnvelopeV0(writer, writerKey, auditSnapshot())).toEqual(writer);
-
-    const auditedDraft = boundDraft("审计正文", "AUDITOR");
-    const auditorKey = {
-      targetAgent: "AUDITOR" as const,
-      executionContextId: EXECUTION,
-      auditedDraftIdentityHash: auditedDraft.identityHash,
-    };
-    const auditor = buildAgentBundleEnvelopeV0(
-      "bundle-auditor",
-      auditorKey,
-      {
-        targetAgent: "AUDITOR",
-        payload: {
-          schemaVersion: "m1-v0",
-          proseContext: proseContext(),
-          auditedDraft,
-          auditOnlyProjections: [projection("AUDITOR")],
-        },
-      },
-      auditSnapshot(),
-    );
-    expect(verifyAgentBundleEnvelopeV0(auditor, auditorKey, auditSnapshot())).toEqual(auditor);
-    const auditorInvocation = buildAgentInvocationV0(
-      auditor,
-      auditorKey,
-      "auditor-v1",
-      "audit-route",
-      auditSnapshot(),
-    );
-    expect(
-      verifyAgentInvocationV0(
-        auditorInvocation.payload,
-        auditorInvocation.invocationHash,
-        auditSnapshot(),
-      ),
-    ).toEqual(auditorInvocation);
-
-    const targetDraft = boundDraft("待修正文", "PROSE_GENERATOR");
-    const taskSet = buildReviserTaskSetEnvelopeV0({
-      sourceIssueSetHash: HASH_A,
-      targetDraftIdentityHash: targetDraft.identityHash,
-      taskProjectorVersion: "projector-v1",
-      tasks: [{
-        taskId: "task-1",
-        sourceIssueId: "issue-1",
-        instruction: text("修正期限", "PROSE_GENERATOR"),
-        allowedEvidenceSpanIds: ["evidence-1"],
-      }],
-    });
-    const reviserKey = {
-      targetAgent: "REVISER" as const,
-      executionContextId: EXECUTION,
-      targetDraftIdentityHash: targetDraft.identityHash,
-      taskSetHash: taskSet.taskSetHash,
-    };
-    const reviser = buildAgentBundleEnvelopeV0(
-      "bundle-reviser",
-      reviserKey,
-      {
-        targetAgent: "REVISER",
-        payload: { schemaVersion: "m1-v0", proseContext: proseContext(), targetDraft, taskSet },
-      },
-      auditSnapshot(),
-    );
-    expect(verifyAgentBundleEnvelopeV0(reviser, reviserKey, auditSnapshot())).toEqual(reviser);
-    const reviserInvocation = buildAgentInvocationV0(
-      reviser,
-      reviserKey,
-      "reviser-v1",
-      "revise-route",
-      auditSnapshot(),
-    );
-    expect(
-      verifyAgentInvocationV0(
-        reviserInvocation.payload,
-        reviserInvocation.invocationHash,
-        auditSnapshot(),
-      ),
-    ).toEqual(reviserInvocation);
-    expect(Object.isFrozen(reviser)).toBe(true);
-    expect(Object.isFrozen(reviser.payload.payload)).toBe(true);
-  });
-
-  it("rejects envelope/payload/key disagreement and bundle hash drift", () => {
-    const key = { targetAgent: "WRITER" as const, executionContextId: EXECUTION };
-    const bundle = buildAgentBundleEnvelopeV0(
+      WRITER_AUTHORITY,
+    ), "PROJECTION_PERIMETER_VIOLATION");
+    const wide = proseContext() as unknown as Record<string, unknown>;
+    wide.styleRules = Array.from({ length: 10_001 }, () => "x");
+    expectCode(() => buildAgentBundleEnvelopeV0(
       "bundle-writer",
-      key,
+      { targetAgent: "WRITER", executionContextId: EXECUTION },
+      { targetAgent: "WRITER", payload: wide },
+      auditSnapshot(),
+      WRITER_AUTHORITY,
+    ), "PROJECTION_PERIMETER_VIOLATION");
+    expectCode(() => buildAgentBundleEnvelopeV0(
+      "bundle-writer",
+      { targetAgent: "WRITER", executionContextId: EXECUTION },
       { targetAgent: "WRITER", payload: proseContext() },
-      auditSnapshot(),
-    );
-    const targetDrift = structuredClone(bundle);
-    targetDrift.targetAgent = "AUDITOR";
-    expectCode(
-      () => verifyAgentBundleEnvelopeV0(targetDrift, key, auditSnapshot()),
-      "CONTRACT_EDGE_MISMATCH",
-    );
-    const hashDrift = structuredClone(bundle);
-    hashDrift.bundleHash = sha256Utf8("one-byte-drift");
-    expectCode(
-      () => verifyAgentBundleEnvelopeV0(hashDrift, key, auditSnapshot()),
-      "CONTEXT_HASH_MISMATCH",
-    );
-  });
-
-  it("rejects draft identity/content drift and Reviser task/key reuse", () => {
-    const draft = boundDraft("审计正文", "AUDITOR");
-    const key = {
-      targetAgent: "AUDITOR" as const,
-      executionContextId: EXECUTION,
-      auditedDraftIdentityHash: draft.identityHash,
-    };
-    const bundle = buildAgentBundleEnvelopeV0(
-      "bundle-auditor",
-      key,
-      {
-        targetAgent: "AUDITOR",
-        payload: {
-          schemaVersion: "m1-v0",
-          proseContext: proseContext(),
-          auditedDraft: draft,
-          auditOnlyProjections: [],
-        },
-      },
-      auditSnapshot(),
-    );
-    const drift = structuredClone(bundle);
-    drift.payload.payload.auditedDraft.content.text = "审计正文!";
-    drift.bundleHash = sha256CanonicalJson(drift.payload as unknown as JsonValue);
-    expectCode(
-      () => verifyAgentBundleEnvelopeV0(drift, key, auditSnapshot()),
-      "CONTEXT_HASH_MISMATCH",
-    );
-  });
-
-  it("fails closed on nested raw-text widening, mutable registry snapshots, and accessors", () => {
-    const payload = { targetAgent: "WRITER", payload: proseContext() } as Record<string, unknown>;
-    (payload.payload as Record<string, unknown>).rawSecret = "future secret";
-    expectCode(
-      () => buildAgentBundleEnvelopeV0(
-        "bundle-writer",
-        { targetAgent: "WRITER", executionContextId: EXECUTION },
-        payload,
-        auditSnapshot(),
-      ),
-      "PROJECTION_PERIMETER_VIOLATION",
-    );
-    expectCode(
-      () => buildAgentBundleEnvelopeV0(
-        "bundle-writer",
-        { targetAgent: "WRITER", executionContextId: EXECUTION },
-        { targetAgent: "WRITER", payload: proseContext() },
-        structuredClone(auditSnapshot()),
-      ),
-      "PROJECTION_PERIMETER_VIOLATION",
-    );
-
+      structuredClone(auditSnapshot()),
+      WRITER_AUTHORITY,
+    ), "PROJECTION_PERIMETER_VIOLATION");
     let accessed = false;
     const accessor = Object.defineProperty({}, "targetAgent", {
       enumerable: true,
-      get() {
-        accessed = true;
-        throw new Error("must not run");
-      },
+      get() { accessed = true; throw new Error("must not run"); },
     });
-    expectCode(
-      () => buildAgentBundleEnvelopeV0("bundle", accessor, {}, auditSnapshot()),
-      "INCOMPLETE_CONTEXT_CONTRACT",
-    );
+    expectCode(() => buildAgentBundleEnvelopeV0(
+      "bundle",
+      accessor,
+      {},
+      auditSnapshot(),
+      WRITER_AUTHORITY,
+    ), "INCOMPLETE_CONTEXT_CONTRACT");
     expect(accessed).toBe(false);
-  });
-});
-
-describe("M1 formal invocations", () => {
-  it("hashes the complete discriminated route/template/tools payload and deep-freezes it", () => {
-    const key = { targetAgent: "WRITER" as const, executionContextId: EXECUTION };
-    const bundle = buildAgentBundleEnvelopeV0(
-      "bundle-writer",
-      key,
-      { targetAgent: "WRITER", payload: proseContext() },
-      auditSnapshot(),
-    );
-    const first = buildAgentInvocationV0(bundle, key, "writer-v1", "route-a", auditSnapshot());
-    const routeDrift = buildAgentInvocationV0(bundle, key, "writer-v1", "route-b", auditSnapshot());
-    const templateDrift = buildAgentInvocationV0(bundle, key, "writer-v2", "route-a", auditSnapshot());
-    expect(first.invocationHash).not.toBe(routeDrift.invocationHash);
-    expect(first.invocationHash).not.toBe(templateDrift.invocationHash);
-    expect(first.invocationHash).toBe(
-      sha256CanonicalJson(first.payload as unknown as JsonValue),
-    );
-    expect(Object.isFrozen(first)).toBe(true);
-    expect(Object.isFrozen(first.payload.payload.frozenToolCatalog)).toBe(true);
-  });
-
-  it("rejects nonempty tools and one-byte invocation hash drift", () => {
-    const key = { targetAgent: "WRITER" as const, executionContextId: EXECUTION };
-    const bundle = buildAgentBundleEnvelopeV0(
-      "bundle-writer",
-      key,
-      { targetAgent: "WRITER", payload: proseContext() },
-      auditSnapshot(),
-    );
-    const built = buildAgentInvocationV0(bundle, key, "writer-v1", "route-a", auditSnapshot());
-    const tools = structuredClone(built.payload) as unknown as {
-      payload: { frozenToolCatalog: string[] };
-    };
-    tools.payload.frozenToolCatalog.push("read");
-    expectCode(
-      () => verifyAgentInvocationV0(tools, built.invocationHash, auditSnapshot()),
-      "PROJECTION_PERIMETER_VIOLATION",
-    );
-    expectCode(
-      () => verifyAgentInvocationV0(built.payload, sha256Utf8("drift"), auditSnapshot()),
-      "CONTEXT_HASH_MISMATCH",
-    );
-  });
-
-  it("returns a fresh immutable parsed value", () => {
-    const key = { targetAgent: "WRITER" as const, executionContextId: EXECUTION };
-    const bundle = buildAgentBundleEnvelopeV0(
-      "bundle-writer",
-      key,
-      { targetAgent: "WRITER", payload: proseContext() },
-      auditSnapshot(),
-    );
-    const built = buildAgentInvocationV0(bundle, key, "writer-v1", "route-a", auditSnapshot());
-    const raw = structuredClone(built.payload) as AgentInvocationPayload;
-    const verified = verifyAgentInvocationV0(raw, built.invocationHash, auditSnapshot());
-    expect(verified.payload).not.toBe(raw);
-    expect(verified.payload).toEqual(raw);
-    expect(Object.isFrozen(verified.payload)).toBe(true);
   });
 });

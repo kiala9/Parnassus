@@ -18,8 +18,139 @@ import {
 } from "./milestone1-projection-perimeter.js";
 import { LengthContractSchema, Sha256Schema } from "./writer-context-contract.js";
 
-const NonBlankStringSchema = z.string().refine((value) => value.trim().length > 0, {
-  message: "Expected a non-blank string",
+export const OPAQUE_MACHINE_TOKEN_MAX_LENGTH = 256;
+export const OpaqueMachineTokenSchema = z
+  .string()
+  .min(1)
+  .max(OPAQUE_MACHINE_TOKEN_MAX_LENGTH)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:@/+~-]*$/, {
+    message: "Expected a bounded opaque ASCII machine token",
+  });
+
+const NonBlankStringSchema = OpaqueMachineTokenSchema;
+
+function addOpaqueMachineStringIssues(
+  value: unknown,
+  ctx: z.RefinementCtx,
+  path: (string | number)[] = [],
+): void {
+  if (typeof value === "string") {
+    if (!OpaqueMachineTokenSchema.safeParse(value).success) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Machine string leaves must be bounded opaque ASCII tokens",
+        path,
+      });
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => addOpaqueMachineStringIssues(entry, ctx, [...path, index]));
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  const projectedText = record.targetAudience === "PROSE_GENERATOR" || record.targetAudience === "AUDITOR";
+  for (const [key, entry] of Object.entries(record)) {
+    if (projectedText && key === "text") continue;
+    addOpaqueMachineStringIssues(entry, ctx, [...path, key]);
+  }
+}
+
+function exactPlainStructure(left: unknown, right: unknown): boolean {
+  type Pair = readonly [unknown, unknown];
+  const stack: Pair[] = [[left, right]];
+  const seen = new WeakMap<object, WeakSet<object>>();
+  while (stack.length > 0) {
+    const [a, b] = stack.pop()!;
+    if (Object.is(a, b)) continue;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    const paired = seen.get(a);
+    if (paired?.has(b)) continue;
+    if (paired === undefined) seen.set(a, new WeakSet([b]));
+    else paired.add(b);
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const aKeys = Reflect.ownKeys(a);
+    const bKeys = Reflect.ownKeys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    const bKeySet = new Set(bKeys);
+    for (const key of aKeys) {
+      if (typeof key !== "string" || !bKeySet.has(key)) return false;
+      const aDescriptor = Object.getOwnPropertyDescriptor(a, key);
+      const bDescriptor = Object.getOwnPropertyDescriptor(b, key);
+      if (Array.isArray(a) && Array.isArray(b) && key === "length") {
+        if (
+          aDescriptor === undefined || bDescriptor === undefined ||
+          !("value" in aDescriptor) || !("value" in bDescriptor) ||
+          aDescriptor.value !== bDescriptor.value
+        ) return false;
+        continue;
+      }
+      if (
+        aDescriptor === undefined || bDescriptor === undefined ||
+        !("value" in aDescriptor) || !("value" in bDescriptor) ||
+        !aDescriptor.enumerable || !bDescriptor.enumerable
+      ) return false;
+      stack.push([aDescriptor.value, bDescriptor.value]);
+    }
+  }
+  return true;
+}
+
+function isDescriptorSafePlainData(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  const seen = new Set<object>();
+  let entries = 0;
+  try {
+    while (stack.length > 0) {
+      const current = stack.pop();
+      entries += 1;
+      if (entries > 50_000) return false;
+      if (
+        current === null || typeof current === "string" || typeof current === "boolean" ||
+        (typeof current === "number" && Number.isFinite(current))
+      ) continue;
+      if (typeof current !== "object" || seen.has(current)) return false;
+      seen.add(current);
+      const prototype = Object.getPrototypeOf(current);
+      if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) return false;
+      const keys = Reflect.ownKeys(current);
+      if (keys.length > 10_000) return false;
+      for (const key of keys) {
+        if (Array.isArray(current) && key === "length") continue;
+        if (typeof key !== "string") return false;
+        const descriptor = Object.getOwnPropertyDescriptor(current, key);
+        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) return false;
+        stack.push(descriptor.value);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const StrictLegacyAuditIssueSchema = AuditIssueSchema.strict();
+const ExactAuditIssueSchema = z.unknown().transform((input, ctx) => {
+  if (!isDescriptorSafePlainData(input)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Audit issue must be descriptor-safe plain data" });
+    return z.NEVER;
+  }
+  let parsed: ReturnType<typeof StrictLegacyAuditIssueSchema.safeParse>;
+  try {
+    parsed = StrictLegacyAuditIssueSchema.safeParse(input);
+  } catch {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Audit issue could not be safely parsed" });
+    return z.NEVER;
+  }
+  if (!parsed.success || !exactPlainStructure(input, parsed.data)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Audit issue must already have the exact recursive legacy shape",
+    });
+    return z.NEVER;
+  }
+  return parsed.data;
 });
 
 function duplicateIndexes(values: readonly string[]): number[] {
@@ -216,6 +347,7 @@ export const ProseGeneratorContextPayloadSchema: z.ZodType<ProseGeneratorContext
   })
   .strict()
   .superRefine((payload, ctx) => {
+    addOpaqueMachineStringIssues(payload, ctx);
     addDuplicateIdIssues(payload.proseAnchors, (anchor) => anchor.anchorId, "anchorId", ctx);
     addDuplicateIdIssues(
       payload.optionalEnrichment,
@@ -378,16 +510,16 @@ export const AuditIssueSetPayloadSchema = z
     auditorAgentContextId: Sha256Schema,
     auditorInvocationHash: Sha256Schema,
     auditorBundleHash: Sha256Schema,
-    issues: z.array(AuditIssueSchema.strict()),
+    issues: z.array(ExactAuditIssueSchema),
   })
   .strict()
   .superRefine((payload, ctx) => {
     addDuplicateIdIssues(payload.issues, (issue) => issue.id, "id", ctx);
     payload.issues.forEach((issue, index) => {
-      if (issue.id.trim().length === 0) {
+      if (!OpaqueMachineTokenSchema.safeParse(issue.id).success) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Issue IDs must be non-blank",
+          message: "Issue IDs must be bounded opaque ASCII tokens",
           path: ["issues", index, "id"],
         });
       }
@@ -427,6 +559,7 @@ export const ReviserBundlePayloadSchema = z
   })
   .strict()
   .superRefine((payload, ctx) => {
+    addOpaqueMachineStringIssues(payload, ctx);
     const policyHash = payload.proseContext.projectionPolicyHash;
     if (payload.targetDraft.content.projectionPolicyHash !== policyHash) {
       ctx.addIssue({
@@ -456,6 +589,7 @@ export const AuditorBundlePayloadSchema = z
   })
   .strict()
   .superRefine((payload, ctx) => {
+    addOpaqueMachineStringIssues(payload, ctx);
     if (
       payload.auditedDraft.content.projectionPolicyHash !==
       payload.proseContext.projectionPolicyHash
