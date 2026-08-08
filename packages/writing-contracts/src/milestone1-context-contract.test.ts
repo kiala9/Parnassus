@@ -542,6 +542,174 @@ describe("canonical fact and rule inputs", () => {
     ).toBe(true);
   });
 
+  it("normalizes nested TEST exactly like direct FactTest parsing", () => {
+    const rawTest = {
+      subject: { kind: "ENTITY" as const, entityId: "  entity-1  " },
+      predicateSchemaId: "  predicate-1  ",
+      predicateSchemaVersion: 0,
+      operator: "EQ" as const,
+      expected: "value",
+    };
+    const direct = FactTestSchema.parse(rawTest);
+    const nested = RuleExprSchema.parse({ kind: "TEST", test: rawTest });
+    expect(nested).toEqual({ kind: "TEST", test: direct });
+    if (nested.kind === "TEST") {
+      expect(nested.test).not.toBe(rawTest);
+      expect(nested.test.subject).not.toBe(rawTest.subject);
+    }
+  });
+
+  it("rebuilds and normalizes every composite shape without changing order", () => {
+    const rawTest = (id: string) => ({
+      kind: "TEST" as const,
+      test: {
+        subject: { kind: "ENTITY" as const, entityId: `  entity-${id}  ` },
+        predicateSchemaId: `  predicate-${id}  `,
+        predicateSchemaVersion: 0,
+        operator: "EXISTS" as const,
+      },
+    });
+    const source = {
+      kind: "IMPLIES" as const,
+      if: {
+        kind: "ALL" as const,
+        items: [rawTest("a"), { kind: "NOT" as const, item: rawTest("b") }],
+      },
+      then: { kind: "ANY" as const, items: [rawTest("c"), rawTest("d")] },
+    };
+    const parsed = RuleExprSchema.parse(source);
+    expect(parsed).toEqual({
+      kind: "IMPLIES",
+      if: {
+        kind: "ALL",
+        items: [
+          {
+            kind: "TEST",
+            test: {
+              subject: { kind: "ENTITY", entityId: "entity-a" },
+              predicateSchemaId: "predicate-a",
+              predicateSchemaVersion: 0,
+              operator: "EXISTS",
+            },
+          },
+          {
+            kind: "NOT",
+            item: {
+              kind: "TEST",
+              test: {
+                subject: { kind: "ENTITY", entityId: "entity-b" },
+                predicateSchemaId: "predicate-b",
+                predicateSchemaVersion: 0,
+                operator: "EXISTS",
+              },
+            },
+          },
+        ],
+      },
+      then: {
+        kind: "ANY",
+        items: [
+          {
+            kind: "TEST",
+            test: {
+              subject: { kind: "ENTITY", entityId: "entity-c" },
+              predicateSchemaId: "predicate-c",
+              predicateSchemaVersion: 0,
+              operator: "EXISTS",
+            },
+          },
+          {
+            kind: "TEST",
+            test: {
+              subject: { kind: "ENTITY", entityId: "entity-d" },
+              predicateSchemaId: "predicate-d",
+              predicateSchemaVersion: 0,
+              operator: "EXISTS",
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("returns a structural clone unaffected by later source mutation", () => {
+    const source = {
+      kind: "ALL" as const,
+      items: [
+        {
+          kind: "NOT" as const,
+          item: {
+            kind: "TEST" as const,
+            test: {
+              subject: { kind: "ENTITY" as const, entityId: "  entity-1  " },
+              predicateSchemaId: "  predicate-1  ",
+              predicateSchemaVersion: 0,
+              operator: "EXISTS" as const,
+            },
+          },
+        },
+      ],
+    };
+    const parsed = RuleExprSchema.parse(source);
+    source.items.push({
+      kind: "NOT",
+      item: {
+        kind: "TEST",
+        test: {
+          subject: { kind: "ENTITY", entityId: "entity-2" },
+          predicateSchemaId: "predicate-2",
+          predicateSchemaVersion: 0,
+          operator: "EXISTS",
+        },
+      },
+    });
+    source.items[0]!.item.test.predicateSchemaId = "mutated";
+    expect(parsed).toEqual({
+      kind: "ALL",
+      items: [
+        {
+          kind: "NOT",
+          item: {
+            kind: "TEST",
+            test: {
+              subject: { kind: "ENTITY", entityId: "entity-1" },
+              predicateSchemaId: "predicate-1",
+              predicateSchemaVersion: 0,
+              operator: "EXISTS",
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("normalizes RuleExpr when parsing a RuleAtom", () => {
+    const parsed = RuleAtomSchema.parse({
+      ruleId: "rule-1",
+      expression: {
+        kind: "TEST",
+        test: {
+          subject: { kind: "ROLE", roleId: "  wielder  " },
+          predicateSchemaId: "  ownership  ",
+          predicateSchemaVersion: 0,
+          operator: "EXISTS",
+        },
+      },
+      sourceSpanId: "span-1",
+      editorialRevision: 0,
+      enforcement: "CONSTRAINT",
+    });
+    expect(parsed.expression).toEqual({
+      kind: "TEST",
+      test: {
+        subject: { kind: "ROLE", roleId: "wielder" },
+        predicateSchemaId: "ownership",
+        predicateSchemaVersion: 0,
+        operator: "EXISTS",
+      },
+    });
+  });
+
   it("rejects cyclic and over-depth RuleExpr inputs without throwing", () => {
     const cyclic: { kind: "NOT"; item?: unknown } = { kind: "NOT" };
     cyclic.item = cyclic;

@@ -657,40 +657,74 @@ function readStrictDataArray(input: unknown): unknown[] | undefined {
   return result;
 }
 
-function isStrictFactTestInput(input: unknown): input is FactTest {
+function parseStrictFactTestInput(input: unknown): FactTest | undefined {
   const record = readStrictDataObject(
     input,
     ["subject", "predicateSchemaId", "predicateSchemaVersion", "operator"],
     ["expected"],
   );
-  if (record === undefined) return false;
+  if (record === undefined) return undefined;
   const subjectKindRecord = readStrictDataObject(record.subject, ["kind"], [
     "entityId",
     "roleId",
   ]);
-  if (subjectKindRecord === undefined) return false;
+  if (subjectKindRecord === undefined) return undefined;
   const subject =
     subjectKindRecord.kind === "ENTITY"
       ? readStrictDataObject(record.subject, ["kind", "entityId"])
       : subjectKindRecord.kind === "ROLE"
         ? readStrictDataObject(record.subject, ["kind", "roleId"])
         : undefined;
-  if (subject === undefined) return false;
+  if (subject === undefined) return undefined;
   const safeCandidate: Record<string, unknown> = { ...record, subject };
-  return FactTestSchema.safeParse(safeCandidate).success;
+  const parsed = FactTestSchema.safeParse(safeCandidate);
+  return parsed.success ? parsed.data : undefined;
 }
 
-function isStrictRuleExpr(input: unknown): input is RuleExpr {
-  type Frame = { node: unknown; depth: number; exit: boolean };
-  const stack: Frame[] = [{ node: input, depth: 1, exit: false }];
+function parseStrictRuleExpr(input: unknown): RuleExpr | undefined {
+  type PendingNode =
+    | { source: object; kind: "TEST"; test: FactTest }
+    | { source: object; kind: "ALL" | "ANY"; children: object[] }
+    | { source: object; kind: "NOT"; child: object }
+    | { source: object; kind: "IMPLIES"; ifChild: object; thenChild: object };
+  type Frame =
+    | { phase: "ENTER"; node: unknown; depth: number }
+    | { phase: "EXIT"; pending: PendingNode };
+  const stack: Frame[] = [{ phase: "ENTER", node: input, depth: 1 }];
   const active = new Set<object>();
+  const rebuilt = new Map<object, RuleExpr>();
   let nodeCount = 0;
 
   try {
     while (stack.length > 0) {
       const frame = stack.pop()!;
-      if (frame.exit) {
-        active.delete(frame.node as object);
+      if (frame.phase === "EXIT") {
+        const pending = frame.pending;
+        let result: RuleExpr;
+        if (pending.kind === "TEST") {
+          result = { kind: "TEST", test: pending.test };
+        } else if (pending.kind === "ALL" || pending.kind === "ANY") {
+          const items: RuleExpr[] = [];
+          for (const child of pending.children) {
+            const parsedChild = rebuilt.get(child);
+            if (parsedChild === undefined) return undefined;
+            items.push(parsedChild);
+          }
+          result = { kind: pending.kind, items };
+        } else if (pending.kind === "NOT") {
+          const item = rebuilt.get(pending.child);
+          if (item === undefined) return undefined;
+          result = { kind: "NOT", item };
+        } else if (pending.kind === "IMPLIES") {
+          const ifExpr = rebuilt.get(pending.ifChild);
+          const thenExpr = rebuilt.get(pending.thenChild);
+          if (ifExpr === undefined || thenExpr === undefined) return undefined;
+          result = { kind: "IMPLIES", if: ifExpr, then: thenExpr };
+        } else {
+          return undefined;
+        }
+        rebuilt.set(pending.source, result);
+        active.delete(pending.source);
         continue;
       }
       if (
@@ -698,11 +732,10 @@ function isStrictRuleExpr(input: unknown): input is RuleExpr {
         frame.node === null ||
         typeof frame.node !== "object" ||
         active.has(frame.node)
-      ) return false;
+      ) return undefined;
       nodeCount += 1;
-      if (nodeCount > RULE_EXPR_MAX_NODES) return false;
+      if (nodeCount > RULE_EXPR_MAX_NODES) return undefined;
       active.add(frame.node);
-      stack.push({ ...frame, exit: true });
 
       const kindOnly = readStrictDataObject(frame.node, ["kind"], [
         "test",
@@ -711,41 +744,101 @@ function isStrictRuleExpr(input: unknown): input is RuleExpr {
         "if",
         "then",
       ]);
-      if (kindOnly === undefined) return false;
+      if (kindOnly === undefined) return undefined;
       if (kindOnly.kind === "TEST") {
         const record = readStrictDataObject(frame.node, ["kind", "test"]);
-        if (record === undefined || !isStrictFactTestInput(record.test)) return false;
+        const test =
+          record === undefined ? undefined : parseStrictFactTestInput(record.test);
+        if (test === undefined) return undefined;
+        stack.push({
+          phase: "EXIT",
+          pending: { source: frame.node, kind: "TEST", test },
+        });
       } else if (kindOnly.kind === "ALL" || kindOnly.kind === "ANY") {
         const record = readStrictDataObject(frame.node, ["kind", "items"]);
         const items = record === undefined ? undefined : readStrictDataArray(record.items);
-        if (items === undefined) return false;
+        if (
+          items === undefined ||
+          items.some((item) => item === null || typeof item !== "object")
+        ) return undefined;
+        const children = items as object[];
+        stack.push({
+          phase: "EXIT",
+          pending: { source: frame.node, kind: kindOnly.kind, children },
+        });
         for (let index = items.length - 1; index >= 0; index -= 1) {
-          stack.push({ node: items[index], depth: frame.depth + 1, exit: false });
+          stack.push({
+            phase: "ENTER",
+            node: items[index],
+            depth: frame.depth + 1,
+          });
         }
       } else if (kindOnly.kind === "NOT") {
         const record = readStrictDataObject(frame.node, ["kind", "item"]);
-        if (record === undefined) return false;
-        stack.push({ node: record.item, depth: frame.depth + 1, exit: false });
+        if (
+          record === undefined ||
+          record.item === null ||
+          typeof record.item !== "object"
+        ) return undefined;
+        stack.push({
+          phase: "EXIT",
+          pending: { source: frame.node, kind: "NOT", child: record.item },
+        });
+        stack.push({
+          phase: "ENTER",
+          node: record.item,
+          depth: frame.depth + 1,
+        });
       } else if (kindOnly.kind === "IMPLIES") {
         const record = readStrictDataObject(frame.node, ["kind", "if", "then"]);
-        if (record === undefined) return false;
-        stack.push({ node: record.then, depth: frame.depth + 1, exit: false });
-        stack.push({ node: record.if, depth: frame.depth + 1, exit: false });
+        if (
+          record === undefined ||
+          record.if === null ||
+          typeof record.if !== "object" ||
+          record.then === null ||
+          typeof record.then !== "object"
+        ) return undefined;
+        stack.push({
+          phase: "EXIT",
+          pending: {
+            source: frame.node,
+            kind: "IMPLIES",
+            ifChild: record.if,
+            thenChild: record.then,
+          },
+        });
+        stack.push({
+          phase: "ENTER",
+          node: record.then,
+          depth: frame.depth + 1,
+        });
+        stack.push({
+          phase: "ENTER",
+          node: record.if,
+          depth: frame.depth + 1,
+        });
       } else {
-        return false;
+        return undefined;
       }
     }
-    return true;
+    return input !== null && typeof input === "object"
+      ? rebuilt.get(input)
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-export const RuleExprSchema: z.ZodType<RuleExpr> = z.custom<RuleExpr>(
-  isStrictRuleExpr,
-  {
-    message: `RuleExpr must be strict, acyclic, and within ${RULE_EXPR_MAX_DEPTH} depth/${RULE_EXPR_MAX_NODES} nodes`,
-    params: { contractCode: "UNSUPPORTED_CANON_CONSTRAINT" },
+export const RuleExprSchema: z.ZodType<RuleExpr> = z.unknown().transform(
+  (input, ctx): RuleExpr => {
+    const parsed = parseStrictRuleExpr(input);
+    if (parsed !== undefined) return parsed;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `RuleExpr must be strict, acyclic, and within ${RULE_EXPR_MAX_DEPTH} depth/${RULE_EXPR_MAX_NODES} nodes`,
+      params: { contractCode: "UNSUPPORTED_CANON_CONSTRAINT" },
+    });
+    return z.NEVER;
   },
 );
 
