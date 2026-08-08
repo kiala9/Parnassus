@@ -498,6 +498,9 @@ function verifyStoreCasOutcome(
     return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle store returned an invalid CAS outcome");
   }
   const current = verifiedAgentBundleBlob(cloned.current);
+  if (current.bundleHash !== expectedBlob.bundleHash) {
+    fail("CONTRACT_EDGE_MISMATCH", "Agent bundle CAS outcome is keyed by a different hash");
+  }
   const exactContent = canonicalInput(current, "agent bundle CAS current content") ===
     canonicalInput(expectedBlob, "agent bundle CAS expected content");
   if (exactContent) {

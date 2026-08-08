@@ -588,9 +588,9 @@ describe("execution CAS interfaces", () => {
     });
   });
 
-  it("normalizes the complete backend CAS status/content matrix", () => {
+  it("normalizes same-key outcomes and rejects wrong-key or forged backend values", () => {
     const submitted = bundleFixture("matrix-submitted").blob;
-    const divergent = bundleFixture("matrix-divergent", "不同场景").blob;
+    const wrongKey = bundleFixture("matrix-wrong-key", "不同场景").blob;
     const forged = clone(submitted);
     forged.payload.payload.chapter.writerObjective.text = "伪造内容";
     const statuses = ["APPLIED", "IDEMPOTENT", "CONFLICT"] as const;
@@ -604,14 +604,14 @@ describe("execution CAS interfaces", () => {
         backendStatus === "APPLIED" ? "APPLIED" : "IDEMPOTENT",
       );
 
-      const divergentStore = new AgentBundleStoreBoundaryV0({
+      const wrongKeyStore = new AgentBundleStoreBoundaryV0({
         read: () => ({ state: "ABSENT" }),
-        compareAndSetAbsent: () => ({ status: backendStatus, current: clone(divergent) }),
+        compareAndSetAbsent: () => ({ status: backendStatus, current: clone(wrongKey) }),
       });
-      expect(divergentStore.compareAndSetAbsent(submitted)).toEqual({
-        status: "CONFLICT",
-        current: divergent,
-      });
+      expectCode(
+        () => wrongKeyStore.compareAndSetAbsent(submitted),
+        "CONTRACT_EDGE_MISMATCH",
+      );
 
       const forgedStore = new AgentBundleStoreBoundaryV0({
         read: () => ({ state: "ABSENT" }),
