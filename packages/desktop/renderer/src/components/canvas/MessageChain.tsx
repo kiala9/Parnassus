@@ -23,6 +23,8 @@ export interface MessageChainProps {
   segments: ChainSegment[]
   /** The whole assistant message is still streaming. */
   isPending: boolean
+  /** The full message tail is currently a thinking/tool segment. */
+  isActive?: boolean
   /** A text segment with actual content has arrived in the message. */
   hasTextContent: boolean
   onResolveToolCall?:
@@ -45,6 +47,23 @@ function GlyphCheck() {
       aria-hidden="true"
     >
       <path d="M20 6 9 17l-5-5" />
+    </svg>
+  )
+}
+
+function GlyphFailure() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.4}
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M6 6l12 12M18 6 6 18" />
     </svg>
   )
 }
@@ -115,12 +134,12 @@ function ChainToolRow({
     return (
       <li className={cls} data-kind="tool" {...(failed ? { 'data-failed': 'true' } : {})}>
         <div className="tl-head">
-          <span className={`tl-glyph${busy ? '' : ' ok'}`}>
-            {busy ? <span className="spin" /> : <GlyphCheck />}
+          <span className={`tl-glyph${busy ? '' : failed ? ' fail' : ' ok'}`}>
+            {busy ? <span className="spin" /> : failed ? <GlyphFailure /> : <GlyphCheck />}
           </span>
           <span className="tl-title">{seg.summary}</span>
-          <span className={`card-badge card-badge--${busy ? 'info' : 'neutral'}`}>
-            {busy ? '读取中' : '已读取'}
+          <span className={`card-badge card-badge--${busy ? 'info' : failed ? 'fail' : 'neutral'}`}>
+            {busy ? '读取中' : failed ? '读取中断' : '已读取'}
           </span>
         </div>
       </li>
@@ -130,9 +149,9 @@ function ChainToolRow({
   // Planner / oracle in flight or archived → their film cards; consent
   // (pending) and declined stay on the fully interactive ToolCallCard.
   let card: ReactNode
-  if (seg.agent === 'planner' && (seg.state === 'running' || seg.state === 'done')) {
+  if (!failed && seg.agent === 'planner' && (seg.state === 'running' || seg.state === 'done')) {
     card = <PlannerFilmCard segment={seg} />
-  } else if (seg.agent === 'oracle' && (seg.state === 'running' || seg.state === 'done')) {
+  } else if (!failed && seg.agent === 'oracle' && (seg.state === 'running' || seg.state === 'done')) {
     card = <OracleCard segment={seg} />
   } else {
     card = (
@@ -160,6 +179,7 @@ function ChainToolRow({
 export function MessageChain({
   segments,
   isPending,
+  isActive,
   hasTextContent,
   onResolveToolCall,
 }: MessageChainProps) {
@@ -168,6 +188,7 @@ export function MessageChain({
 
   // Graceful absence: no chain segments → no chain block (no-reasoning case).
   if (segments.length === 0) return null
+  const chainActive = isActive ?? isPending
 
   const thinkingSegs = segments.filter(
     (s): s is Extract<ChainSegment, { kind: 'thinking' }> => s.kind === 'thinking',
@@ -189,7 +210,7 @@ export function MessageChain({
 
   // ── Accordion chrome wording ──────────────────────────────────────────
   const last = segments[segments.length - 1]
-  const title = isPending && last ? streamingTitle(last) : null
+  const title = chainActive && last ? streamingTitle(last) : null
   const doneTitle = () => {
     const parts: string[] = []
     if (thinkingSegs.length > 0) parts.push('已思考')
@@ -202,7 +223,7 @@ export function MessageChain({
   const subParts: string[] = []
   if (thinkingSegs.length > 0) {
     subParts.push(
-      isPending
+      chainActive
         ? `已思考 ${thinkChars} 字`
         : thinkingSegs.length > 1
           ? `思考 ${thinkingSegs.length} 段 · ${thinkChars} 字`
@@ -210,17 +231,17 @@ export function MessageChain({
     )
   }
   if (toolSegs.length > 0) subParts.push(`${toolSegs.length} 步工具调用`)
-  if (isPending) subParts.push('仍在继续')
+  if (chainActive) subParts.push('仍在继续')
 
   return (
-    <section className="chain" data-open={open} {...(isPending ? { 'data-active': 'true' } : {})}>
+    <section className="chain" data-open={open} {...(chainActive ? { 'data-active': 'true' } : {})}>
       <button
         type="button"
         className="chain-head"
         aria-expanded={open}
         onClick={() => setManualOpen(!open)}
       >
-        <span className={`chain-title${isPending && !consentPending ? ' shimmer' : ''}`}>{headTitle}</span>
+        <span className={`chain-title${chainActive && !consentPending ? ' shimmer' : ''}`}>{headTitle}</span>
         <span className="chain-sub">{subParts.join(' · ')}</span>
         <span className="chain-chevron" aria-hidden="true">
           <IconChevronRight size={12} />
@@ -231,7 +252,7 @@ export function MessageChain({
           <ol className="chain-timeline">
             {segments.map((seg, i) => {
               const active =
-                isPending &&
+                chainActive &&
                 i === segments.length - 1 &&
                 !(seg.kind === 'toolCall' && seg.state === 'pending')
               return seg.kind === 'thinking' ? (

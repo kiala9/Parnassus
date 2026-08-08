@@ -81,8 +81,24 @@ export async function streamWithStallGuard(
     onTextDelta: (d) => { arm(); callbacks.onTextDelta?.(d) },
     onThinkingDelta: (d) => { arm(); callbacks.onThinkingDelta?.(d) },
     onToolCall: (call) => { arm(); callbacks.onToolCall?.(call) },
-    // A rollback means a bounded backoff + retry follows — still activity.
-    onAttemptRollback: (info) => { arm(); callbacks.onAttemptRollback?.(info) },
+    ...(callbacks.onToolCallDelta
+      ? {
+          onToolCallDelta: (event) => {
+            arm()
+            callbacks.onToolCallDelta?.(event)
+          },
+        }
+      : {}),
+    // Do not manufacture a rollback callback: pi-runner treats its presence as
+    // proof that the caller can actually remove attempt-local thinking.
+    ...(callbacks.onAttemptRollback
+      ? {
+          onAttemptRollback: (info) => {
+            arm()
+            callbacks.onAttemptRollback?.(info)
+          },
+        }
+      : {}),
   }
   arm()
   const streamPromise = runtime.stream({ ...request, signal: composed }, wrapped)

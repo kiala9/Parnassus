@@ -71,6 +71,14 @@ describe('PM-4 read tools', () => {
     expect(search.agent).toBe('orchestrator')
     expect(search.summary).toContain('黑衣人')
   })
+
+  it('caps searchChapters limit in the public tool schema', () => {
+    const search = READ_TOOLS.find((tool) => tool.name === 'searchChapters')
+    const properties = (search?.parameters as {
+      properties?: { limit?: { minimum?: number; maximum?: number } }
+    } | undefined)?.properties
+    expect(properties?.limit).toMatchObject({ minimum: 1, maximum: 20 })
+  })
 })
 
 it("PM-5a: recordDecision is consent-gated, getRecentDecisions is read", () => {

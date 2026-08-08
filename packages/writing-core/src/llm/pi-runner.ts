@@ -1049,8 +1049,8 @@ export async function executeStreamWithInstrumentation(
 
     attempts: for (;;) {
       // Ship 5 layer-1: PER-ATTEMPT delivery boundary (fresh per attempt). A
-      // retry re-streams from scratch, so any TEXT token or COMPLETED tool
-      // call that already reached live consumers keeps the attempt
+      // retry re-streams from scratch, so any TEXT token or PARTIAL/COMPLETED
+      // tool call that already reached live consumers keeps the attempt
       // fail-closed (double-delivery / side-effect guard). Thinking deltas
       // are delivered live too (P5-3 shipped UX — deliberately no
       // buffer-then-flush), but a thinking-only attempt dying on a
@@ -1058,6 +1058,7 @@ export async function executeStreamWithInstrumentation(
       // signal and retried (THINKING_ONLY_STREAM_MAX_ATTEMPTS cap).
       let attemptTextDelivered = false
       let attemptThinkingDelivered = false
+      let attemptToolCallPartialDelivered = false
       let attemptToolCallCompleted = false
       watch.start()
       emitLlmHealth(bus, req, watch, 'connecting')
@@ -1123,8 +1124,8 @@ export async function executeStreamWithInstrumentation(
                 watch.outputActivity()
               }
               text += event.delta
-              callbacks.onTextDelta?.(event.delta)
               attemptTextDelivered = true
+              callbacks.onTextDelta?.(event.delta)
               if (
                 !terminalSentinelSeen
                 && terminalSentinel !== undefined
@@ -1142,8 +1143,8 @@ export async function executeStreamWithInstrumentation(
                 watch.outputActivity()
               }
               thinking += event.delta
-              callbacks.onThinkingDelta?.(event.delta)
               attemptThinkingDelivered = true
+              callbacks.onThinkingDelta?.(event.delta)
               throwIfAborted(req.signal)
               break
             }
@@ -1175,6 +1176,10 @@ export async function executeStreamWithInstrumentation(
                   && !Array.isArray(rawArgs)
                     ? (rawArgs as Record<string, unknown>)
                     : undefined
+                // Mark delivery before invoking the callback. A consumer may
+                // persist/broadcast successfully and then throw; that attempt
+                // is still externally visible and must never be replayed.
+                attemptToolCallPartialDelivered = true
                 callbacks.onToolCallDelta({
                   toolName,
                   partialArgs,
@@ -1194,8 +1199,8 @@ export async function executeStreamWithInstrumentation(
               break
             }
             case 'toolcall_end': {
-              callbacks.onToolCall?.(event.toolCall)
               attemptToolCallCompleted = true
+              callbacks.onToolCall?.(event.toolCall)
               break
             }
             case 'done': {
@@ -1242,7 +1247,11 @@ export async function executeStreamWithInstrumentation(
           })
           throw err
         }
-        if (attemptTextDelivered || attemptToolCallCompleted) {
+        if (
+          attemptTextDelivered
+          || attemptToolCallPartialDelivered
+          || attemptToolCallCompleted
+        ) {
           failTyped()
         }
         if (attemptThinkingDelivered) {
@@ -1250,13 +1259,16 @@ export async function executeStreamWithInstrumentation(
           // transient-classified error within the attempt cap — anything else
           // keeps the pre-Ship-5 typed-failure behavior (fail-closed). The
           // attempt's thinking was streamed live, so the retry is preceded by
-          // an explicit rollback signal; consumers that don't handle it keep
-          // today's behavior (the retried attempt's thinking just appends).
-          const eligible =
-            classifyFailure(err) === 'transient'
-            && watch.snapshot().attempt < THINKING_ONLY_STREAM_MAX_ATTEMPTS
-          if (!eligible) failTyped()
-          callbacks.onAttemptRollback?.({
+          // an explicit rollback signal. Consumers that cannot roll back must
+          // fail closed instead of persisting duplicate thinking.
+          const rollbackAttempt = callbacks.onAttemptRollback ?? failTyped()
+          if (
+            classifyFailure(err) !== 'transient'
+            || watch.snapshot().attempt >= THINKING_ONLY_STREAM_MAX_ATTEMPTS
+          ) {
+            failTyped()
+          }
+          rollbackAttempt({
             attempt: watch.snapshot().attempt,
             reason: err instanceof Error ? err.message : String(err),
           })

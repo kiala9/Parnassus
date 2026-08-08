@@ -116,6 +116,16 @@ describe('streamWithStallGuard', () => {
     expect((r as { content: string }).content).toBe('hi')
   })
 
+  it('does not advertise rollback support when the caller cannot roll back', async () => {
+    let receivedCallbacks: Parameters<AgentRuntime['stream']>[1] | undefined
+    const runtime = fakeRuntime(async (_request, callbacks) => {
+      receivedCallbacks = callbacks
+      return { content: 'hi', sessionId: 's' } as Awaited<ReturnType<AgentRuntime['stream']>>
+    })
+    await streamWithStallGuard(runtime, req, { onThinkingDelta: () => {} }, 1000)
+    expect(receivedCallbacks?.onAttemptRollback).toBeUndefined()
+  })
+
   it('exports a sane default timeout', () => {
     expect(STREAM_STALL_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000)
   })

@@ -947,7 +947,12 @@ export class SessionStore {
    * begin did not happen in THIS process (see livePendingAssistantIds) is a
    * crash/kill leftover — the in-memory stream died with the last process,
    * so no finalize will ever land on it. Normalize it in memory at read
-   * time (`pending: false, aborted: true, recovered: true`); the repair
+   * time (`pending: false, aborted: true, recovered: true`). Any nested tool
+   * card that was still awaiting consent or running is terminalized too. This
+   * scan also repairs sessions already normalized by the legacy recovery path
+   * (`pending:false, recovered:true`) while their nested cards were left live,
+   * so a recovered transcript cannot keep buttons/spinners for work whose
+   * process no longer exists. The repair
    * rides the next natural write-back, so the file itself is never rewritten
    * here. Sessions without orphans are returned as the same object — no new
    * fields appear on normal messages.
@@ -955,9 +960,54 @@ export class SessionStore {
   private normalizeOrphanPendingMessages(session: Session): Session {
     let touched = false
     const messages = session.messages.map((msg) => {
-      if (msg.pending !== true || this.livePendingAssistantIds.has(msg.id)) return msg
+      if (msg.pending === true && this.livePendingAssistantIds.has(msg.id)) return msg
+      let segmentsTouched = false
+      const segments = msg.segments?.map((segment): ChatSegment => {
+        if (segment.kind !== 'toolCall') return segment
+        if (segment.state === 'pending') {
+          segmentsTouched = true
+          return {
+            ...segment,
+            state: 'declined',
+            resultText: 'ERROR: 上次等待确认时应用已关闭',
+          }
+        }
+        if (segment.state === 'running') {
+          segmentsTouched = true
+          return {
+            ...segment,
+            state: 'done',
+            resultText: 'ERROR: 上次执行因应用关闭而中断',
+            ...(segment.items
+              ? {
+                  items: segment.items.map((item) =>
+                    item.state === 'pending' || item.state === 'doing'
+                      ? {
+                          ...item,
+                          state: 'failed' as const,
+                          detail: item.detail ?? '应用关闭，执行中断',
+                        }
+                      : item),
+                }
+              : {}),
+          }
+        }
+        return segment
+      })
+      const orphanPending = msg.pending === true
+      if (!orphanPending && !segmentsTouched) return msg
       touched = true
-      return { ...msg, pending: false, aborted: true, recovered: true as const }
+      return {
+        ...msg,
+        ...(segmentsTouched && segments ? { segments } : {}),
+        ...(orphanPending
+          ? {
+              pending: false,
+              aborted: true,
+              recovered: true as const,
+            }
+          : {}),
+      }
     })
     if (!touched) return session
     return { ...session, messages }

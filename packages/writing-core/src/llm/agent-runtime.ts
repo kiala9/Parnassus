@@ -65,9 +65,9 @@ export interface AgentRuntimeStreamCallbacks {
   onToolCallDelta?: (event: ToolCallDeltaEvent) => void
   /**
    * Ship 5 layer-1: a thinking-only attempt is being discarded for an
-   * automatic retry — truncate its trailing thinking. Optional: consumers
-   * that don't handle it behave exactly as before (the retried attempt's
-   * thinking simply appends).
+   * automatic retry — truncate its trailing thinking. Thinking-only automatic
+   * retry is enabled only when this callback is provided; consumers that
+   * cannot roll back fail closed.
    */
   onAttemptRollback?: (info: AgentAttemptRollbackInfo) => void
 }

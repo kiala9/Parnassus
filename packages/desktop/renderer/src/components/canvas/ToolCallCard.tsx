@@ -165,21 +165,26 @@ export function ToolCallCard({
   const [editing, setEditing] = useState(false)
   const [chapterRange, setChapterRange] = useState(planArgs?.chapterRange ?? '')
   const [brief, setBrief] = useState(planArgs?.brief ?? '')
+  const failed = state === 'done' && !!segment.resultText?.startsWith('ERROR')
 
   // Ship 2: a consent-free read-tool call renders compact — auto-done, no
   // consent summary or action buttons (consent is meaningless for it).
   if (segment.readonly) {
     const active = state === 'pending' || state === 'running'
     return (
-      <div className={`toolcard readonly${active ? ' running' : ' done'}`} data-state={state}>
+      <div
+        className={`toolcard readonly${active ? ' running' : failed ? ' done failed' : ' done'}`}
+        data-state={state}
+        {...(failed ? { 'data-failed': 'true' } : {})}
+      >
         <div className="tc-head">
-          <span className={`tc-glyph${active ? '' : ' ok'}`}>
-            {active ? <span className="spin" /> : <GlyphCheck />}
+          <span className={`tc-glyph${active ? '' : failed ? ' fail' : ' ok'}`}>
+            {active ? <span className="spin" /> : failed ? <GlyphSkip /> : <GlyphCheck />}
           </span>
           <span className="tc-title">{summary}</span>
           <span className="tc-tag-slot">
-            <span className={`card-badge card-badge--${active ? 'info' : 'neutral'}`}>
-              {active ? '读取中' : '已读取'}
+            <span className={`card-badge card-badge--${active ? 'info' : failed ? 'fail' : 'neutral'}`}>
+              {active ? '读取中' : failed ? '读取中断' : '已读取'}
             </span>
           </span>
         </div>
@@ -199,9 +204,15 @@ export function ToolCallCard({
         <span className="agent">{agentLabel}</span> 生成中
       </>
     ) : state === 'done' ? (
-      <>
-        <span className="agent">{agentLabel}</span> 完成 · {summary}
-      </>
+      failed ? (
+        <>
+          <span className="agent">{agentLabel}</span> 中断 · {summary}
+        </>
+      ) : (
+        <>
+          <span className="agent">{agentLabel}</span> 完成 · {summary}
+        </>
+      )
     ) : (
       <>
         <span className="agent">{agentLabel}</span> · 已跳过
@@ -209,16 +220,16 @@ export function ToolCallCard({
     )
 
   const stateClass =
-    state === 'running' ? ' running' : state === 'done' ? ' done' : state === 'declined' ? ' declined' : ''
+    state === 'running' ? ' running' : state === 'done' ? ` done${failed ? ' failed' : ''}` : state === 'declined' ? ' declined' : ''
 
   return (
-    <div className={`toolcard${stateClass}`} data-state={state}>
+    <div className={`toolcard${stateClass}`} data-state={state} {...(failed ? { 'data-failed': 'true' } : {})}>
       <div className="tc-head">
-        <span className={`tc-glyph${state === 'done' ? ' ok' : ''}`}>
+        <span className={`tc-glyph${state === 'done' ? failed ? ' fail' : ' ok' : ''}`}>
           {state === 'running' ? (
             <span className="spin" />
           ) : state === 'done' ? (
-            <GlyphCheck />
+            failed ? <GlyphSkip /> : <GlyphCheck />
           ) : state === 'declined' ? (
             <GlyphSkip />
           ) : (
@@ -227,8 +238,8 @@ export function ToolCallCard({
         </span>
         <span className="tc-title">{title}</span>
         <span className="tc-tag-slot">
-          <span className={`card-badge card-badge--${BADGE_BY_STATE[state]}`}>
-            {TAG_BY_STATE[state]}
+          <span className={`card-badge card-badge--${failed ? 'fail' : BADGE_BY_STATE[state]}`}>
+            {failed ? '运行中断' : TAG_BY_STATE[state]}
           </span>
         </span>
       </div>
@@ -368,12 +379,12 @@ export function ToolCallCard({
         </div>
       )}
 
-      {state === 'done' && agent === 'planner' && (
-        segment.resultText?.startsWith('ERROR') ? (
-          <div className="tc-done-foot">未能存档 · {segment.resultText.replace(/^ERROR:\s*/, '')}</div>
-        ) : (
-          <div className="tc-done-foot">细纲已存档 · 之后跑到这几章自动认领（直进 composer）</div>
-        )
+      {state === 'done' && failed && (
+        <div className="tc-done-foot">运行中断 · {segment.resultText?.replace(/^ERROR:\s*/, '')}</div>
+      )}
+
+      {state === 'done' && agent === 'planner' && !failed && (
+        <div className="tc-done-foot">细纲已存档 · 之后跑到这几章自动认领（直进 composer）</div>
       )}
     </div>
   )

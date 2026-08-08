@@ -199,6 +199,10 @@ export function Message({
   const hasTextContent = segments.some(
     (s) => s.kind === 'text' && s.text.trim().length > 0,
   )
+  const tailSegment = segments.at(-1)
+  const chainIsActive =
+    isPending
+    && (tailSegment?.kind === 'thinking' || tailSegment?.kind === 'toolCall')
   // Ship 4: the pending message's LAST text segment gets the render-only
   // streaming-tail repair (unclosed ** / fence / $…$ closers).
   let lastTextIndex = -1
@@ -216,6 +220,7 @@ export function Message({
             <MessageChain
               segments={chainSegments}
               isPending={isPending}
+              isActive={chainIsActive}
               hasTextContent={hasTextContent}
               onResolveToolCall={onResolveToolCall}
             />

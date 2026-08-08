@@ -306,6 +306,94 @@ describe('Ship 5 layer-1: terminated mid-body stream failure', () => {
     expect(rollback).not.toHaveBeenCalled()
   })
 
+  it('4b. terminated after a partial tool call → NO retry (fail-closed)', async () => {
+    piAiMocks.stream.mockImplementation(() =>
+      (async function* () {
+        yield { type: 'start', partial: {} } as const
+        yield {
+          type: 'toolcall_delta',
+          contentIndex: 0,
+          delta: '{"chapterRange":"2',
+          partial: {
+            content: [{ type: 'toolCall', name: 'plan', arguments: { chapterRange: '2' } }],
+          },
+        } as const
+        yield terminatedErrorEvent()
+      })(),
+    )
+    const { bus, events } = makeBus()
+    const rollback = vi.fn()
+    const toolDelta = vi.fn()
+
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore, bus, undefined, baseReq(),
+        { onToolCallDelta: toolDelta, onAttemptRollback: rollback },
+      ),
+    ).rejects.toThrow('PiAiProviderError: terminated')
+
+    expect(toolDelta).toHaveBeenCalledTimes(1)
+    expect(piAiMocks.stream).toHaveBeenCalledTimes(1)
+    expect(rollback).not.toHaveBeenCalled()
+    expect(healthEvents(events).map((e) => e.state)).not.toContain('retrying')
+  })
+
+  it('4c. thinking-only terminated without a rollback consumer → NO retry', async () => {
+    piAiMocks.stream.mockImplementation(() =>
+      (async function* () {
+        yield { type: 'start', partial: {} } as const
+        yield { type: 'thinking_delta', delta: 'cannot be rolled back' } as const
+        yield terminatedErrorEvent()
+      })(),
+    )
+    const { bus, events } = makeBus()
+
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore, bus, undefined, baseReq(),
+        { onThinkingDelta: () => {} },
+      ),
+    ).rejects.toThrow('PiAiProviderError: terminated')
+
+    expect(piAiMocks.stream).toHaveBeenCalledTimes(1)
+    expect(healthEvents(events).map((e) => e.state)).not.toContain('retrying')
+  })
+
+  it('4d. a partial tool callback that throws after delivery → NO retry', async () => {
+    piAiMocks.stream.mockImplementation(() =>
+      (async function* () {
+        yield { type: 'start', partial: {} } as const
+        yield {
+          type: 'toolcall_delta',
+          contentIndex: 0,
+          delta: '{"chapterRange":"2',
+          partial: {
+            content: [{ type: 'toolCall', name: 'plan', arguments: { chapterRange: '2' } }],
+          },
+        } as const
+      })(),
+    )
+    const { bus, events } = makeBus()
+    const persisted: string[] = []
+
+    await expect(
+      executeStreamWithInstrumentation(
+        providerStore, bus, undefined, baseReq(),
+        {
+          onToolCallDelta: (event) => {
+            persisted.push(event.rawDelta)
+            throw new Error('terminated')
+          },
+          onAttemptRollback: vi.fn(),
+        },
+      ),
+    ).rejects.toThrow('terminated')
+
+    expect(persisted).toEqual(['{"chapterRange":"2'])
+    expect(piAiMocks.stream).toHaveBeenCalledTimes(1)
+    expect(healthEvents(events).map((e) => e.state)).not.toContain('retrying')
+  })
+
   it('5. persistent thinking-only terminated exhausts at 3 total attempts, then surfaces the typed failure', async () => {
     vi.useFakeTimers()
     piAiMocks.stream.mockImplementation(() =>

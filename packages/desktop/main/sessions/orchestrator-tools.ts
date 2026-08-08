@@ -175,7 +175,7 @@ export const READ_TOOLS: Tool[] = [
     parameters: { type: 'object', properties: { chapter: { type: 'number', description: '章节号（正整数）' } }, required: ['chapter'] } as unknown as Tool['parameters'] },
   { name: 'searchChapters',
     description: '在全书章节正文中检索关键词，按命中次数排序返回章节号与片段。需要定位“某个情节/台词出现在哪章”时调用。只读、自动执行。',
-    parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number', description: '返回条数上限，默认 5' } }, required: ['query'] } as unknown as Tool['parameters'] },
+    parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number', minimum: 1, maximum: 20, description: '返回条数上限，默认 5，最大 20' } }, required: ['query'] } as unknown as Tool['parameters'] },
 ]
 
 const READ_TOOL_NAMES: ReadonlySet<string> = new Set(READ_TOOLS.map((t) => t.name))

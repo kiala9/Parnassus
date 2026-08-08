@@ -164,6 +164,8 @@ function readChapter(args: { chapter?: number }, ctx: ReadToolContext): ReadTool
 
 /** Snippet half-width around the first search hit. */
 const SEARCH_SNIPPET_RADIUS = 30
+/** Hard result cap: a model-supplied limit must not flood the next turn. */
+export const SEARCH_CHAPTERS_MAX_RESULTS = 20
 
 function searchChapters(args: { query?: string; limit?: number }, ctx: ReadToolContext): ReadToolResult {
   if (!ctx.bookRoot) return { text: '（当前会话未绑定书籍，无法搜索章节）', usedFactIds: [] }
@@ -171,7 +173,7 @@ function searchChapters(args: { query?: string; limit?: number }, ctx: ReadToolC
   if (!query) return { text: '（searchChapters 需要非空关键词）', usedFactIds: [] }
   const limit =
     typeof args.limit === 'number' && Number.isInteger(args.limit) && args.limit > 0
-      ? args.limit
+      ? Math.min(args.limit, SEARCH_CHAPTERS_MAX_RESULTS)
       : 5
   // Naive substring match across committed chapters, ranked by hit count.
   const hits: Array<{ chapter: number; count: number; firstIdx: number; text: string }> = []

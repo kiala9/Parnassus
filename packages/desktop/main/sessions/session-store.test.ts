@@ -1524,11 +1524,102 @@ describe('Ship 3: orphan pending recovery at read time', () => {
         expect(orphan.aborted).toBe(true)
         expect(orphan.recovered).toBe(true)
       }
-      // Segments (incl. thinking) survive the normalization untouched.
+      // Non-tool segments (incl. thinking) survive the normalization untouched.
       expect(first.segments).toEqual([{ kind: 'text', text: 'partial one' }])
       expect(second.segments).toEqual([
         { kind: 'thinking', text: '推理到一半' },
         { kind: 'text', text: '半截回答' },
+      ])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('terminalizes orphan pending and running tool calls', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-orphan-tools-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const path = join(scratchDir, `${ref.id}.json`)
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      ;(raw['messages'] as unknown[]).push({
+        id: 'msg-orphan-tools', role: 'assistant', content: '',
+        createdAt: '2026-08-07T00:00:01.000Z', pending: true,
+        segments: [
+          {
+            kind: 'toolCall', toolCallId: 'pending-tool', agent: 'planner',
+            summary: '等待同意', args: {}, state: 'pending',
+          },
+          {
+            kind: 'toolCall', toolCallId: 'running-tool', agent: 'planner',
+            summary: '执行中', args: {}, state: 'running',
+            items: [
+              { label: '已完成', state: 'done' },
+              { label: '执行中', state: 'doing' },
+              { label: '未开始', state: 'pending' },
+            ],
+          },
+          {
+            kind: 'toolCall', toolCallId: 'done-tool', agent: 'orchestrator',
+            summary: '已经完成', args: {}, state: 'done', resultText: 'ok',
+          },
+        ],
+      })
+      writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      const segments = loaded.messages.find((m) => m.id === 'msg-orphan-tools')!.segments!
+      expect(segments[0]).toMatchObject({
+        kind: 'toolCall', state: 'declined',
+        resultText: 'ERROR: 上次等待确认时应用已关闭',
+      })
+      expect(segments[1]).toMatchObject({
+        kind: 'toolCall', state: 'done',
+        resultText: 'ERROR: 上次执行因应用关闭而中断',
+        items: [
+          { label: '已完成', state: 'done' },
+          { label: '执行中', state: 'failed', detail: '应用关闭，执行中断' },
+          { label: '未开始', state: 'failed', detail: '应用关闭，执行中断' },
+        ],
+      })
+      expect(segments[2]).toMatchObject({ state: 'done', resultText: 'ok' })
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('repairs stale tool cards left by the legacy pending-message recovery', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'muses-recovered-orphan-tools-'))
+    try {
+      const scratchDir = join(tmp, 'scratch-sessions')
+      const store = new SessionStore({ scratchRoot: scratchDir })
+      const ref = store.createScratch({})
+      const path = join(scratchDir, `${ref.id}.json`)
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+      ;(raw['messages'] as unknown[]).push({
+        id: 'msg-legacy-recovered', role: 'assistant', content: '',
+        createdAt: '2026-08-07T00:00:01.000Z',
+        pending: false, aborted: true, recovered: true,
+        segments: [
+          {
+            kind: 'toolCall', toolCallId: 'legacy-pending', agent: 'planner',
+            summary: '等待同意', args: {}, state: 'pending',
+          },
+          {
+            kind: 'toolCall', toolCallId: 'legacy-running', agent: 'planner',
+            summary: '执行中', args: {}, state: 'running',
+          },
+        ],
+      })
+      writeFileSync(path, JSON.stringify(raw, null, 2), 'utf8')
+
+      const loaded = store.read({ id: ref.id, scope: 'scratch' })!
+      const recovered = loaded.messages.find((m) => m.id === 'msg-legacy-recovered')!
+      expect(recovered).toMatchObject({ pending: false, aborted: true, recovered: true })
+      expect(recovered.segments).toEqual([
+        expect.objectContaining({ state: 'declined', resultText: expect.stringContaining('等待确认') }),
+        expect.objectContaining({ state: 'done', resultText: expect.stringContaining('执行因应用关闭而中断') }),
       ])
     } finally {
       rmSync(tmp, { recursive: true, force: true })

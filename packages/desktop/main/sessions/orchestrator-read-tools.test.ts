@@ -456,6 +456,18 @@ describe('Ship 2 chapter tools (readChapter / searchChapters)', () => {
     expect(lines[1]).toContain('第 1 章')
   })
 
+  it('searchChapters clamps an oversized model-supplied limit', () => {
+    for (let chapter = 1; chapter <= 25; chapter += 1) {
+      writeChapter(tmp, chapter, `共同关键词 · 第 ${chapter} 章`)
+    }
+    const out = executeReadTool(
+      'searchChapters',
+      { query: '共同关键词', limit: 1_000_000_000 },
+      ctx(tmp),
+    )
+    expect(out.text.split('\n')).toHaveLength(20)
+  })
+
   it('searchChapters includes a snippet around the first hit', () => {
     writeChapter(tmp, 5, '前文铺垫。关键台词在此出现。后文发展。')
     const out = executeReadTool('searchChapters', { query: '关键台词' }, ctx(tmp))

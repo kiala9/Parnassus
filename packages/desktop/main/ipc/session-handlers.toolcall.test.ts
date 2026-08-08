@@ -280,6 +280,79 @@ describe('session-handlers orchestrator tool-call gate', () => {
       .toContain('罪神注销令的真实故事框架')
   })
 
+  it('pins read tools to the book active when the turn starts', async () => {
+    const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
+    const bus = new EventBus()
+    const provider = {
+      id: 'provider-1',
+      defaultModel: 'gpt-mock',
+      temperature: 0.7,
+      kind: 'custom' as const,
+      baseURL: 'https://example.test/v1',
+      apiKeySource: 'manual' as const,
+      apiKey: 'sk-test',
+      models: [{ slug: 'gpt-mock', name: 'GPT Mock', enabled: true, capabilities: [] }],
+    }
+    const stateFor = (storyFrame: string) => ({
+      ...emptyRuntimeState(),
+      worldClock: { currentChapter: 1 },
+      bookBible: {
+        storyFrame,
+        volumeMap: '',
+        roles: '',
+        bookRules: '',
+        rawPendingHooks: '',
+      },
+    })
+    const bookA = {
+      summary: { path: join(tmp, 'book-a'), bookId: 'book-a' },
+      codexStore: { list: () => [] },
+      pipeline: { runtimeState: () => stateFor('BOOK_A_BIBLE') },
+    }
+    const bookB = {
+      summary: { path: join(tmp, 'book-b'), bookId: 'book-b' },
+      codexStore: { list: () => [] },
+      pipeline: { runtimeState: () => stateFor('BOOK_B_BIBLE') },
+    }
+    let currentBook = bookA
+    const getCurrent = vi.fn(() => currentBook)
+    const requests: AgentRuntimeRequest[] = []
+    const runtime = new MockAgentRuntime().setDefault((req: AgentRuntimeRequest) => {
+      requests.push(req)
+      if (requests.length === 1) {
+        // Simulate a focus switch while the provider is deciding which tool to
+        // call. The tool must still read the turn-start book.
+        currentBook = bookB
+        return {
+          content: '',
+          sessionId: 's',
+          toolCalls: [{ type: 'toolCall', id: 'call-read-a', name: 'readBible', arguments: {} }],
+        }
+      }
+      return { content: req.messages.at(-1)?.content ?? '', sessionId: 's' }
+    })
+
+    wireSessionHandlers({
+      store,
+      bookManager: { getCurrent } as never,
+      providerStore: { getActive: () => provider, list: () => [provider] } as never,
+      pipelineHost: { buildAgentRuntime: () => runtime },
+      bus,
+      broadcast: vi.fn() as never,
+    })
+
+    const created = await ipcMainMock.invoke('session:create-scratch', {})
+    const sessionId = (created as { id: string }).id
+    await ipcMainMock.invoke('session:append-message', {
+      sessionId,
+      text: '读取当前书的 Bible',
+    })
+
+    const toolResult = requests[1]?.messages.at(-1)?.content ?? ''
+    expect(toolResult).toContain('BOOK_A_BIBLE')
+    expect(toolResult).not.toContain('BOOK_B_BIBLE')
+  })
+
   it('Ship 2: a readBible call auto-creates a persisted readonly toolCall segment without consent', async () => {
     const store = new SessionStore({ scratchRoot: join(tmp, 'scratch-sessions') })
     const bus = new EventBus()

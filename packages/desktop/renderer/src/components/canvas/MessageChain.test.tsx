@@ -148,6 +148,19 @@ describe('MessageChain — accordion chrome wording', () => {
     expect(title?.classList.contains('shimmer')).toBe(true)
   })
 
+  it('shows a completed chain while the message tail is already streaming text', () => {
+    const { container } = render(
+      <MessageChain
+        segments={[thinking('推理完')]} isPending={true} isActive={false} hasTextContent={true}
+      />,
+    )
+    expect(container.querySelector('.chain-title')?.textContent).toBe('已思考')
+    expect(container.querySelector('.chain-title')?.classList.contains('shimmer')).toBe(false)
+    expect(container.querySelector('.chain')?.hasAttribute('data-active')).toBe(false)
+    expect(container.querySelector('.tl-item')?.classList.contains('is-active')).toBe(false)
+    expect(container.querySelector('.chain-sub')?.textContent).not.toContain('仍在继续')
+  })
+
   it('streaming read tool shows 读取中…', () => {
     const { container } = render(
       <MessageChain segments={[readTool('running')]} isPending={true} hasTextContent={false} />,
@@ -232,6 +245,38 @@ describe('MessageChain — rows', () => {
     const row = container.querySelector('.tl-item[data-kind="tool"]')
     expect(row?.querySelector('.card-badge')?.textContent).toBe('读取中')
     expect(row?.classList.contains('is-active')).toBe(true)
+  })
+
+  it('renders an interrupted readonly tool as a terminal failure', () => {
+    const interrupted = {
+      ...readTool('done'),
+      resultText: 'ERROR: 上次执行因应用关闭而中断',
+    }
+    const { container } = render(
+      <MessageChain segments={[interrupted]} isPending={false} hasTextContent={true} />,
+    )
+    const row = container.querySelector('.tl-item[data-kind="tool"]')
+    expect(row).toHaveAttribute('data-failed', 'true')
+    expect(row?.querySelector('.card-badge')?.textContent).toBe('读取中断')
+  })
+
+  it('renders an interrupted planner without fake archived film state', () => {
+    const interrupted: ChainSegment = {
+      kind: 'toolCall',
+      toolCallId: 'p-interrupted',
+      agent: 'planner',
+      summary: '出第 2-3 章细纲',
+      args: { chapterRange: '2-3', brief: 'x' },
+      state: 'done',
+      resultText: 'ERROR: 上次执行因应用关闭而中断',
+    }
+    const { container } = render(
+      <MessageChain segments={[interrupted]} isPending={false} hasTextContent={true} />,
+    )
+    expect(container.querySelector('.pf-card')).not.toBeInTheDocument()
+    expect(container.querySelector('.toolcard')).toHaveAttribute('data-failed', 'true')
+    expect(container.querySelector('.card-badge')?.textContent).toBe('运行中断')
+    expect(container.textContent).not.toContain('已存档')
   })
 
   it('embeds PlannerFilmCard for a running planner call', () => {

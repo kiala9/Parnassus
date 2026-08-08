@@ -103,7 +103,7 @@ import {
   modelSupportsTools,
   summarizeToolCall,
 } from '../sessions/orchestrator-tools'
-import { executeReadTool } from '../sessions/orchestrator-read-tools'
+import { executeReadTool, type ReadToolContext } from '../sessions/orchestrator-read-tools'
 import { isAbortError, runStreamingTurn } from './streaming-turn'
 import { runOrchestratorTurn, type ConsentDecision } from './orchestrator-chat-loop'
 import {
@@ -1054,9 +1054,10 @@ async function runStreamingChatTurn(
   // - book session → authoritative args.bookId (genre only if current summary matches)
   // - scratch → turn-start active book summary (may be null)
   // Never re-read getCurrent() at proposal/approve time.
+  const turnActiveBook = args.bookManager.getCurrent()
   const turnOracleBook: import('../oracle/oracle-input-from-tool').ActiveBookOracleContext | null =
     (() => {
-      const cur = args.bookManager.getCurrent()?.summary
+      const cur = turnActiveBook?.summary
       if (args.bookId && args.bookId !== 'scratch') {
         return {
           id: args.bookId,
@@ -1076,6 +1077,26 @@ async function runStreamingChatTurn(
   // scratch session still writes to whatever book was active when the turn
   // started, and consent arriving after a book switch must not retarget.
   const turnAuthorBookId = turnOracleBook?.id ?? ''
+
+  // Freeze every read-tool input at turn start as well. A model may emit its
+  // tool call much later, after the user has focused another book; re-reading
+  // BookManager at execution time would then splice book B's Bible/Codex into
+  // book A's conversation. Book sessions keep their authoritative root/id,
+  // while Scratch binds to the book active at this exact turn boundary.
+  const turnReadBookId = args.bookId !== 'scratch'
+    ? args.bookId
+    : turnActiveBook?.summary.bookId
+  const turnReadMatchesActive =
+    turnReadBookId !== undefined
+    && turnActiveBook?.summary.bookId === turnReadBookId
+  const turnReadState = turnReadMatchesActive
+    ? turnActiveBook?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
+    : emptyRuntimeState()
+  const turnReadCodexEntries = turnReadMatchesActive
+    ? turnActiveBook?.codexStore?.list()
+    : undefined
+  const turnReadBookRoot = args.bookRoot
+    ?? (turnReadMatchesActive ? turnActiveBook?.summary.path : undefined)
 
   // Ship 2: the streaming merge rule lives in shared/segment-reducer.ts and is
   // consumed verbatim by the renderer's use-session buffer — one
@@ -1130,6 +1151,20 @@ async function runStreamingChatTurn(
         ...(args.allowAskTool ? [SCRATCH_ASK_TOOL] : []),
       ]
       try {
+        const turnReadOutlineDocument = turnReadBookId
+          ? await loadOutlineBridgeDocument(
+              args.outlineHandlers,
+              turnReadBookId,
+              'session-read-tool',
+            )
+          : undefined
+        const turnReadContext: ReadToolContext = {
+          state: turnReadState,
+          currentChapter: turnReadState.worldClock.currentChapter,
+          ...(turnReadCodexEntries ? { codexEntries: turnReadCodexEntries } : {}),
+          ...(turnReadOutlineDocument ? { outlineDocument: turnReadOutlineDocument } : {}),
+          ...(turnReadBookRoot ? { bookRoot: turnReadBookRoot } : {}),
+        }
         await runOrchestratorTurn({
           runtime: trackingRuntime,
           baseRequest: {
@@ -1163,25 +1198,12 @@ async function runStreamingChatTurn(
           },
           isReadTool,
           executeRead: async (name, toolArgs) => {
-            const current = args.bookManager.getCurrent()
-            const state = current?.pipeline?.runtimeState?.() ?? emptyRuntimeState()
-            const outlineDocument = current?.summary.bookId
-              ? await loadOutlineBridgeDocument(
-                  args.outlineHandlers,
-                  current.summary.bookId,
-                  'session-read-tool',
-                )
-              : undefined
-            const r = executeReadTool(name, toolArgs, {
-              state,
-              currentChapter: state.worldClock.currentChapter,
-              ...(current?.codexStore ? { codexEntries: current.codexStore.list() } : {}),
-              ...(outlineDocument ? { outlineDocument } : {}),
-              // Ship 2: chapter tools read committed prose from the active
-              // book's root; absent (no open book) they answer "未绑定书籍".
-              ...(current?.summary.path ? { bookRoot: current.summary.path } : {}),
-            })
-            bufferReadUsage(args.bookId, r.usedFactIds, state.worldClock.currentChapter)
+            const r = executeReadTool(name, toolArgs, turnReadContext)
+            bufferReadUsage(
+              turnReadBookId ?? args.bookId,
+              r.usedFactIds,
+              turnReadContext.currentChapter,
+            )
             return { text: r.text }
           },
           dispatch: async (agent, input, onProgress, toolCallId) =>
