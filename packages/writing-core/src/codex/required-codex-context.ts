@@ -1,6 +1,8 @@
 import {
   CodexEntrySchema,
+  Sha256Schema,
   type CodexEntry,
+  type Sha256,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
 import {
@@ -19,6 +21,8 @@ export const PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION =
   "phase-1-required-codex-json-v1" as const;
 export const PHASE1_REQUIRED_TOKEN_POLICY_VERSION =
   "phase-1-required-codex-char-2.5-v1" as const;
+export const PHASE1_REQUIRED_CONTEXT_HASH_VERSION =
+  "phase-1-required-context-set-v1" as const;
 
 const TOKENS_PER_CHAR = 1 / 2.5;
 
@@ -31,6 +35,7 @@ export interface Phase1RequiredTokenStats {
 export interface Phase1RequiredContext {
   readonly requiredProjections: ReadonlyArray<FrozenRequiredProjection>;
   readonly tokenStats: Phase1RequiredTokenStats;
+  readonly requiredProjectionSetHash: Sha256;
 }
 
 export interface RequiredCodexBlocker {
@@ -48,7 +53,10 @@ export interface RequiredCodexBlocker {
 }
 
 export type CompileRequiredCodexContextResult =
-  | ({ readonly status: "READY" } & Phase1RequiredContext)
+  | ({
+      readonly status: "READY";
+      readonly phase1RequiredContext: Phase1RequiredContext;
+    } & Phase1RequiredContext)
   | {
       readonly status: "BLOCKED";
       readonly blockers: readonly [RequiredCodexBlocker, ...RequiredCodexBlocker[]];
@@ -70,6 +78,10 @@ export const PHASE1_REQUIRED_PROJECTION_RENDERERS: ProjectionRendererRegistry =
   Object.freeze({
     [PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION]: renderRequiredProjection,
   });
+
+export type Phase1RequiredContextVerificationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
 
 function blocked(blocker: RequiredCodexBlocker): CompileRequiredCodexContextResult {
   return deepFreeze({ status: "BLOCKED", blockers: [blocker] });
@@ -249,6 +261,125 @@ export function estimatePhase1RequiredProjectionTokens(rendered: string): number
   return rendered.length === 0 ? 0 : Math.max(1, Math.ceil(rendered.length * TOKENS_PER_CHAR));
 }
 
+function normalizedProjectionSet(
+  projections: ReadonlyArray<FrozenRequiredProjection>,
+): ReadonlyArray<{ readonly refId: string; readonly frozenProjectionHash: Sha256 }> {
+  if (!Array.isArray(projections)) throw new TypeError("requiredProjections must be an array");
+  const seen = new Set<string>();
+  const normalized = projections.map((projection, index) => {
+    if (projection === null || typeof projection !== "object") {
+      throw new TypeError(`requiredProjections[${index}] must be an object`);
+    }
+    const refId = projection.refId.trim();
+    if (refId.length === 0) throw new TypeError(`requiredProjections[${index}].refId must be non-blank`);
+    if (seen.has(refId)) throw new TypeError(`duplicate required projection refId: ${refId}`);
+    seen.add(refId);
+    const pinned = Sha256Schema.parse(projection.frozenProjectionHash);
+    const expected = frozenRequiredProjectionHash({
+      refId,
+      sourceRevision: projection.sourceRevision,
+      projectionPayload: projection.projectionPayload,
+      projectionRendererVersion: projection.projectionRendererVersion,
+    });
+    if (pinned !== expected) {
+      throw new TypeError(`frozen required projection integrity mismatch: ${refId}`);
+    }
+    return { refId, frozenProjectionHash: pinned };
+  });
+  return normalized.sort((left, right) =>
+    left.refId < right.refId ? -1 : left.refId > right.refId ? 1 : 0
+  );
+}
+
+function normalizedTokenStats(
+  stats: Phase1RequiredTokenStats,
+  projections: ReadonlyArray<FrozenRequiredProjection>,
+): Phase1RequiredTokenStats {
+  if (stats === null || typeof stats !== "object") {
+    throw new TypeError("phase1 required tokenStats must be an object");
+  }
+  if (stats.policyVersion !== PHASE1_REQUIRED_TOKEN_POLICY_VERSION) {
+    throw new TypeError(`unsupported Phase -1 token policy: ${String(stats.policyVersion)}`);
+  }
+  if (!Number.isInteger(stats.requiredTokens) || stats.requiredTokens < 0) {
+    throw new TypeError("phase1 requiredTokens must be a non-negative integer");
+  }
+  if (!Number.isInteger(stats.limitTokens) || stats.limitTokens < 0) {
+    throw new TypeError("phase1 limitTokens must be a non-negative integer");
+  }
+  const actualRequiredTokens = projections.reduce((total, projection) => {
+    const renderer = PHASE1_REQUIRED_PROJECTION_RENDERERS[projection.projectionRendererVersion];
+    if (typeof renderer !== "function") {
+      throw new TypeError(`missing Phase -1 projection renderer: ${projection.projectionRendererVersion}`);
+    }
+    return total + estimatePhase1RequiredProjectionTokens(renderer(projection.projectionPayload));
+  }, 0);
+  if (stats.requiredTokens !== actualRequiredTokens) {
+    throw new TypeError(
+      `phase1 requiredTokens mismatch: ${stats.requiredTokens} != ${actualRequiredTokens}`,
+    );
+  }
+  if (stats.requiredTokens > stats.limitTokens) {
+    throw new TypeError("phase1 required context exceeds its pinned token limit");
+  }
+  return {
+    policyVersion: PHASE1_REQUIRED_TOKEN_POLICY_VERSION,
+    requiredTokens: stats.requiredTokens,
+    limitTokens: stats.limitTokens,
+  };
+}
+
+export function phase1RequiredContextHash(
+  projections: ReadonlyArray<FrozenRequiredProjection>,
+  tokenStats: Phase1RequiredTokenStats,
+): Sha256 {
+  const requiredProjectionSet = normalizedProjectionSet(projections);
+  const normalizedStats = normalizedTokenStats(tokenStats, projections);
+  return sha256CanonicalJson({
+    contextHashVersion: PHASE1_REQUIRED_CONTEXT_HASH_VERSION,
+    requiredProjectionSet,
+    tokenStats: {
+      policyVersion: normalizedStats.policyVersion,
+      requiredTokens: normalizedStats.requiredTokens,
+      limitTokens: normalizedStats.limitTokens,
+    },
+  });
+}
+
+export function verifyPhase1RequiredContext(
+  context: Phase1RequiredContext,
+): Phase1RequiredContextVerificationResult {
+  try {
+    const pinned = Sha256Schema.parse(context.requiredProjectionSetHash);
+    const expected = phase1RequiredContextHash(
+      context.requiredProjections,
+      context.tokenStats,
+    );
+    return pinned === expected
+      ? { ok: true }
+      : { ok: false, reason: "phase1 required projection set hash mismatch" };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "phase1 required context invalid",
+    };
+  }
+}
+
+export function createEmptyPhase1RequiredContext(): Phase1RequiredContext {
+  const requiredProjections: FrozenRequiredProjection[] = [];
+  const tokenStats: Phase1RequiredTokenStats = {
+    policyVersion: PHASE1_REQUIRED_TOKEN_POLICY_VERSION,
+    requiredTokens: 0,
+    limitTokens: 0,
+  };
+  return deepFreeze({
+    requiredProjections,
+    tokenStats,
+    requiredProjectionSetHash: phase1RequiredContextHash(requiredProjections, tokenStats),
+  });
+}
+
 export function compileRequiredCodexContext(
   args: CompileRequiredCodexContextArgs,
 ): CompileRequiredCodexContextResult {
@@ -342,5 +473,14 @@ export function compileRequiredCodexContext(
       limitTokens: args.requiredCoreTokenCap,
     });
   }
-  return deepFreeze({ status: "READY", requiredProjections: projections, tokenStats });
+  const phase1RequiredContext = deepFreeze({
+    requiredProjections: projections,
+    tokenStats,
+    requiredProjectionSetHash: phase1RequiredContextHash(projections, tokenStats),
+  });
+  return deepFreeze({
+    status: "READY",
+    phase1RequiredContext,
+    ...phase1RequiredContext,
+  });
 }

@@ -17,14 +17,17 @@ import type {
   AgentMessage,
   FinalizedEmergencyPrompt,
   FrozenRequiredProjection,
+  Phase1RequiredContext,
   Tool,
 } from "@muses/writing-core";
 import {
   ContractViolationError,
   countChineseLikeWords,
+  createEmptyPhase1RequiredContext,
   finalizeEmergencyPrompt,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
   verifyEmergencyContextReceipt,
+  verifyPhase1RequiredContext,
 } from "@muses/writing-core";
 import {
   BaseAgent,
@@ -113,8 +116,12 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
     return { ...parsed, emergencyContextReceipt: finalized.receipt };
   }
 
-  protected buildEmergencyPrompt(input: WriterInput): FinalizedEmergencyPrompt {
-    const requiredProjections = input.context.phase1RequiredContext?.requiredProjections ?? [];
+  protected buildEmergencyPrompt(
+    input: WriterInput,
+    phase1RequiredContext: Phase1RequiredContext =
+      input.context.phase1RequiredContext ?? createEmptyPhase1RequiredContext(),
+  ): FinalizedEmergencyPrompt {
+    const requiredProjections = phase1RequiredContext.requiredProjections;
     const parts = this.buildPromptParts(input, requiredProjections);
     return finalizeEmergencyPrompt({
       promptPrefix: parts.promptPrefix,
@@ -126,10 +133,21 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   }
 
   private buildVerifiedEmergencyPrompt(input: WriterInput): FinalizedEmergencyPrompt {
-    const requiredProjections = input.context.phase1RequiredContext?.requiredProjections ?? [];
+    const hasPhase1Context = Object.prototype.hasOwnProperty.call(
+      input.context,
+      "phase1RequiredContext",
+    );
+    const phase1RequiredContext = hasPhase1Context
+      ? input.context.phase1RequiredContext as Phase1RequiredContext
+      : createEmptyPhase1RequiredContext();
+    const contextVerification = verifyPhase1RequiredContext(phase1RequiredContext);
+    if (!contextVerification.ok) {
+      throw new EmergencyReceiptMismatchError(contextVerification.reason);
+    }
+    const requiredProjections = phase1RequiredContext.requiredProjections;
     let finalized: FinalizedEmergencyPrompt;
     try {
-      finalized = this.buildEmergencyPrompt(input);
+      finalized = this.buildEmergencyPrompt(input, phase1RequiredContext);
     } catch (error) {
       throw new EmergencyReceiptMismatchError(
         error instanceof Error ? error.message : "required projection finalization failed",

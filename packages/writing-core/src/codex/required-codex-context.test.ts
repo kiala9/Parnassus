@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { CodexEntrySchema, type CodexEntry } from "@muses/writing-contracts";
+import type { FrozenRequiredProjection } from "../context/emergency-prompt-receipt.js";
 import {
   compileRequiredCodexContext,
+  createEmptyPhase1RequiredContext,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
   PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
+  verifyPhase1RequiredContext,
+  type Phase1RequiredContext,
 } from "./required-codex-context.js";
 
 const base = {
@@ -157,6 +161,7 @@ describe("compileRequiredCodexContext", () => {
     const required = result.requiredProjections[0]!;
     expect(Object.isFrozen(result)).toBe(true);
     expect(Object.isFrozen(result.requiredProjections)).toBe(true);
+    expect(Object.isFrozen(result.phase1RequiredContext)).toBe(true);
     expect(Object.isFrozen(result.tokenStats)).toBe(true);
     expect(Object.isFrozen(required)).toBe(true);
     expect(Object.isFrozen(required.sourceRevision)).toBe(true);
@@ -164,6 +169,55 @@ describe("compileRequiredCodexContext", () => {
     expect(() => {
       (required.projectionPayload as { name: string }).name = "tampered";
     }).toThrow();
+  });
+
+  it("pins exact projection-set membership and versioned token stats across persistence", () => {
+    const ready = compile([character("set-a"), character("set-b")], ["set-a", "set-b"]);
+    expect(ready.status).toBe("READY");
+    if (ready.status !== "READY") return;
+    expect(verifyPhase1RequiredContext(ready.phase1RequiredContext)).toEqual({ ok: true });
+
+    const roundTrip = (): Phase1RequiredContext =>
+      JSON.parse(JSON.stringify(ready.phase1RequiredContext)) as Phase1RequiredContext;
+    const deleted = roundTrip();
+    (deleted.requiredProjections as FrozenRequiredProjection[]).splice(0, 1);
+    const added = roundTrip();
+    (added.requiredProjections as FrozenRequiredProjection[]).push(
+      structuredClone(ready.requiredProjections[0]!),
+    );
+    const duplicate = roundTrip();
+    (duplicate.requiredProjections as FrozenRequiredProjection[]).push(
+      structuredClone(duplicate.requiredProjections[0]!),
+    );
+    const substituted = roundTrip();
+    (substituted.requiredProjections as FrozenRequiredProjection[])[0] =
+      structuredClone(ready.requiredProjections[1]!);
+
+    for (const invalid of [deleted, added, duplicate, substituted]) {
+      expect(verifyPhase1RequiredContext(invalid).ok).toBe(false);
+    }
+
+    const reordered = roundTrip();
+    (reordered.requiredProjections as FrozenRequiredProjection[]).reverse();
+    expect(verifyPhase1RequiredContext(reordered)).toEqual({ ok: true });
+
+    const requiredTokens = roundTrip();
+    (requiredTokens.tokenStats as { requiredTokens: number }).requiredTokens += 1;
+    const policy = roundTrip();
+    (policy.tokenStats as { policyVersion: string }).policyVersion = "stale-policy";
+    const limit = roundTrip();
+    (limit.tokenStats as { limitTokens: number }).limitTokens += 1;
+    for (const invalid of [requiredTokens, policy, limit]) {
+      expect(verifyPhase1RequiredContext(invalid).ok).toBe(false);
+    }
+  });
+
+  it("accepts only correctly pinned empty contexts", () => {
+    const compiled = compile([], []);
+    expect(compiled.status).toBe("READY");
+    if (compiled.status !== "READY") return;
+    expect(verifyPhase1RequiredContext(compiled.phase1RequiredContext)).toEqual({ ok: true });
+    expect(verifyPhase1RequiredContext(createEmptyPhase1RequiredContext())).toEqual({ ok: true });
   });
 
   it("emits minimal safe character and revealed-secret projections", () => {

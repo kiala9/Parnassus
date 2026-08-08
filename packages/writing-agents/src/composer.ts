@@ -326,10 +326,8 @@ export class ComposerAgent
     if (phase1Result.status === "BLOCKED") {
       throw new RequiredCodexContextBlockedError(phase1Result.blockers[0]);
     }
-    const phase1RequiredContext: Phase1RequiredContext = {
-      requiredProjections: phase1Result.requiredProjections,
-      tokenStats: phase1Result.tokenStats,
-    };
+    const phase1RequiredContext: Phase1RequiredContext =
+      phase1Result.phase1RequiredContext;
     const requiredIds = new Set(
       phase1RequiredContext.requiredProjections.map((projection) => projection.refId),
     );

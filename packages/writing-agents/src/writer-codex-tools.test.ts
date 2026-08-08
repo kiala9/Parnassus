@@ -10,9 +10,11 @@ import type {
 } from "@muses/writing-core";
 import {
   EventBus,
+  estimatePhase1RequiredProjectionTokens,
   frozenRequiredProjectionHash,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
   PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
+  phase1RequiredContextHash,
   sha256CanonicalJson,
   verifyEmergencyContextReceipt,
 } from "@muses/writing-core";
@@ -39,18 +41,21 @@ const COMPLETE = [
   "=== CHAPTER_END ===",
 ].join("\n");
 
-function projection(): FrozenRequiredProjection {
+function projection(
+  refId = "codex:character:shen",
+  currentState = "沈砚必须在雨夜进入旧巷",
+): FrozenRequiredProjection {
   const canonical = {
     kind: "character",
-    name: "沈砚",
+    name: refId,
     role: "protagonist",
-    currentState: "沈砚必须在雨夜进入旧巷",
+    currentState,
   } as const;
   const unpinned = {
-    refId: "codex:character:shen",
+    refId,
     sourceRevision: {
       authority: "CODEX",
-      artifactId: "codex:character:shen",
+      artifactId: refId,
       revision: "3",
       contentHash: sha256CanonicalJson(canonical),
     },
@@ -64,6 +69,17 @@ function projection(): FrozenRequiredProjection {
 }
 
 function input(required: readonly FrozenRequiredProjection[] = [projection()]): WriterInput {
+  const requiredTokens = required.reduce((total, item) =>
+    total + estimatePhase1RequiredProjectionTokens(
+      PHASE1_REQUIRED_PROJECTION_RENDERERS[item.projectionRendererVersion]!(
+        item.projectionPayload,
+      ),
+    ), 0);
+  const tokenStats = {
+    policyVersion: "phase-1-required-codex-char-2.5-v1" as const,
+    requiredTokens,
+    limitTokens: 3_000,
+  };
   return {
     context: {
       contextPackage: {
@@ -81,11 +97,8 @@ function input(required: readonly FrozenRequiredProjection[] = [projection()]): 
       styleAnchors: [],
       phase1RequiredContext: {
         requiredProjections: required,
-        tokenStats: {
-          policyVersion: "phase-1-required-codex-char-2.5-v1",
-          requiredTokens: 30,
-          limitTokens: 3_000,
-        },
+        tokenStats,
+        requiredProjectionSetHash: phase1RequiredContextHash(required, tokenStats),
       },
     } as never,
     memo: "沈砚进入旧巷",
@@ -244,6 +257,87 @@ describe("Writer Phase -1 tool closure", () => {
       expect(h.requests, testCase.label).toHaveLength(0);
       expect(h.executedTools(), testCase.label).toBe(0);
     }
+  });
+
+  it("rejects persisted exact-set and token-stat mutations before runtime", async () => {
+    const baseInput = input();
+    const roundTrip = (): WriterInput =>
+      JSON.parse(JSON.stringify(baseInput)) as WriterInput;
+    const invalid: WriterInput[] = [];
+
+    const deleted = roundTrip();
+    (deleted.context.phase1RequiredContext!.requiredProjections as FrozenRequiredProjection[])
+      .splice(0, 1);
+    invalid.push(deleted);
+
+    const added = roundTrip();
+    (added.context.phase1RequiredContext!.requiredProjections as FrozenRequiredProjection[])
+      .push(projection("codex:character:extra", "额外上下文"));
+    invalid.push(added);
+
+    const duplicate = roundTrip();
+    (duplicate.context.phase1RequiredContext!.requiredProjections as FrozenRequiredProjection[])
+      .push(structuredClone(duplicate.context.phase1RequiredContext!.requiredProjections[0]!));
+    invalid.push(duplicate);
+
+    const substituted = roundTrip();
+    (substituted.context.phase1RequiredContext!.requiredProjections as FrozenRequiredProjection[])[0] =
+      projection("codex:character:substitute", "替换上下文");
+    invalid.push(substituted);
+
+    const requiredTokens = roundTrip();
+    (requiredTokens.context.phase1RequiredContext!.tokenStats as { requiredTokens: number })
+      .requiredTokens += 1;
+    invalid.push(requiredTokens);
+
+    const policy = roundTrip();
+    (policy.context.phase1RequiredContext!.tokenStats as { policyVersion: string })
+      .policyVersion = "stale-policy";
+    invalid.push(policy);
+
+    const limit = roundTrip();
+    (limit.context.phase1RequiredContext!.tokenStats as { limitTokens: number })
+      .limitTokens += 1;
+    invalid.push(limit);
+
+    const missingPin = roundTrip();
+    delete (missingPin.context.phase1RequiredContext as unknown as {
+      requiredProjectionSetHash?: string;
+    }).requiredProjectionSetHash;
+    invalid.push(missingPin);
+
+    const presentUndefined = roundTrip();
+    (presentUndefined.context as unknown as { phase1RequiredContext: undefined })
+      .phase1RequiredContext = undefined;
+    invalid.push(presentUndefined);
+
+    for (const writerInput of invalid) {
+      const h = harness([result(COMPLETE)]);
+      await expect(new WriterAgent().invoke(writerInput, h.ctx)).rejects.toMatchObject({
+        code: "EMERGENCY_RECEIPT_MISMATCH",
+      });
+      expect(h.requests).toHaveLength(0);
+      expect(h.executedTools()).toBe(0);
+    }
+  });
+
+  it("accepts deterministic reordering and a correctly pinned present empty context", async () => {
+    const reordered = JSON.parse(JSON.stringify(input([
+      projection("codex:character:a", "甲"),
+      projection("codex:character:b", "乙"),
+    ]))) as WriterInput;
+    (reordered.context.phase1RequiredContext!.requiredProjections as FrozenRequiredProjection[])
+      .reverse();
+    const reorderedHarness = harness([result(COMPLETE)]);
+    const reorderedOutput = await new WriterAgent().invoke(reordered, reorderedHarness.ctx);
+    expect(reorderedHarness.requests).toHaveLength(1);
+    expect(reorderedOutput.emergencyContextReceipt.requiredRefs.map((item) => item.refId))
+      .toEqual(["codex:character:a", "codex:character:b"]);
+
+    const emptyHarness = harness([result(COMPLETE)]);
+    const emptyOutput = await new WriterAgent().invoke(input([]), emptyHarness.ctx);
+    expect(emptyHarness.requests).toHaveLength(1);
+    expect(emptyOutput.emergencyContextReceipt.requiredRefs).toEqual([]);
   });
 
   it("reuses required context for length continuation and keeps every request tool-free", async () => {
