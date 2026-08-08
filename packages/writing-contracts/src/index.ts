@@ -39,3 +39,4 @@ export * from "./foundation-draft.js";
 export * from "./story-frame.js";
 export * from "./synopsis.js";
 export * from "./writer-codex-context.js";
+export * from "./writer-context-contract.js";
