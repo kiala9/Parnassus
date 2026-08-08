@@ -431,4 +431,49 @@ describe("M1 agent bundle contract shapes", () => {
       registry,
     )).toBe(false);
   });
+
+  it("covers beat, invocation, and every known context token field without cross-field authority", () => {
+    const registry = tokenRegistry({
+      schemaVersion: ["m1-v0"],
+      beatId: ["beat-1"],
+      scopeId: ["pov-1"],
+      stateAtomId: ["state-1"],
+      anchorId: ["anchor-1"],
+      referenceId: ["ref-1"],
+      requirementId: ["req-1"],
+      atomId: [
+        "MUST_CONSTRAIN-EXPLICIT_ALLOWED",
+        "MUST_SURFACE-EXPLICIT_ALLOWED",
+        "MUST_SURFACE-HINT_ONLY",
+      ],
+      claimSchemaId: ["claim-v1"],
+      hintId: ["hint-1"],
+      sourceSpanId: ["span-1"],
+      derivationId: ["renderer-v1"],
+      countingPolicyVersion: ["cjk-v1"],
+      promptTemplateVersion: ["writer-v1"],
+      modelRoute: ["route-a"],
+    });
+    expect(validateAgentMachineTokensV0(proseContext(), registry)).toBe(true);
+    expect(validateAgentMachineTokensV0({ beatIds: ["beat-1"] }, registry)).toBe(true);
+    expect(validateAgentMachineTokensV0({
+      promptTemplateVersion: "writer-v1",
+      modelRoute: "route-a",
+    }, registry)).toBe(true);
+    expect(validateAgentMachineTokensV0({ beatIds: ["future-secret-culprit-is-X"] }, registry)).toBe(false);
+    expect(validateAgentMachineTokensV0({
+      promptTemplateVersion: "future-secret-culprit-is-X",
+      modelRoute: "route-a",
+    }, registry)).toBe(false);
+    expect(validateAgentMachineTokensV0(
+      { anchorId: "ref-1" },
+      tokenRegistry({ referenceId: ["ref-1"] }),
+    )).toBe(false);
+    expect(validateAgentMachineTokensV0(
+      { futureMachineField: "future-secret-culprit-is-X" },
+      registry,
+    )).toBe(false);
+    expect(validateAgentMachineTokensV0({ kind: "future-secret-culprit-is-X" }, registry)).toBe(false);
+    expect(validateAgentMachineTokensV0({ executionContextId: "sha256:not-a-hash" }, registry)).toBe(false);
+  });
 });

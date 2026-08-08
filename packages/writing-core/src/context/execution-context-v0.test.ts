@@ -99,19 +99,27 @@ function bundleSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
   });
 }
 
-function bundleFixture() {
-  const key = { targetAgent: "WRITER" as const, executionContextId: hash("bundle-execution") };
+function bundleFixture(execution = "bundle-execution") {
+  const key = { targetAgent: "WRITER" as const, executionContextId: hash(execution) };
   const authority = { targetAgent: "WRITER" as const };
   const snapshot = bundleSnapshot();
+  const tokenAuthorityHash = snapshot.machineTokenAuthority.authorityHash;
   const envelope = buildAgentBundleEnvelopeV0(
     "bundle-store",
     key,
     { targetAgent: "WRITER", payload: bundleContext() },
     snapshot,
     authority,
+    tokenAuthorityHash,
   );
-  const blob = buildAgentBundleBlobV0(envelope, key, snapshot, authority);
-  return { key, authority, snapshot, envelope, blob };
+  const blob = buildAgentBundleBlobV0(
+    envelope,
+    key,
+    snapshot,
+    authority,
+    tokenAuthorityHash,
+  );
+  return { key, authority, snapshot, tokenAuthorityHash, envelope, blob };
 }
 
 function ref(authority: string, artifactId = "artifact"): RevisionRef {
@@ -507,21 +515,21 @@ describe("execution CAS interfaces", () => {
   it("brands only runtime-verified bundle blobs and re-verifies persisted store values", () => {
     const fixture = bundleFixture();
     expect(verifyAgentBundleBlobV0(clone(fixture.blob))).toEqual(fixture.blob);
-    expect(Object.isFrozen(fixture.blob.envelope.payload.payload)).toBe(true);
+    expect(Object.isFrozen(fixture.blob.payload.payload)).toBe(true);
     expectTypeOf<{
       bundleHash: Sha256;
-      envelope: unknown;
+      payload: unknown;
     }>().not.toMatchTypeOf<AgentBundleBlob>();
 
     expectCode(() => verifyAgentBundleBlobV0({
       bundleHash: hash("arbitrary"),
       payload: { targetAgent: "WRITER", payload: bundleContext() },
-    }), "INCOMPLETE_CONTEXT_CONTRACT");
+    }), "CONTEXT_HASH_MISMATCH");
     const wrongHash = clone(fixture.blob) as unknown as { bundleHash: Sha256 };
     wrongHash.bundleHash = hash("wrong-bundle");
     expectCode(() => verifyAgentBundleBlobV0(wrongHash), "CONTEXT_HASH_MISMATCH");
     const payloadDrift = clone(fixture.blob);
-    payloadDrift.envelope.payload.payload.chapter.writerObjective.text = "篡改正文";
+    payloadDrift.payload.payload.chapter.writerObjective.text = "篡改正文";
     expectCode(() => verifyAgentBundleBlobV0(payloadDrift), "CONTEXT_HASH_MISMATCH");
     const driftedEnvelope = clone(fixture.envelope);
     driftedEnvelope.payload.payload.chapter.writerObjective.text = "构建前篡改";
@@ -530,10 +538,8 @@ describe("execution CAS interfaces", () => {
       fixture.key,
       fixture.snapshot,
       fixture.authority,
+      fixture.tokenAuthorityHash,
     ), "CONTEXT_HASH_MISMATCH");
-    const wrongKey = clone(fixture.blob);
-    wrongKey.agentContextKey.executionContextId = hash("wrong-execution");
-    expectCode(() => verifyAgentBundleBlobV0(wrongKey), "CONTRACT_EDGE_MISMATCH");
 
     const backend: AgentBundleStoreBackendV0 = {
       read: () => ({ state: "PRESENT", blob: clone(fixture.blob) }),
@@ -557,6 +563,29 @@ describe("execution CAS interfaces", () => {
       () => new AgentBundleStoreBoundaryV0(badBackend).read(fixture.blob.bundleHash),
       "CONTEXT_HASH_MISMATCH",
     );
+  });
+
+  it("stores identical bundle content once across distinct execution authorities", () => {
+    const first = bundleFixture("execution-a");
+    const second = bundleFixture("execution-b");
+    expect(Object.keys(first.blob).sort()).toEqual(["bundleHash", "payload"]);
+    expect(first.envelope.agentContextId).not.toBe(second.envelope.agentContextId);
+    expect(first.envelope.bundleHash).toBe(second.envelope.bundleHash);
+    expect(first.blob).toEqual(second.blob);
+
+    const backend: AgentBundleStoreBackendV0 = {
+      read: () => ({ state: "PRESENT", blob: clone(first.blob) }),
+      compareAndSetAbsent: () => ({ status: "IDEMPOTENT", current: clone(first.blob) }),
+    };
+    const store = new AgentBundleStoreBoundaryV0(backend);
+    expect(store.compareAndSetAbsent(second.blob)).toEqual({
+      status: "IDEMPOTENT",
+      current: second.blob,
+    });
+    expect(store.read(second.blob.bundleHash)).toEqual({
+      state: "PRESENT",
+      blob: second.blob,
+    });
   });
 
   it("represents only ABSENT to PENDING to exact READY CAS transitions", () => {
@@ -587,6 +616,8 @@ describe("execution CAS interfaces", () => {
       expected: "PENDING",
       next: {
         writerAgentContextId: hash("writer"),
+        writerInvocationIssuanceHash: hash("writer-invocation-issuance"),
+        machineTokenAuthorityHash: hash("machine-token-authority"),
         bundleHash: hash("bundle"),
         validationPlanHash: hash("validation"),
       },
@@ -595,6 +626,8 @@ describe("execution CAS interfaces", () => {
       current: {
         state: "READY",
         writerAgentContextId: hash("writer"),
+        writerInvocationIssuanceHash: hash("writer-invocation-issuance"),
+        machineTokenAuthorityHash: hash("machine-token-authority"),
         bundleHash: hash("bundle"),
         validationPlanHash: hash("validation"),
       },

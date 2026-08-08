@@ -72,6 +72,7 @@ export type AgentMachineTokenAuthorityV0 = z.infer<typeof AgentMachineTokenAutho
 const tokenFieldByProperty: Readonly<Record<string, AgentMachineTokenField>> = {
   schemaVersion: "schemaVersion",
   beatId: "beatId",
+  beatIds: "beatId",
   orderAfter: "beatId",
   focalizationScopeId: "scopeId",
   scopeIds: "scopeId",
@@ -94,12 +95,39 @@ const tokenFieldByProperty: Readonly<Record<string, AgentMachineTokenField>> = {
   sourceIssueId: "issueId",
   allowedEvidenceSpanIds: "evidenceSpanId",
   taskProjectorVersion: "taskProjectorVersion",
+  bundleId: "bundleId",
+  promptTemplateVersion: "promptTemplateVersion",
+  modelRoute: "modelRoute",
 };
 
 interface AgentMachineTokenLeafV0 {
   readonly field: AgentMachineTokenField;
   readonly token: string;
   readonly path: readonly (string | number)[];
+}
+
+const fixedMachineStringValuesByProperty: Readonly<Record<string, ReadonlySet<string>>> = {
+  targetAgent: new Set(["WRITER", "REVISER", "AUDITOR"]),
+  targetAudience: new Set(["PROSE_GENERATOR", "AUDITOR"]),
+  projectionAudience: new Set(["PROSE_GENERATOR", "AUDITOR"]),
+  kind: new Set(["FACT", "RULE", "NONE", "EXPLICIT_CLAIM", "APPROVED_HINT"]),
+  usage: new Set(["MUST_SURFACE", "MUST_CONSTRAIN", "MAY_ENRICH"]),
+  writerView: new Set(["FULL_VALUE", "OPERATIONAL_ONLY", "OPAQUE_CONSTRAINT"]),
+  surface: new Set(["EXPLICIT_ALLOWED", "HINT_ONLY", "FORBIDDEN"]),
+  state: new Set(["KNOWS", "SUSPECTS", "BELIEVES_FALSE", "UNKNOWN"]),
+  mode: new Set(["SINGLE", "SHIFTING", "OMNISCIENT"]),
+  metric: new Set(["CJK_CONTENT_CHARS", "UNICODE_GRAPHEMES", "SEGMENTED_WORDS"]),
+  narrativeFunctions: new Set([
+    "HOOK", "SETUP", "ESCALATION", "REVERSAL", "REVEAL", "PAYOFF", "RECOVERY", "TRANSITION",
+  ]),
+};
+
+type TrustedMachineStringV0 = "PROJECTED_TEXT" | "SHA256" | ReadonlySet<string> | undefined;
+
+function isTrustedMachineString(value: string, authority: TrustedMachineStringV0): boolean {
+  if (authority === "PROJECTED_TEXT") return true;
+  if (authority === "SHA256") return /^sha256:[0-9a-f]{64}$/.test(value);
+  return authority instanceof Set && authority.has(value);
 }
 
 function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeafV0[] | undefined {
@@ -109,8 +137,9 @@ function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeaf
     field: AgentMachineTokenField | undefined;
     path: (string | number)[];
     exit: boolean;
+    trustedSchemaString: TrustedMachineStringV0;
   }> = [
-    { value, field: undefined, path: [], exit: false },
+    { value, field: undefined, path: [], exit: false, trustedSchemaString: undefined },
   ];
   const active = new Set<object>();
   let entries = 0;
@@ -125,6 +154,8 @@ function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeaf
     if (typeof current.value === "string") {
       if (current.field !== undefined) {
         leaves.push({ field: current.field, token: current.value, path: current.path });
+      } else if (!isTrustedMachineString(current.value, current.trustedSchemaString)) {
+        return undefined;
       }
       continue;
     }
@@ -139,6 +170,8 @@ function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeaf
       const keys = Reflect.ownKeys(current.value);
       if (keys.length > 10_001 || entries + keys.length > 50_000) return undefined;
       stack.push({ ...current, exit: true });
+      const record = current.value as Record<string, unknown>;
+      const projectedText = record.targetAudience === "PROSE_GENERATOR" || record.targetAudience === "AUDITOR";
       for (const key of keys) {
         if (Array.isArray(current.value) && key === "length") continue;
         if (typeof key !== "string") return undefined;
@@ -149,6 +182,14 @@ function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeaf
           field: tokenFieldByProperty[key] ?? current.field,
           path: [...current.path, key],
           exit: false,
+          trustedSchemaString:
+            (Array.isArray(current.value) ? current.trustedSchemaString : undefined) ??
+            (projectedText && key === "text" ? "PROJECTED_TEXT" : undefined) ??
+            (key.endsWith("Hash") || key === "executionContextId" || key === "agentContextId" ||
+                key === "sourceAgentContextId" || key === "auditorAgentContextId"
+              ? "SHA256"
+              : undefined) ??
+            fixedMachineStringValuesByProperty[key],
         });
       }
     } catch {

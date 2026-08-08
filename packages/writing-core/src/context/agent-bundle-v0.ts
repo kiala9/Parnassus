@@ -70,6 +70,7 @@ export interface DraftProducerBindingV0 {
   readonly sourceAgentContextKey: unknown;
   readonly sourceInvocation: unknown;
   readonly sourceBundleAuthority: AgentBundleAuthorityV0;
+  readonly expectedProducerContextIssuanceHash: Sha256;
 }
 
 export interface AuditorBundleAuthorityV0 {
@@ -82,6 +83,7 @@ export interface AuditIssueSetAuthorityV0 {
   readonly auditorAgentContextKey: unknown;
   readonly auditorInvocation: unknown;
   readonly auditorBundleAuthority: AuditorBundleAuthorityV0;
+  readonly auditorInvocationIssuanceHash: Sha256;
 }
 
 export interface ReviserTaskSetAuthorityV0 {
@@ -243,7 +245,13 @@ function parseCanonical<T>(
 
 function parseAuditSnapshot(
   input: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): AgentBundleProjectionAuditSnapshotV0 {
+  const expectedAuthorityHash = parseCanonical(
+    expectedMachineTokenAuthorityHash,
+    Sha256Schema,
+    "expected machine-token authority hash",
+  );
   if (!isSafePlainData(input, true)) {
     return fail(
       "PROJECTION_PERIMETER_VIOLATION",
@@ -258,6 +266,9 @@ function parseAuditSnapshot(
   );
   if (hashJson(snapshot.machineTokenAuthority.tokensByField) !== snapshot.machineTokenAuthority.authorityHash) {
     fail("CONTEXT_HASH_MISMATCH", "Machine-token authority hash mismatch");
+  }
+  if (snapshot.machineTokenAuthority.authorityHash !== expectedAuthorityHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Machine-token authority does not match the externally pinned hash");
   }
   for (const token of snapshot.registeredDerivationIds) {
     requireTrustedMachineToken(snapshot, "derivationId", token, "registered derivation ID");
@@ -478,6 +489,7 @@ function authorityRecord<T>(candidate: T, label: string): T {
 function verifyDraftProducerBindingInternal(
   bindingCandidate: DraftProducerBindingV0,
   snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): {
   envelope: Readonly<AgentBundleEnvelope>;
@@ -495,6 +507,7 @@ function verifyDraftProducerBindingInternal(
     key,
     snapshotCandidate,
     binding.sourceBundleAuthority,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   const built = parseCanonical(
@@ -509,6 +522,8 @@ function verifyDraftProducerBindingInternal(
     key,
     snapshotCandidate,
     binding.sourceBundleAuthority,
+    binding.expectedProducerContextIssuanceHash,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   return { envelope, key, invocation };
@@ -518,21 +533,27 @@ function verifyBoundDraftAuthority<A extends ProjectionAudience>(
   draft: BoundDraftInput<A>,
   producerBinding: DraftProducerBindingV0,
   snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): void {
   verifyBoundDraftHashes(draft);
-  const snapshot = parseAuditSnapshot(snapshotCandidate);
+  const snapshot = parseAuditSnapshot(snapshotCandidate, expectedMachineTokenAuthorityHash);
   verifyTrustedMachineTokens(draft, snapshot, "bound draft");
   if (draft.content.projectionPolicyHash !== snapshot.projectionPolicyHash) {
     fail("PROJECTION_PERIMETER_VIOLATION", "Bound draft projection policy hash mismatch");
   }
   auditLeaves([draft.content], draft.content.targetAudience, snapshot, "bound draft");
-  const producer = verifyDraftProducerBindingInternal(producerBinding, snapshotCandidate, depth + 1);
+  const producer = verifyDraftProducerBindingInternal(
+    producerBinding,
+    snapshotCandidate,
+    expectedMachineTokenAuthorityHash,
+    depth + 1,
+  );
   const identity = draft.identity;
   if (
     identity.sourceBundleHash !== producer.envelope.bundleHash ||
     identity.sourceAgentContextId !== producer.envelope.agentContextId ||
-    identity.producerContextHash !== producer.invocation.authorityHash ||
+    identity.producerContextHash !== producerBinding.expectedProducerContextIssuanceHash ||
     identity.executionContextId !== producer.envelope.executionContextId ||
     producer.key.executionContextId !== identity.executionContextId
   ) {
@@ -546,6 +567,7 @@ export function buildBoundDraftInputV0<A extends ProjectionAudience>(
   contentCandidate: unknown,
   producerBinding: DraftProducerBindingV0,
   auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<BoundDraftInput<A>> {
   const identity = parseCanonical(identityCandidate, BoundDraftIdentitySchema, "bound draft identity");
   const content = parseCanonical(
@@ -560,7 +582,7 @@ export function buildBoundDraftInputV0<A extends ProjectionAudience>(
     "bound draft input",
     "PROJECTION_PERIMETER_VIOLATION",
   );
-  verifyBoundDraftAuthority(draft, producerBinding, auditSnapshotCandidate, 0);
+  verifyBoundDraftAuthority(draft, producerBinding, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
   return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
 }
 
@@ -569,6 +591,7 @@ export function verifyBoundDraftInputV0<A extends ProjectionAudience>(
   draftCandidate: unknown,
   producerBinding: DraftProducerBindingV0,
   auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<BoundDraftInput<A>> {
   const draft = parseCanonical(
     draftCandidate,
@@ -576,7 +599,7 @@ export function verifyBoundDraftInputV0<A extends ProjectionAudience>(
     "bound draft input",
     "PROJECTION_PERIMETER_VIOLATION",
   );
-  verifyBoundDraftAuthority(draft, producerBinding, auditSnapshotCandidate, 0);
+  verifyBoundDraftAuthority(draft, producerBinding, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
   return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
 }
 
@@ -584,11 +607,12 @@ function verifyAuditIssueSetAuthority(
   envelope: AuditIssueSetEnvelope,
   authorityCandidate: AuditIssueSetAuthorityV0,
   snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): void {
   requireAuthorityDepth(depth);
   const authority = authorityRecord(authorityCandidate, "audit issue-set authority");
-  const snapshot = parseAuditSnapshot(snapshotCandidate);
+  const snapshot = parseAuditSnapshot(snapshotCandidate, expectedMachineTokenAuthorityHash);
   for (const issue of envelope.payload.issues) {
     requireTrustedMachineToken(snapshot, "issueId", issue.id, "audit issue ID");
   }
@@ -605,6 +629,7 @@ function verifyAuditIssueSetAuthority(
     key,
     snapshotCandidate,
     authority.auditorBundleAuthority,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   const built = parseCanonical(
@@ -619,6 +644,8 @@ function verifyAuditIssueSetAuthority(
     key,
     snapshotCandidate,
     authority.auditorBundleAuthority,
+    authority.auditorInvocationIssuanceHash,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   if (auditorEnvelope.payload.targetAgent !== "AUDITOR") {
@@ -640,6 +667,7 @@ export function buildAuditIssueSetEnvelopeV0(
   payloadCandidate: unknown,
   authority: AuditIssueSetAuthorityV0,
   auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<AuditIssueSetEnvelope> {
   const payload = parseCanonical(
     payloadCandidate,
@@ -650,7 +678,7 @@ export function buildAuditIssueSetEnvelopeV0(
     issueSetHash: hashJson(payload),
     payload,
   }, AuditIssueSetEnvelopeSchema, "audit issue-set envelope");
-  verifyAuditIssueSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
+  verifyAuditIssueSetAuthority(envelope, authority, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
   return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
 }
 
@@ -658,6 +686,7 @@ export function verifyAuditIssueSetEnvelopeV0(
   envelopeCandidate: unknown,
   authority: AuditIssueSetAuthorityV0,
   auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<AuditIssueSetEnvelope> {
   const envelope = parseCanonical(
     envelopeCandidate,
@@ -667,7 +696,7 @@ export function verifyAuditIssueSetEnvelopeV0(
   if (hashJson(envelope.payload) !== envelope.issueSetHash) {
     fail("CONTEXT_HASH_MISMATCH", "Audit issue-set hash mismatch");
   }
-  verifyAuditIssueSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
+  verifyAuditIssueSetAuthority(envelope, authority, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
   return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
 }
 
@@ -675,23 +704,26 @@ function verifyReviserTaskSetAuthority(
   envelope: ReviserTaskSetEnvelope,
   authorityCandidate: ReviserTaskSetAuthorityV0,
   snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): void {
   requireAuthorityDepth(depth);
   const authority = authorityRecord(authorityCandidate, "reviser task-set authority");
-  const snapshot = parseAuditSnapshot(snapshotCandidate);
+  const snapshot = parseAuditSnapshot(snapshotCandidate, expectedMachineTokenAuthorityHash);
   verifyTrustedMachineTokens(envelope.payload, snapshot, "reviser task-set payload");
   const targetDraft = verifyBoundDraftInputInternal(
     "PROSE_GENERATOR",
     authority.targetDraft,
     authority.targetDraftProducer,
     snapshotCandidate,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   const issueSet = verifyAuditIssueSetEnvelopeInternal(
     authority.sourceIssueSet,
     authority.sourceIssueSetAuthority,
     snapshotCandidate,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   if (
@@ -711,13 +743,14 @@ function verifyAuditIssueSetEnvelopeInternal(
   envelopeCandidate: unknown,
   authority: AuditIssueSetAuthorityV0,
   snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): Readonly<AuditIssueSetEnvelope> {
   const envelope = parseCanonical(envelopeCandidate, AuditIssueSetEnvelopeSchema, "audit issue-set envelope");
   if (hashJson(envelope.payload) !== envelope.issueSetHash) {
     fail("CONTEXT_HASH_MISMATCH", "Audit issue-set hash mismatch");
   }
-  verifyAuditIssueSetAuthority(envelope, authority, snapshotCandidate, depth);
+  verifyAuditIssueSetAuthority(envelope, authority, snapshotCandidate, expectedMachineTokenAuthorityHash, depth);
   return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
 }
 
@@ -726,6 +759,7 @@ function verifyBoundDraftInputInternal<A extends ProjectionAudience>(
   draftCandidate: unknown,
   producerBinding: DraftProducerBindingV0,
   snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): Readonly<BoundDraftInput<A>> {
   const draft = parseCanonical(
@@ -734,7 +768,7 @@ function verifyBoundDraftInputInternal<A extends ProjectionAudience>(
     "bound draft input",
     "PROJECTION_PERIMETER_VIOLATION",
   );
-  verifyBoundDraftAuthority(draft, producerBinding, snapshotCandidate, depth);
+  verifyBoundDraftAuthority(draft, producerBinding, snapshotCandidate, expectedMachineTokenAuthorityHash, depth);
   return deepFreeze(draft) as Readonly<BoundDraftInput<A>>;
 }
 
@@ -742,6 +776,7 @@ export function buildReviserTaskSetEnvelopeV0(
   payloadCandidate: unknown,
   authority: ReviserTaskSetAuthorityV0,
   auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<ReviserTaskSetEnvelope> {
   const payload = parseCanonical(
     payloadCandidate,
@@ -753,7 +788,7 @@ export function buildReviserTaskSetEnvelopeV0(
     taskSetHash: hashJson(payload),
     payload,
   }, ReviserTaskSetEnvelopeSchema, "reviser task-set envelope", "PROJECTION_PERIMETER_VIOLATION");
-  verifyReviserTaskSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
+  verifyReviserTaskSetAuthority(envelope, authority, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
   return deepFreeze(envelope) as Readonly<ReviserTaskSetEnvelope>;
 }
 
@@ -761,6 +796,7 @@ export function verifyReviserTaskSetEnvelopeV0(
   envelopeCandidate: unknown,
   authority: ReviserTaskSetAuthorityV0,
   auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<ReviserTaskSetEnvelope> {
   const envelope = parseCanonical(
     envelopeCandidate,
@@ -771,7 +807,7 @@ export function verifyReviserTaskSetEnvelopeV0(
   if (hashJson(envelope.payload) !== envelope.taskSetHash) {
     fail("CONTEXT_HASH_MISMATCH", "Reviser task-set hash mismatch");
   }
-  verifyReviserTaskSetAuthority(envelope, authority, auditSnapshotCandidate, 0);
+  verifyReviserTaskSetAuthority(envelope, authority, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
   return deepFreeze(envelope) as Readonly<ReviserTaskSetEnvelope>;
 }
 
@@ -780,6 +816,7 @@ function assertBundleEdges(
   key: AgentContextKey,
   snapshotCandidate: unknown,
   authorityCandidate: AgentBundleAuthorityV0,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): void {
   requireAuthorityDepth(depth);
@@ -802,7 +839,13 @@ function assertBundleEdges(
   }
   if (key.targetAgent === "AUDITOR" && envelope.payload.targetAgent === "AUDITOR" && authority.targetAgent === "AUDITOR") {
     const draft = envelope.payload.payload.auditedDraft;
-    verifyBoundDraftAuthority(draft, authority.auditedDraftProducer, snapshotCandidate, depth + 1);
+    verifyBoundDraftAuthority(
+      draft,
+      authority.auditedDraftProducer,
+      snapshotCandidate,
+      expectedMachineTokenAuthorityHash,
+      depth + 1,
+    );
     if (draft.identityHash !== key.auditedDraftIdentityHash) {
       fail("CONTRACT_EDGE_MISMATCH", "Auditor key does not bind the audited draft");
     }
@@ -811,8 +854,20 @@ function assertBundleEdges(
     if (!exactCanonicalEqual(targetDraft, authority.targetDraft, "reviser authority target draft")) {
       fail("CONTRACT_EDGE_MISMATCH", "Reviser authority target draft differs from its bundle");
     }
-    verifyBoundDraftAuthority(targetDraft, authority.targetDraftProducer, snapshotCandidate, depth + 1);
-    verifyReviserTaskSetAuthority(taskSet, authority, snapshotCandidate, depth + 1);
+    verifyBoundDraftAuthority(
+      targetDraft,
+      authority.targetDraftProducer,
+      snapshotCandidate,
+      expectedMachineTokenAuthorityHash,
+      depth + 1,
+    );
+    verifyReviserTaskSetAuthority(
+      taskSet,
+      authority,
+      snapshotCandidate,
+      expectedMachineTokenAuthorityHash,
+      depth + 1,
+    );
     if (
       targetDraft.identityHash !== key.targetDraftIdentityHash ||
       taskSet.taskSetHash !== key.taskSetHash ||
@@ -828,6 +883,7 @@ function verifyAgentBundleEnvelopeInternal(
   keyCandidate: unknown,
   auditSnapshotCandidate: unknown,
   authority: AgentBundleAuthorityV0,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): Readonly<AgentBundleEnvelope> {
   requireAuthorityDepth(depth);
@@ -838,13 +894,20 @@ function verifyAgentBundleEnvelopeInternal(
     "PROJECTION_PERIMETER_VIOLATION",
   );
   const key = parseCanonical(keyCandidate, AgentContextKeySchema, "agent context key");
-  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate, expectedMachineTokenAuthorityHash);
   requireTrustedMachineToken(snapshot, "bundleId", envelope.bundleId, "bundle ID");
   if (hashJson(envelope.payload) !== envelope.bundleHash) {
     fail("CONTEXT_HASH_MISMATCH", "Agent bundle hash mismatch");
   }
   auditBundlePayload(envelope.payload, snapshot);
-  assertBundleEdges(envelope, key, auditSnapshotCandidate, authority, depth);
+  assertBundleEdges(
+    envelope,
+    key,
+    auditSnapshotCandidate,
+    authority,
+    expectedMachineTokenAuthorityHash,
+    depth,
+  );
   return deepFreeze(envelope) as Readonly<AgentBundleEnvelope>;
 }
 
@@ -854,6 +917,7 @@ export function buildAgentBundleEnvelopeV0(
   payloadCandidate: unknown,
   auditSnapshotCandidate: unknown,
   authority: AgentBundleAuthorityV0,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<AgentBundleEnvelope> {
   const key = parseCanonical(keyCandidate, AgentContextKeySchema, "agent context key");
   const payload = parseCanonical(
@@ -865,7 +929,7 @@ export function buildAgentBundleEnvelopeV0(
   if (key.targetAgent !== payload.targetAgent) {
     fail("CONTRACT_EDGE_MISMATCH", "Agent key and payload targetAgent do not agree");
   }
-  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate, expectedMachineTokenAuthorityHash);
   requireTrustedMachineToken(snapshot, "bundleId", bundleId, "bundle ID");
   const candidate = {
     bundleId,
@@ -877,7 +941,14 @@ export function buildAgentBundleEnvelopeV0(
   };
   const envelope = parseCanonical(candidate, AgentBundleEnvelopeSchema, "agent bundle envelope");
   auditBundlePayload(payload, snapshot);
-  assertBundleEdges(envelope, key, auditSnapshotCandidate, authority, 0);
+  assertBundleEdges(
+    envelope,
+    key,
+    auditSnapshotCandidate,
+    authority,
+    expectedMachineTokenAuthorityHash,
+    0,
+  );
   return deepFreeze(envelope) as Readonly<AgentBundleEnvelope>;
 }
 
@@ -886,6 +957,7 @@ export function verifyAgentBundleEnvelopeV0(
   keyCandidate: unknown,
   auditSnapshotCandidate: unknown,
   authority: AgentBundleAuthorityV0,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<AgentBundleEnvelope> {
   canonicalInput(
     envelopeCandidate,
@@ -919,6 +991,7 @@ export function verifyAgentBundleEnvelopeV0(
     keyCandidate,
     auditSnapshotCandidate,
     authority,
+    expectedMachineTokenAuthorityHash,
     0,
   );
 }
@@ -929,14 +1002,22 @@ function verifyAgentInvocationInternal(
   expectedKeyCandidate: unknown,
   auditSnapshotCandidate: unknown,
   authority: AgentBundleAuthorityV0,
+  expectedProducerContextIssuanceHash: Sha256,
+  expectedMachineTokenAuthorityHash: Sha256,
   depth: number,
 ): Readonly<BuiltAgentInvocationV0> {
   requireAuthorityDepth(depth);
+  const pinnedIssuanceHash = parseCanonical(
+    expectedProducerContextIssuanceHash,
+    Sha256Schema,
+    "expected producer-context issuance hash",
+  );
   const envelope = verifyAgentBundleEnvelopeInternal(
     expectedEnvelopeCandidate,
     expectedKeyCandidate,
     auditSnapshotCandidate,
     authority,
+    expectedMachineTokenAuthorityHash,
     depth + 1,
   );
   const built = parseCanonical(
@@ -946,8 +1027,11 @@ function verifyAgentInvocationInternal(
     "PROJECTION_PERIMETER_VIOLATION",
   );
   const payload = built.payload;
-  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate, expectedMachineTokenAuthorityHash);
   verifyTrustedMachineTokens(payload, snapshot, "agent invocation payload");
+  if (built.authorityHash !== pinnedIssuanceHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Invocation differs from the externally pinned issuance receipt");
+  }
   if (
     payload.targetAgent !== envelope.targetAgent ||
     !exactCanonicalEqual(payload.payload.bundlePayload, envelope.payload.payload, "invocation bundle payload") ||
@@ -979,12 +1063,14 @@ export function buildAgentInvocationV0(
   modelRoute: string,
   auditSnapshotCandidate: unknown,
   authority: AgentBundleAuthorityV0,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<BuiltAgentInvocationV0> {
   const envelope = verifyAgentBundleEnvelopeV0(
     envelopeCandidate,
     keyCandidate,
     auditSnapshotCandidate,
     authority,
+    expectedMachineTokenAuthorityHash,
   );
   const payloadCandidate = {
     targetAgent: envelope.targetAgent,
@@ -1001,7 +1087,7 @@ export function buildAgentInvocationV0(
     "agent invocation payload",
     "PROJECTION_PERIMETER_VIOLATION",
   );
-  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate, expectedMachineTokenAuthorityHash);
   requireTrustedMachineToken(snapshot, "promptTemplateVersion", promptTemplateVersion, "prompt template version");
   requireTrustedMachineToken(snapshot, "modelRoute", modelRoute, "model route");
   const invocationHash = hashJson(payload);
@@ -1015,12 +1101,19 @@ export function buildAgentInvocationV0(
   }) as Readonly<BuiltAgentInvocationV0>;
 }
 
+/**
+ * Pure verification boundary. The caller must load both expected hashes from
+ * execution-scoped authority persisted independently of the candidate value;
+ * candidate-derived/self-declared hashes are not issuance authority.
+ */
 export function verifyAgentInvocationV0(
   invocationCandidate: unknown,
   expectedEnvelopeCandidate: unknown,
   expectedKeyCandidate: unknown,
   auditSnapshotCandidate: unknown,
   authority: AgentBundleAuthorityV0,
+  expectedProducerContextIssuanceHash: Sha256,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): Readonly<BuiltAgentInvocationV0> {
   return verifyAgentInvocationInternal(
     invocationCandidate,
@@ -1028,6 +1121,8 @@ export function verifyAgentInvocationV0(
     expectedKeyCandidate,
     auditSnapshotCandidate,
     authority,
+    expectedProducerContextIssuanceHash,
+    expectedMachineTokenAuthorityHash,
     0,
   );
 }

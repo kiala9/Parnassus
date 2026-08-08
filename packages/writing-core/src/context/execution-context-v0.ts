@@ -2,12 +2,14 @@ import {
   ChapterExecutionContextBuildInputV0Schema,
   ChapterExecutionContextSchema,
   CompilationKeySchema,
+  AgentBundlePayloadSchema,
   ExecutionRootKeySchema,
   RevisionRefSchema,
   RoutePlanSchema,
   RunProtocolFenceSchema,
   Sha256Schema,
   type AgentBundleEnvelope,
+  type AgentBundlePayload,
   type AgentBundleProjectionAuditSnapshotV0,
   type AgentContextKey,
   type ChapterExecutionContext,
@@ -380,10 +382,7 @@ declare const verifiedAgentBundleBlobV0Brand: unique symbol;
 
 export interface AgentBundleBlobCandidateV0 {
   readonly bundleHash: Sha256;
-  readonly envelope: AgentBundleEnvelope;
-  readonly agentContextKey: AgentContextKey;
-  readonly auditSnapshot: AgentBundleProjectionAuditSnapshotV0;
-  readonly bundleAuthority: AgentBundleAuthorityV0;
+  readonly payload: AgentBundlePayload;
 }
 
 export interface AgentBundleBlob extends AgentBundleBlobCandidateV0 {
@@ -421,32 +420,21 @@ function verifiedAgentBundleBlob(candidate: unknown): AgentBundleBlob {
   }
   const record = cloned as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  if (keys.join("|") !== "agentContextKey|auditSnapshot|bundleAuthority|bundleHash|envelope") {
+  if (keys.join("|") !== "bundleHash|payload") {
     return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle blob has an inexact persisted shape");
   }
-  let envelope: Readonly<AgentBundleEnvelope>;
-  try {
-    envelope = verifyAgentBundleEnvelopeV0(
-      record.envelope,
-      record.agentContextKey,
-      record.auditSnapshot,
-      record.bundleAuthority as AgentBundleAuthorityV0,
-    );
-  } catch (error) {
-    if (error instanceof AgentBundleV0Error) {
-      fail(error.code, "Persisted agent bundle failed Task 9 authority verification");
-    }
-    fail("INCOMPLETE_CONTEXT_CONTRACT", "Persisted agent bundle could not be verified");
-  }
-  if (record.bundleHash !== envelope.bundleHash) {
+  const bundleHash = parseCanonical(record.bundleHash, Sha256Schema, "agent bundle blob hash");
+  const payload = parseCanonical(
+    record.payload,
+    AgentBundlePayloadSchema,
+    "agent bundle blob payload",
+  );
+  if (bundleHash !== hashJson(payload)) {
     fail("CONTEXT_HASH_MISMATCH", "Agent bundle blob key does not equal the verified payload hash");
   }
   return deepFreeze({
-    bundleHash: envelope.bundleHash,
-    envelope,
-    agentContextKey: record.agentContextKey as AgentContextKey,
-    auditSnapshot: record.auditSnapshot as AgentBundleProjectionAuditSnapshotV0,
-    bundleAuthority: record.bundleAuthority as AgentBundleAuthorityV0,
+    bundleHash,
+    payload,
   }) as AgentBundleBlob;
 }
 
@@ -455,13 +443,26 @@ export function buildAgentBundleBlobV0(
   agentContextKey: AgentContextKey,
   auditSnapshot: AgentBundleProjectionAuditSnapshotV0,
   bundleAuthority: AgentBundleAuthorityV0,
+  expectedMachineTokenAuthorityHash: Sha256,
 ): AgentBundleBlob {
+  let verifiedEnvelope: Readonly<AgentBundleEnvelope>;
+  try {
+    verifiedEnvelope = verifyAgentBundleEnvelopeV0(
+      envelope,
+      agentContextKey,
+      auditSnapshot,
+      bundleAuthority,
+      expectedMachineTokenAuthorityHash,
+    );
+  } catch (error) {
+    if (error instanceof AgentBundleV0Error) {
+      fail(error.code, "Agent bundle failed Task 9 authority verification before persistence");
+    }
+    fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle could not be verified before persistence");
+  }
   return verifiedAgentBundleBlob({
-    bundleHash: envelope.bundleHash,
-    envelope,
-    agentContextKey,
-    auditSnapshot,
-    bundleAuthority,
+    bundleHash: verifiedEnvelope.bundleHash,
+    payload: verifiedEnvelope.payload,
   });
 }
 
@@ -484,7 +485,10 @@ function verifyStoreReadResult(candidate: unknown, expectedHash: Sha256): AgentB
   return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle store returned an invalid read result");
 }
 
-function verifyStoreCasOutcome(candidate: unknown, expectedHash: Sha256): AgentBundleStoreCasOutcome {
+function verifyStoreCasOutcome(
+  candidate: unknown,
+  expectedBlob: AgentBundleBlob,
+): AgentBundleStoreCasOutcome {
   const canonical = canonicalInput(candidate, "agent bundle store CAS outcome");
   const cloned = JSON.parse(canonical) as Record<string, unknown>;
   if (
@@ -494,8 +498,15 @@ function verifyStoreCasOutcome(candidate: unknown, expectedHash: Sha256): AgentB
     return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle store returned an invalid CAS outcome");
   }
   const current = verifiedAgentBundleBlob(cloned.current);
-  if (current.bundleHash !== expectedHash) {
+  if (current.bundleHash !== expectedBlob.bundleHash) {
     fail("CONTRACT_EDGE_MISMATCH", "Agent bundle CAS outcome is keyed by a different hash");
+  }
+  if (
+    cloned.status !== "CONFLICT" &&
+    canonicalInput(current.payload, "agent bundle CAS current payload") !==
+      canonicalInput(expectedBlob.payload, "agent bundle CAS expected payload")
+  ) {
+    return deepFreeze({ status: "CONFLICT", current });
   }
   return deepFreeze({ status: cloned.status, current }) as AgentBundleStoreCasOutcome;
 }
@@ -511,7 +522,7 @@ export class AgentBundleStoreBoundaryV0 implements AgentBundleStore {
 
   compareAndSetAbsent(blob: AgentBundleBlob): AgentBundleStoreCasOutcome {
     const verified = verifiedAgentBundleBlob(blob);
-    return verifyStoreCasOutcome(this.backend.compareAndSetAbsent(verified), verified.bundleHash);
+    return verifyStoreCasOutcome(this.backend.compareAndSetAbsent(verified), verified);
   }
 }
 
@@ -524,6 +535,8 @@ export interface ExecutionManifestReady {
   readonly state: "READY";
   readonly executionContextId: Sha256;
   readonly writerAgentContextId: Sha256;
+  readonly writerInvocationIssuanceHash: Sha256;
+  readonly machineTokenAuthorityHash: Sha256;
   readonly bundleHash: Sha256;
   readonly validationPlanHash: Sha256;
 }

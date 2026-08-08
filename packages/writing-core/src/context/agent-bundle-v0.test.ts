@@ -6,6 +6,7 @@ import type {
   BoundDraftIdentity,
   ProjectedText,
   ProseGeneratorContextPayload,
+  Sha256,
 } from "@muses/writing-contracts";
 
 import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
@@ -150,6 +151,8 @@ function auditSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
   });
 }
 
+const TOKEN_AUTHORITY_HASH = auditSnapshot().machineTokenAuthority.authorityHash as Sha256;
+
 function expectCode(action: () => unknown, code: string): void {
   try {
     action();
@@ -168,6 +171,7 @@ function writerProducer(executionContextId = EXECUTION) {
     { targetAgent: "WRITER", payload: proseContext() },
     auditSnapshot(),
     WRITER_AUTHORITY,
+    TOKEN_AUTHORITY_HASH,
   );
   const invocation = buildAgentInvocationV0(
     envelope,
@@ -176,14 +180,16 @@ function writerProducer(executionContextId = EXECUTION) {
     "route-writer",
     auditSnapshot(),
     WRITER_AUTHORITY,
+    TOKEN_AUTHORITY_HASH,
   );
   const binding: DraftProducerBindingV0 = {
     sourceEnvelope: envelope,
     sourceAgentContextKey: key,
     sourceInvocation: invocation,
     sourceBundleAuthority: WRITER_AUTHORITY,
+    expectedProducerContextIssuanceHash: invocation.authorityHash,
   };
-  return { key, envelope, invocation, binding };
+  return { key, envelope, invocation, binding, issuanceHash: invocation.authorityHash };
 }
 
 function draftIdentity(content: string, producer: ReturnType<typeof writerProducer>): BoundDraftIdentity {
@@ -193,7 +199,7 @@ function draftIdentity(content: string, producer: ReturnType<typeof writerProduc
     executionContextId: producer.envelope.executionContextId,
     sourceBundleHash: producer.envelope.bundleHash,
     sourceAgentContextId: producer.envelope.agentContextId,
-    producerContextHash: producer.invocation.authorityHash,
+    producerContextHash: producer.issuanceHash,
   };
 }
 
@@ -208,6 +214,7 @@ function pairedDrafts(content = "正文") {
       text(content, "PROSE_GENERATOR"),
       producer.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ),
     auditor: buildBoundDraftInputV0(
       "AUDITOR",
@@ -215,6 +222,7 @@ function pairedDrafts(content = "正文") {
       text(content, "AUDITOR"),
       producer.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ),
   };
 }
@@ -244,6 +252,7 @@ function auditorChain(content = "正文") {
     },
     auditSnapshot(),
     bundleAuthority,
+    TOKEN_AUTHORITY_HASH,
   );
   const invocation = buildAgentInvocationV0(
     envelope,
@@ -252,12 +261,14 @@ function auditorChain(content = "正文") {
     "route-auditor",
     auditSnapshot(),
     bundleAuthority,
+    TOKEN_AUTHORITY_HASH,
   );
   const issueAuthority: AuditIssueSetAuthorityV0 = {
     auditorEnvelope: envelope,
     auditorAgentContextKey: key,
     auditorInvocation: invocation,
     auditorBundleAuthority: bundleAuthority,
+    auditorInvocationIssuanceHash: invocation.authorityHash,
   };
   const issueSet = buildAuditIssueSetEnvelopeV0({
     auditedDraftIdentityHash: drafts.auditor.identityHash,
@@ -265,7 +276,7 @@ function auditorChain(content = "正文") {
     auditorInvocationHash: invocation.invocationHash,
     auditorBundleHash: envelope.bundleHash,
     issues: [{ id: "issue-1", severity: "warn", dimension: "continuity", description: "machine-only raw issue prose" }],
-  }, issueAuthority, auditSnapshot());
+  }, issueAuthority, auditSnapshot(), TOKEN_AUTHORITY_HASH);
   return { ...drafts, key, bundleAuthority, envelope, invocation, issueAuthority, issueSet };
 }
 
@@ -287,7 +298,7 @@ function reviserChain(content = "待修正文") {
       instruction: text("修正期限", "PROSE_GENERATOR"),
       allowedEvidenceSpanIds: ["evidence-1"],
     }],
-  }, taskAuthority, auditSnapshot());
+  }, taskAuthority, auditSnapshot(), TOKEN_AUTHORITY_HASH);
   const authority: ReviserBundleAuthorityV0 = { targetAgent: "REVISER", ...taskAuthority };
   const key = {
     targetAgent: "REVISER" as const,
@@ -304,6 +315,7 @@ function reviserChain(content = "待修正文") {
     },
     auditSnapshot(),
     authority,
+    TOKEN_AUTHORITY_HASH,
   );
   const invocation = buildAgentInvocationV0(
     envelope,
@@ -312,6 +324,7 @@ function reviserChain(content = "待修正文") {
     "route-reviser",
     auditSnapshot(),
     authority,
+    TOKEN_AUTHORITY_HASH,
   );
   return { audited, taskAuthority, taskSet, authority, key, envelope, invocation };
 }
@@ -321,13 +334,14 @@ describe("M1 authenticated draft and task authorities", () => {
     const pair = pairedDrafts();
     expect(boundDraftIdentityHashV0(pair.prose.identity)).toBe(pair.prose.identityHash);
     expect(agentContextIdV0(pair.producer.key)).toBe(pair.producer.envelope.agentContextId);
-    expect(pair.prose.identity.producerContextHash).toBe(pair.producer.invocation.authorityHash);
+    expect(pair.prose.identity.producerContextHash).toBe(pair.producer.issuanceHash);
     expect(pair.prose.identity.producerContextHash).not.toBe(pair.producer.invocation.invocationHash);
     const verified = verifyBoundDraftInputV0(
       "PROSE_GENERATOR",
       structuredClone(pair.prose),
       pair.producer.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     );
     expect(verified).toEqual(pair.prose);
     expect(verified).not.toBe(pair.prose);
@@ -343,6 +357,7 @@ describe("M1 authenticated draft and task authorities", () => {
         text("正文", "PROSE_GENERATOR"),
         producer.binding,
         auditSnapshot(),
+        TOKEN_AUTHORITY_HASH,
       ), "CONTRACT_EDGE_MISMATCH");
     }
     expectCode(() => buildBoundDraftInputV0(
@@ -351,6 +366,7 @@ describe("M1 authenticated draft and task authorities", () => {
       text("正文!", "PROSE_GENERATOR"),
       producer.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ), "CONTEXT_HASH_MISMATCH");
     const other = writerProducer(OTHER_EXECUTION);
     const pair = pairedDrafts();
@@ -359,6 +375,7 @@ describe("M1 authenticated draft and task authorities", () => {
       pair.prose,
       other.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ), "CONTRACT_EDGE_MISMATCH");
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
@@ -367,6 +384,7 @@ describe("M1 authenticated draft and task authorities", () => {
       cyclic,
       producer.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
     let accessed = false;
     const accessor = Object.defineProperty({}, "identity", {
@@ -378,6 +396,7 @@ describe("M1 authenticated draft and task authorities", () => {
       accessor,
       producer.binding,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
     expect(accessed).toBe(false);
   });
@@ -388,11 +407,13 @@ describe("M1 authenticated draft and task authorities", () => {
       chain.audited.issueSet,
       chain.audited.issueAuthority,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(chain.audited.issueSet);
     expect(verifyReviserTaskSetEnvelopeV0(
       chain.taskSet,
       chain.taskAuthority,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(chain.taskSet);
 
     const missing = structuredClone(chain.taskSet);
@@ -402,6 +423,7 @@ describe("M1 authenticated draft and task authorities", () => {
       missing,
       chain.taskAuthority,
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ), "CONTRACT_EDGE_MISMATCH");
 
     const other = auditorChain("另一份原稿");
@@ -409,6 +431,7 @@ describe("M1 authenticated draft and task authorities", () => {
       chain.taskSet,
       { ...chain.taskAuthority, sourceIssueSet: other.issueSet, sourceIssueSetAuthority: other.issueAuthority },
       auditSnapshot(),
+      TOKEN_AUTHORITY_HASH,
     ), "CONTRACT_EDGE_MISMATCH");
   });
 });
@@ -421,6 +444,7 @@ describe("M1 authenticated bundles and invocations", () => {
       writer.key,
       auditSnapshot(),
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(writer.envelope);
     const auditor = auditorChain();
     expect(verifyAgentBundleEnvelopeV0(
@@ -428,6 +452,7 @@ describe("M1 authenticated bundles and invocations", () => {
       auditor.key,
       auditSnapshot(),
       auditor.bundleAuthority,
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(auditor.envelope);
     const reviser = reviserChain();
     expect(verifyAgentBundleEnvelopeV0(
@@ -435,6 +460,7 @@ describe("M1 authenticated bundles and invocations", () => {
       reviser.key,
       auditSnapshot(),
       reviser.authority,
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(reviser.envelope);
     expect(Object.isFrozen(reviser.envelope.payload.payload)).toBe(true);
   });
@@ -456,6 +482,8 @@ describe("M1 authenticated bundles and invocations", () => {
       first.key,
       auditSnapshot(),
       WRITER_AUTHORITY,
+      first.invocation.authorityHash,
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(first.invocation);
     expectCode(() => verifyAgentInvocationV0(
       first.invocation,
@@ -463,16 +491,26 @@ describe("M1 authenticated bundles and invocations", () => {
       second.key,
       auditSnapshot(),
       WRITER_AUTHORITY,
+      first.invocation.authorityHash,
+      TOKEN_AUTHORITY_HASH,
     ), "CONTRACT_EDGE_MISMATCH");
     const retagged = structuredClone(first.invocation);
     retagged.agentContextId = second.envelope.agentContextId;
     retagged.executionContextId = second.envelope.executionContextId;
+    retagged.authorityHash = sha256CanonicalJson({
+      invocationHash: retagged.invocationHash,
+      bundleHash: retagged.bundleHash,
+      agentContextId: retagged.agentContextId,
+      executionContextId: retagged.executionContextId,
+    } as unknown as JsonValue);
     expectCode(() => verifyAgentInvocationV0(
       retagged,
       second.envelope,
       second.key,
       auditSnapshot(),
       WRITER_AUTHORITY,
+      first.invocation.authorityHash,
+      TOKEN_AUTHORITY_HASH,
     ), "CONTEXT_HASH_MISMATCH");
   });
 
@@ -484,6 +522,8 @@ describe("M1 authenticated bundles and invocations", () => {
       reviser.key,
       auditSnapshot(),
       reviser.authority,
+      reviser.invocation.authorityHash,
+      TOKEN_AUTHORITY_HASH,
     )).toEqual(reviser.invocation);
     const other = reviserChain("另一份待修正文");
     expectCode(() => verifyAgentInvocationV0(
@@ -492,6 +532,8 @@ describe("M1 authenticated bundles and invocations", () => {
       other.key,
       auditSnapshot(),
       other.authority,
+      reviser.invocation.authorityHash,
+      TOKEN_AUTHORITY_HASH,
     ), "CONTRACT_EDGE_MISMATCH");
   });
 
@@ -510,6 +552,8 @@ describe("M1 authenticated bundles and invocations", () => {
       writer.key,
       auditSnapshot(),
       WRITER_AUTHORITY,
+      writer.invocation.authorityHash,
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
   });
 
@@ -522,6 +566,7 @@ describe("M1 authenticated bundles and invocations", () => {
       { targetAgent: "WRITER", payload: context },
       auditSnapshot(),
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
     const opaqueButUnknown = proseContext();
     opaqueButUnknown.proseAnchors[0]!.anchorId = "future-secret-culprit-is-X";
@@ -531,9 +576,13 @@ describe("M1 authenticated bundles and invocations", () => {
       { targetAgent: "WRITER", payload: opaqueButUnknown },
       auditSnapshot(),
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
     const tamperedSnapshot = structuredClone(auditSnapshot());
     tamperedSnapshot.machineTokenAuthority.tokensByField.anchorId.push("future-secret-culprit-is-X");
+    tamperedSnapshot.machineTokenAuthority.authorityHash = sha256CanonicalJson(
+      tamperedSnapshot.machineTokenAuthority.tokensByField as unknown as JsonValue,
+    );
     deepFreeze(tamperedSnapshot);
     expectCode(() => buildAgentBundleEnvelopeV0(
       "bundle-writer",
@@ -541,6 +590,7 @@ describe("M1 authenticated bundles and invocations", () => {
       { targetAgent: "WRITER", payload: proseContext() },
       tamperedSnapshot,
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     ), "CONTEXT_HASH_MISMATCH");
     const wide = proseContext() as unknown as Record<string, unknown>;
     wide.styleRules = Array.from({ length: 10_001 }, () => "x");
@@ -550,6 +600,7 @@ describe("M1 authenticated bundles and invocations", () => {
       { targetAgent: "WRITER", payload: wide },
       auditSnapshot(),
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
     expectCode(() => buildAgentBundleEnvelopeV0(
       "bundle-writer",
@@ -557,6 +608,7 @@ describe("M1 authenticated bundles and invocations", () => {
       { targetAgent: "WRITER", payload: proseContext() },
       structuredClone(auditSnapshot()),
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     ), "PROJECTION_PERIMETER_VIOLATION");
     let accessed = false;
     const accessor = Object.defineProperty({}, "targetAgent", {
@@ -569,6 +621,7 @@ describe("M1 authenticated bundles and invocations", () => {
       {},
       auditSnapshot(),
       WRITER_AUTHORITY,
+      TOKEN_AUTHORITY_HASH,
     ), "INCOMPLETE_CONTEXT_CONTRACT");
     expect(accessed).toBe(false);
   });
