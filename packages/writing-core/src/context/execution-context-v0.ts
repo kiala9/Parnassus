@@ -6,7 +6,10 @@ import {
   RevisionRefSchema,
   RoutePlanSchema,
   RunProtocolFenceSchema,
-  type AgentBundlePayload,
+  Sha256Schema,
+  type AgentBundleEnvelope,
+  type AgentBundleProjectionAuditSnapshotV0,
+  type AgentContextKey,
   type ChapterExecutionContext,
   type CompilationKey,
   type ExecutionRootKey,
@@ -23,6 +26,11 @@ import {
   sha256CanonicalJson,
   type JsonValue,
 } from "./canonical-json.js";
+import {
+  AgentBundleV0Error,
+  verifyAgentBundleEnvelopeV0,
+  type AgentBundleAuthorityV0,
+} from "./agent-bundle-v0.js";
 
 export class ExecutionContextV0Error extends TypeError {
   readonly code: WriterContextErrorCode;
@@ -66,6 +74,8 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
         active.delete(value as object);
         continue;
       }
+      nodes += 1;
+      if (nodes > 50_000) return false;
       if (
         value === null ||
         typeof value === "string" ||
@@ -73,23 +83,23 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
         (typeof value === "number" && Number.isFinite(value))
       ) continue;
       if (typeof value !== "object" || active.has(value)) return false;
-      nodes += 1;
-      if (nodes > 50_000 || (requireFrozen && !Object.isFrozen(value))) return false;
+      if (requireFrozen && !Object.isFrozen(value)) return false;
       active.add(value);
       stack.push({ value, exit: true });
 
       const prototype = Object.getPrototypeOf(value);
       if (Array.isArray(value)) {
         if (prototype !== Array.prototype) return false;
-        const keys = Reflect.ownKeys(value);
         const length = Object.getOwnPropertyDescriptor(value, "length");
         if (
           length === undefined ||
           !("value" in length) ||
           !Number.isInteger(length.value) ||
           length.value < 0 ||
-          keys.length !== length.value + 1
+          length.value > 10_000
         ) return false;
+        const keys = Reflect.ownKeys(value);
+        if (keys.length !== length.value + 1 || nodes + keys.length > 50_000) return false;
         for (let index = 0; index < length.value; index += 1) {
           const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
           if (
@@ -116,7 +126,9 @@ function isSafePlainData(input: unknown, requireFrozen: boolean): boolean {
       }
 
       if (prototype !== Object.prototype && prototype !== null) return false;
-      for (const key of Reflect.ownKeys(value)) {
+      const keys = Reflect.ownKeys(value);
+      if (keys.length > 10_000 || nodes + keys.length > 50_000) return false;
+      for (const key of keys) {
         if (typeof key !== "string") return false;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
         if (
@@ -286,65 +298,19 @@ export function buildChapterExecutionContextV0(
     ChapterExecutionContextBuildInputV0Schema,
     "chapter execution context build input",
   );
-  assertRoutePlanAgreement(
-    input.planningRoutePlan,
-    input.postPlanRoutePlan,
-    input.protocolFence,
-  );
-
-  const compilationKeyHash = compilationKeyHashV0(input.compilationKey);
-  const executionRootKey = parseCanonical(
-    {
-      runId: input.runId,
-      chapterId: input.chapterId,
-      runProtocolFenceHash: protocolFenceHashV0(input.protocolFence),
-      planningRoutePlanHash: routePlanHashV0(input.planningRoutePlan),
-      compilationKeyHash,
-      postPlanRoutePlanHash: routePlanHashV0(input.postPlanRoutePlan),
-    },
-    ExecutionRootKeySchema,
-    "derived execution root key",
-  );
-  const executionContextId = executionContextIdV0(executionRootKey);
-  const chapterExecutionContext = parseCanonical(
-    {
-      executionContextId,
-      chapterId: input.chapterId,
-      chapterNumber: input.chapterNumber,
-      compilationKeyHash,
-      protocolFence: input.protocolFence,
-      narrativeFunctions: input.narrativeFunctions,
-      riskFlags: input.riskFlags,
-      ...(input.openingContractRef === undefined
-        ? {}
-        : { openingContractRef: input.openingContractRef }),
-      codexUseProfiles: input.codexUseProfiles,
-      hasRequiredBeats: input.requiredBeatCount > 0,
-      hasDisclosureOperations: input.disclosureOperationCount > 0,
-      hasExpectedStateDeltas: input.expectedStateDeltaCount > 0,
-      planningRoutePlan: input.planningRoutePlan,
-      postPlanRoutePlan: input.postPlanRoutePlan,
-    },
-    ChapterExecutionContextSchema,
-    "derived chapter execution context",
-  );
-
-  return verifyChapterExecutionContextV0(
-    input.compilationKey,
-    executionRootKey,
-    chapterExecutionContext,
-  );
+  const derived = deriveChapterExecutionContext(input);
+  return verifyChapterExecutionContextV0(input, derived.executionRootKey, derived.chapterExecutionContext);
 }
 
 export function verifyChapterExecutionContextV0(
-  compilationKeyCandidate: unknown,
+  authoritativeBuildInputCandidate: unknown,
   executionRootKeyCandidate: unknown,
   contextCandidate: unknown,
 ): Immutable<BuiltChapterExecutionContextV0> {
-  const compilationKey = parseCanonical(
-    compilationKeyCandidate,
-    CompilationKeySchema,
-    "compilation key",
+  const input = parseCanonical(
+    authoritativeBuildInputCandidate,
+    ChapterExecutionContextBuildInputV0Schema,
+    "authoritative chapter execution context build input",
   );
   const executionRootKey = parseCanonical(
     executionRootKeyCandidate,
@@ -357,45 +323,71 @@ export function verifyChapterExecutionContextV0(
     "chapter execution context",
   );
 
-  assertRoutePlanAgreement(
-    chapterExecutionContext.planningRoutePlan,
-    chapterExecutionContext.postPlanRoutePlan,
-    chapterExecutionContext.protocolFence,
-  );
-  const compilationKeyHash = compilationKeyHashV0(compilationKey);
+  const expected = deriveChapterExecutionContext(input);
   if (
-    executionRootKey.compilationKeyHash !== compilationKeyHash ||
-    chapterExecutionContext.compilationKeyHash !== compilationKeyHash
+    canonicalInput(executionRootKey, "execution root key comparison") !==
+      canonicalInput(expected.executionRootKey, "expected execution root key") ||
+    canonicalInput(chapterExecutionContext, "chapter context comparison") !==
+      canonicalInput(expected.chapterExecutionContext, "expected chapter context")
   ) {
-    fail("CONTEXT_HASH_MISMATCH", "Compilation key hash does not agree across execution identity");
-  }
-  if (executionRootKey.chapterId !== chapterExecutionContext.chapterId) {
-    fail("CONTRACT_EDGE_MISMATCH", "Execution root and chapter context chapter IDs differ");
-  }
-  if (
-    executionRootKey.runProtocolFenceHash !==
-      protocolFenceHashV0(chapterExecutionContext.protocolFence) ||
-    executionRootKey.planningRoutePlanHash !==
-      routePlanHashV0(chapterExecutionContext.planningRoutePlan) ||
-    executionRootKey.postPlanRoutePlanHash !==
-      routePlanHashV0(chapterExecutionContext.postPlanRoutePlan)
-  ) {
-    fail("CONTEXT_HASH_MISMATCH", "Execution root does not bind the exact fence and route plans");
-  }
-  if (chapterExecutionContext.executionContextId !== executionContextIdV0(executionRootKey)) {
-    fail("CONTEXT_HASH_MISMATCH", "Execution context ID does not match its execution root key");
+    fail("CONTEXT_HASH_MISMATCH", "Execution identity differs from the authoritative build-input derivation");
   }
   return deepFreeze({
-    compilationKey,
-    compilationKeyHash,
+    compilationKey: input.compilationKey,
+    compilationKeyHash: expected.compilationKeyHash,
     executionRootKey,
     chapterExecutionContext,
   });
 }
 
-export interface AgentBundleBlob {
+function deriveChapterExecutionContext(
+  input: z.infer<typeof ChapterExecutionContextBuildInputV0Schema>,
+): {
+  compilationKeyHash: Sha256;
+  executionRootKey: ExecutionRootKey;
+  chapterExecutionContext: ChapterExecutionContext;
+} {
+  assertRoutePlanAgreement(input.planningRoutePlan, input.postPlanRoutePlan, input.protocolFence);
+  const compilationKeyHash = compilationKeyHashV0(input.compilationKey);
+  const executionRootKey = parseCanonical({
+    runId: input.runId,
+    chapterId: input.chapterId,
+    runProtocolFenceHash: protocolFenceHashV0(input.protocolFence),
+    planningRoutePlanHash: routePlanHashV0(input.planningRoutePlan),
+    compilationKeyHash,
+    postPlanRoutePlanHash: routePlanHashV0(input.postPlanRoutePlan),
+  }, ExecutionRootKeySchema, "derived execution root key");
+  const chapterExecutionContext = parseCanonical({
+    executionContextId: executionContextIdV0(executionRootKey),
+    chapterId: input.chapterId,
+    chapterNumber: input.chapterNumber,
+    compilationKeyHash,
+    protocolFence: input.protocolFence,
+    narrativeFunctions: input.narrativeFunctions,
+    riskFlags: input.riskFlags,
+    ...(input.openingContractRef === undefined ? {} : { openingContractRef: input.openingContractRef }),
+    codexUseProfiles: input.codexUseProfiles,
+    hasRequiredBeats: input.requiredBeatCount > 0,
+    hasDisclosureOperations: input.disclosureOperationCount > 0,
+    hasExpectedStateDeltas: input.expectedStateDeltaCount > 0,
+    planningRoutePlan: input.planningRoutePlan,
+    postPlanRoutePlan: input.postPlanRoutePlan,
+  }, ChapterExecutionContextSchema, "derived chapter execution context");
+  return { compilationKeyHash, executionRootKey, chapterExecutionContext };
+}
+
+declare const verifiedAgentBundleBlobV0Brand: unique symbol;
+
+export interface AgentBundleBlobCandidateV0 {
   readonly bundleHash: Sha256;
-  readonly payload: Immutable<AgentBundlePayload>;
+  readonly envelope: AgentBundleEnvelope;
+  readonly agentContextKey: AgentContextKey;
+  readonly auditSnapshot: AgentBundleProjectionAuditSnapshotV0;
+  readonly bundleAuthority: AgentBundleAuthorityV0;
+}
+
+export interface AgentBundleBlob extends AgentBundleBlobCandidateV0 {
+  readonly [verifiedAgentBundleBlobV0Brand]: true;
 }
 
 export type AgentBundleStoreReadResult =
@@ -413,7 +405,114 @@ export type AgentBundleStoreCasOutcome =
 /** Content CAS: same-hash/same-payload retries report IDEMPOTENT, never ambiguity. */
 export interface AgentBundleStore {
   read(bundleHash: Sha256): AgentBundleStoreReadResult;
-  compareAndSetAbsent(blob: Immutable<AgentBundleBlob>): AgentBundleStoreCasOutcome;
+  compareAndSetAbsent(blob: AgentBundleBlob): AgentBundleStoreCasOutcome;
+}
+
+export interface AgentBundleStoreBackendV0 {
+  read(bundleHash: Sha256): unknown;
+  compareAndSetAbsent(blob: AgentBundleBlobCandidateV0): unknown;
+}
+
+function verifiedAgentBundleBlob(candidate: unknown): AgentBundleBlob {
+  const canonical = canonicalInput(candidate, "agent bundle blob");
+  const cloned = deepFreeze(JSON.parse(canonical) as unknown) as unknown;
+  if (cloned === null || typeof cloned !== "object" || Array.isArray(cloned)) {
+    return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle blob must be an exact object");
+  }
+  const record = cloned as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  if (keys.join("|") !== "agentContextKey|auditSnapshot|bundleAuthority|bundleHash|envelope") {
+    return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle blob has an inexact persisted shape");
+  }
+  let envelope: Readonly<AgentBundleEnvelope>;
+  try {
+    envelope = verifyAgentBundleEnvelopeV0(
+      record.envelope,
+      record.agentContextKey,
+      record.auditSnapshot,
+      record.bundleAuthority as AgentBundleAuthorityV0,
+    );
+  } catch (error) {
+    if (error instanceof AgentBundleV0Error) {
+      fail(error.code, "Persisted agent bundle failed Task 9 authority verification");
+    }
+    fail("INCOMPLETE_CONTEXT_CONTRACT", "Persisted agent bundle could not be verified");
+  }
+  if (record.bundleHash !== envelope.bundleHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Agent bundle blob key does not equal the verified payload hash");
+  }
+  return deepFreeze({
+    bundleHash: envelope.bundleHash,
+    envelope,
+    agentContextKey: record.agentContextKey as AgentContextKey,
+    auditSnapshot: record.auditSnapshot as AgentBundleProjectionAuditSnapshotV0,
+    bundleAuthority: record.bundleAuthority as AgentBundleAuthorityV0,
+  }) as AgentBundleBlob;
+}
+
+export function buildAgentBundleBlobV0(
+  envelope: AgentBundleEnvelope,
+  agentContextKey: AgentContextKey,
+  auditSnapshot: AgentBundleProjectionAuditSnapshotV0,
+  bundleAuthority: AgentBundleAuthorityV0,
+): AgentBundleBlob {
+  return verifiedAgentBundleBlob({
+    bundleHash: envelope.bundleHash,
+    envelope,
+    agentContextKey,
+    auditSnapshot,
+    bundleAuthority,
+  });
+}
+
+export function verifyAgentBundleBlobV0(candidate: unknown): AgentBundleBlob {
+  return verifiedAgentBundleBlob(candidate);
+}
+
+function verifyStoreReadResult(candidate: unknown, expectedHash: Sha256): AgentBundleStoreReadResult {
+  const canonical = canonicalInput(candidate, "agent bundle store read result");
+  const cloned = JSON.parse(canonical) as Record<string, unknown>;
+  const keys = Object.keys(cloned).sort().join("|");
+  if (cloned.state === "ABSENT" && keys === "state") return deepFreeze({ state: "ABSENT" });
+  if (cloned.state === "PRESENT" && keys === "blob|state") {
+    const blob = verifiedAgentBundleBlob(cloned.blob);
+    if (blob.bundleHash !== expectedHash) {
+      fail("CONTRACT_EDGE_MISMATCH", "Agent bundle store returned a blob under the wrong key");
+    }
+    return deepFreeze({ state: "PRESENT", blob });
+  }
+  return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle store returned an invalid read result");
+}
+
+function verifyStoreCasOutcome(candidate: unknown, expectedHash: Sha256): AgentBundleStoreCasOutcome {
+  const canonical = canonicalInput(candidate, "agent bundle store CAS outcome");
+  const cloned = JSON.parse(canonical) as Record<string, unknown>;
+  if (
+    (cloned.status !== "APPLIED" && cloned.status !== "IDEMPOTENT" && cloned.status !== "CONFLICT") ||
+    Object.keys(cloned).sort().join("|") !== "current|status"
+  ) {
+    return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle store returned an invalid CAS outcome");
+  }
+  const current = verifiedAgentBundleBlob(cloned.current);
+  if (current.bundleHash !== expectedHash) {
+    fail("CONTRACT_EDGE_MISMATCH", "Agent bundle CAS outcome is keyed by a different hash");
+  }
+  return deepFreeze({ status: cloned.status, current }) as AgentBundleStoreCasOutcome;
+}
+
+/** Runtime boundary that re-verifies every persisted read and CAS outcome. */
+export class AgentBundleStoreBoundaryV0 implements AgentBundleStore {
+  constructor(private readonly backend: AgentBundleStoreBackendV0) {}
+
+  read(bundleHash: Sha256): AgentBundleStoreReadResult {
+    const verifiedHash = parseCanonical(bundleHash, Sha256Schema, "agent bundle store key");
+    return verifyStoreReadResult(this.backend.read(verifiedHash), verifiedHash);
+  }
+
+  compareAndSetAbsent(blob: AgentBundleBlob): AgentBundleStoreCasOutcome {
+    const verified = verifiedAgentBundleBlob(blob);
+    return verifyStoreCasOutcome(this.backend.compareAndSetAbsent(verified), verified.bundleHash);
+  }
 }
 
 export interface ExecutionManifestPending {

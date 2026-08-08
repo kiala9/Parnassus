@@ -14,6 +14,7 @@ import {
 const NonBlankStringSchema = z.string().refine((value) => value.trim().length > 0, {
   message: "Expected a non-blank string",
 });
+export const EXECUTION_CONTEXT_MAX_COLLECTION_LENGTH = 10_000;
 
 function duplicateIndexes(values: readonly string[]): number[] {
   const seen = new Set<string>();
@@ -30,7 +31,7 @@ function uniqueArraySchema<T extends z.ZodType>(
   key: (value: z.infer<T>) => string,
   message: string,
 ) {
-  return z.array(itemSchema).superRefine((values, ctx) => {
+  return z.array(itemSchema).max(EXECUTION_CONTEXT_MAX_COLLECTION_LENGTH).superRefine((values, ctx) => {
     for (const index of duplicateIndexes(values.map(key))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [index] });
     }
@@ -127,7 +128,7 @@ export const RoutePlanSchema = z
     stage: RoutePlanStageSchema,
     ruleSetVersion: NonBlankStringSchema,
     userOverrideRevision: NonBlankStringSchema.optional(),
-    decisions: z.array(RouteDecisionSchema),
+    decisions: z.array(RouteDecisionSchema).max(EXECUTION_CONTEXT_MAX_COLLECTION_LENGTH),
   })
   .strict()
   .superRefine((plan, ctx) => {

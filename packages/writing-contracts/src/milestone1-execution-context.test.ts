@@ -151,6 +151,14 @@ describe("M1 execution-context contracts", () => {
       ...PLANNING,
       decisions: [{ agent: "planner", route: " ", reasons: [] }],
     }).success).toBe(false);
+    expect(RoutePlanSchema.safeParse({
+      ...PLANNING,
+      decisions: [{
+        agent: "planner",
+        route: "planner-route",
+        reasons: Array.from({ length: 10_001 }, (_, index) => `r${index}`),
+      }],
+    }).success).toBe(false);
   });
 
   it("rejects duplicate typed signals and legacy chapterTag", () => {

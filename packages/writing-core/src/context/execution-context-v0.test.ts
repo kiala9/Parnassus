@@ -1,6 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type {
+  AgentBundleProjectionAuditSnapshotV0,
+  AgentMachineTokenRegistryV0,
   CompilationKey,
+  ProjectedText,
+  ProseGeneratorContextPayload,
   RevisionRef,
   Sha256,
 } from "@muses/writing-contracts";
@@ -13,6 +17,8 @@ import {
 } from "./canonical-json.js";
 import {
   ExecutionContextV0Error,
+  AgentBundleStoreBoundaryV0,
+  buildAgentBundleBlobV0,
   buildChapterExecutionContextV0,
   compilationKeyHashV0,
   dependencySetHashV0,
@@ -20,15 +26,93 @@ import {
   protocolFenceHashV0,
   routePlanHashV0,
   verifyChapterExecutionContextV0,
+  verifyAgentBundleBlobV0,
   type AgentBundleStore,
+  type AgentBundleStoreBackendV0,
+  type AgentBundleBlob,
   type ExecutionManifestStore,
 } from "./execution-context-v0.js";
+import { buildAgentBundleEnvelopeV0 } from "./agent-bundle-v0.js";
 import {
   buildChapterExecutionContextV0 as exportedBuildChapterExecutionContextV0,
   dependencySetHashV0 as exportedDependencySetHashV0,
 } from "../index.js";
 
 const hash = (value: string): Sha256 => sha256Utf8(value);
+
+function bundleText(value: string): ProjectedText<"PROSE_GENERATOR"> {
+  return {
+    text: value,
+    sourceSpanIds: ["span-1"],
+    projectionPolicyHash: hash("bundle-policy"),
+    targetAudience: "PROSE_GENERATOR",
+    derivationId: "renderer-v1",
+  };
+}
+
+function bundleContext(): ProseGeneratorContextPayload {
+  return {
+    schemaVersion: "m1-v0",
+    projectionPolicyHash: hash("bundle-policy"),
+    chapter: {
+      writerObjective: bundleText("完成场景"),
+      writerBeats: [],
+      narrativeFunctions: [],
+      focalization: { mode: "SINGLE", scopeIds: [], instruction: bundleText("限制视角") },
+      length: {
+        target: 100,
+        minAcceptable: 80,
+        metric: "CJK_CONTENT_CHARS",
+        includePunctuation: false,
+        countingPolicyVersion: "count-v1",
+      },
+    },
+    canonicalConstraints: [],
+    allowedToState: [],
+    hintOnly: [],
+    forbiddenSurfaceClaims: [],
+    continuity: { stateAtoms: [] },
+    proseAnchors: [],
+    styleRules: [],
+    optionalEnrichment: [],
+    finalChecklist: [],
+  };
+}
+
+function bundleSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
+  const tokensByField: AgentMachineTokenRegistryV0 = {
+    schemaVersion: ["m1-v0"], beatId: [], scopeId: [], stateAtomId: [], anchorId: [],
+    referenceId: [], requirementId: [], atomId: [], entityId: [], claimSchemaId: [],
+    hintId: [], storyEventId: [], sourceSpanId: ["span-1"], derivationId: ["renderer-v1"],
+    countingPolicyVersion: ["count-v1"], artifactId: [], taskId: [], issueId: [],
+    evidenceSpanId: [], taskProjectorVersion: [], bundleId: ["bundle-store"],
+    promptTemplateVersion: [], modelRoute: [],
+  };
+  return deepFreeze({
+    projectionPolicyHash: hash("bundle-policy"),
+    machineTokenAuthority: {
+      authorityHash: sha256CanonicalJson(tokensByField as unknown as JsonValue),
+      tokensByField,
+    },
+    registeredDerivationIds: ["renderer-v1"],
+    registeredSourceSpanIds: ["span-1"],
+  });
+}
+
+function bundleFixture() {
+  const key = { targetAgent: "WRITER" as const, executionContextId: hash("bundle-execution") };
+  const authority = { targetAgent: "WRITER" as const };
+  const snapshot = bundleSnapshot();
+  const envelope = buildAgentBundleEnvelopeV0(
+    "bundle-store",
+    key,
+    { targetAgent: "WRITER", payload: bundleContext() },
+    snapshot,
+    authority,
+  );
+  const blob = buildAgentBundleBlobV0(envelope, key, snapshot, authority);
+  return { key, authority, snapshot, envelope, blob };
+}
 
 function ref(authority: string, artifactId = "artifact"): RevisionRef {
   return {
@@ -275,14 +359,14 @@ describe("M1 execution identity", () => {
 
   it("detects one-byte dependency, route, fence, and execution-ID drift", () => {
     const built = buildChapterExecutionContextV0(input());
-    const changedCompilation = clone(built.compilationKey);
-    const dependencyHash = changedCompilation.styleDependencySetHash;
-    changedCompilation.styleDependencySetHash = `${dependencyHash.slice(0, -1)}${
+    const changedInput = input();
+    const dependencyHash = changedInput.compilationKey.styleDependencySetHash;
+    changedInput.compilationKey.styleDependencySetHash = `${dependencyHash.slice(0, -1)}${
       dependencyHash.endsWith("0") ? "1" : "0"
     }` as Sha256;
     expectCode(
       () => verifyChapterExecutionContextV0(
-        changedCompilation,
+        changedInput,
         built.executionRootKey,
         built.chapterExecutionContext,
       ),
@@ -293,7 +377,7 @@ describe("M1 execution identity", () => {
     routeContext.postPlanRoutePlan.decisions[0]!.route = "xriter-route";
     expectCode(
       () => verifyChapterExecutionContextV0(
-        built.compilationKey,
+        input(),
         built.executionRootKey,
         routeContext,
       ),
@@ -304,7 +388,7 @@ describe("M1 execution identity", () => {
     fenceContext.protocolFence.validationPolicyVersion = "validation-v2";
     expectCode(
       () => verifyChapterExecutionContextV0(
-        built.compilationKey,
+        input(),
         built.executionRootKey,
         fenceContext,
       ),
@@ -315,12 +399,35 @@ describe("M1 execution identity", () => {
     idContext.executionContextId = hash("different-root");
     expectCode(
       () => verifyChapterExecutionContextV0(
-        built.compilationKey,
+        input(),
         built.executionRootKey,
         idContext,
       ),
       "CONTEXT_HASH_MISMATCH",
     );
+  });
+
+  it("rederives and rejects drift in all eight authoritative execution signals", () => {
+    const source = input();
+    const built = buildChapterExecutionContextV0(source);
+    const mutations: Array<(context: typeof built.chapterExecutionContext) => void> = [
+      (context) => { (context as { chapterNumber: number }).chapterNumber = 2; },
+      (context) => { (context.narrativeFunctions as string[]).splice(0, 1, "ESCALATION"); },
+      (context) => { (context.riskFlags as string[]).splice(0, 1, "RULE_HEAVY"); },
+      (context) => { (context as { openingContractRef?: RevisionRef }).openingContractRef = ref("other-opening"); },
+      (context) => { (context.codexUseProfiles as string[]).splice(0, 1, "OPERATE"); },
+      (context) => { (context as { hasRequiredBeats: boolean }).hasRequiredBeats = false; },
+      (context) => { (context as { hasDisclosureOperations: boolean }).hasDisclosureOperations = false; },
+      (context) => { (context as { hasExpectedStateDeltas: boolean }).hasExpectedStateDeltas = true; },
+    ];
+    for (const mutate of mutations) {
+      const context = clone(built.chapterExecutionContext);
+      mutate(context);
+      expectCode(
+        () => verifyChapterExecutionContextV0(source, built.executionRootKey, context),
+        "CONTEXT_HASH_MISMATCH",
+      );
+    }
   });
 
   it("fails closed on repair, accessors, cycles, sparse arrays, and array extras", () => {
@@ -358,6 +465,13 @@ describe("M1 execution identity", () => {
     const extraArray = clone(source);
     Object.defineProperty(extraArray.riskFlags, "extra", { value: true, enumerable: true });
     expectCode(() => buildChapterExecutionContextV0(extraArray), "INCOMPLETE_CONTEXT_CONTRACT");
+
+    const overWide = clone(source);
+    overWide.planningRoutePlan.decisions[0]!.reasons = Array.from(
+      { length: 50_001 },
+      (_, index) => `r${index}`,
+    );
+    expectCode(() => routePlanHashV0(overWide.planningRoutePlan), "INCOMPLETE_CONTEXT_CONTRACT");
   });
 
   it("returns fresh, deeply frozen values from build and verify", () => {
@@ -367,7 +481,7 @@ describe("M1 execution identity", () => {
     expect(Object.isFrozen(built)).toBe(true);
     expect(Object.isFrozen(built.chapterExecutionContext.postPlanRoutePlan.decisions)).toBe(true);
     const verified = verifyChapterExecutionContextV0(
-      clone(built.compilationKey),
+      clone(source),
       clone(built.executionRootKey),
       clone(built.chapterExecutionContext),
     );
@@ -388,6 +502,61 @@ describe("execution CAS interfaces", () => {
       | { readonly status: "APPLIED" | "IDEMPOTENT"; readonly current: unknown }
       | { readonly status: "CONFLICT"; readonly current: unknown }
     >();
+  });
+
+  it("brands only runtime-verified bundle blobs and re-verifies persisted store values", () => {
+    const fixture = bundleFixture();
+    expect(verifyAgentBundleBlobV0(clone(fixture.blob))).toEqual(fixture.blob);
+    expect(Object.isFrozen(fixture.blob.envelope.payload.payload)).toBe(true);
+    expectTypeOf<{
+      bundleHash: Sha256;
+      envelope: unknown;
+    }>().not.toMatchTypeOf<AgentBundleBlob>();
+
+    expectCode(() => verifyAgentBundleBlobV0({
+      bundleHash: hash("arbitrary"),
+      payload: { targetAgent: "WRITER", payload: bundleContext() },
+    }), "INCOMPLETE_CONTEXT_CONTRACT");
+    const wrongHash = clone(fixture.blob) as unknown as { bundleHash: Sha256 };
+    wrongHash.bundleHash = hash("wrong-bundle");
+    expectCode(() => verifyAgentBundleBlobV0(wrongHash), "CONTEXT_HASH_MISMATCH");
+    const payloadDrift = clone(fixture.blob);
+    payloadDrift.envelope.payload.payload.chapter.writerObjective.text = "篡改正文";
+    expectCode(() => verifyAgentBundleBlobV0(payloadDrift), "CONTEXT_HASH_MISMATCH");
+    const driftedEnvelope = clone(fixture.envelope);
+    driftedEnvelope.payload.payload.chapter.writerObjective.text = "构建前篡改";
+    expectCode(() => buildAgentBundleBlobV0(
+      driftedEnvelope,
+      fixture.key,
+      fixture.snapshot,
+      fixture.authority,
+    ), "CONTEXT_HASH_MISMATCH");
+    const wrongKey = clone(fixture.blob);
+    wrongKey.agentContextKey.executionContextId = hash("wrong-execution");
+    expectCode(() => verifyAgentBundleBlobV0(wrongKey), "CONTRACT_EDGE_MISMATCH");
+
+    const backend: AgentBundleStoreBackendV0 = {
+      read: () => ({ state: "PRESENT", blob: clone(fixture.blob) }),
+      compareAndSetAbsent: () => ({ status: "IDEMPOTENT", current: clone(fixture.blob) }),
+    };
+    const store = new AgentBundleStoreBoundaryV0(backend);
+    expect(store.read(fixture.blob.bundleHash)).toMatchObject({
+      state: "PRESENT",
+      blob: { bundleHash: fixture.blob.bundleHash },
+    });
+    expect(store.compareAndSetAbsent(fixture.blob)).toMatchObject({
+      status: "IDEMPOTENT",
+      current: { bundleHash: fixture.blob.bundleHash },
+    });
+
+    const badBackend: AgentBundleStoreBackendV0 = {
+      read: () => ({ state: "PRESENT", blob: { ...clone(fixture.blob), bundleHash: hash("wrong") } }),
+      compareAndSetAbsent: () => ({ status: "APPLIED", current: clone(fixture.blob) }),
+    };
+    expectCode(
+      () => new AgentBundleStoreBoundaryV0(badBackend).read(fixture.blob.bundleHash),
+      "CONTEXT_HASH_MISMATCH",
+    );
   });
 
   it("represents only ABSENT to PENDING to exact READY CAS transitions", () => {
