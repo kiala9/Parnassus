@@ -119,7 +119,14 @@ describe("compileRequiredCodexContext", () => {
 
   it("blocks future/filtered refs and hidden or future secrets", () => {
     expect(compile([character("future", { revealChapter: 9 })], ["future"]))
-      .toMatchObject({ status: "BLOCKED", blockers: [{ code: "EMERGENCY_SCOPE_BLOCKED" }] });
+      .toMatchObject({
+        status: "BLOCKED",
+        blockers: [{
+          code: "EMERGENCY_SCOPE_BLOCKED",
+          resolvedRefIds: ["future"],
+          requiredRefSetHash: expect.stringMatching(/^sha256:/),
+        }],
+      });
     expect(compile([character("filtered", { visibilityRange: [5, 8] })], ["filtered"]))
       .toMatchObject({ status: "BLOCKED", blockers: [{ code: "EMERGENCY_SCOPE_BLOCKED" }] });
     expect(compile([secret("hidden", "hidden")], ["hidden"]))

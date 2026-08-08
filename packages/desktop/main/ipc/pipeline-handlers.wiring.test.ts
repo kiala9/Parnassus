@@ -66,6 +66,18 @@ describe('pipeline handler wiring', () => {
     expect(source).toContain("console.warn('[pipeline] outline bridge persist failed:'")
   })
 
+  it('archives Phase -1 guardrails through the run recorder and always unsubscribes', () => {
+    const runSource = source.slice(
+      source.indexOf('export async function runFullChapter('),
+      source.indexOf('async function extractChapter('),
+    )
+    expect(runSource).toContain("internals.bus.on(\n    'pipeline.phase1Guardrail'")
+    expect(runSource).toContain('if (event.snapshot.runId !== runId) return')
+    expect(runSource).toContain('activeRecorder?.phase1Guardrail(event.snapshot)')
+    const finallySource = runSource.slice(runSource.lastIndexOf('} finally {'))
+    expect(finallySource).toContain('unsubscribePhase1Guardrail()')
+  })
+
   it('forwards summary.chapterWordCount as buildPlannerInput wordBudget in the planner dispatch (C3 v2)', () => {
     // The planner dispatch lives between `const runPlanning = shouldRun` and
     // the next `if (runPlanning) {` block. Slice that range and assert the

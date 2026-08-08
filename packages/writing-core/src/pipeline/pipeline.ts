@@ -49,6 +49,10 @@ import type {
   CodexMutationIntent,
   CodexAutoJournalEntry,
   LengthContract,
+  EmergencyContextReceipt,
+  Phase1GuardrailSnapshot,
+  PipelinePhase1GuardrailEvent,
+  Sha256,
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
@@ -62,6 +66,11 @@ import {
   SynopsisCandidateSetV3Schema,
   StatePatchProposalSchema,
   validateContinuityInterval,
+  PHASE1_GUARDRAIL_SCHEMA_VERSION,
+  PHASE1_ROUTE_AUTHORITY,
+  EmergencyContextReceiptSchema,
+  Phase1GuardrailSnapshotSchema,
+  Sha256Schema,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
@@ -185,6 +194,11 @@ import {
   type PipelineLengthValidationSnapshot,
   validateLength,
 } from "./length-contract.js";
+import { phase1RequiredRefSetHash } from "../context/emergency-prompt-receipt.js";
+import {
+  verifyPhase1RequiredContext,
+  type Phase1RequiredContext,
+} from "../codex/required-codex-context.js";
 
 /** TBO Ship1 B4 — classify a thrown stage error into a causeCategory.
  *  PiAiProviderError is a message-prefixed plain Error (pi-runner.ts). */
@@ -483,6 +497,7 @@ export class Pipeline {
   private onFeedDog: ((draft: FeedDogMemoDraft, liveText: string) => void) | undefined;
   private draftEventSink: PipelineDraftEventSink | null = null;
   private activeRunId: string | null = null;
+  private phase1Guardrail: Phase1GuardrailSnapshot | undefined = undefined;
 
   // Cross-stage cache for the current chapter cycle.
   // These use explicit `T | undefined` (not `?:`) so we can null them out
@@ -714,6 +729,40 @@ export class Pipeline {
    * remain inspectable as coverage-unavailable; live generated cycles pin one. */
   assertArtifactAcceptable(text?: string): PipelineLengthValidationSnapshot {
     const validation = this.currentLengthValidation(text);
+    if (
+      this.phase1Guardrail !== undefined
+      && this.phase1Guardrail.emergencyContextReceipt !== undefined
+      && validation.coverage === "AVAILABLE"
+    ) {
+      const lengthPolicy = {
+        coverage: "AVAILABLE" as const,
+        countingPolicyVersion: validation.contract.countingPolicyVersion,
+        actualCount: validation.actualCount,
+        minimumRequired: validation.contract.minAcceptable,
+      };
+      if (!validation.valid && validation.violation) {
+        this.emitPhase1Guardrail({
+          ...this.phase1Guardrail,
+          lifecycleStatus: "BLOCKED",
+          stage: this.sm.phase(),
+          blocker: {
+            code: "LENGTH_FAIL",
+            reason: `draft length ${validation.actualCount} is below required minimum ${validation.contract.minAcceptable}`,
+            actualCount: validation.actualCount,
+            requiredMinimum: validation.contract.minAcceptable,
+          },
+          validatorCoverage: { ...this.phase1Guardrail.validatorCoverage, lengthPolicy },
+        });
+      } else {
+        const { blocker: _previousBlocker, ...validatedBase } = this.phase1Guardrail;
+        this.emitPhase1Guardrail({
+          ...validatedBase,
+          lifecycleStatus: "VALIDATED",
+          stage: this.sm.phase(),
+          validatorCoverage: { ...this.phase1Guardrail.validatorCoverage, lengthPolicy },
+        });
+      }
+    }
     if (validation.coverage === "AVAILABLE" && !validation.valid && validation.violation) {
       throw new LengthValidationError({ ...validation, violation: validation.violation });
     }
@@ -1764,6 +1813,25 @@ export class Pipeline {
     return this.bus;
   }
 
+  latestPhase1GuardrailSnapshot(): Phase1GuardrailSnapshot | undefined {
+    return this.phase1Guardrail === undefined
+      ? undefined
+      : freezePhase1GuardrailSnapshot(this.phase1Guardrail);
+  }
+
+  private emitPhase1Guardrail(snapshot: Phase1GuardrailSnapshot): void {
+    const frozen = freezePhase1GuardrailSnapshot(snapshot);
+    this.phase1Guardrail = frozen;
+    this.bus.emit({
+      type: "pipeline.phase1Guardrail",
+      eventId: genId("p1g"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: frozen.chapter,
+      snapshot: frozen,
+    } satisfies PipelinePhase1GuardrailEvent);
+  }
+
   setRouter(router: Router): void {
     this.router = router;
   }
@@ -1851,6 +1919,7 @@ export class Pipeline {
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.lengthContract = undefined;
+    this.phase1Guardrail = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
@@ -1896,6 +1965,7 @@ export class Pipeline {
     this.latestChapterTitle = undefined;
     this.latestChapterText = undefined;
     this.lengthContract = undefined;
+    this.phase1Guardrail = undefined;
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
     this.resumeContinuationAttemptId = undefined;
@@ -1938,6 +2008,7 @@ export class Pipeline {
     this.latestChapterTitle = undefined;
     this.latestChapterText = input.text;
     this.lengthContract = undefined;
+    this.phase1Guardrail = undefined;
     if (input.lengthContract !== undefined) this.pinLengthContract(input.lengthContract);
     this.latestExtractorCandidates = undefined;
     this.resumeContinuation = undefined;
@@ -2264,12 +2335,67 @@ export class Pipeline {
     // or a host that wants to override the auto-pulled anchors can do
     // so. We only fill the slots when the caller left them empty.
     const enriched = this.enrichComposerInputWithCodex(this.enrichComposerInput(input));
-    const result = await this.invokeAgent(
-      "composer",
-      "composing",
-      enriched,
-      signal,
-    );
+    let selectedRoute: ResolvedRoute | undefined;
+    let result: unknown;
+    try {
+      result = await this.invokeAgent(
+        "composer",
+        "composing",
+        enriched,
+        signal,
+        undefined,
+        { onResolvedRoute: (route) => { selectedRoute = route; } },
+      );
+    } catch (error) {
+      const blocker = phase1BlockerFromError(error);
+      if (blocker !== undefined) {
+        this.emitPhase1Guardrail({
+          schemaVersion: PHASE1_GUARDRAIL_SCHEMA_VERSION,
+          runId: phase1RunId(this.activeRunId, enriched, this.bookId, this.chapter(), this.chapterCycleNonce),
+          chapter: this.chapter(),
+          lifecycleStatus: "BLOCKED",
+          stage: "composing",
+          resolvedRefIds: blocker.resolvedRefIds,
+          requiredRefSetHash: blocker.requiredRefSetHash,
+          blocker: blocker.blocker,
+          validatorCoverage: {
+            requiredRefResolution: blocker.blocker.code === "UNRESOLVED_REF"
+              ? "UNAVAILABLE"
+              : "AVAILABLE",
+            receiptByteVerification: "UNAVAILABLE",
+            lengthPolicy: { coverage: "UNAVAILABLE" },
+          },
+          routeAuthority: PHASE1_ROUTE_AUTHORITY,
+          ...(selectedRoute !== undefined ? { selectedRoute } : {}),
+          writerInvocationCount: 0,
+          writerModelCallCount: 0,
+        });
+      }
+      throw error;
+    }
+    const phase1RequiredContext = readPhase1RequiredContext(result);
+    if (phase1RequiredContext !== undefined) {
+      this.emitPhase1Guardrail({
+        schemaVersion: PHASE1_GUARDRAIL_SCHEMA_VERSION,
+        runId: phase1RunId(this.activeRunId, enriched, this.bookId, this.chapter(), this.chapterCycleNonce),
+        chapter: this.chapter(),
+        lifecycleStatus: "CONTEXT_READY",
+        stage: "composing",
+        resolvedRefIds: phase1RequiredContext.requiredProjections
+          .map((projection) => projection.refId)
+          .sort((left, right) => left.localeCompare(right)),
+        requiredRefSetHash: phase1RequiredRefSetHash(phase1RequiredContext.requiredProjections),
+        validatorCoverage: {
+          requiredRefResolution: "AVAILABLE",
+          receiptByteVerification: "UNAVAILABLE",
+          lengthPolicy: { coverage: "UNAVAILABLE" },
+        },
+        routeAuthority: PHASE1_ROUTE_AUTHORITY,
+        ...(selectedRoute !== undefined ? { selectedRoute } : {}),
+        writerInvocationCount: 0,
+        writerModelCallCount: 0,
+      });
+    }
     // Composer source mapping for the drawer:
     // - contextPackage.recentSummaries -> chapter
     // - contextPackage.relevantHooks / relevantCharacters -> note
@@ -2410,6 +2536,38 @@ export class Pipeline {
       this.sm.transitionTo("awaiting_write", "user-invoke");
     }
     this.sm.transitionTo("writing", "user-invoke");
+    if (this.phase1Guardrail !== undefined) {
+      const {
+        selectedRoute: _composerRoute,
+        blocker: _previousBlocker,
+        emergencyContextReceipt: _previousReceipt,
+        ...writerEntry
+      } = this.phase1Guardrail;
+      this.emitPhase1Guardrail({
+        ...writerEntry,
+        lifecycleStatus: "CONTEXT_READY",
+        stage: "writing",
+        validatorCoverage: {
+          ...writerEntry.validatorCoverage,
+          receiptByteVerification: "UNAVAILABLE",
+          lengthPolicy: { coverage: "UNAVAILABLE" },
+        },
+        writerInvocationCount: this.phase1Guardrail.writerInvocationCount + 1,
+      });
+    }
+    let selectedRoute: ResolvedRoute | undefined;
+    const unsubscribeWriterCalls = this.bus.on("llm.call", (event) => {
+      if (event.agent !== "writer") return;
+      if (event.chapter !== undefined && event.chapter !== this.chapter()) return;
+      selectedRoute = event.route;
+      if (this.phase1Guardrail !== undefined) {
+        this.emitPhase1Guardrail({
+          ...this.phase1Guardrail,
+          selectedRoute: event.route,
+          writerModelCallCount: this.phase1Guardrail.writerModelCallCount + 1,
+        });
+      }
+    });
     let result: unknown;
     try {
       result = await this.invokeAgent(
@@ -2418,8 +2576,32 @@ export class Pipeline {
         input,
         signal,
         this.writerCodexReadToolHost(),
+        {
+          onResolvedRoute: (route) => {
+            selectedRoute = route;
+            if (this.phase1Guardrail !== undefined) {
+              this.emitPhase1Guardrail({ ...this.phase1Guardrail, selectedRoute: route });
+            }
+          },
+        },
       );
     } catch (error) {
+      if (this.phase1Guardrail !== undefined && isEmergencyReceiptMismatch(error)) {
+        this.emitPhase1Guardrail({
+          ...this.phase1Guardrail,
+          lifecycleStatus: "BLOCKED",
+          stage: "writing",
+          blocker: {
+            code: "EMERGENCY_RECEIPT_MISMATCH",
+            reason: error.reason,
+          },
+          validatorCoverage: {
+            ...this.phase1Guardrail.validatorCoverage,
+            receiptByteVerification: "UNAVAILABLE",
+          },
+          ...(selectedRoute !== undefined ? { selectedRoute } : {}),
+        });
+      }
       // TBO Ship1 B4: a cancelled/failed WRITING attempt used to leave no
       // trace (throw preceded the only emit) — the timeline then showed
       // nothing, or legacy synthesis mislabelled it a revision failure.
@@ -2439,6 +2621,23 @@ export class Pipeline {
         causeCategory: causeFromThrown(error, aborted),
       });
       throw error;
+    } finally {
+      unsubscribeWriterCalls();
+    }
+    const receipt = readEmergencyContextReceipt(result);
+    if (this.phase1Guardrail !== undefined && receipt !== undefined) {
+      this.emitPhase1Guardrail({
+        ...this.phase1Guardrail,
+        lifecycleStatus: "PROMPT_VERIFIED",
+        stage: "writing",
+        emergencyContextReceipt: receipt,
+        requiredRefSetHash: receipt.requiredRefSetHash,
+        validatorCoverage: {
+          ...this.phase1Guardrail.validatorCoverage,
+          receiptByteVerification: "AVAILABLE",
+        },
+        ...(selectedRoute !== undefined ? { selectedRoute } : {}),
+      });
     }
     // CORE PROMISE: Writer halts at awaiting_review. No automatic chain.
     this.sm.transitionTo("awaiting_review", "auto");
@@ -3877,6 +4076,7 @@ export class Pipeline {
     this.resumeContinuationAttemptId = undefined;
     this.latestChapterTitle = undefined;
     this.lengthContract = undefined;
+    this.phase1Guardrail = undefined;
     this.clearPendingContinuityGate();
     this.bumpChapterCycleNonce();
     this.sm.transitionTo("idle", "user-invoke");
@@ -5359,7 +5559,10 @@ export class Pipeline {
     input: unknown,
     signal?: AbortSignal,
     toolHost?: AgentToolHost,
-    options?: { readonly skipHostGenerationReadiness?: boolean },
+    options?: {
+      readonly skipHostGenerationReadiness?: boolean;
+      readonly onResolvedRoute?: (route: ResolvedRoute) => void;
+    },
   ): Promise<unknown> {
     // Host readiness unless nested under an entry that already ran it
     // (createBook → invokeAgent). Codex forensic always runs here as before.
@@ -5373,6 +5576,7 @@ export class Pipeline {
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
     const route = this.resolveRoute(queryArgs);
+    options?.onResolvedRoute?.(route);
     // Ship4 B2: reroute candidates for content-filter rejections. Skipped
     // while a per-run route override pins the model (the override IS the
     // user's explicit choice — silently touring other providers would
@@ -6821,6 +7025,94 @@ function extractAnchorExcerpt(text: string, maxChars: number): string {
   const trimmed = text.trim();
   if (trimmed.length === 0) return "";
   return trimmed.slice(0, Math.max(0, maxChars));
+}
+
+function freezePhase1GuardrailSnapshot(
+  snapshot: Phase1GuardrailSnapshot,
+): Phase1GuardrailSnapshot {
+  return deepFreezePhase1(Phase1GuardrailSnapshotSchema.parse(snapshot));
+}
+
+function deepFreezePhase1<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const key of Reflect.ownKeys(value)) {
+      deepFreezePhase1(Reflect.get(value, key));
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function phase1RunId(
+  activeRunId: string | null,
+  input: unknown,
+  bookId: string,
+  chapter: number,
+  cycle: number,
+): string {
+  const inputRunId = extractComposerRunId(input).trim();
+  return activeRunId?.trim() || inputRunId || `pipeline:${bookId}:${chapter}:${cycle}`;
+}
+
+function readPhase1RequiredContext(output: unknown): Phase1RequiredContext | undefined {
+  if (!isRecord(output) || !isRecord(output["phase1RequiredContext"])) return undefined;
+  const candidate = output["phase1RequiredContext"] as unknown as Phase1RequiredContext;
+  return verifyPhase1RequiredContext(candidate).ok ? candidate : undefined;
+}
+
+function readEmergencyContextReceipt(output: unknown): EmergencyContextReceipt | undefined {
+  if (!isRecord(output)) return undefined;
+  const parsed = EmergencyContextReceiptSchema.safeParse(output["emergencyContextReceipt"]);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function phase1BlockerFromError(error: unknown): {
+  readonly blocker: NonNullable<Phase1GuardrailSnapshot["blocker"]>;
+  readonly resolvedRefIds: string[];
+  readonly requiredRefSetHash: Sha256;
+} | undefined {
+  if (!isRecord(error)) return undefined;
+  const code = error["code"];
+  if (
+    code !== "UNRESOLVED_REF"
+    && code !== "UNSUPPORTED_PROJECTION"
+    && code !== "EMERGENCY_SCOPE_BLOCKED"
+    && code !== "EMERGENCY_CORE_OVER_BUDGET"
+  ) return undefined;
+  const reason = typeof error["reason"] === "string" && error["reason"].trim().length > 0
+    ? error["reason"].trim()
+    : code;
+  const rawIds = Array.isArray(error["resolvedRefIds"])
+    ? error["resolvedRefIds"].filter((value): value is string => typeof value === "string")
+    : [];
+  const resolvedRefIds = [...new Set(rawIds.map((id) => id.trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right));
+  const parsedHash = Sha256Schema.safeParse(error["requiredRefSetHash"]);
+  const requiredRefSetHash = parsedHash.success
+    ? parsedHash.data
+    : phase1RequiredRefSetHash([]);
+  const requiredTokens = error["requiredTokens"];
+  return {
+    blocker: {
+      code,
+      reason,
+      ...(typeof error["refId"] === "string" && error["refId"].trim().length > 0
+        ? { refId: error["refId"].trim() }
+        : {}),
+      ...(typeof requiredTokens === "number" && Number.isInteger(requiredTokens) && requiredTokens >= 0
+        ? { actualCount: requiredTokens }
+        : {}),
+    },
+    resolvedRefIds,
+    requiredRefSetHash,
+  };
+}
+
+function isEmergencyReceiptMismatch(error: unknown): error is { readonly reason: string } {
+  return isRecord(error)
+    && error["code"] === "EMERGENCY_RECEIPT_MISMATCH"
+    && typeof error["reason"] === "string"
+    && error["reason"].trim().length > 0;
 }
 
 function extractComposerRunId(input: unknown): string {

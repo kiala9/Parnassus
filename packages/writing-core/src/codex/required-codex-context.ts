@@ -14,7 +14,10 @@ import type {
   FrozenRequiredProjection,
   ProjectionRendererRegistry,
 } from "../context/emergency-prompt-receipt.js";
-import { frozenRequiredProjectionHash } from "../context/emergency-prompt-receipt.js";
+import {
+  frozenRequiredProjectionHash,
+  phase1RequiredRefSetHash,
+} from "../context/emergency-prompt-receipt.js";
 import { isCodexRevealed } from "./codex-select.js";
 
 export const PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION =
@@ -50,6 +53,8 @@ export interface RequiredCodexBlocker {
   readonly refId?: string;
   readonly requiredTokens?: number;
   readonly limitTokens?: number;
+  readonly resolvedRefIds?: readonly string[];
+  readonly requiredRefSetHash?: Sha256;
 }
 
 export type CompileRequiredCodexContextResult =
@@ -83,8 +88,18 @@ export type Phase1RequiredContextVerificationResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string };
 
-function blocked(blocker: RequiredCodexBlocker): CompileRequiredCodexContextResult {
-  return deepFreeze({ status: "BLOCKED", blockers: [blocker] });
+function blocked(
+  blocker: RequiredCodexBlocker,
+  resolved: ReadonlyArray<Pick<FrozenRequiredProjection, "refId" | "sourceRevision">> = [],
+): CompileRequiredCodexContextResult {
+  return deepFreeze({
+    status: "BLOCKED",
+    blockers: [{
+      ...blocker,
+      resolvedRefIds: resolved.map((projection) => projection.refId),
+      requiredRefSetHash: phase1RequiredRefSetHash(resolved),
+    }],
+  });
 }
 
 function deepFreeze<T>(value: T): T {
@@ -395,6 +410,7 @@ export function compileRequiredCodexContext(
 
   const requiredIds = normalizeIds(args.requiredEntryIds);
   const projections: FrozenRequiredProjection[] = [];
+  const resolvedRefs: Array<Pick<FrozenRequiredProjection, "refId" | "sourceRevision">> = [];
   let requiredTokens = 0;
 
   for (const refId of requiredIds) {
@@ -404,14 +420,14 @@ export function compileRequiredCodexContext(
         code: "UNRESOLVED_REF",
         refId,
         reason: `required Codex ref ${refId} does not resolve to a canonical entry`,
-      });
+      }, resolvedRefs);
     }
     if (matches.length !== 1) {
       return blocked({
         code: "UNRESOLVED_REF",
         refId,
         reason: `required Codex ref ${refId} has ambiguous revision or identity (${matches.length} entries)`,
-      });
+      }, resolvedRefs);
     }
 
     const parsed = CodexEntrySchema.safeParse(matches[0]);
@@ -420,7 +436,7 @@ export function compileRequiredCodexContext(
         code: "UNSUPPORTED_PROJECTION",
         refId,
         reason: `required Codex ref ${refId} has an unsupported canonical entry shape`,
-      });
+      }, resolvedRefs);
     }
     const entry = parsed.data;
     if (entry.status === "archived") {
@@ -428,10 +444,17 @@ export function compileRequiredCodexContext(
         code: "UNRESOLVED_REF",
         refId,
         reason: `required Codex ref ${refId} is archived`,
-      });
+      }, resolvedRefs);
     }
+    const sourceRevision = {
+      authority: "CODEX",
+      artifactId: entry.id,
+      revision: String(entry.version),
+      contentHash: sha256CanonicalJson(entry as unknown as JsonValue),
+    } as const;
+    resolvedRefs.push({ refId, sourceRevision });
     const unsafe = scopeBlocker(entry, args.atChapter);
-    if (unsafe) return blocked(unsafe);
+    if (unsafe) return blocked(unsafe, resolvedRefs);
 
     const projectionPayload = projectEntry(entry);
     const rendered = renderRequiredProjection(projectionPayload);
@@ -440,17 +463,12 @@ export function compileRequiredCodexContext(
         code: "UNSUPPORTED_PROJECTION",
         refId,
         reason: `required Codex ref ${refId} rendered an empty projection`,
-      });
+      }, resolvedRefs);
     }
     requiredTokens += estimatePhase1RequiredProjectionTokens(rendered);
     const unpinnedProjection = {
       refId,
-      sourceRevision: {
-        authority: "CODEX",
-        artifactId: entry.id,
-        revision: String(entry.version),
-        contentHash: sha256CanonicalJson(entry as unknown as JsonValue),
-      },
+      sourceRevision,
       projectionPayload,
       projectionRendererVersion: args.projectionRendererVersion,
     } satisfies Omit<FrozenRequiredProjection, "frozenProjectionHash">;
@@ -471,7 +489,7 @@ export function compileRequiredCodexContext(
       reason: `required Codex core needs ${requiredTokens} tokens but the limit is ${args.requiredCoreTokenCap}`,
       requiredTokens,
       limitTokens: args.requiredCoreTokenCap,
-    });
+    }, resolvedRefs);
   }
   const phase1RequiredContext = deepFreeze({
     requiredProjections: projections,

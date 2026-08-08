@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import { AuditReportSchema } from "./audit.js";
+import { Phase1GuardrailSnapshotSchema } from "./phase1-guardrail.js";
 
 export const StreamChannelSchema = z.enum(["text", "thinking"]);
 export type StreamChannel = z.infer<typeof StreamChannelSchema>;
@@ -383,6 +384,12 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
     error: EditOpErrorSchema.optional(),
   }),
   DraftAttemptEventSchema,
+  z.object({
+    ...ArchiveSeqField,
+    type: z.literal("phase1-guardrail"),
+    t: z.number().int().nonnegative(),
+    snapshot: Phase1GuardrailSnapshotSchema,
+  }),
   z.object({
     ...ArchiveSeqField,
     type: z.literal("run-ended"),

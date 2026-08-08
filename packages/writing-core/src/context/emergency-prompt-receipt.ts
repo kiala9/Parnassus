@@ -290,7 +290,9 @@ function renderProjection(
   };
 }
 
-function requiredRefSetHash(projections: ReadonlyArray<NormalizedProjection>): Sha256 {
+export function phase1RequiredRefSetHash(
+  projections: ReadonlyArray<Pick<NormalizedProjection, "refId" | "sourceRevision">>,
+): Sha256 {
   return sha256CanonicalJson(
     projections.map(({ refId, sourceRevision }) => ({ refId, sourceRevision })),
   );
@@ -355,7 +357,7 @@ export function finalizeEmergencyPrompt(
 
   const receipt = EmergencyContextReceiptSchema.parse({
     promptSerializationVersion,
-    requiredRefSetHash: requiredRefSetHash(normalized),
+    requiredRefSetHash: phase1RequiredRefSetHash(normalized),
     injectedRequiredProjectionSetHash: injectedSetHash(rendered),
     finalPromptHash: sha256Utf8(finalPrompt),
     requiredRefs,
@@ -416,7 +418,7 @@ export function verifyEmergencyContextReceipt(
       `reserved frame verification failed: ${error instanceof Error ? error.message : "unknown"}`,
     );
   }
-  if (requiredRefSetHash(normalized) !== receipt.requiredRefSetHash) {
+  if (phase1RequiredRefSetHash(normalized) !== receipt.requiredRefSetHash) {
     return mismatch("required ref set hash mismatch");
   }
   if (injectedSetHash(rendered) !== receipt.injectedRequiredProjectionSetHash) {

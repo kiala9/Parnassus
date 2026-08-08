@@ -9,7 +9,11 @@
  *
  * Resilience: recording is best-effort, and record() never throws.
  */
-import type { AuditReport, RunStagedInfo } from '@muses/writing-contracts'
+import type {
+  AuditReport,
+  Phase1GuardrailSnapshot,
+  RunStagedInfo,
+} from '@muses/writing-contracts'
 import type {
   AgentDelta,
   RunArchiveEvent,
@@ -241,6 +245,15 @@ export class RunRecorder {
       productKind: input.checkpoint.productKind,
       productRef: input.checkpoint.productRef,
       status: input.checkpoint.status,
+    })
+  }
+
+  phase1Guardrail(snapshot: Phase1GuardrailSnapshot): void {
+    this.flush()
+    this.appendSequenced({
+      type: 'phase1-guardrail',
+      t: this.rel(),
+      snapshot,
     })
   }
 

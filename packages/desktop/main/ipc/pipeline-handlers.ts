@@ -7021,6 +7021,13 @@ export async function runFullChapter(
       })
     },
   )
+  const unsubscribePhase1Guardrail = internals.bus.on(
+    'pipeline.phase1Guardrail',
+    (event) => {
+      if (event.snapshot.runId !== runId) return
+      activeRecorder?.phase1Guardrail(event.snapshot)
+    },
+  )
 
   const reportPipelineError = (error: unknown): void => {
     errorReported = true
@@ -8466,6 +8473,7 @@ export async function runFullChapter(
     unsubscribeLlm()
     unsubscribePhase()
     unsubscribeComposerContext()
+    unsubscribePhase1Guardrail()
     clearUserIssues(runId)
     clearPendingReviseGate(runId)
     clearPendingContinuityGate(runId)

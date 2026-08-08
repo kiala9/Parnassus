@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import { RunRecorder } from './run-recorder.js'
 import { InMemoryRunArchiveStore } from '@muses/writing-core'
-import type { AuditReport, RunArchiveEvent } from '@muses/writing-contracts'
+import type {
+  AuditReport,
+  Phase1GuardrailSnapshot,
+  RunArchiveEvent,
+} from '@muses/writing-contracts'
 
 const auditReport: AuditReport = {
   reportId: 'a1',
@@ -18,6 +22,55 @@ const auditReport: AuditReport = {
     model: 'm',
     provider: 'p',
   },
+}
+
+function blockedPhase1Snapshot(runId = 'r1'): Phase1GuardrailSnapshot {
+  return {
+    schemaVersion: 1,
+    runId,
+    chapter: 12,
+    lifecycleStatus: 'BLOCKED',
+    stage: 'composing',
+    resolvedRefIds: [],
+    requiredRefSetHash: `sha256:${'a'.repeat(64)}`,
+    blocker: { code: 'UNRESOLVED_REF', reason: 'missing C9', refId: 'C9' },
+    validatorCoverage: {
+      requiredRefResolution: 'UNAVAILABLE',
+      receiptByteVerification: 'UNAVAILABLE',
+      lengthPolicy: { coverage: 'UNAVAILABLE' },
+    },
+    routeAuthority: { owner: 'router-config', version: 2 },
+    writerInvocationCount: 0,
+    writerModelCallCount: 0,
+  }
+}
+
+function verifiedPhase1Snapshot(): Phase1GuardrailSnapshot {
+  const hash = `sha256:${'b'.repeat(64)}` as const
+  return {
+    schemaVersion: 1,
+    runId: 'r1',
+    chapter: 12,
+    lifecycleStatus: 'PROMPT_VERIFIED',
+    stage: 'writing',
+    resolvedRefIds: [],
+    requiredRefSetHash: hash,
+    emergencyContextReceipt: {
+      promptSerializationVersion: 'phase-1-test-v1',
+      requiredRefSetHash: hash,
+      injectedRequiredProjectionSetHash: hash,
+      finalPromptHash: hash,
+      requiredRefs: [],
+    },
+    validatorCoverage: {
+      requiredRefResolution: 'AVAILABLE',
+      receiptByteVerification: 'AVAILABLE',
+      lengthPolicy: { coverage: 'UNAVAILABLE' },
+    },
+    routeAuthority: { owner: 'router-config', version: 2 },
+    writerInvocationCount: 1,
+    writerModelCallCount: 1,
+  }
 }
 
 function setup() {
@@ -48,6 +101,121 @@ describe('RunRecorder', () => {
     const ev = store.readEvents('r1')
     expect(ev[0]).toMatchObject({ type: 'run-started', t: 0, runId: 'r1', chapter: 12, seq: 0 })
     expect(store.readMeta('r1').status).toBe('running')
+  })
+
+  it('appends the shared Phase -1 snapshot in stable sequence order', () => {
+    const { store, rec, tick } = setup()
+    const hash = `sha256:${'a'.repeat(64)}` as const
+    const snapshot: Phase1GuardrailSnapshot = {
+      schemaVersion: 1,
+      runId: 'r1',
+      chapter: 12,
+      lifecycleStatus: 'CONTEXT_READY',
+      stage: 'composing',
+      resolvedRefIds: [],
+      requiredRefSetHash: hash,
+      validatorCoverage: {
+        requiredRefResolution: 'AVAILABLE',
+        receiptByteVerification: 'UNAVAILABLE',
+        lengthPolicy: { coverage: 'UNAVAILABLE' },
+      },
+      routeAuthority: { owner: 'router-config', version: 2 },
+      writerInvocationCount: 0,
+      writerModelCallCount: 0,
+    }
+
+    rec.begin()
+    rec.stageEntered('composing', 'composer')
+    tick(5)
+    rec.phase1Guardrail(snapshot)
+    rec.stageExited('composing', {})
+
+    expect(store.readEvents('r1').map((event) => event.type)).toEqual([
+      'run-started',
+      'stage-entered',
+      'phase1-guardrail',
+      'stage-exited',
+    ])
+    expect(store.readEvents('r1')[2]).toEqual({
+      type: 'phase1-guardrail',
+      t: 5,
+      seq: 2,
+      snapshot,
+    })
+  })
+
+  it('appends identical staged/retry blocker evidence without rewriting prior events', () => {
+    const { store, rec } = setup()
+    const snapshot = blockedPhase1Snapshot()
+    rec.begin()
+    rec.phase1Guardrail(snapshot)
+    rec.stage({
+      reason: 'contract-violation',
+      phase: 'composing',
+      recoverable: true,
+      availableActions: ['retry', 'purge'],
+    }, { tokens: { prompt: 0, completion: 0 }, cost: 0, durationMs: 1 })
+
+    const retry = new RunRecorder({
+      runId: 'r1',
+      chapter: 12,
+      bookId: 'b1',
+      store,
+      broadcast: vi.fn(),
+      startedAt: 1000,
+      now: () => 1010,
+    })
+    retry.reopenForRetry({ stage: 'composing', previousAttempt: 1, nextAttempt: 2 })
+    retry.phase1Guardrail(snapshot)
+
+    const guardrails = store.readEvents('r1').filter(
+      (event): event is Extract<RunArchiveEvent, { type: 'phase1-guardrail' }> =>
+        event.type === 'phase1-guardrail',
+    )
+    expect(guardrails).toHaveLength(2)
+    expect(guardrails[0]?.snapshot).toEqual(snapshot)
+    expect(guardrails[1]?.snapshot).toEqual(snapshot)
+    expect(guardrails[1]!.seq).toBeGreaterThan(guardrails[0]!.seq!)
+    expect(guardrails.every((event) =>
+      event.snapshot.writerInvocationCount === 0
+      && event.snapshot.writerModelCallCount === 0)).toBe(true)
+  })
+
+  it('keeps the exact Writer receipt byte-equal between checkpoint and guardrail replay', () => {
+    const { store, rec } = setup()
+    const snapshot = verifiedPhase1Snapshot()
+    rec.begin()
+    rec.phase1Guardrail(snapshot)
+    rec.checkpoint({
+      checkpoint: {
+        runId: 'r1',
+        chapter: 12,
+        stage: 'writing',
+        agent: 'writer',
+        attempt: 1,
+        status: 'completed',
+        productKind: 'chapter-draft',
+        productRef: 'checkpoints/writing-attempt-1.json',
+        startedAt: 0,
+        endedAt: 5,
+      },
+      productJson: {
+        chapterTitle: 'title',
+        chapterText: 'text',
+        emergencyContextReceipt: snapshot.emergencyContextReceipt,
+      },
+    })
+
+    const archived = store.readEvents('r1').find(
+      (event): event is Extract<RunArchiveEvent, { type: 'phase1-guardrail' }> =>
+        event.type === 'phase1-guardrail',
+    )
+    const checkpoint = store.readCheckpointProduct(
+      'r1',
+      'checkpoints/writing-attempt-1.json',
+    ) as { emergencyContextReceipt: unknown }
+    expect(JSON.stringify(archived?.snapshot.emergencyContextReceipt))
+      .toBe(JSON.stringify(checkpoint.emergencyContextReceipt))
   })
 
   it('begin writes the optional chapter tag into run metadata', () => {

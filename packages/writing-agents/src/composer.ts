@@ -155,6 +155,10 @@ export class RequiredCodexContextBlockedError extends Error {
   readonly code: RequiredCodexBlocker["code"];
   readonly reason: string;
   readonly refId?: string;
+  readonly resolvedRefIds: readonly string[];
+  readonly requiredRefSetHash?: string;
+  readonly requiredTokens?: number;
+  readonly limitTokens?: number;
 
   constructor(blocker: RequiredCodexBlocker) {
     super(`${blocker.code}: ${blocker.reason}${blocker.refId ? ` [${blocker.refId}]` : ""}`);
@@ -162,6 +166,12 @@ export class RequiredCodexContextBlockedError extends Error {
     this.code = blocker.code;
     this.reason = blocker.reason;
     if (blocker.refId !== undefined) this.refId = blocker.refId;
+    this.resolvedRefIds = blocker.resolvedRefIds ?? [];
+    if (blocker.requiredRefSetHash !== undefined) {
+      this.requiredRefSetHash = blocker.requiredRefSetHash;
+    }
+    if (blocker.requiredTokens !== undefined) this.requiredTokens = blocker.requiredTokens;
+    if (blocker.limitTokens !== undefined) this.limitTokens = blocker.limitTokens;
   }
 }
 

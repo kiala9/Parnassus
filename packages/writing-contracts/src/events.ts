@@ -20,6 +20,7 @@ import {
 } from "./routing.js";
 import { TokenUsageSchema } from "./agent.js";
 import { StyleDriftSchema } from "./style.js";
+import { Phase1GuardrailSnapshotSchema } from "./phase1-guardrail.js";
 
 const BaseEventFields = {
   eventId: z.string(),
@@ -170,6 +171,16 @@ export type PipelineComposerContextEvent = z.infer<
   typeof PipelineComposerContextEventSchema
 >;
 
+export const PipelinePhase1GuardrailEventSchema = z.object({
+  type: z.literal("pipeline.phase1Guardrail"),
+  ...BaseEventFields,
+  snapshot: Phase1GuardrailSnapshotSchema,
+});
+
+export type PipelinePhase1GuardrailEvent = z.infer<
+  typeof PipelinePhase1GuardrailEventSchema
+>;
+
 // ---------------------------------------------------------------------------
 // Proposal lifecycle (created / approved / rejected / edited)
 // ---------------------------------------------------------------------------
@@ -318,6 +329,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   DegradationEventSchema,
   PipelineTransitionEventSchema,
   PipelineComposerContextEventSchema,
+  PipelinePhase1GuardrailEventSchema,
   ProposalLifecycleEventSchema,
   AuditLifecycleEventSchema,
   DecisionLifecycleEventSchema,
