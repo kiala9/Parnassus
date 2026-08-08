@@ -29,6 +29,149 @@ export const OpaqueMachineTokenSchema = z
 
 const NonBlankStringSchema = OpaqueMachineTokenSchema;
 
+export const AgentMachineTokenFieldSchema = z.enum([
+  "schemaVersion",
+  "beatId",
+  "scopeId",
+  "stateAtomId",
+  "anchorId",
+  "referenceId",
+  "requirementId",
+  "atomId",
+  "entityId",
+  "claimSchemaId",
+  "hintId",
+  "storyEventId",
+  "sourceSpanId",
+  "derivationId",
+  "countingPolicyVersion",
+  "artifactId",
+  "taskId",
+  "issueId",
+  "evidenceSpanId",
+  "taskProjectorVersion",
+  "bundleId",
+  "promptTemplateVersion",
+  "modelRoute",
+]);
+export type AgentMachineTokenField = z.infer<typeof AgentMachineTokenFieldSchema>;
+
+const trustedTokenFields = AgentMachineTokenFieldSchema.options;
+const tokenArrays = Object.fromEntries(
+  trustedTokenFields.map((field) => [field, uniqueStringArraySchema(`${field} tokens must be unique`)]),
+) as Record<AgentMachineTokenField, ReturnType<typeof uniqueStringArraySchema>>;
+
+export const AgentMachineTokenRegistryV0Schema = z.object(tokenArrays).strict();
+export type AgentMachineTokenRegistryV0 = z.infer<typeof AgentMachineTokenRegistryV0Schema>;
+
+export const AgentMachineTokenAuthorityV0Schema = z
+  .object({ authorityHash: Sha256Schema, tokensByField: AgentMachineTokenRegistryV0Schema })
+  .strict();
+export type AgentMachineTokenAuthorityV0 = z.infer<typeof AgentMachineTokenAuthorityV0Schema>;
+
+const tokenFieldByProperty: Readonly<Record<string, AgentMachineTokenField>> = {
+  schemaVersion: "schemaVersion",
+  beatId: "beatId",
+  orderAfter: "beatId",
+  focalizationScopeId: "scopeId",
+  scopeIds: "scopeId",
+  focalizerId: "scopeId",
+  stateAtomId: "stateAtomId",
+  anchorId: "anchorId",
+  referenceId: "referenceId",
+  requirementId: "requirementId",
+  factId: "atomId",
+  ruleId: "atomId",
+  entityId: "entityId",
+  claimSchemaId: "claimSchemaId",
+  allowedHintIds: "hintId",
+  atStoryEventId: "storyEventId",
+  sourceSpanIds: "sourceSpanId",
+  derivationId: "derivationId",
+  countingPolicyVersion: "countingPolicyVersion",
+  artifactId: "artifactId",
+  taskId: "taskId",
+  sourceIssueId: "issueId",
+  allowedEvidenceSpanIds: "evidenceSpanId",
+  taskProjectorVersion: "taskProjectorVersion",
+};
+
+interface AgentMachineTokenLeafV0 {
+  readonly field: AgentMachineTokenField;
+  readonly token: string;
+  readonly path: readonly (string | number)[];
+}
+
+function collectAgentMachineTokenLeavesV0(value: unknown): AgentMachineTokenLeafV0[] | undefined {
+  const leaves: AgentMachineTokenLeafV0[] = [];
+  const stack: Array<{
+    value: unknown;
+    field: AgentMachineTokenField | undefined;
+    path: (string | number)[];
+    exit: boolean;
+  }> = [
+    { value, field: undefined, path: [], exit: false },
+  ];
+  const active = new Set<object>();
+  let entries = 0;
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.exit) {
+      active.delete(current.value as object);
+      continue;
+    }
+    entries += 1;
+    if (entries > 50_000) return undefined;
+    if (typeof current.value === "string") {
+      if (current.field !== undefined) {
+        leaves.push({ field: current.field, token: current.value, path: current.path });
+      }
+      continue;
+    }
+    if (current.value === null || typeof current.value !== "object") continue;
+    if (active.has(current.value)) return undefined;
+    active.add(current.value);
+    try {
+      const prototype = Object.getPrototypeOf(current.value);
+      if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) {
+        return undefined;
+      }
+      const keys = Reflect.ownKeys(current.value);
+      if (keys.length > 10_001 || entries + keys.length > 50_000) return undefined;
+      stack.push({ ...current, exit: true });
+      for (const key of keys) {
+        if (Array.isArray(current.value) && key === "length") continue;
+        if (typeof key !== "string") return undefined;
+        const descriptor = Object.getOwnPropertyDescriptor(current.value, key);
+        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) return undefined;
+        stack.push({
+          value: descriptor.value,
+          field: tokenFieldByProperty[key] ?? current.field,
+          path: [...current.path, key],
+          exit: false,
+        });
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return leaves;
+}
+
+export function validateAgentMachineTokensV0(
+  value: unknown,
+  registry: AgentMachineTokenRegistryV0,
+): boolean {
+  if (!isDescriptorSafePlainData(registry)) return false;
+  const parsedRegistry = AgentMachineTokenRegistryV0Schema.safeParse(registry);
+  if (!parsedRegistry.success || !exactPlainStructure(registry, parsedRegistry.data)) return false;
+  const allowed = Object.fromEntries(
+    trustedTokenFields.map((field) => [field, new Set(parsedRegistry.data[field])]),
+  ) as Record<AgentMachineTokenField, Set<string>>;
+  const leaves = collectAgentMachineTokenLeavesV0(value);
+  return leaves !== undefined && leaves.every((leaf) => allowed[leaf.field].has(leaf.token));
+}
+
 function addOpaqueMachineStringIssues(
   value: unknown,
   ctx: z.RefinementCtx,
@@ -639,6 +782,7 @@ export type AuditorBundlePayload = z.infer<typeof AuditorBundlePayloadSchema>;
 export const AgentBundleProjectionAuditSnapshotV0Schema = z
   .object({
     projectionPolicyHash: Sha256Schema,
+    machineTokenAuthority: AgentMachineTokenAuthorityV0Schema,
     registeredDerivationIds: uniqueStringArraySchema(
       "registeredDerivationIds must be unique",
     ),

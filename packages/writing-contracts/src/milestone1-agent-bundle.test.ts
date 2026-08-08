@@ -4,19 +4,36 @@ import {
   AgentBundleEnvelopeSchema,
   AgentContextKeySchema,
   AgentInvocationPayloadSchema,
+  AgentMachineTokenRegistryV0Schema,
   AuditIssueSetPayloadSchema,
   AuditorBundlePayloadSchema,
   BoundDraftIdentitySchema,
+  OpaqueMachineTokenSchema,
   ProseGeneratorContextPayloadSchema,
   ReviserBundlePayloadSchema,
   ReviserTaskSetPayloadSchema,
   WriterChapterProjectionSchema,
+  validateAgentMachineTokensV0,
   type AgentConstraintProjection,
+  type AgentMachineTokenRegistryV0,
   type ProjectedText,
   type ProseGeneratorContextPayload,
 } from "./index.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}`;
+
+function tokenRegistry(
+  overrides: Partial<AgentMachineTokenRegistryV0> = {},
+): AgentMachineTokenRegistryV0 {
+  return {
+    schemaVersion: [], beatId: [], scopeId: [], stateAtomId: [], anchorId: [],
+    referenceId: [], requirementId: [], atomId: [], entityId: [], claimSchemaId: [],
+    hintId: [], storyEventId: [], sourceSpanId: [], derivationId: [],
+    countingPolicyVersion: [], artifactId: [], taskId: [], issueId: [],
+    evidenceSpanId: [], taskProjectorVersion: [], bundleId: [],
+    promptTemplateVersion: [], modelRoute: [], ...overrides,
+  };
+}
 
 function text(value: string): ProjectedText<"PROSE_GENERATOR"> {
   return {
@@ -381,5 +398,37 @@ describe("M1 agent bundle contract shapes", () => {
         expect(schema.safeParse(mutated).success, path.join(".")).toBe(false);
       }
     }
+  });
+
+  it("requires field-aware token authority beyond opaque-token syntax and fails closed", () => {
+    const unknown = "future-secret-culprit-is-X";
+    expect(OpaqueMachineTokenSchema.safeParse(unknown).success).toBe(true);
+    const registry = tokenRegistry({ anchorId: ["anchor-1"] });
+    expect(AgentMachineTokenRegistryV0Schema.safeParse(registry).success).toBe(true);
+    expect(validateAgentMachineTokensV0({ anchorId: "anchor-1" }, registry)).toBe(true);
+    expect(validateAgentMachineTokensV0({ anchorId: unknown }, registry)).toBe(false);
+
+    const cycle: Record<string, unknown> = {};
+    cycle.anchorId = "anchor-1";
+    cycle.self = cycle;
+    expect(validateAgentMachineTokensV0(cycle, registry)).toBe(false);
+
+    let accessed = false;
+    const accessor = Object.defineProperty({}, "anchorId", {
+      enumerable: true,
+      get() { accessed = true; return "anchor-1"; },
+    });
+    expect(validateAgentMachineTokensV0(accessor, registry)).toBe(false);
+    expect(accessed).toBe(false);
+    const registryAccessor = Object.defineProperty({ ...registry }, "anchorId", {
+      enumerable: true,
+      get() { accessed = true; return ["anchor-1"]; },
+    }) as AgentMachineTokenRegistryV0;
+    expect(validateAgentMachineTokensV0({ anchorId: "anchor-1" }, registryAccessor)).toBe(false);
+    expect(accessed).toBe(false);
+    expect(validateAgentMachineTokensV0(
+      { anchorId: Array.from({ length: 10_001 }, () => "anchor-1") },
+      registry,
+    )).toBe(false);
   });
 });

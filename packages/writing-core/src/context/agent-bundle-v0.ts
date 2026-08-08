@@ -15,11 +15,13 @@ import {
   ReviserTaskSetPayloadSchema,
   Sha256Schema,
   auditModelVisibleLeavesV0,
+  validateAgentMachineTokensV0,
   type AgentBundleEnvelope,
   type AgentBundlePayload,
   type AgentBundleProjectionAuditSnapshotV0,
   type AgentContextKey,
   type AgentInvocationPayload,
+  type AgentMachineTokenField,
   type AuditIssueSetEnvelope,
   type AuditIssueSetPayload,
   type BoundDraftIdentity,
@@ -52,6 +54,7 @@ export class AgentBundleV0Error extends TypeError {
 
 export interface BuiltAgentInvocationV0 {
   readonly invocationHash: Sha256;
+  readonly authorityHash: Sha256;
   readonly bundleHash: Sha256;
   readonly agentContextId: Sha256;
   readonly executionContextId: Sha256;
@@ -247,12 +250,43 @@ function parseAuditSnapshot(
       "Projection audit snapshot must be deeply frozen plain data",
     );
   }
-  return parseCanonical(
+  const snapshot = parseCanonical(
     input,
     AgentBundleProjectionAuditSnapshotV0Schema,
     "projection audit snapshot",
     "PROJECTION_PERIMETER_VIOLATION",
   );
+  if (hashJson(snapshot.machineTokenAuthority.tokensByField) !== snapshot.machineTokenAuthority.authorityHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Machine-token authority hash mismatch");
+  }
+  for (const token of snapshot.registeredDerivationIds) {
+    requireTrustedMachineToken(snapshot, "derivationId", token, "registered derivation ID");
+  }
+  for (const token of snapshot.registeredSourceSpanIds) {
+    requireTrustedMachineToken(snapshot, "sourceSpanId", token, "registered source-span ID");
+  }
+  return snapshot;
+}
+
+function requireTrustedMachineToken(
+  snapshot: AgentBundleProjectionAuditSnapshotV0,
+  field: AgentMachineTokenField,
+  token: string,
+  label: string,
+): void {
+  if (!snapshot.machineTokenAuthority.tokensByField[field].includes(token)) {
+    fail("PROJECTION_PERIMETER_VIOLATION", `${label} is not registered by the machine-token authority`);
+  }
+}
+
+function verifyTrustedMachineTokens(
+  value: unknown,
+  snapshot: AgentBundleProjectionAuditSnapshotV0,
+  label: string,
+): void {
+  if (!validateAgentMachineTokensV0(value, snapshot.machineTokenAuthority.tokensByField)) {
+    fail("PROJECTION_PERIMETER_VIOLATION", `${label} contains an unregistered machine token`);
+  }
 }
 
 function projectionLeaves<A extends ProjectionAudience>(projection: {
@@ -360,6 +394,7 @@ function auditBundlePayload(
   payload: AgentBundlePayload,
   snapshot: AgentBundleProjectionAuditSnapshotV0,
 ): void {
+  verifyTrustedMachineTokens(payload, snapshot, "agent bundle payload");
   const proseContext = payload.targetAgent === "WRITER"
     ? payload.payload
     : payload.payload.proseContext;
@@ -405,12 +440,25 @@ export function agentContextIdV0(keyCandidate: unknown): Sha256 {
 const BuiltAgentInvocationSchema = z
   .object({
     invocationHash: Sha256Schema,
+    authorityHash: Sha256Schema,
     bundleHash: Sha256Schema,
     agentContextId: Sha256Schema,
     executionContextId: Sha256Schema,
     payload: AgentInvocationPayloadSchema,
   })
   .strict();
+
+function invocationAuthorityHashV0(
+  invocationHash: Sha256,
+  envelope: Pick<AgentBundleEnvelope, "bundleHash" | "agentContextId" | "executionContextId">,
+): Sha256 {
+  return hashJson({
+    invocationHash,
+    bundleHash: envelope.bundleHash,
+    agentContextId: envelope.agentContextId,
+    executionContextId: envelope.executionContextId,
+  });
+}
 
 function requireAuthorityDepth(depth: number): void {
   if (depth > MAX_AUTHORITY_DEPTH) {
@@ -474,6 +522,7 @@ function verifyBoundDraftAuthority<A extends ProjectionAudience>(
 ): void {
   verifyBoundDraftHashes(draft);
   const snapshot = parseAuditSnapshot(snapshotCandidate);
+  verifyTrustedMachineTokens(draft, snapshot, "bound draft");
   if (draft.content.projectionPolicyHash !== snapshot.projectionPolicyHash) {
     fail("PROJECTION_PERIMETER_VIOLATION", "Bound draft projection policy hash mismatch");
   }
@@ -483,7 +532,7 @@ function verifyBoundDraftAuthority<A extends ProjectionAudience>(
   if (
     identity.sourceBundleHash !== producer.envelope.bundleHash ||
     identity.sourceAgentContextId !== producer.envelope.agentContextId ||
-    identity.producerContextHash !== producer.invocation.invocationHash ||
+    identity.producerContextHash !== producer.invocation.authorityHash ||
     identity.executionContextId !== producer.envelope.executionContextId ||
     producer.key.executionContextId !== identity.executionContextId
   ) {
@@ -539,6 +588,10 @@ function verifyAuditIssueSetAuthority(
 ): void {
   requireAuthorityDepth(depth);
   const authority = authorityRecord(authorityCandidate, "audit issue-set authority");
+  const snapshot = parseAuditSnapshot(snapshotCandidate);
+  for (const issue of envelope.payload.issues) {
+    requireTrustedMachineToken(snapshot, "issueId", issue.id, "audit issue ID");
+  }
   const key = parseCanonical(
     authority.auditorAgentContextKey,
     AgentContextKeySchema,
@@ -626,6 +679,8 @@ function verifyReviserTaskSetAuthority(
 ): void {
   requireAuthorityDepth(depth);
   const authority = authorityRecord(authorityCandidate, "reviser task-set authority");
+  const snapshot = parseAuditSnapshot(snapshotCandidate);
+  verifyTrustedMachineTokens(envelope.payload, snapshot, "reviser task-set payload");
   const targetDraft = verifyBoundDraftInputInternal(
     "PROSE_GENERATOR",
     authority.targetDraft,
@@ -784,6 +839,7 @@ function verifyAgentBundleEnvelopeInternal(
   );
   const key = parseCanonical(keyCandidate, AgentContextKeySchema, "agent context key");
   const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  requireTrustedMachineToken(snapshot, "bundleId", envelope.bundleId, "bundle ID");
   if (hashJson(envelope.payload) !== envelope.bundleHash) {
     fail("CONTEXT_HASH_MISMATCH", "Agent bundle hash mismatch");
   }
@@ -810,6 +866,7 @@ export function buildAgentBundleEnvelopeV0(
     fail("CONTRACT_EDGE_MISMATCH", "Agent key and payload targetAgent do not agree");
   }
   const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  requireTrustedMachineToken(snapshot, "bundleId", bundleId, "bundle ID");
   const candidate = {
     bundleId,
     executionContextId: key.executionContextId,
@@ -889,6 +946,8 @@ function verifyAgentInvocationInternal(
     "PROJECTION_PERIMETER_VIOLATION",
   );
   const payload = built.payload;
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  verifyTrustedMachineTokens(payload, snapshot, "agent invocation payload");
   if (
     payload.targetAgent !== envelope.targetAgent ||
     !exactCanonicalEqual(payload.payload.bundlePayload, envelope.payload.payload, "invocation bundle payload") ||
@@ -899,11 +958,13 @@ function verifyAgentInvocationInternal(
     fail("CONTRACT_EDGE_MISMATCH", "Invocation is not authorized by the expected bundle and key");
   }
   const invocationHash = hashJson(payload);
-  if (built.invocationHash !== invocationHash) {
+  const authorityHash = invocationAuthorityHashV0(invocationHash, envelope);
+  if (built.invocationHash !== invocationHash || built.authorityHash !== authorityHash) {
     fail("CONTEXT_HASH_MISMATCH", "Agent invocation hash mismatch");
   }
   return deepFreeze({
     invocationHash,
+    authorityHash,
     bundleHash: envelope.bundleHash,
     agentContextId: envelope.agentContextId,
     executionContextId: envelope.executionContextId,
@@ -940,8 +1001,13 @@ export function buildAgentInvocationV0(
     "agent invocation payload",
     "PROJECTION_PERIMETER_VIOLATION",
   );
+  const snapshot = parseAuditSnapshot(auditSnapshotCandidate);
+  requireTrustedMachineToken(snapshot, "promptTemplateVersion", promptTemplateVersion, "prompt template version");
+  requireTrustedMachineToken(snapshot, "modelRoute", modelRoute, "model route");
+  const invocationHash = hashJson(payload);
   return deepFreeze({
-    invocationHash: hashJson(payload),
+    invocationHash,
+    authorityHash: invocationAuthorityHashV0(invocationHash, envelope),
     bundleHash: envelope.bundleHash,
     agentContextId: envelope.agentContextId,
     executionContextId: envelope.executionContextId,
