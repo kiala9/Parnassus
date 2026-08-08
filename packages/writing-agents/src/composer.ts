@@ -40,14 +40,22 @@ import type {
 import { openingPromiseStatusAtLeast } from "@muses/writing-contracts";
 import {
   classifyPredicateFamily,
+  CHARACTER_LEGACY_PREFIX,
+  compileRequiredCodexContext,
   compileWriterCodexContext,
   compileContext,
   effectiveTasteRules,
   filterNarrativeReadModelForCodexChapter,
   renderTasteSpec,
+  HOOK_LEGACY_PREFIX,
+  PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
+  SECRET_LEGACY_PREFIX,
+  runtimeIdForEntry,
   type AgentContext,
   type AgentHandler,
   type NarrativeReadModel,
+  type Phase1RequiredContext,
+  type RequiredCodexBlocker,
 } from "@muses/writing-core";
 import type { PlannerOutput } from "./planner.js";
 
@@ -84,7 +92,7 @@ export interface ComposerInput {
   readonly codexSelectIds?: readonly string[];
   /** Canonical entry ids linked from the active Outline node / plan. */
   readonly outlineCodexEntryIds?: readonly string[];
-  /** Full Composer context budget; Writer Codex receives at most one third. */
+  /** Full Composer context budget; the required lane may consume the full cap. */
   readonly totalContextBudgetTokens?: number;
   /**
    * Narrative read model for the three-layer compiler. Required at invoke time
@@ -135,6 +143,25 @@ export interface ComposerOutput {
    * (serialized before this field existed) still deserialize.
    */
   readonly writerCodexContext?: WriterCodexContext;
+  /**
+   * Phase -1 exact-ref lane. Optional only for persisted pre-field checkpoints;
+   * every live ComposerAgent invocation emits it, including an empty set.
+   */
+  readonly phase1RequiredContext?: Phase1RequiredContext;
+}
+
+export class RequiredCodexContextBlockedError extends Error {
+  readonly code: RequiredCodexBlocker["code"];
+  readonly reason: string;
+  readonly refId?: string;
+
+  constructor(blocker: RequiredCodexBlocker) {
+    super(`${blocker.code}: ${blocker.reason}${blocker.refId ? ` [${blocker.refId}]` : ""}`);
+    this.name = "RequiredCodexContextBlockedError";
+    this.code = blocker.code;
+    this.reason = blocker.reason;
+    if (blocker.refId !== undefined) this.refId = blocker.refId;
+  }
 }
 
 /**
@@ -249,6 +276,30 @@ export class ComposerAgent
       codex,
       atChapter,
     );
+    const declaredRequiredIds = new Set(
+      (input.outlineCodexEntryIds ?? []).map((id) => id.trim()),
+    );
+    const requiredCharacterIds = new Set(
+      codex
+        .filter((entry) => declaredRequiredIds.has(entry.id) && entry.kind === "character")
+        .map((entry) => runtimeIdForEntry(entry, CHARACTER_LEGACY_PREFIX)),
+    );
+    const requiredHookIds = new Set(
+      codex
+        .filter((entry) => declaredRequiredIds.has(entry.id) && entry.kind === "hook")
+        .map((entry) => runtimeIdForEntry(entry, HOOK_LEGACY_PREFIX)),
+    );
+    const requiredSecretIds = new Set(
+      codex
+        .filter((entry) => declaredRequiredIds.has(entry.id) && entry.kind === "secret")
+        .map((entry) => runtimeIdForEntry(entry, SECRET_LEGACY_PREFIX)),
+    );
+    const optionalReadModel: NarrativeReadModel = {
+      ...readModel,
+      characters: readModel.characters.filter((entry) => !requiredCharacterIds.has(entry.id)),
+      hooks: readModel.hooks.filter((entry) => !requiredHookIds.has(entry.id)),
+      secrets: readModel.secrets.filter((entry) => !requiredSecretIds.has(entry.id)),
+    };
     const compiled = compileContext({
       state,
       plan: input.plan,
@@ -259,24 +310,48 @@ export class ComposerAgent
       ...(input.totalContextBudgetTokens !== undefined
         ? { budgetTokens: input.totalContextBudgetTokens }
         : {}),
-      readModel,
+      readModel: optionalReadModel,
     });
 
-    // Compile the canonical Writer package exactly once. Codex is deliberately
-    // absent from compileContext above: longTerm/ruleStack/relevantRoles must
-    // not become parallel truth channels.
-    const writerCodexContext = compileWriterCodexContext({
+    // Phase -1 required refs are exact, already-resolved Outline/Plan ids. They
+    // own the full Composer cap and fail closed before optional enrichment.
+    const phase1Result = compileRequiredCodexContext({
       entries: codex,
+      requiredEntryIds: input.outlineCodexEntryIds ?? [],
+      atChapter,
+      requiredCoreTokenCap: input.totalContextBudgetTokens ?? compiled.trace.budgetTokens,
+      projectionRendererVersion: PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
+    });
+    if (phase1Result.status === "BLOCKED") {
+      throw new RequiredCodexContextBlockedError(phase1Result.blockers[0]);
+    }
+    const phase1RequiredContext: Phase1RequiredContext = {
+      requiredProjections: phase1Result.requiredProjections,
+      tokenStats: phase1Result.tokenStats,
+    };
+    const requiredIds = new Set(
+      phase1RequiredContext.requiredProjections.map((projection) => projection.refId),
+    );
+    const optionalCodex = codex.filter((entry) => !requiredIds.has(entry.id));
+    const optionalBudgetInput = Math.max(
+      0,
+      compiled.trace.budgetTokens - phase1RequiredContext.tokenStats.requiredTokens,
+    );
+
+    // Compile optional legacy enrichment exactly once. Required refs are
+    // excluded from both its entry set and selected-id hints so they have one
+    // prompt owner and can never be ranked, filtered, or truncated here.
+    const writerCodexContext = compileWriterCodexContext({
+      entries: optionalCodex,
       planText: [input.plan.frontmatter.goal, input.plan.body]
         .filter((part): part is string => typeof part === "string" && part.length > 0)
         .join("\n"),
       atChapter,
-      totalBudgetTokens: compiled.trace.budgetTokens,
-      ...(input.outlineCodexEntryIds !== undefined
-        ? { outlineLinkedEntryIds: input.outlineCodexEntryIds }
-        : {}),
+      totalBudgetTokens: optionalBudgetInput,
       ...(input.codexSelectIds !== undefined
-        ? { selectedEntryIds: input.codexSelectIds }
+        ? {
+            selectedEntryIds: input.codexSelectIds.filter((id) => !requiredIds.has(id)),
+          }
         : {}),
     });
 
@@ -288,7 +363,7 @@ export class ComposerAgent
         .map((i) => Number(i.sourceId.split("/")[1])),
     );
     // Summaries are not Codex — keep readModel-first with RuntimeState fallback.
-    const effectiveSummaries = readModel.summaries ?? state.summaries;
+    const effectiveSummaries = optionalReadModel.summaries ?? state.summaries;
     const recentSummaries = effectiveSummaries.filter((s) =>
       summaryChapters.has(s.chapter),
     );
@@ -298,7 +373,7 @@ export class ComposerAgent
         .map((i) => i.sourceId.split("/")[1]),
     );
     // Hooks are Codex-projected via readModel only — never fall back to runtime.
-    const relevantHooks = readModel.hooks.filter((h) => hookIds.has(h.id));
+    const relevantHooks = optionalReadModel.hooks.filter((h) => hookIds.has(h.id));
     const relevantFacts = [...compiled.longTerm, ...compiled.query].filter(
       (i) => i.sourceKind === "fact",
     );
@@ -369,6 +444,7 @@ export class ComposerAgent
       styleAnchors,
       compiled,
       writerCodexContext,
+      phase1RequiredContext,
     };
   }
 }

@@ -8,11 +8,24 @@
 
 import type {
   AgentName,
+  EmergencyContextReceipt,
   WriterCodexCharacterSlot,
   WriterCodexContext,
 } from "@muses/writing-contracts";
-import type { AgentContext, Tool } from "@muses/writing-core";
-import { ContractViolationError, countChineseLikeWords } from "@muses/writing-core";
+import type {
+  AgentContext,
+  AgentMessage,
+  FinalizedEmergencyPrompt,
+  FrozenRequiredProjection,
+  Tool,
+} from "@muses/writing-core";
+import {
+  ContractViolationError,
+  countChineseLikeWords,
+  finalizeEmergencyPrompt,
+  PHASE1_REQUIRED_PROJECTION_RENDERERS,
+  verifyEmergencyContextReceipt,
+} from "@muses/writing-core";
 import {
   BaseAgent,
   extractSection,
@@ -32,9 +45,26 @@ export interface WriterOutput {
   readonly chapterTitle: string;
   readonly chapterText: string;
   readonly rawResponse: string;
+  readonly emergencyContextReceipt: EmergencyContextReceipt;
 }
 
-export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
+type WriterParsedOutput = Omit<WriterOutput, "emergencyContextReceipt">;
+
+export const PHASE1_WRITER_PROMPT_SERIALIZATION_VERSION =
+  "phase-1-writer-prompt-v1" as const;
+
+export class EmergencyReceiptMismatchError extends Error {
+  readonly code = "EMERGENCY_RECEIPT_MISMATCH" as const;
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`EMERGENCY_RECEIPT_MISMATCH: ${reason}`);
+    this.name = "EmergencyReceiptMismatchError";
+    this.reason = reason;
+  }
+}
+
+export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   override readonly name: AgentName = "writer";
 
   protected override get streamsText(): boolean {
@@ -50,27 +80,72 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
 
   protected override buildTools(
     _input: WriterInput,
-    ctx: AgentContext,
-  ): readonly Tool[] | undefined {
-    const tools = ctx.toolHost?.tools.filter(
-      (tool) => tool.name === "search_codex" || tool.name === "read_codex_entry",
-    );
-    return tools && tools.length > 0 ? tools : undefined;
+    _ctx: AgentContext,
+  ): readonly Tool[] {
+    return [];
   }
 
   protected override maxToolRounds(
-    input: WriterInput,
-    ctx: AgentContext,
+    _input: WriterInput,
+    _ctx: AgentContext,
   ): number {
-    const tools = this.buildTools(input, ctx) ?? [];
-    return tools.some(
-      (tool) => tool.name === "search_codex" || tool.name === "read_codex_entry",
-    )
-      ? 8
-      : 0;
+    return 0;
+  }
+
+  override async invoke(input: WriterInput, ctx: AgentContext): Promise<WriterOutput> {
+    const finalized = this.buildVerifiedEmergencyPrompt(input);
+    const prompt = this.loadOwnPrompt();
+    const baseMessages: AgentMessage[] = [
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: finalized.finalPrompt },
+    ];
+    const continuationFrom = (
+      ctx as AgentContext & { readonly continuationFrom?: string }
+    ).continuationFrom;
+    const messages: AgentMessage[] = continuationFrom === undefined
+      ? baseMessages
+      : [
+          ...baseMessages,
+          { role: "assistant", content: continuationFrom },
+          { role: "user", content: this.buildContinuationMessage(input) },
+        ];
+    const parsed = await this.executeAndParseMessages(input, ctx, messages);
+    return { ...parsed, emergencyContextReceipt: finalized.receipt };
+  }
+
+  protected buildEmergencyPrompt(input: WriterInput): FinalizedEmergencyPrompt {
+    const requiredProjections = input.context.phase1RequiredContext?.requiredProjections ?? [];
+    const parts = this.buildPromptParts(input, requiredProjections);
+    return finalizeEmergencyPrompt({
+      promptPrefix: parts.promptPrefix,
+      promptSuffix: parts.promptSuffix,
+      requiredProjections,
+      promptSerializationVersion: PHASE1_WRITER_PROMPT_SERIALIZATION_VERSION,
+      rendererRegistry: PHASE1_REQUIRED_PROJECTION_RENDERERS,
+    });
+  }
+
+  private buildVerifiedEmergencyPrompt(input: WriterInput): FinalizedEmergencyPrompt {
+    const requiredProjections = input.context.phase1RequiredContext?.requiredProjections ?? [];
+    const finalized = this.buildEmergencyPrompt(input);
+    const verification = verifyEmergencyContextReceipt(
+      finalized.finalPrompt,
+      finalized.receipt,
+      requiredProjections,
+      PHASE1_REQUIRED_PROJECTION_RENDERERS,
+    );
+    if (!verification.ok) throw new EmergencyReceiptMismatchError(verification.reason);
+    return finalized;
   }
 
   protected override buildUserMessage(input: WriterInput): string {
+    return this.buildVerifiedEmergencyPrompt(input).finalPrompt;
+  }
+
+  private buildPromptParts(
+    input: WriterInput,
+    requiredProjections: ReadonlyArray<FrozenRequiredProjection>,
+  ): { readonly promptPrefix: string; readonly promptSuffix: string } {
     const softMin = input.softMin ?? Math.floor(input.targetWords * 0.85);
     const softMax = input.softMax ?? Math.ceil(input.targetWords * 1.15);
     const lines = [
@@ -184,11 +259,14 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
       lines.push(``);
     }
 
-    lines.push(
-      ``,
-      `按提示格式输出 === CHAPTER_TITLE ===、=== CHAPTER_CONTENT === 两个区块，并在正文完整输出后单独一行写出 === CHAPTER_END === 哨兵。**只输出这两个区块和最终哨兵，其他任何后置内容（状态卡、伏笔、摘要等）一概不要写**。`,
-    );
-    return lines.join("\n");
+    const emptyMarker = requiredProjections.length === 0
+      ? "（本章无显式必需 Codex 引用）\n\n"
+      : "\n\n";
+    return {
+      promptPrefix: `${lines.join("\n")}\n\n## Phase -1 必需 Codex 上下文（逐项完整遵循）\n`,
+      promptSuffix:
+        `${emptyMarker}按提示格式输出 === CHAPTER_TITLE ===、=== CHAPTER_CONTENT === 两个区块，并在正文完整输出后单独一行写出 === CHAPTER_END === 哨兵。**只输出这两个区块和最终哨兵，其他任何后置内容（状态卡、伏笔、摘要等）一概不要写**。`,
+    };
   }
 
   protected override buildCorrectiveMessage(
@@ -211,7 +289,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterOutput> {
     raw: string,
     input: WriterInput,
     _ctx: AgentContext,
-  ): WriterOutput {
+  ): WriterParsedOutput {
     const chapterTitle = extractSection(raw, "CHAPTER_TITLE");
     const chapterText = extractSectionUntilRequiredEnd(
       raw,

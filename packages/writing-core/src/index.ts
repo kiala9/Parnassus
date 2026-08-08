@@ -73,6 +73,7 @@ export * from "./codex/codex-select.js";
 export * from "./codex/codex-render.js";
 export * from "./codex/codex-read-tools.js";
 export * from "./codex/writer-codex-context.js";
+export * from "./codex/required-codex-context.js";
 export { factsValidAt, factsAbout } from "./memory/temporal-facts.js";
 export {
   type FactCategory,
