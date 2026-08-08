@@ -3,6 +3,7 @@ import type { EmergencyContextReceipt, RevisionRef } from "@muses/writing-contra
 import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
 import {
   finalizeEmergencyPrompt,
+  frozenRequiredProjectionHash,
   verifyEmergencyContextReceipt,
   type FrozenRequiredProjection,
   type ProjectionRendererRegistry,
@@ -27,11 +28,15 @@ function projection(
   text: string,
   projectionRendererVersion = "projection-v1",
 ): FrozenRequiredProjection {
-  return {
+  const unpinned = {
     refId,
     sourceRevision: revision(refId),
     projectionPayload: { text },
     projectionRendererVersion,
+  };
+  return {
+    ...unpinned,
+    frozenProjectionHash: frozenRequiredProjectionHash(unpinned),
   };
 }
 
@@ -126,6 +131,27 @@ describe("emergency prompt receipt", () => {
       promptSerializationVersion: "prompt-v1",
       rendererRegistry,
     })).toThrow(/non-blank/);
+  });
+
+  it("rejects post-compile projection mutations, including persisted JSON shapes", () => {
+    const payload = structuredClone(projection("a", "A"));
+    (payload.projectionPayload as { text: string }).text = "tampered";
+    const source = structuredClone(projection("a", "A"));
+    (source.sourceRevision as { revision: string }).revision = "tampered";
+    const renderer = structuredClone(projection("a", "A"));
+    (renderer as { projectionRendererVersion: string }).projectionRendererVersion = "json-v1";
+    const persisted = JSON.parse(JSON.stringify(projection("a", "A"))) as FrozenRequiredProjection;
+    (persisted.projectionPayload as { text: string }).text = "persisted-tamper";
+
+    for (const requiredProjection of [payload, source, renderer, persisted]) {
+      expect(() => finalizeEmergencyPrompt({
+        promptPrefix: "",
+        promptSuffix: "",
+        requiredProjections: [requiredProjection],
+        promptSerializationVersion: "prompt-v1",
+        rendererRegistry,
+      })).toThrow(/frozen required projection integrity mismatch/);
+    }
   });
 
   it("rejects tampered source revision, payload, renderer version, and emitted hash", () => {

@@ -10,6 +10,7 @@ import type {
 } from "@muses/writing-core";
 import {
   EventBus,
+  frozenRequiredProjectionHash,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
   PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
   sha256CanonicalJson,
@@ -45,7 +46,7 @@ function projection(): FrozenRequiredProjection {
     role: "protagonist",
     currentState: "沈砚必须在雨夜进入旧巷",
   } as const;
-  return {
+  const unpinned = {
     refId: "codex:character:shen",
     sourceRevision: {
       authority: "CODEX",
@@ -55,6 +56,10 @@ function projection(): FrozenRequiredProjection {
     },
     projectionPayload: canonical,
     projectionRendererVersion: PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
+  };
+  return {
+    ...unpinned,
+    frozenProjectionHash: frozenRequiredProjectionHash(unpinned),
   };
 }
 
@@ -183,6 +188,62 @@ describe("Writer Phase -1 tool closure", () => {
     });
     expect(h.requests).toHaveLength(0);
     expect(h.executedTools()).toBe(0);
+  });
+
+  it("blocks required projection mutations before runtime, including JSON checkpoints", async () => {
+    const cases: Array<{
+      readonly label: string;
+      readonly mutate: (writerInput: WriterInput) => WriterInput;
+    }> = [
+      {
+        label: "payload",
+        mutate(writerInput) {
+          const cloned = structuredClone(writerInput);
+          const required = cloned.context.phase1RequiredContext!.requiredProjections[0]!;
+          (required.projectionPayload as { currentState: string }).currentState = "TAMPERED_PAYLOAD";
+          return cloned;
+        },
+      },
+      {
+        label: "source revision",
+        mutate(writerInput) {
+          const cloned = structuredClone(writerInput);
+          const required = cloned.context.phase1RequiredContext!.requiredProjections[0]!;
+          (required.sourceRevision as { revision: string }).revision = "tampered-revision";
+          return cloned;
+        },
+      },
+      {
+        label: "renderer",
+        mutate(writerInput) {
+          const cloned = structuredClone(writerInput);
+          const required = cloned.context.phase1RequiredContext!.requiredProjections[0]!;
+          (required as { projectionRendererVersion: string }).projectionRendererVersion =
+            "tampered-renderer";
+          return cloned;
+        },
+      },
+      {
+        label: "JSON checkpoint payload",
+        mutate(writerInput) {
+          const persisted = JSON.parse(JSON.stringify(writerInput)) as WriterInput;
+          const required = persisted.context.phase1RequiredContext!.requiredProjections[0]!;
+          (required.projectionPayload as { currentState: string }).currentState =
+            "TAMPERED_PERSISTED_PAYLOAD";
+          return persisted;
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const h = harness([result(COMPLETE)]);
+      await expect(
+        new WriterAgent().invoke(testCase.mutate(input()), h.ctx),
+        testCase.label,
+      ).rejects.toMatchObject({ code: "EMERGENCY_RECEIPT_MISMATCH" });
+      expect(h.requests, testCase.label).toHaveLength(0);
+      expect(h.executedTools(), testCase.label).toBe(0);
+    }
   });
 
   it("reuses required context for length continuation and keeps every request tool-free", async () => {

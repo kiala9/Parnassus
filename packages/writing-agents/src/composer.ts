@@ -49,6 +49,7 @@ import {
   renderTasteSpec,
   HOOK_LEGACY_PREFIX,
   PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION,
+  projectReaderSafeOptionalWriterCodex,
   SECRET_LEGACY_PREFIX,
   runtimeIdForEntry,
   type AgentContext,
@@ -332,7 +333,9 @@ export class ComposerAgent
     const requiredIds = new Set(
       phase1RequiredContext.requiredProjections.map((projection) => projection.refId),
     );
-    const optionalCodex = codex.filter((entry) => !requiredIds.has(entry.id));
+    const optionalCodex = projectReaderSafeOptionalWriterCodex(
+      codex.filter((entry) => !requiredIds.has(entry.id)),
+    );
     const optionalBudgetInput = Math.max(
       0,
       compiled.trace.budgetTokens - phase1RequiredContext.tokenStats.requiredTokens,

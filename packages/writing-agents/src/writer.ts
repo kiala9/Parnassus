@@ -127,7 +127,14 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
 
   private buildVerifiedEmergencyPrompt(input: WriterInput): FinalizedEmergencyPrompt {
     const requiredProjections = input.context.phase1RequiredContext?.requiredProjections ?? [];
-    const finalized = this.buildEmergencyPrompt(input);
+    let finalized: FinalizedEmergencyPrompt;
+    try {
+      finalized = this.buildEmergencyPrompt(input);
+    } catch (error) {
+      throw new EmergencyReceiptMismatchError(
+        error instanceof Error ? error.message : "required projection finalization failed",
+      );
+    }
     const verification = verifyEmergencyContextReceipt(
       finalized.finalPrompt,
       finalized.receipt,

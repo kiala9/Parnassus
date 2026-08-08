@@ -43,6 +43,116 @@ export interface CompileWriterCodexContextArgs {
   readonly selectedEntryIds?: readonly string[];
 }
 
+/**
+ * Phase -1 optional enrichment perimeter. This deliberately does not preserve
+ * a whole canonical entry: only fields whose current schema semantics are
+ * reader-facing style/rule material may reach the legacy Writer compiler.
+ */
+export function projectReaderSafeOptionalWriterCodex(
+  entries: readonly CodexEntry[],
+): CodexEntry[] {
+  const projected: CodexEntry[] = [];
+  for (const entry of entries) {
+    switch (entry.kind) {
+      case "character":
+        projected.push({
+          ...entry,
+          description: undefined,
+          notes: undefined,
+          legacyKeys: [],
+          data: {
+            role: entry.data.role,
+            ...(entry.data.voice
+              ? {
+                  voice: {
+                    ...(entry.data.voice.catchphrases
+                      ? { catchphrases: [...entry.data.voice.catchphrases] }
+                      : {}),
+                    ...(entry.data.voice.dialectHints
+                      ? { dialectHints: [...entry.data.voice.dialectHints] }
+                      : {}),
+                    ...(entry.data.voice.forbiddenWords
+                      ? { forbiddenWords: [...entry.data.voice.forbiddenWords] }
+                      : {}),
+                    ...(entry.data.voice.sentenceLength
+                      ? { sentenceLength: entry.data.voice.sentenceLength }
+                      : {}),
+                    ...(entry.data.voice.formalityLevel !== undefined
+                      ? { formalityLevel: entry.data.voice.formalityLevel }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(entry.data.quirkAllowlist
+              ? { quirkAllowlist: [...entry.data.quirkAllowlist] }
+              : {}),
+            ...(entry.data.signatureTics
+              ? { signatureTics: [...entry.data.signatureTics] }
+              : {}),
+            behavioralConstraints: [...(entry.data.behavioralConstraints ?? [])],
+            knownInfo: [],
+            unknownInfo: [],
+          },
+        });
+        break;
+      case "world_rule":
+        projected.push({
+          ...entry,
+          description: undefined,
+          notes: undefined,
+          legacyKeys: [],
+          data: {
+            ruleType: entry.data.ruleType,
+            scope: entry.data.scope,
+            constraints: [...entry.data.constraints],
+            ...(entry.data.forbiddenAbilities
+              ? { forbiddenAbilities: [...entry.data.forbiddenAbilities] }
+              : {}),
+          },
+        });
+        break;
+      case "glossary":
+        projected.push({
+          ...entry,
+          description: undefined,
+          notes: undefined,
+          legacyKeys: [],
+          data: { fields: { ...entry.data.fields } },
+        });
+        break;
+      case "secret":
+        projected.push({
+          ...entry,
+          name: "已脱敏秘密",
+          aliases: [],
+          tags: [],
+          description: undefined,
+          notes: undefined,
+          links: [],
+          legacyKeys: [],
+          data: {
+            text: "",
+            secretKind: "other",
+            status: entry.data.status,
+            clues: [],
+            ...(entry.data.revealChapter !== undefined
+              ? { revealChapter: entry.data.revealChapter }
+              : {}),
+            authorApproved: false,
+          },
+        });
+        break;
+      case "hook":
+      case "cheat":
+        // Their current schemas mix present-facing and author/future material.
+        // Phase -1 has no field-level disclosure proof, so optional projection
+        // omits them instead of weakening their meaning or leaking future data.
+        break;
+    }
+  }
+  return projected;
+}
+
 /** Budget formula from P9 Writer compiler brief. */
 export function computeWriterCodexBudget(totalBudgetTokens: number): number {
   const total = Number.isFinite(totalBudgetTokens)

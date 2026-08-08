@@ -12,6 +12,7 @@ import type {
   FrozenRequiredProjection,
   ProjectionRendererRegistry,
 } from "../context/emergency-prompt-receipt.js";
+import { frozenRequiredProjectionHash } from "../context/emergency-prompt-receipt.js";
 import { isCodexRevealed } from "./codex-select.js";
 
 export const PHASE1_REQUIRED_PROJECTION_RENDERER_VERSION =
@@ -71,7 +72,17 @@ export const PHASE1_REQUIRED_PROJECTION_RENDERERS: ProjectionRendererRegistry =
   });
 
 function blocked(blocker: RequiredCodexBlocker): CompileRequiredCodexContextResult {
-  return { status: "BLOCKED", blockers: [blocker] };
+  return deepFreeze({ status: "BLOCKED", blockers: [blocker] });
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const key of Reflect.ownKeys(value)) {
+      deepFreeze(Reflect.get(value, key));
+    }
+    Object.freeze(value);
+  }
+  return value;
 }
 
 function normalizeIds(ids: readonly string[]): string[] {
@@ -301,7 +312,7 @@ export function compileRequiredCodexContext(
       });
     }
     requiredTokens += estimatePhase1RequiredProjectionTokens(rendered);
-    projections.push({
+    const unpinnedProjection = {
       refId,
       sourceRevision: {
         authority: "CODEX",
@@ -311,7 +322,11 @@ export function compileRequiredCodexContext(
       },
       projectionPayload,
       projectionRendererVersion: args.projectionRendererVersion,
-    });
+    } satisfies Omit<FrozenRequiredProjection, "frozenProjectionHash">;
+    projections.push(deepFreeze({
+      ...unpinnedProjection,
+      frozenProjectionHash: frozenRequiredProjectionHash(unpinnedProjection),
+    }));
   }
 
   const tokenStats: Phase1RequiredTokenStats = {
@@ -327,5 +342,5 @@ export function compileRequiredCodexContext(
       limitTokens: args.requiredCoreTokenCap,
     });
   }
-  return { status: "READY", requiredProjections: projections, tokenStats };
+  return deepFreeze({ status: "READY", requiredProjections: projections, tokenStats });
 }

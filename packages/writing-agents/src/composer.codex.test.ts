@@ -239,7 +239,8 @@ describe("ComposerAgent codex consumption", () => {
     const ally = out.writerCodexContext?.selectedCharacters.find(
       (c) => c.id === "codex:character:ally",
     );
-    expect(ally?.weaknesses).toEqual(["心软"]);
+    expect(ally?.weaknesses).toEqual([]);
+    expect(ally?.behavioralConstraints).toEqual(["不弃同伴"]);
     expect(out.compiled.longTerm.some((item) => item.sourceKind === "codex")).toBe(false);
   });
 
@@ -434,7 +435,7 @@ describe("ComposerAgent codex consumption", () => {
     )).rejects.toThrow(/plan chapter 99.*runtime chapter 4/);
   });
 
-  it("carries lossless Architect V1 roles and book rules into the real Writer request", async () => {
+  it("does not carry freeform Architect V1 roles or raw rules into optional Writer context", async () => {
     const desired = buildArchitectV1DesiredEntries({
       storyFrame: "旧 Story Frame",
       volumeMap: "旧卷纲",
@@ -490,8 +491,9 @@ describe("ComposerAgent codex consumption", () => {
       targetWords: 3000,
     });
 
-    expect(request).toContain("V1_ROLE_REQUEST_MARKER");
-    expect(request).toContain("V1_RAW_RULE_REQUEST_MARKER");
+    expect(request).not.toContain("V1_ROLE_REQUEST_MARKER");
+    expect(request).not.toContain("V1_RAW_RULE_REQUEST_MARKER");
+    expect(request).toContain("沈砚");
     expect(request).not.toContain("旧角色内容");
   });
 

@@ -1,6 +1,7 @@
 import {
   EmergencyContextReceiptSchema,
   RevisionRefSchema,
+  Sha256Schema,
   type EmergencyContextReceipt,
   type EmergencyContextReceiptRequiredRef,
   type RevisionRef,
@@ -19,7 +20,14 @@ export interface FrozenRequiredProjection {
   readonly sourceRevision: Readonly<RevisionRef>;
   readonly projectionPayload: JsonValue;
   readonly projectionRendererVersion: string;
+  /** Compilation-time pin over identity, source revision, payload, and renderer. */
+  readonly frozenProjectionHash: Sha256;
 }
+
+export type UnpinnedRequiredProjection = Omit<
+  FrozenRequiredProjection,
+  "frozenProjectionHash"
+>;
 
 export type ProjectionRenderer = (payload: JsonValue) => string;
 export type ProjectionRendererRegistry = Readonly<Record<string, ProjectionRenderer>>;
@@ -51,6 +59,7 @@ interface NormalizedProjection {
   readonly projectionPayload: JsonValue;
   readonly projectionRendererVersion: string;
   readonly projectionHash: Sha256;
+  readonly frozenProjectionHash: Sha256;
 }
 
 interface RenderedProjection extends NormalizedProjection {
@@ -175,6 +184,31 @@ function deepFreeze(value: JsonValue): JsonValue {
   return value;
 }
 
+/**
+ * Compilation-time identity pin. The value survives serialization and is
+ * independently recomputed before finalization/verification, so checkpoint
+ * payloads cannot be modified and re-attested under the old source revision.
+ */
+export function frozenRequiredProjectionHash(
+  projection: UnpinnedRequiredProjection,
+): Sha256 {
+  const refId = nonBlank(projection.refId, "projection.refId");
+  const projectionRendererVersion = nonBlank(
+    projection.projectionRendererVersion,
+    "projection.projectionRendererVersion",
+  );
+  const sourceRevision = RevisionRefSchema.parse(projection.sourceRevision);
+  const projectionPayload = JSON.parse(
+    canonicalJsonStringify(projection.projectionPayload),
+  ) as JsonValue;
+  return sha256CanonicalJson({
+    refId,
+    sourceRevision,
+    projectionPayload,
+    projectionRendererVersion,
+  });
+}
+
 function normalizeProjections(
   projections: ReadonlyArray<FrozenRequiredProjection>,
 ): ReadonlyArray<NormalizedProjection> {
@@ -190,12 +224,23 @@ function normalizeProjections(
     const sourceRevision = RevisionRefSchema.parse(projection.sourceRevision);
     const canonicalPayload = canonicalJsonStringify(projection.projectionPayload);
     const projectionPayload = deepFreeze(JSON.parse(canonicalPayload) as JsonValue);
+    const frozenProjectionHash = Sha256Schema.parse(projection.frozenProjectionHash);
+    const expectedFrozenProjectionHash = frozenRequiredProjectionHash({
+      refId,
+      sourceRevision,
+      projectionPayload,
+      projectionRendererVersion,
+    });
+    if (frozenProjectionHash !== expectedFrozenProjectionHash) {
+      throw new TypeError(`frozen required projection integrity mismatch: ${refId}`);
+    }
     return {
       refId,
       sourceRevision,
       projectionPayload,
       projectionRendererVersion,
       projectionHash: sha256Utf8(canonicalPayload),
+      frozenProjectionHash,
     };
   });
   return normalized.sort((left, right) =>

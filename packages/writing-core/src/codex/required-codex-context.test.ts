@@ -150,6 +150,22 @@ describe("compileRequiredCodexContext", () => {
     expect(new Set([a.contentHash, b.contentHash, c.contentHash]).size).toBe(3);
   });
 
+  it("deep-freezes the complete live READY result as defense in depth", () => {
+    const result = compile([character("frozen")], ["frozen"]);
+    expect(result.status).toBe("READY");
+    if (result.status !== "READY") return;
+    const required = result.requiredProjections[0]!;
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.requiredProjections)).toBe(true);
+    expect(Object.isFrozen(result.tokenStats)).toBe(true);
+    expect(Object.isFrozen(required)).toBe(true);
+    expect(Object.isFrozen(required.sourceRevision)).toBe(true);
+    expect(Object.isFrozen(required.projectionPayload)).toBe(true);
+    expect(() => {
+      (required.projectionPayload as { name: string }).name = "tampered";
+    }).toThrow();
+  });
+
   it("emits minimal safe character and revealed-secret projections", () => {
     const result = compile([character("safe"), secret("revealed", "revealed")], ["safe", "revealed"]);
     expect(result.status).toBe("READY");
