@@ -2,6 +2,7 @@ import {
   LengthContractSchema,
   type LengthContract,
 } from "@muses/writing-contracts";
+import { createHash } from "node:crypto";
 
 export const CJK_CONTENT_CHARS_POLICY_VERSION = "cjk-content-chars-v1" as const;
 
@@ -14,6 +15,7 @@ export interface LengthFailViolation {
 export interface LengthValidationResult {
   readonly contract: LengthContract;
   readonly actualCount: number;
+  readonly subjectHash: string;
   readonly valid: boolean;
   readonly violation?: LengthFailViolation;
 }
@@ -76,7 +78,21 @@ export function assertSupportedLengthContract(input: unknown): LengthContract {
       `counting policy ${contract.countingPolicyVersion} is not implemented`,
     );
   }
-  return contract;
+  return deepFreeze(structuredClone(contract));
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const nested of Object.values(value as Record<string, unknown>)) {
+      deepFreeze(nested);
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
+
+export function lengthSubjectHash(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
 export function countLength(text: string, contract: LengthContract): number {
@@ -92,17 +108,19 @@ export function countLength(text: string, contract: LengthContract): number {
 export function validateLength(text: string, contract: LengthContract): LengthValidationResult {
   const supported = assertSupportedLengthContract(contract);
   const actualCount = countLength(text, supported);
+  const subjectHash = lengthSubjectHash(text);
   if (actualCount >= supported.minAcceptable) {
-    return { contract: supported, actualCount, valid: true };
+    return deepFreeze({ contract: supported, actualCount, subjectHash, valid: true });
   }
-  return {
+  return deepFreeze({
     contract: supported,
     actualCount,
+    subjectHash,
     valid: false,
     violation: {
       code: "LENGTH_FAIL",
       evidenceSpans: [`actual=${actualCount}`, `minimum=${supported.minAcceptable}`],
       overridePolicy: "NEVER",
     },
-  };
+  });
 }

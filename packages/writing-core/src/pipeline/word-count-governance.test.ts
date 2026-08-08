@@ -5,7 +5,7 @@ import {
   applyWordCountIssue,
 } from "./word-count-governance.js";
 
-const TARGET = 3000; // softMin 2550, resolve threshold ceil(2550*0.95)=2423
+const TARGET = 3000; // exact minAcceptable 2550
 
 function report(issues: AuditReport["issues"], passed = true): AuditReport {
   return {
@@ -51,15 +51,14 @@ describe("applyWordCountIssue", () => {
     expect(out.issues[1]).toEqual(otherIssue);
   });
 
-  it("prior wc-001 + revised text at/above the 95% tolerance: issue resolved", () => {
+  it("prior wc-001 stays actionable below the exact minimum", () => {
     const prior = applyWordCountIssue(report([otherIssue]), textOfWords(2195), TARGET);
     const out = applyWordCountIssue(prior, textOfWords(2423), TARGET);
-    expect(out.issues.some((i) => i.id === WORD_COUNT_ISSUE_ID)).toBe(false);
-    // passed recomputed from the remaining set (warn only → passes)
-    expect(out.passed).toBe(true);
+    expect(out.issues[0]?.id).toBe(WORD_COUNT_ISSUE_ID);
+    expect(out.passed).toBe(false);
   });
 
-  it("prior wc-001 + still below tolerance: re-injected with updated counts at index 0", () => {
+  it("prior wc-001 below minimum is re-injected with updated counts at index 0", () => {
     const prior = applyWordCountIssue(report([otherIssue]), textOfWords(2195), TARGET);
     const out = applyWordCountIssue(prior, textOfWords(2300), TARGET);
     expect(out.issues[0]?.id).toBe(WORD_COUNT_ISSUE_ID);
@@ -68,7 +67,7 @@ describe("applyWordCountIssue", () => {
     expect(out.passed).toBe(false);
   });
 
-  it("no prior wc-001, text in the tolerance band (2423-2549): still injected (hysteresis)", () => {
+  it("no prior wc-001, text below the exact minimum: still injected", () => {
     const out = applyWordCountIssue(report([otherIssue]), textOfWords(2500), TARGET);
     expect(out.issues[0]?.id).toBe(WORD_COUNT_ISSUE_ID);
   });

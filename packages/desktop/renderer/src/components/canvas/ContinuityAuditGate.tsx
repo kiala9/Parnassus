@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { continuityIssueRevisableInChapter } from '@muses/writing-contracts'
+import type { PipelineLengthValidationSnapshot } from '@muses/writing-core'
 import { ensureContinuitySurface, useGateDraft } from '../../hooks/use-gate-draft'
 import { continuitySurfaceSig } from './continuity-surface-sig'
 import {
@@ -17,6 +18,7 @@ export interface ContinuityAuditGateProps {
   phase: string
   pending: unknown
   delegatedContinuityIssueIds?: string[]
+  lengthValidation?: PipelineLengthValidationSnapshot
 }
 
 interface ContinuityIssue {
@@ -56,6 +58,7 @@ export function ContinuityAuditGate({
   chapter,
   pending,
   delegatedContinuityIssueIds,
+  lengthValidation,
 }: ContinuityAuditGateProps) {
   const surfaceSig = continuitySurfaceSig(pending)
   const draft = useGateDraft(runId)
@@ -75,6 +78,7 @@ export function ContinuityAuditGate({
     draft.setContinuityNote(issueId, value)
   }
   const hydrationPending = !draft.hydrated
+  const lengthFail = lengthValidation?.coverage === 'AVAILABLE' && !lengthValidation.valid
 
   const isFailure = pending && typeof pending === 'object' && 'failureClass' in pending
 
@@ -107,12 +111,12 @@ export function ContinuityAuditGate({
   }
 
   useEffect(() => {
-    if (isFailure || hydrationPending || !allBlockingAccepted) return
+    if (isFailure || hydrationPending || lengthFail || !allBlockingAccepted) return
     if (autoApprovedRef.current) return
     autoApprovedRef.current = true
     void resolve('approve')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFailure, hydrationPending, allBlockingAccepted])
+  }, [isFailure, hydrationPending, lengthFail, allBlockingAccepted])
 
   if (isFailure) {
     const p = pending as {
@@ -139,7 +143,14 @@ export function ContinuityAuditGate({
           {p.reason && <p>{p.reason}</p>}
         </div>
 
-        {showSkipInput && (
+        {lengthFail && (
+          <div className="cag-failure-box" role="alert">
+            <strong>LENGTH_FAIL</strong>
+            <p>当前 {lengthValidation.actualCount} · 最低 {lengthValidation.contract.minAcceptable} · {lengthValidation.contract.countingPolicyVersion}</p>
+          </div>
+        )}
+
+        {!lengthFail && showSkipInput && (
           <div className="cag-skip-reason-input">
             <label htmlFor="cag-skip-reason">跳过原因 (必填):</label>
             <input
@@ -154,7 +165,7 @@ export function ContinuityAuditGate({
         )}
 
         <div className="cag-actions">
-          <button
+          {!lengthFail && <button
             type="button"
             className="rev-btn rev-revert"
             onClick={() => {
@@ -170,7 +181,7 @@ export function ContinuityAuditGate({
             <span className="rev-btn-label">
               {showSkipInput ? '确认跳过本次审计' : '接受风险·本次跳过'}
             </span>
-          </button>
+          </button>}
 
           <button
             type="button"
@@ -354,6 +365,12 @@ export function ContinuityAuditGate({
       </div>
 
       <div className="cag-groups">
+        {lengthFail && (
+          <div className="cag-failure-box" role="alert">
+            <strong>LENGTH_FAIL</strong>
+            <p>当前 {lengthValidation.actualCount} · 最低 {lengthValidation.contract.minAcceptable} · {lengthValidation.contract.countingPolicyVersion}</p>
+          </div>
+        )}
         {blocks.length > 0 && (
           <div className="cag-group">
             <div className="cag-group-head">
@@ -425,8 +442,10 @@ export function ContinuityAuditGate({
       <div className="cag-actions">
         {handedToReviser ? (
           <p className="cag-reviser-hint">已交给 reviser，在下方运行 Revise 修订</p>
-        ) : settled ? (
+        ) : settled && !lengthFail ? (
           <p className="cag-reviser-hint">风险已逐条确认，闸门自动放行</p>
+        ) : lengthFail ? (
+          <p className="cag-reviser-hint">LENGTH_FAIL 需先通过 Revise 或回退修复，不可放行</p>
         ) : (
           <p className="cag-reviser-hint">逐条处理上方风险后闸门自动放行</p>
         )}

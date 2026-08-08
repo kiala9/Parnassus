@@ -14,6 +14,7 @@ export interface ReviseGatePayload {
     continuitySettled?: boolean | undefined
     smallCa?: RendererEvents['event:revise-gate-pending']['smallCa'] | undefined
     availableActions?: RendererEvents['event:revise-gate-pending']['availableActions'] | undefined
+    lengthValidation?: RendererEvents['event:revise-gate-pending']['lengthValidation'] | undefined
   }
   resolveRevise: (action: 'skip' | 'run' | 'revert' | 'revert-best', selectedIssueIds?: string[]) => void
   currentAuditSeq: number | null
@@ -32,6 +33,7 @@ export interface ReviseGatePickerProps {
   continuitySettled?: boolean | undefined
   smallCa?: RendererEvents['event:revise-gate-pending']['smallCa'] | undefined
   availableActions?: RendererEvents['event:revise-gate-pending']['availableActions'] | undefined
+  lengthValidation?: RendererEvents['event:revise-gate-pending']['lengthValidation'] | undefined
   continuityGatePending?: boolean | undefined
 }
 
@@ -46,6 +48,7 @@ export function ReviseGatePicker({
   continuitySettled = true,
   smallCa,
   availableActions,
+  lengthValidation,
   continuityGatePending = true,
 }: ReviseGatePickerProps) {
   const pickable = reviseIssues ?? []
@@ -105,6 +108,13 @@ export function ReviseGatePicker({
         <p className="rev-trend rev-trend-worse tx-audit-picker-trend">
           本轮改稿后审稿变差：
           {prev.overallScore} → {auditReport.overallScore}分 · 硬伤 {prev.blockCount} → {blockCount}
+        </p>
+      )}
+
+      {lengthValidation?.coverage === 'AVAILABLE' && !lengthValidation.valid && (
+        <p className="rev-continuity-hint is-action" role="alert">
+          LENGTH_FAIL · 当前 {lengthValidation.actualCount} · 最低 {lengthValidation.contract.minAcceptable}
+          {' · '}{lengthValidation.contract.countingPolicyVersion}
         </p>
       )}
 

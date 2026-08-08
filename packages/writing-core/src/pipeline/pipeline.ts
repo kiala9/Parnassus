@@ -694,20 +694,20 @@ export class Pipeline {
       if (!sameLengthContract(this.lengthContract, contract)) {
         throw new Error("Pipeline.pinLengthContract: conflicting contract for current chapter cycle");
       }
-      return this.lengthContract;
+      return assertSupportedLengthContract(this.lengthContract);
     }
     this.lengthContract = contract;
-    return contract;
+    return assertSupportedLengthContract(contract);
   }
 
   currentLengthValidation(text: string | undefined = this.latestChapterText): PipelineLengthValidationSnapshot {
     if (this.lengthContract === undefined) {
-      return { coverage: "UNAVAILABLE", valid: false, reason: "NO_LENGTH_CONTRACT" };
+      return Object.freeze({ coverage: "UNAVAILABLE", valid: false, reason: "NO_LENGTH_CONTRACT" });
     }
     if (text === undefined) {
-      return { coverage: "UNAVAILABLE", valid: false, reason: "NO_DRAFT_TEXT" };
+      return Object.freeze({ coverage: "UNAVAILABLE", valid: false, reason: "NO_DRAFT_TEXT" });
     }
-    return { coverage: "AVAILABLE", ...validateLength(text, this.lengthContract) };
+    return Object.freeze({ coverage: "AVAILABLE", ...validateLength(text, this.lengthContract) });
   }
 
   /** Last acceptance fence. Legacy/imported cycles without a pinned contract

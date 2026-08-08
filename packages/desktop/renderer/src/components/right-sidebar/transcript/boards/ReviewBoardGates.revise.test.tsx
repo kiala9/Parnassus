@@ -147,6 +147,43 @@ describe('ReviewBoardGates revise features', () => {
     expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'run', selectedIssueIds: ['iss-1'] })
   })
 
+  it('explains LENGTH_FAIL counts and policy while hiding accept-current', () => {
+    const value = {
+      ...liveValue,
+      state: {
+        ...liveValue.state,
+        reviseGate: {
+          ...liveValue.state.reviseGate,
+          availableActions: ['run', 'revert', 'revert-best'],
+          lengthValidation: {
+      coverage: 'AVAILABLE',
+      contract: {
+        target: 2500,
+        minAcceptable: 2125,
+        metric: 'CJK_CONTENT_CHARS',
+        includePunctuation: false,
+        countingPolicyVersion: 'cjk-content-chars-v1',
+      },
+      actualCount: 2071,
+      subjectHash: 'short-draft',
+      valid: false,
+      violation: { code: 'LENGTH_FAIL', evidenceSpans: [], overridePolicy: 'NEVER' },
+          },
+        },
+      },
+    } as any
+    const view = {
+      runId: 'r1',
+      prose: { attempts: [] },
+      review: { blocks: [], audits: [{ seq: 2, stale: false, againstAttemptId: 'a2', report: { issues: [] } }] },
+    } as any
+
+    wrap(value, view, true)
+    expect(screen.getByRole('alert')).toHaveTextContent('LENGTH_FAIL · 当前 2071 · 最低 2125 · cjk-content-chars-v1')
+    expect(screen.queryByRole('button', { name: /接受现稿/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /运行 Revise/ })).toBeInTheDocument()
+  })
+
   it('calls onJumpToProse when jump button is clicked', () => {
     const onJump = vi.fn()
     const view = {

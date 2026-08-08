@@ -46,6 +46,11 @@ describe('ReviewBoardGates continuity gate integration', () => {
           phase: 'c-phase',
           pending: { some: 'data' },
           delegatedContinuityIssueIds: ['issue-a'],
+          lengthValidation: {
+            coverage: 'AVAILABLE', valid: false, actualCount: 2071, subjectHash: 'short',
+            contract: { target: 2500, minAcceptable: 2125, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'cjk-content-chars-v1' },
+            violation: { code: 'LENGTH_FAIL', evidenceSpans: [], overridePolicy: 'NEVER' },
+          },
         },
       },
     } as any
@@ -67,6 +72,7 @@ describe('ReviewBoardGates continuity gate integration', () => {
     expect(props.phase).toBe('c-phase')
     expect(props.pending).toEqual({ some: 'data' })
     expect(props.delegatedContinuityIssueIds).toEqual(['issue-a'])
+    expect(props.lengthValidation).toMatchObject({ actualCount: 2071, valid: false })
   })
 
   it('SP-D: renders staged continuity gate (status staged, hydrated pending)', () => {

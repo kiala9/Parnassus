@@ -93,6 +93,21 @@ const FAILURE_PENDING = {
   chapterRange: { from: 3, to: 5 }
 }
 
+const LENGTH_FAIL = {
+  coverage: 'AVAILABLE' as const,
+  contract: {
+    target: 2500,
+    minAcceptable: 2125,
+    metric: 'CJK_CONTENT_CHARS' as const,
+    includePunctuation: false,
+    countingPolicyVersion: 'cjk-content-chars-v1',
+  },
+  actualCount: 2071,
+  subjectHash: 'short-draft',
+  valid: false as const,
+  violation: { code: 'LENGTH_FAIL' as const, evidenceSpans: [], overridePolicy: 'NEVER' as const },
+}
+
 const expectNoStatusGlyphs = (element: Element) => {
   expect(element).not.toHaveTextContent(/[✓✗]/)
   expect(element.querySelector('svg')).toBeInTheDocument()
@@ -164,6 +179,39 @@ describe('ContinuityAuditGate', () => {
       ),
     )
     expect(mockResolveGate.mock.calls.filter((c: any[]) => c[0]?.action === 'approve')).toHaveLength(1)
+  })
+
+  it('does not auto-approve an accepted continuity review while LENGTH_FAIL is current', async () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={PENDING_REVIEW_WITH_ACCEPTANCES}
+        lengthValidation={LENGTH_FAIL}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'LENGTH_FAIL当前 2071 · 最低 2125 · cjk-content-chars-v1',
+    )
+    expect(screen.getByText(/LENGTH_FAIL 需先通过 Revise 或回退修复/)).toBeInTheDocument()
+    await waitFor(() => expect(mockResolveGate).not.toHaveBeenCalled())
+  })
+
+  it('keeps retry but removes skip-once from a failed continuity gate under LENGTH_FAIL', () => {
+    render(
+      <ContinuityAuditGate
+        runId="run-123"
+        chapter={5}
+        phase="awaiting_continuity_acceptance"
+        pending={FAILURE_PENDING}
+        lengthValidation={LENGTH_FAIL}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '重试审计' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /本次跳过/ })).not.toBeInTheDocument()
   })
 
   it('calls resolveGate with accept-issue and optional note when accept clicked', () => {

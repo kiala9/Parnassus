@@ -11,10 +11,9 @@
  * (which carries module-less issues conservatively) need no special cases —
  * whatever they did to wc-001 is overwritten from the actual count here.
  *
- * Hysteresis: inject while the count is below softMin (85% of target) on
- * first sighting; once the issue exists, resolve only at or above
- * ceil(softMin × 0.95) — the 5% tolerance that stops the loop from grinding
- * extra revise rounds over a few dozen missing words.
+ * Validity and actionability share the exact pinned minimum: wc-001 remains
+ * present until the draft reaches minAcceptable. UI hysteresis must never
+ * erase the only deterministic repair task while LENGTH_FAIL is current.
  */
 import type { AuditIssue, AuditReport } from "@muses/writing-contracts";
 import { countLength, createDefaultLengthContract } from "./length-contract.js";
@@ -30,16 +29,14 @@ export function applyWordCountIssue(
 
   const contract = createDefaultLengthContract(targetWords);
   const softMin = contract.minAcceptable;
-  const resolveThreshold = Math.ceil(softMin * 0.95);
   const wordCount = countLength(chapterText, contract);
   const hadIssue = report.issues.some((i) => i.id === WORD_COUNT_ISSUE_ID);
-  const threshold = hadIssue ? resolveThreshold : softMin;
 
-  if (!hadIssue && wordCount >= threshold) return report;
+  if (!hadIssue && wordCount >= softMin) return report;
 
   const rest = report.issues.filter((i) => i.id !== WORD_COUNT_ISSUE_ID);
   const issues =
-    wordCount >= threshold
+    wordCount >= softMin
       ? rest
       : [wordCountIssue(wordCount, targetWords, softMin), ...rest];
 

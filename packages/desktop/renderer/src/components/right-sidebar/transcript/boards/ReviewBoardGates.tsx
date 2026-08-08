@@ -102,6 +102,7 @@ export function ReviewBoardGates({
               issues={[]}
               continuitySettled={state.reviseGate!.continuitySettled}
               availableActions={state.reviseGate!.availableActions}
+              lengthValidation={state.reviseGate!.lengthValidation}
               smallCa={state.reviseGate!.smallCa}
               continuityGatePending={state.continuityGate != null && state.continuityGate.pending != null}
             />
@@ -113,6 +114,9 @@ export function ReviewBoardGates({
               chapter={state.chapter || 1}
               phase={state.continuityGate!.phase}
               pending={state.continuityGate!.pending}
+              {...(state.continuityGate!.lengthValidation !== undefined
+                ? { lengthValidation: state.continuityGate!.lengthValidation }
+                : {})}
               {...(state.continuityGate!.delegatedContinuityIssueIds !== undefined
                 ? { delegatedContinuityIssueIds: state.continuityGate!.delegatedContinuityIssueIds }
                 : {})}

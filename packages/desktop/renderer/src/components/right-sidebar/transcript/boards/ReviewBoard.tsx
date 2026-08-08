@@ -183,6 +183,7 @@ export function ReviewBoard({
               auditReport={reviseGate.payload.auditReport}
               reviseIssues={reviseGate.payload.reviseIssues}
               availableActions={reviseGate.payload.availableActions}
+              lengthValidation={reviseGate.payload.lengthValidation}
               againstAttemptId={card.againstAttemptId}
               resolveRevise={reviseGate.resolveRevise}
               onJumpToProse={reviseGate.onJumpToProse}

@@ -766,7 +766,7 @@ function assertStagedGateArtifactAcceptable(
     pipeline.assertArtifactAcceptable()
     return
   }
-  const record = validation as { coverage?: unknown; contract?: unknown }
+  const record = validation as { coverage?: unknown; contract?: unknown; subjectHash?: unknown }
   if (record.coverage !== 'AVAILABLE' || record.contract === undefined) {
     pipeline.assertArtifactAcceptable()
     return
@@ -780,6 +780,15 @@ function assertStagedGateArtifactAcceptable(
   const text = latestBaseTextFromCheckpoints(product)
   if (text === undefined) {
     throw new Error(`LENGTH_FAIL: staged run ${meta.runId} has no current draft text to validate`)
+  }
+  const current = pipeline.currentLengthValidation(text)
+  if (
+    record.subjectHash !== undefined
+    && (current.coverage !== 'AVAILABLE' || current.subjectHash !== record.subjectHash)
+  ) {
+    throw new Error(
+      `LENGTH_FAIL: staged run ${meta.runId} validation is bound to a different draft candidate`,
+    )
   }
   pipeline.assertArtifactAcceptable(text)
 }
@@ -7534,7 +7543,11 @@ export async function runFullChapter(
           effectiveChapterText,
           summary.chapterWordCount,
         )
-      : (resume?.rehydrate.auditReport as AuditReport)
+      : applyWordCountIssue(
+          resume?.rehydrate.auditReport as AuditReport,
+          effectiveChapterText,
+          summary.chapterWordCount,
+        )
     if (currentAudit === undefined) {
       throw new Error('pipeline:runFullChapter: missing audit report for revise gate')
     }
@@ -7560,9 +7573,14 @@ export async function runFullChapter(
     const restoreRound = (index: number): void => {
       const snap = rounds[index]
       if (!snap) return
-      callPipelineSync(() => pipeline.loadRevisionSnapshot(snap))
+      const restoredAudit = applyWordCountIssue(
+        snap.audit,
+        snap.chapterText,
+        summary.chapterWordCount,
+      )
+      callPipelineSync(() => pipeline.loadRevisionSnapshot({ ...snap, audit: restoredAudit }))
       effectiveChapterText = snap.chapterText
-      currentAudit = snap.audit
+      currentAudit = restoredAudit
       if (watchdogFlow && snap.extraction !== undefined) {
         extractionWorkspace.restore(snap.extraction)
         const restored = extractionWorkspace.canonProposal()
@@ -7573,6 +7591,23 @@ export async function runFullChapter(
         }
       }
       currentIndex = index
+      // A restore selects a new exact current candidate even though its text
+      // originated in an older round. Persist that choice in event order so a
+      // staged retry/crash cannot recover the later discarded revision.
+      recordCheckpoint(
+        'revising',
+        'revision-restore',
+        'revision-draft',
+        { revisedText: snap.chapterText },
+        snap.chapterText,
+      )
+      recordCheckpoint('auditing', 'revision-restore', 'audit-report', restoredAudit)
+      recordCheckpoint(
+        'revising',
+        'length-validator',
+        'length-validation',
+        pipeline.currentLengthValidation(),
+      )
     }
     seedRound() // current round (round 0 on a fresh run; resumed draft on resume)
 
@@ -7958,6 +7993,12 @@ export async function runFullChapter(
         ...continuityPatchIssues.filter((issue) => !selectedIds.has(issue.id)),
       ]
       if (reviseIssues.length === 0) {
+        const lengthValidation = pipeline.currentLengthValidation(effectiveChapterText)
+        if (lengthValidation.coverage === 'AVAILABLE' && !lengthValidation.valid) {
+          throw new Error(
+            `LENGTH_FAIL: revise action has no deterministic repair issue for current candidate`,
+          )
+        }
         break // nothing actionable (audit clean) → accept
       }
       if (continuityPatchIssues.some((issue) =>
@@ -8572,9 +8613,7 @@ function buildReviseGatePayload(
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
     continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
-    availableActions: lengthValidation.coverage === 'AVAILABLE' && !lengthValidation.valid
-      ? ['run', 'revert', 'revert-best']
-      : ['run', 'revert', 'revert-best', 'skip'],
+    availableActions: reviseGateAvailableActions(lengthValidation),
     lengthValidation,
     ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
     continuityAuditDue,
@@ -8584,6 +8623,14 @@ function buildReviseGatePayload(
     // picks a mode. Kept at a contract-valid value; not consumed.
     suggestedReviseMode: 'instruct',
   }
+}
+
+function reviseGateAvailableActions(
+  lengthValidation: ReturnType<Pipeline['currentLengthValidation']>,
+): NonNullable<RendererEvents['event:revise-gate-pending']['availableActions']> {
+  return lengthValidation.coverage === 'AVAILABLE' && !lengthValidation.valid
+    ? ['run', 'revert', 'revert-best']
+    : ['run', 'revert', 'revert-best', 'skip']
 }
 
 function publishReviseGatePayload(
@@ -8625,11 +8672,13 @@ function refreshReviseGateContinuityState(
 ): RendererEvents['event:revise-gate-pending'] | undefined {
   const existing = pendingReviseGatePayloads.get(runId)
   if (!existing) return undefined
+  const lengthValidation = pipeline.currentLengthValidation()
   const payload: RendererEvents['event:revise-gate-pending'] = {
     ...existing,
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     continuitySettled: continuitySettledForReviseGate(pipeline, existing.continuityAuditDue),
-    lengthValidation: pipeline.currentLengthValidation(),
+    availableActions: reviseGateAvailableActions(lengthValidation),
+    lengthValidation,
   }
   pendingReviseGatePayloads.set(runId, payload)
   broadcast(win, 'event:revise-gate-pending', payload)
@@ -8839,9 +8888,7 @@ function buildLiveReviseGateSurface(
     pendingDecisions: snapshotStoryConflictDecisions(pipeline),
     riskBrief: storyConflicts.riskBrief,
     continuitySettled: continuitySettledForReviseGate(pipeline, continuityAuditDue),
-    availableActions: lengthValidation.coverage === 'AVAILABLE' && !lengthValidation.valid
-      ? ['run', 'revert', 'revert-best']
-      : ['run', 'revert', 'revert-best', 'skip'],
+    availableActions: reviseGateAvailableActions(lengthValidation),
     lengthValidation,
     ...(continuityPatchGuard !== undefined ? { continuityPatchGuard } : {}),
     continuityAuditDue,

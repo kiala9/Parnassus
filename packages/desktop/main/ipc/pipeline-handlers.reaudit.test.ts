@@ -12,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ContractViolationError,
   hashString,
+  lengthSubjectHash,
+  createDefaultLengthContract,
+  validateLength,
   type ChapterContentVersionStore,
   type CodexStore,
   type CodexProposalStore,
@@ -3032,6 +3035,7 @@ function makeFullChapterPipeline(options: {
     requiresSecondConfirmation?: boolean
   }
   lengthInvalid?: boolean
+  lengthTarget?: number
 }): FullChapterPipeline {
   const bus = new EventBus()
   let phase = 'idle'
@@ -3043,6 +3047,7 @@ function makeFullChapterPipeline(options: {
   let sidecarAttemptStatus: 'none' | 'running' | 'attached' | 'failed' =
     options.sidecarGate ? 'attached' : 'none'
   let requiresSecondConfirmation = options.sidecarGate?.requiresSecondConfirmation ?? false
+  let currentDraftText: string | undefined
   let storyConflictDecisions = [...(options.storyConflictDecisions ?? [])]
   const hasPendingContinuityGate = (): boolean =>
     pendingContinuityAudit !== undefined || pendingContinuityFailure !== undefined
@@ -3080,7 +3085,14 @@ function makeFullChapterPipeline(options: {
     phase: vi.fn(() => phase),
     chapter: vi.fn(() => 12),
     pinLengthContract: vi.fn((contract: unknown) => contract),
-    currentLengthValidation: vi.fn(() => options.lengthInvalid
+    currentLengthValidation: vi.fn((text?: string) => options.lengthTarget !== undefined
+      ? (text ?? currentDraftText) === undefined
+        ? { coverage: 'UNAVAILABLE' as const, valid: false as const, reason: 'NO_DRAFT_TEXT' as const }
+        : {
+            coverage: 'AVAILABLE' as const,
+            ...validateLength(text ?? currentDraftText!, createDefaultLengthContract(options.lengthTarget)),
+          }
+      : options.lengthInvalid
       ? {
           coverage: 'AVAILABLE' as const,
           contract: {
@@ -3091,6 +3103,7 @@ function makeFullChapterPipeline(options: {
             countingPolicyVersion: 'cjk-content-chars-v1',
           },
           actualCount: 2071,
+          subjectHash: typeof text === 'string' ? lengthSubjectHash(text) : 'current-short-draft',
           valid: false,
           violation: { code: 'LENGTH_FAIL' as const, evidenceSpans: [], overridePolicy: 'NEVER' as const },
         }
@@ -3104,9 +3117,22 @@ function makeFullChapterPipeline(options: {
             countingPolicyVersion: 'cjk-content-chars-v1',
           },
           actualCount: 2500,
+          subjectHash: typeof text === 'string' ? lengthSubjectHash(text) : 'current-valid-draft',
           valid: true,
         }),
-    assertArtifactAcceptable: vi.fn(() => {
+    assertArtifactAcceptable: vi.fn((text?: string) => {
+      if (options.lengthTarget !== undefined) {
+        const validation = validateLength(
+          text ?? currentDraftText ?? '',
+          createDefaultLengthContract(options.lengthTarget),
+        )
+        if (!validation.valid) {
+          throw new Error(
+            `LENGTH_FAIL: chapter length ${validation.actualCount} is below required minimum ${validation.contract.minAcceptable}`,
+          )
+        }
+        return validation
+      }
       if (options.lengthInvalid) throw new Error('LENGTH_FAIL: chapter length 2071 is below required minimum 2125')
       return undefined
     }),
@@ -3343,6 +3369,7 @@ function makeFullChapterPipeline(options: {
       const result = options.write
         ? await options.write(input, signal)
         : { chapterTitle: 'T', chapterText: '正文' }
+      currentDraftText = (result as { chapterText?: string }).chapterText
       transitionTo('awaiting_review')
       return result
     }),
@@ -3388,6 +3415,7 @@ function makeFullChapterPipeline(options: {
             notes: [],
             rawResponse: 'raw',
           }
+      currentDraftText = (result as { revisedText?: string }).revisedText
       transitionTo('awaiting_review')
       return result
     }),
@@ -3399,7 +3427,8 @@ function makeFullChapterPipeline(options: {
       transitionTo('awaiting_decisions')
       return report
     }),
-    loadRevisionSnapshot: vi.fn((snapshot: { continuity?: ContinuityAuditReview }) => {
+    loadRevisionSnapshot: vi.fn((snapshot: { continuity?: ContinuityAuditReview; chapterText?: string }) => {
+      currentDraftText = snapshot.chapterText ?? currentDraftText
       pendingContinuityAudit = snapshot.continuity
       pendingContinuityFailure = undefined
       requiresSecondConfirmation = false
@@ -3891,8 +3920,22 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
   it('does not advertise or resolve live revise skip under LENGTH_FAIL', async () => {
     const store = new InMemoryRunArchiveStore()
-    const pipeline = makeFullChapterPipeline({ store, lengthInvalid: true })
+    const shortText = '短'.repeat(2071)
+    const pipeline = makeFullChapterPipeline({
+      store,
+      lengthInvalid: true,
+      write: async () => ({ chapterTitle: 'T', chapterText: shortText }),
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: [], revisedText: shortText, notes: [], rawResponse: 'raw',
+      }),
+    })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
+    const { bookManager } = await import('../book/book-manager')
+    const currentBook = bookManager.getCurrent()!
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      ...currentBook,
+      summary: { ...currentBook.summary, chapterWordCount: 2500 },
+    } as never)
 
     const { runId } = await handlers.get('pipeline:begin-chapter-full-run')!(
       null,
@@ -3902,6 +3945,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId,
       availableActions: ['run', 'revert', 'revert-best'],
+      reviseIssues: [{ id: 'wc-001', severity: 'block' }],
       lengthValidation: {
         coverage: 'AVAILABLE',
         actualCount: 2071,
@@ -3914,6 +3958,15 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       { runId, action: 'skip' },
     )).rejects.toThrow(/LENGTH_FAIL.*2071.*2125/)
     expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'run' })
+    await waitForNthReviseGatePending(2)
+    expect(pipeline.revise.mock.calls[0]?.[0]).toMatchObject({
+      issues: [expect.objectContaining({ id: 'wc-001' })],
+    })
+    expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
+      availableActions: ['run', 'revert', 'revert-best'],
+      reviseIssues: [{ id: 'wc-001' }],
+    })
     await handlers.get('pipeline:abort')!(null, { runId })
   })
 
@@ -6009,6 +6062,92 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // reverted snapshot carries the ORIGINAL (round-0) draft + audit, not the revised one
     expect(snapshotArg.chapterText).toBe(writeText)
     expect(snapshotArg.audit.passed).toBe(false)
+    const revisionCheckpoints = store.readCheckpoints(runId)
+      .filter((checkpoint) => checkpoint.productKind === 'revision-draft')
+    expect(revisionCheckpoints).toHaveLength(2)
+    const restoredProduct = store.readCheckpointProduct(
+      runId,
+      revisionCheckpoints.at(-1)!.productRef,
+    ) as { revisedText: string }
+    expect(restoredProduct.revisedText).toBe(writeText)
+    expect(store.readCheckpoints(runId).filter((checkpoint) => checkpoint.productKind === 'audit-report'))
+      .toHaveLength(3)
+    expect(store.readCheckpoints(runId).filter((checkpoint) => checkpoint.productKind === 'length-validation'))
+      .toHaveLength(3)
+  })
+
+  it('restore short after a valid revision survives staging as the exact recovery candidate', async () => {
+    const store = new InMemoryRunArchiveStore()
+    const shortText = '短'.repeat(2071)
+    const validText = '长'.repeat(2125)
+    const pipeline = makeFullChapterPipeline({
+      store,
+      lengthTarget: 2500,
+      write: async () => ({ chapterTitle: 'T', chapterText: shortText }),
+      audit: async () => auditWithIssues(false),
+      revise: async () => ({
+        mode: 'auto', fixedIssueIds: ['wc-001'], revisedText: validText, notes: [], rawResponse: 'raw',
+      }),
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+    const { bookManager } = await import('../book/book-manager')
+    const currentBook = bookManager.getCurrent()!
+    vi.mocked(bookManager.getCurrent).mockReturnValue({
+      ...currentBook,
+      summary: { ...currentBook.summary, chapterWordCount: 2500 },
+    } as never)
+
+    const { runId } = await handlers.get('pipeline:begin-chapter-full-run')!(
+      null,
+      { chapter: 12 },
+    ) as { runId: string }
+    const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
+    await waitForNthReviseGatePending(1)
+    await resolveReviseGate(null, { runId, action: 'run', selectedIssueIds: ['wc-001'] })
+    await waitForNthReviseGatePending(2)
+    await resolveReviseGate(null, { runId, action: 'revert' })
+    await waitForNthReviseGatePending(3)
+    const restoredGate = findLastBroadcastPayload('event:revise-gate-pending') as
+      RendererEvents['event:revise-gate-pending']
+    expect(restoredGate.lengthValidation).toMatchObject({
+      actualCount: 2071,
+      valid: false,
+      subjectHash: lengthSubjectHash(shortText),
+    })
+
+    // Model an application crash while the restored gate is parked: tear down
+    // the live resolver, then persist the exact gate surface as staged.
+    await handlers.get('pipeline:abort')!(null, { runId })
+    const aborted = store.readMeta(runId)
+    store.finalizeRun({
+      ...aborted,
+      status: 'staged',
+      endedAt: Date.now(),
+      staged: {
+        reason: 'manual-pause',
+        phase: 'awaiting_decisions',
+        message: 'application closed while restored candidate was current',
+        recoverable: true,
+        availableActions: ['purge'],
+        gateSurface: restoredGate,
+      },
+      recordingComplete: true,
+    })
+
+    await expect(resolveReviseGate(null, { runId, action: 'skip' })).rejects.toThrow(
+      /LENGTH_FAIL.*2071.*2125/,
+    )
+    const takeover = await handlers.get('pipeline:takeover-staged-run')!(
+      null,
+      { chapter: 12 },
+    ) as { runId: string; phase: string }
+    expect(takeover).toMatchObject({ runId, phase: 'awaiting_decisions' })
+    const rehydrateForRetry = (pipeline as unknown as {
+      rehydrateForRetry: ReturnType<typeof vi.fn>
+    }).rehydrateForRetry
+    const rehydrate = rehydrateForRetry.mock.calls.at(-1)?.[0] as { chapterText?: string }
+    expect(rehydrate.chapterText).toBe(shortText)
+    expect(rehydrate.chapterText).not.toBe(validText)
   })
 
   it('v2: each revise round writes a distinct (non-overwriting) audit checkpoint', async () => {

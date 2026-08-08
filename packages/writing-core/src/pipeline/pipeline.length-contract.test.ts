@@ -105,6 +105,27 @@ describe("Pipeline length acceptance invariant", () => {
     expect(() => pipeline.approve()).not.toThrow();
   });
 
+  it("clones and deeply freezes pinned JSON contracts without exposing mutable state", () => {
+    const pipeline = harness();
+    const jsonContract = JSON.parse(JSON.stringify(createDefaultLengthContract(10))) as Record<string, unknown>;
+    const pinned = pipeline.pinLengthContract(jsonContract);
+    expect(Object.isFrozen(pinned)).toBe(true);
+    expect(Object.isFrozen(pipeline.currentLengthValidation("字".repeat(6)))).toBe(true);
+
+    jsonContract.minAcceptable = 1;
+    expect(() => {
+      (pinned as { minAcceptable: number }).minAcceptable = 1;
+    }).toThrow();
+    expect(pipeline.currentLengthValidation("字".repeat(6))).toMatchObject({
+      actualCount: 6,
+      valid: false,
+      contract: { minAcceptable: 8 },
+    });
+    expect(pipeline.pinLengthContract(JSON.parse(JSON.stringify(createDefaultLengthContract(10))))).toEqual(
+      createDefaultLengthContract(10),
+    );
+  });
+
   it("reports legacy/imported coverage unavailable unless a contract is supplied", () => {
     const pipeline = harness();
     pipeline.importChapter({ chapter: 1, text: "旧稿" });
