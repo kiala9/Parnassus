@@ -341,11 +341,14 @@ describe("AgentConstraintProjection invariants", () => {
     for (const second of [
       { ...baseKnowledge },
       { ...baseKnowledge, state: "UNKNOWN" as const },
+      { ...baseKnowledge, atStoryEventId: "event-2", state: "UNKNOWN" as const },
       { ...baseKnowledge, state: "BELIEVES_FALSE" as const, believedValue: text("错误认知", "PROSE_GENERATOR") },
     ]) {
-      const result = validateAgentConstraintProjectionV0(projection("PROSE_GENERATOR", {
+      const candidate = projection("PROSE_GENERATOR", {
         knowledgeByScope: [baseKnowledge, second],
-      }));
+      });
+      expect(ProseGeneratorAgentConstraintProjectionSchema.safeParse(candidate).success).toBe(false);
+      const result = validateAgentConstraintProjectionV0(candidate);
       expect(result.valid).toBe(false);
       if (!result.valid) {
         expect(result.issues).toContainEqual(expect.objectContaining({
@@ -442,7 +445,14 @@ describe("effective projection aggregation", () => {
     const result = aggregateEffectiveProjectionsV0([{
       provenanceIds: ["source-1"],
       projection: projection("PROSE_GENERATOR", {
-        knowledgeByScope: [duplicateScope, { ...duplicateScope, state: "UNKNOWN" }],
+        knowledgeByScope: [{
+          ...duplicateScope,
+          atStoryEventId: "event-1",
+        }, {
+          ...duplicateScope,
+          atStoryEventId: "event-2",
+          state: "UNKNOWN",
+        }],
       }),
     }]);
     expect(result.valid).toBe(false);

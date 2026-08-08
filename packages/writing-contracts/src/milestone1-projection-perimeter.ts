@@ -350,12 +350,11 @@ export function createAgentConstraintProjectionSchema<
           const key = JSON.stringify([
             knowledge.focalizerId,
             beatId,
-            knowledge.atStoryEventId,
           ]);
           if (knowledgeScopes.has(key)) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
-              message: "Knowledge scopes must not overlap for one focalizer/beat/event",
+              message: "Knowledge scopes must not overlap for one focalizer/beat",
               path: ["knowledgeByScope", knowledgeIndex, "beatIds", beatIndex],
               params: { contractCode: "AMBIGUOUS_KNOWLEDGE" },
             });
