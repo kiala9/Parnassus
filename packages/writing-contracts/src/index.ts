@@ -42,3 +42,4 @@ export * from "./writer-codex-context.js";
 export * from "./writer-context-contract.js";
 export * from "./phase1-guardrail.js";
 export * from "./milestone1-context-contract.js";
+export * from "./milestone1-projection-perimeter.js";

@@ -43,6 +43,13 @@ import {
   validateBeatContractCollectionV0,
   validateM1AuthorityCoverage,
   validateRuleExprV0,
+  ProjectedTextSchema,
+  AgentConstraintProjectionSchema,
+  SafeHintV0Schema,
+  aggregateEffectiveProjectionsV0,
+  validateProjectionRegistryCoverageV0,
+  auditModelVisibleLeavesV0,
+  validateAgentConstraintProjectionV0,
 } from "./index.js";
 import {
   ProposalLifecycleEventSchema,
@@ -67,6 +74,13 @@ describe("Milestone 1 contract exports", () => {
     expect(validateBeatContractCollectionV0).toBeTypeOf("function");
     expect(validateM1AuthorityCoverage).toBeTypeOf("function");
     expect(validateRuleExprV0).toBeTypeOf("function");
+    expect(ProjectedTextSchema).toBeDefined();
+    expect(AgentConstraintProjectionSchema).toBeDefined();
+    expect(SafeHintV0Schema).toBeDefined();
+    expect(aggregateEffectiveProjectionsV0).toBeTypeOf("function");
+    expect(validateProjectionRegistryCoverageV0).toBeTypeOf("function");
+    expect(auditModelVisibleLeavesV0).toBeTypeOf("function");
+    expect(validateAgentConstraintProjectionV0).toBeTypeOf("function");
   });
 });
 

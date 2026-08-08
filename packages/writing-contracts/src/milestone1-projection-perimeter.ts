@@ -1,0 +1,1122 @@
+import { z } from "zod";
+
+import {
+  CanonicalAtomRefSchema,
+  RuleSubjectKindSchema,
+  SurfacePolicySchema,
+  UsageRequirementSchema,
+  ValidationCoverageV0Schema,
+  type CanonicalAtomRef,
+  type RuleSubjectKind,
+  type SurfacePolicy,
+  type UsageRequirement,
+  type ValidationCoverageV0,
+} from "./milestone1-context-contract.js";
+import { Sha256Schema } from "./writer-context-contract.js";
+
+const NonBlankStringSchema = z.string().trim().min(1);
+const NonnegativeIntegerSchema = z.number().int().nonnegative();
+
+function duplicateIndexes(values: readonly string[]): number[] {
+  const seen = new Set<string>();
+  const duplicates: number[] = [];
+  values.forEach((value, index) => {
+    if (seen.has(value)) duplicates.push(index);
+    seen.add(value);
+  });
+  return duplicates;
+}
+
+function uniqueNonemptyTupleSchema(message: string) {
+  return z
+    .tuple([NonBlankStringSchema], NonBlankStringSchema)
+    .superRefine((values, ctx) => {
+      for (const index of duplicateIndexes(values)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [index] });
+      }
+    });
+}
+
+function uniqueStringArraySchema(message: string) {
+  return z.array(NonBlankStringSchema).superRefine((values, ctx) => {
+    for (const index of duplicateIndexes(values)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [index] });
+    }
+  });
+}
+
+export const ProjectionAudienceSchema = z.enum(["PROSE_GENERATOR", "AUDITOR"]);
+export type ProjectionAudience = z.infer<typeof ProjectionAudienceSchema>;
+
+export interface ProjectedText<A extends ProjectionAudience = ProjectionAudience> {
+  text: string;
+  sourceSpanIds: [string, ...string[]];
+  projectionPolicyHash: string;
+  targetAudience: A;
+  derivationId: string;
+}
+
+export function createProjectedTextSchema<A extends ProjectionAudience>(audience: A) {
+  return z
+    .object({
+      text: NonBlankStringSchema,
+      sourceSpanIds: uniqueNonemptyTupleSchema("sourceSpanIds must be unique"),
+      projectionPolicyHash: Sha256Schema,
+      targetAudience: z.literal(audience),
+      derivationId: NonBlankStringSchema,
+    })
+    .strict() as z.ZodType<ProjectedText<A>>;
+}
+
+export const ProseGeneratorProjectedTextSchema = createProjectedTextSchema(
+  "PROSE_GENERATOR",
+);
+export const AuditorProjectedTextSchema = createProjectedTextSchema("AUDITOR");
+export const ProjectedTextSchema = z.union([
+  ProseGeneratorProjectedTextSchema,
+  AuditorProjectedTextSchema,
+]);
+
+export type ProseGeneratorProjectedText = ProjectedText<"PROSE_GENERATOR">;
+export type AuditorProjectedText = ProjectedText<"AUDITOR">;
+
+export const SurfaceEvidenceRequirementSchema = z.discriminatedUnion("kind", [
+  z
+    .object({ kind: z.literal("EXPLICIT_CLAIM"), claimSchemaId: NonBlankStringSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("APPROVED_HINT"),
+      allowedHintIds: uniqueNonemptyTupleSchema("allowedHintIds must be unique"),
+    })
+    .strict(),
+  z.object({ kind: z.literal("NONE") }).strict(),
+]);
+export type SurfaceEvidenceRequirement = z.infer<
+  typeof SurfaceEvidenceRequirementSchema
+>;
+
+export const KnowledgeProjectionStateSchema = z.enum([
+  "KNOWS",
+  "SUSPECTS",
+  "BELIEVES_FALSE",
+  "UNKNOWN",
+]);
+export type KnowledgeProjectionState = z.infer<
+  typeof KnowledgeProjectionStateSchema
+>;
+
+export interface KnowledgeProjection<
+  A extends ProjectionAudience = ProjectionAudience,
+> {
+  focalizerId: string;
+  beatIds: [string, ...string[]];
+  atStoryEventId: string;
+  state: KnowledgeProjectionState;
+  believedValue?: ProjectedText<A> | undefined;
+}
+
+export function createKnowledgeProjectionSchema<A extends ProjectionAudience>(
+  audience: A,
+) {
+  const projectedText = createProjectedTextSchema(audience);
+  const common = {
+    focalizerId: NonBlankStringSchema,
+    beatIds: uniqueNonemptyTupleSchema("beatIds must be unique"),
+    atStoryEventId: NonBlankStringSchema,
+  };
+  return z.discriminatedUnion("state", [
+    z.object({ ...common, state: z.literal("KNOWS") }).strict(),
+    z.object({ ...common, state: z.literal("SUSPECTS") }).strict(),
+    z.object({ ...common, state: z.literal("UNKNOWN") }).strict(),
+    z
+      .object({
+        ...common,
+        state: z.literal("BELIEVES_FALSE"),
+        believedValue: projectedText,
+      })
+      .strict(),
+  ]) as z.ZodType<KnowledgeProjection<A>>;
+}
+
+export const ProseGeneratorKnowledgeProjectionSchema =
+  createKnowledgeProjectionSchema("PROSE_GENERATOR");
+export const AuditorKnowledgeProjectionSchema =
+  createKnowledgeProjectionSchema("AUDITOR");
+export const KnowledgeProjectionSchema = z.union([
+  ProseGeneratorKnowledgeProjectionSchema,
+  AuditorKnowledgeProjectionSchema,
+]);
+
+export const WriterViewSchema = z.enum([
+  "FULL_VALUE",
+  "OPERATIONAL_ONLY",
+  "OPAQUE_CONSTRAINT",
+]);
+export type WriterView = z.infer<typeof WriterViewSchema>;
+
+export interface AgentConstraintProjection<
+  A extends ProjectionAudience = ProjectionAudience,
+> {
+  atomRef: CanonicalAtomRef;
+  entityId?: string | undefined;
+  projectionAudience: A;
+  usage: UsageRequirement;
+  writerView: WriterView;
+  surface: SurfacePolicy;
+  surfaceEvidence: SurfaceEvidenceRequirement;
+  knowledgeByScope: KnowledgeProjection<A>[];
+  modelPayload: {
+    entityLabel: ProjectedText<A>;
+    predicate: ProjectedText<A>;
+    value?: ProjectedText<A> | undefined;
+    instruction: ProjectedText<A>;
+  };
+  allowedHintIds?: [string, ...string[]] | undefined;
+  forbiddenClaims?: ProjectedText<A>[] | undefined;
+  closedWorld?: boolean | undefined;
+}
+
+function projectedTextLeaves<A extends ProjectionAudience>(
+  projection: AgentConstraintProjection<A>,
+): ProjectedText<A>[] {
+  const leaves: ProjectedText<A>[] = [
+    projection.modelPayload.entityLabel,
+    projection.modelPayload.predicate,
+    projection.modelPayload.instruction,
+  ];
+  if (projection.modelPayload.value !== undefined) {
+    leaves.push(projection.modelPayload.value);
+  }
+  for (const knowledge of projection.knowledgeByScope) {
+    if (knowledge.believedValue !== undefined) leaves.push(knowledge.believedValue);
+  }
+  leaves.push(...(projection.forbiddenClaims ?? []));
+  return leaves;
+}
+
+function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((value) => rightSet.has(value));
+}
+
+export function createAgentConstraintProjectionSchema<
+  A extends ProjectionAudience,
+>(audience: A) {
+  const projectedText = createProjectedTextSchema(audience);
+  const knowledge = createKnowledgeProjectionSchema(audience);
+  return z
+    .object({
+      atomRef: CanonicalAtomRefSchema,
+      entityId: NonBlankStringSchema.optional(),
+      projectionAudience: z.literal(audience),
+      usage: UsageRequirementSchema,
+      writerView: WriterViewSchema,
+      surface: SurfacePolicySchema,
+      surfaceEvidence: SurfaceEvidenceRequirementSchema,
+      knowledgeByScope: z.array(knowledge),
+      modelPayload: z
+        .object({
+          entityLabel: projectedText,
+          predicate: projectedText,
+          value: projectedText.optional(),
+          instruction: projectedText,
+        })
+        .strict(),
+      allowedHintIds: uniqueNonemptyTupleSchema("allowedHintIds must be unique").optional(),
+      forbiddenClaims: z.array(projectedText).optional(),
+      closedWorld: z.boolean().optional(),
+    })
+    .strict()
+    .superRefine((projection, ctx) => {
+      if (
+        projection.writerView === "FULL_VALUE" &&
+        projection.modelPayload.value === undefined
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "FULL_VALUE requires modelPayload.value",
+          path: ["modelPayload", "value"],
+          params: { contractCode: "UNSUPPORTED_PROJECTION" },
+        });
+      }
+      if (projection.surface === "HINT_ONLY") {
+        if (projection.allowedHintIds === undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "HINT_ONLY requires allowedHintIds",
+            path: ["allowedHintIds"],
+            params: { contractCode: "POLICY_CONFLICT" },
+          });
+        }
+      } else if (projection.allowedHintIds !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Only HINT_ONLY may carry allowedHintIds",
+          path: ["allowedHintIds"],
+          params: { contractCode: "POLICY_CONFLICT" },
+        });
+      }
+      if (projection.surfaceEvidence.kind === "APPROVED_HINT") {
+        if (
+          projection.surface !== "HINT_ONLY" ||
+          projection.allowedHintIds === undefined ||
+          !sameStringSet(
+            projection.surfaceEvidence.allowedHintIds,
+            projection.allowedHintIds,
+          )
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "APPROVED_HINT must agree exactly with HINT_ONLY allowedHintIds",
+            path: ["surfaceEvidence"],
+            params: { contractCode: "POLICY_CONFLICT" },
+          });
+        }
+      }
+      if (
+        projection.surfaceEvidence.kind === "EXPLICIT_CLAIM" &&
+        projection.surface !== "EXPLICIT_ALLOWED"
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "EXPLICIT_CLAIM requires EXPLICIT_ALLOWED surface policy",
+          path: ["surfaceEvidence"],
+          params: { contractCode: "POLICY_CONFLICT" },
+        });
+      }
+      if (projection.usage === "MUST_SURFACE") {
+        if (projection.surface === "FORBIDDEN") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "MUST_SURFACE conflicts with FORBIDDEN",
+            path: ["surface"],
+            params: { contractCode: "POLICY_CONFLICT" },
+          });
+        } else if (
+          projection.surface === "EXPLICIT_ALLOWED" &&
+          projection.surfaceEvidence.kind !== "EXPLICIT_CLAIM"
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "MUST_SURFACE with EXPLICIT_ALLOWED requires EXPLICIT_CLAIM",
+            path: ["surfaceEvidence"],
+            params: { contractCode: "POLICY_CONFLICT" },
+          });
+        } else if (
+          projection.surface === "HINT_ONLY" &&
+          projection.surfaceEvidence.kind !== "APPROVED_HINT"
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "MUST_SURFACE with HINT_ONLY requires APPROVED_HINT",
+            path: ["surfaceEvidence"],
+            params: { contractCode: "POLICY_CONFLICT" },
+          });
+        }
+      }
+      const hashes = new Set(projectedTextLeaves(projection).map((leaf) => leaf.projectionPolicyHash));
+      if (hashes.size !== 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Every projected text leaf must use one projection policy hash",
+          path: [],
+          params: { contractCode: "PROJECTION_PERIMETER_VIOLATION" },
+        });
+      }
+    }) as z.ZodType<AgentConstraintProjection<A>>;
+}
+
+export const ProseGeneratorAgentConstraintProjectionSchema =
+  createAgentConstraintProjectionSchema("PROSE_GENERATOR");
+export const AuditorAgentConstraintProjectionSchema =
+  createAgentConstraintProjectionSchema("AUDITOR");
+export const AgentConstraintProjectionSchema = z.union([
+  ProseGeneratorAgentConstraintProjectionSchema,
+  AuditorAgentConstraintProjectionSchema,
+]);
+
+export type AgentConstraintProjectionValidationResultV0 =
+  | { valid: true; data: AgentConstraintProjection; issues: [] }
+  | { valid: false; issues: ProjectionPerimeterIssueV0[] };
+
+export const SafeHintV0Schema = z
+  .object({
+    hintId: NonBlankStringSchema,
+    factId: NonBlankStringSchema,
+    revision: NonnegativeIntegerSchema,
+    modelText: ProseGeneratorProjectedTextSchema,
+    forbiddenClaims: z.array(ProseGeneratorProjectedTextSchema),
+  })
+  .strict();
+export type SafeHintV0 = z.infer<typeof SafeHintV0Schema>;
+export const SafeHintSchema = SafeHintV0Schema;
+export type SafeHint = SafeHintV0;
+
+export const ProjectionPerimeterErrorCodeSchema = z.enum([
+  "POLICY_CONFLICT",
+  "UNSUPPORTED_CANON_CONSTRAINT",
+  "UNSUPPORTED_PROJECTION",
+  "PROJECTION_PERIMETER_VIOLATION",
+]);
+export type ProjectionPerimeterErrorCode = z.infer<
+  typeof ProjectionPerimeterErrorCodeSchema
+>;
+
+export const ProjectionPerimeterIssueV0Schema = z
+  .object({
+    code: ProjectionPerimeterErrorCodeSchema,
+    path: z.array(z.union([z.string(), z.number().int().nonnegative()])),
+    message: NonBlankStringSchema,
+  })
+  .strict();
+export type ProjectionPerimeterIssueV0 = z.infer<
+  typeof ProjectionPerimeterIssueV0Schema
+>;
+
+/** Standard-code, never-throw wrapper for unknown projection inputs. */
+export function validateAgentConstraintProjectionV0(
+  candidate: unknown,
+): AgentConstraintProjectionValidationResultV0 {
+  try {
+    if (!isSafePlainDataTree(candidate, false)) {
+      return {
+        valid: false,
+        issues: [{
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: [],
+          message: "Agent constraint projection must be finite, acyclic plain data",
+        }],
+      };
+    }
+    const entries = candidate !== null && typeof candidate === "object"
+      ? safelyReadDataEntries(candidate)
+      : undefined;
+    const audience = entries === undefined
+      ? undefined
+      : entries.find(([key]) => key === "projectionAudience")?.[1];
+    const schema = audience === "PROSE_GENERATOR"
+      ? ProseGeneratorAgentConstraintProjectionSchema
+      : audience === "AUDITOR"
+        ? AuditorAgentConstraintProjectionSchema
+        : AgentConstraintProjectionSchema;
+    const parsed = schema.safeParse(candidate);
+    if (parsed.success) return { valid: true, data: parsed.data, issues: [] };
+    return {
+      valid: false,
+      issues: parsed.error.issues.map((issue) => mapProjectionZodIssue(issue)).sort(issueSort),
+    };
+  } catch {
+    // allow-silent-fallback: public validator converts inspection faults to a deterministic fail-closed issue
+    return {
+      valid: false,
+      issues: [{
+        code: "PROJECTION_PERIMETER_VIOLATION",
+        path: [],
+        message: "Agent constraint projection could not safely inspect the input",
+      }],
+    };
+  }
+}
+
+export const ProjectionCandidateV0Schema = z
+  .object({
+    provenanceIds: uniqueNonemptyTupleSchema("provenanceIds must be unique"),
+    projection: AgentConstraintProjectionSchema,
+  })
+  .strict();
+export type ProjectionCandidateV0 = z.infer<typeof ProjectionCandidateV0Schema>;
+
+export interface EffectiveProjectionV0 {
+  projectionKey: string;
+  provenanceIds: [string, ...string[]];
+  projection: AgentConstraintProjection;
+}
+
+export type EffectiveProjectionAggregationResultV0 =
+  | { valid: true; projections: EffectiveProjectionV0[]; issues: [] }
+  | { valid: false; issues: ProjectionPerimeterIssueV0[] };
+
+export function projectionIdentityKeyV0(
+  atomRef: CanonicalAtomRef,
+  audience: ProjectionAudience,
+): string {
+  const atomId = atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId;
+  return JSON.stringify([atomRef.kind, atomId, atomRef.revision, audience]);
+}
+
+const WRITER_VIEW_INFORMATION_ORDER: Readonly<Record<WriterView, number>> = {
+  OPAQUE_CONSTRAINT: 0,
+  OPERATIONAL_ONLY: 1,
+  FULL_VALUE: 2,
+};
+const SURFACE_INFORMATION_ORDER: Readonly<Record<SurfacePolicy, number>> = {
+  FORBIDDEN: 0,
+  HINT_ONLY: 1,
+  EXPLICIT_ALLOWED: 2,
+};
+
+export type InformationOrderComparison = "NARROWER" | "EQUAL" | "WIDER";
+
+function compareOrdinal(left: number, right: number): InformationOrderComparison {
+  return left < right ? "NARROWER" : left > right ? "WIDER" : "EQUAL";
+}
+
+export function compareWriterViewInformationOrder(
+  left: WriterView,
+  right: WriterView,
+): InformationOrderComparison {
+  return compareOrdinal(
+    WRITER_VIEW_INFORMATION_ORDER[left],
+    WRITER_VIEW_INFORMATION_ORDER[right],
+  );
+}
+
+export function compareSurfaceInformationOrder(
+  left: SurfacePolicy,
+  right: SurfacePolicy,
+): InformationOrderComparison {
+  return compareOrdinal(
+    SURFACE_INFORMATION_ORDER[left],
+    SURFACE_INFORMATION_ORDER[right],
+  );
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+    .join(",")}}`;
+}
+
+function projectionComparable(projection: AgentConstraintProjection): unknown {
+  const clone = (value: unknown): unknown => {
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) return value.map(clone);
+    const record = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      if (key === "sourceSpanIds" || key === "usage") continue;
+      result[key] = clone(record[key]);
+    }
+    return result;
+  };
+  return clone(projection);
+}
+
+function cloneProjection(
+  projection: AgentConstraintProjection,
+): AgentConstraintProjection {
+  return AgentConstraintProjectionSchema.parse(projection);
+}
+
+function mergeProjectedTextSpans(
+  target: AgentConstraintProjection,
+  source: AgentConstraintProjection,
+): void {
+  const left = projectedTextLeaves(target);
+  const right = projectedTextLeaves(source);
+  for (let index = 0; index < left.length; index += 1) {
+    left[index]!.sourceSpanIds = [
+      ...new Set([...left[index]!.sourceSpanIds, ...right[index]!.sourceSpanIds]),
+    ].sort() as [string, ...string[]];
+  }
+}
+
+function projectedTextSpansAreWithin(
+  candidate: AgentConstraintProjection,
+  required: AgentConstraintProjection,
+): boolean {
+  const candidateLeaves = projectedTextLeaves(candidate);
+  const requiredLeaves = projectedTextLeaves(required);
+  if (candidateLeaves.length !== requiredLeaves.length) return false;
+  return candidateLeaves.every((leaf, index) => {
+    const available = new Set(requiredLeaves[index]!.sourceSpanIds);
+    return leaf.sourceSpanIds.every((spanId) => available.has(spanId));
+  });
+}
+
+function issueSort(left: ProjectionPerimeterIssueV0, right: ProjectionPerimeterIssueV0) {
+  const path = JSON.stringify(left.path).localeCompare(JSON.stringify(right.path));
+  if (path !== 0) return path;
+  const code = left.code.localeCompare(right.code);
+  return code !== 0 ? code : left.message.localeCompare(right.message);
+}
+
+function mapProjectionZodIssue(
+  issue: z.core.$ZodIssue,
+  candidateIndex?: number,
+): ProjectionPerimeterIssueV0 {
+  const explicit =
+    issue.code === "custom" && typeof issue.params?.contractCode === "string"
+      ? issue.params.contractCode
+      : undefined;
+  const code = ProjectionPerimeterErrorCodeSchema.safeParse(explicit).success
+    ? (explicit as ProjectionPerimeterErrorCode)
+    : "PROJECTION_PERIMETER_VIOLATION";
+  return {
+    code,
+    path: candidateIndex === undefined
+      ? issue.path.map((part) => typeof part === "number" ? part : String(part))
+      : [candidateIndex, ...issue.path.map((part) => typeof part === "number" ? part : String(part))],
+    message: issue.message || "Invalid projection",
+  };
+}
+
+const USAGE_ORDER: Readonly<Record<UsageRequirement, number>> = {
+  MAY_ENRICH: 0,
+  MUST_CONSTRAIN: 1,
+  MUST_SURFACE: 2,
+};
+
+/** Pure deterministic one-effective-projection aggregation. */
+export function aggregateEffectiveProjectionsV0(
+  candidate: unknown,
+): EffectiveProjectionAggregationResultV0 {
+  try {
+    if (!isSafePlainDataTree(candidate, false)) {
+      return {
+        valid: false,
+        issues: [{
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: [],
+          message: "Projection aggregation input must be finite, acyclic plain data",
+        }],
+      };
+    }
+    const parsed = z.array(ProjectionCandidateV0Schema).safeParse(candidate);
+    if (!parsed.success) {
+      return {
+        valid: false,
+        issues: parsed.error.issues.map((issue) => mapProjectionZodIssue(issue)).sort(issueSort),
+      };
+    }
+    const groups = new Map<string, Array<{ index: number; candidate: ProjectionCandidateV0 }>>();
+    parsed.data.forEach((item, index) => {
+      const key = projectionIdentityKeyV0(
+        item.projection.atomRef,
+        item.projection.projectionAudience,
+      );
+      const group = groups.get(key) ?? [];
+      group.push({ index, candidate: item });
+      groups.set(key, group);
+    });
+
+    const output: EffectiveProjectionV0[] = [];
+    const issues: ProjectionPerimeterIssueV0[] = [];
+    for (const [key, group] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      const required = group.filter(
+        ({ candidate: item }) => item.projection.usage !== "MAY_ENRICH",
+      );
+      const baselineEntry = (required.length > 0 ? required : group)
+        .slice()
+        .sort((left, right) => {
+          const usage = USAGE_ORDER[right.candidate.projection.usage] -
+            USAGE_ORDER[left.candidate.projection.usage];
+          return usage !== 0 ? usage : left.index - right.index;
+        })[0]!;
+      const baseline = cloneProjection(baselineEntry.candidate.projection);
+      const baselineComparable = stableJson(projectionComparable(baseline));
+      const provenance = new Set<string>();
+
+      const requiredFirst = group.slice().sort((left, right) => {
+        const leftOptional = left.candidate.projection.usage === "MAY_ENRICH" ? 1 : 0;
+        const rightOptional = right.candidate.projection.usage === "MAY_ENRICH" ? 1 : 0;
+        return leftOptional - rightOptional || left.index - right.index;
+      });
+      for (const entry of requiredFirst) {
+        entry.candidate.provenanceIds.forEach((id) => provenance.add(id));
+        const projection = entry.candidate.projection;
+        if (projection.usage === "MAY_ENRICH" && required.length > 0) {
+          if (
+            compareWriterViewInformationOrder(
+              projection.writerView,
+              baseline.writerView,
+            ) === "WIDER" ||
+            compareSurfaceInformationOrder(projection.surface, baseline.surface) === "WIDER"
+          ) {
+            issues.push({
+              code: "PROJECTION_PERIMETER_VIOLATION",
+              path: [entry.index, "projection"],
+              message: "MAY_ENRICH cannot widen a required projection",
+            });
+            continue;
+          }
+          if (!projectedTextSpansAreWithin(projection, baseline)) {
+            issues.push({
+              code: "PROJECTION_PERIMETER_VIOLATION",
+              path: [entry.index, "projection"],
+              message: "MAY_ENRICH may add provenance only and cannot expand required source spans",
+            });
+            continue;
+          }
+        }
+        if (stableJson(projectionComparable(projection)) !== baselineComparable) {
+          issues.push({
+            code: "POLICY_CONFLICT",
+            path: [entry.index, "projection"],
+            message: `Divergent projection for effective key ${key}`,
+          });
+          continue;
+        }
+        if (projection.usage !== "MAY_ENRICH" || required.length === 0) {
+          mergeProjectedTextSpans(baseline, projection);
+        }
+        if (USAGE_ORDER[projection.usage] > USAGE_ORDER[baseline.usage]) {
+          baseline.usage = projection.usage;
+        }
+      }
+      if (issues.length === 0 || !issues.some((issue) => issue.message.includes(key))) {
+        output.push({
+          projectionKey: key,
+          provenanceIds: [...provenance].sort() as [string, ...string[]],
+          projection: baseline,
+        });
+      }
+    }
+    if (issues.length > 0) return { valid: false, issues: issues.sort(issueSort) };
+    return { valid: true, projections: output, issues: [] };
+  } catch {
+    // allow-silent-fallback: public validator converts inspection faults to a deterministic fail-closed issue
+    return {
+      valid: false,
+      issues: [{
+        code: "PROJECTION_PERIMETER_VIOLATION",
+        path: [],
+        message: "Projection aggregation could not safely inspect the input",
+      }],
+    };
+  }
+}
+
+export const ProjectionCoverageRequirementsV0Schema = z
+  .object({
+    predicateSchemas: uniqueStringArraySchema("predicateSchemas must be unique"),
+    ruleOperators: uniqueStringArraySchema("ruleOperators must be unique"),
+    ruleSubjectKinds: z.array(RuleSubjectKindSchema).superRefine((values, ctx) => {
+      for (const index of duplicateIndexes(values)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "ruleSubjectKinds must be unique",
+          path: [index],
+        });
+      }
+    }),
+    bindingSchemaVersions: uniqueStringArraySchema(
+      "bindingSchemaVersions must be unique",
+    ),
+    claimTypes: uniqueStringArraySchema("claimTypes must be unique"),
+    rendererIds: uniqueStringArraySchema("rendererIds must be unique"),
+    derivationIds: uniqueStringArraySchema("derivationIds must be unique"),
+    sourceSpanIds: uniqueStringArraySchema("sourceSpanIds must be unique"),
+  })
+  .strict();
+export type ProjectionCoverageRequirementsV0 = z.infer<
+  typeof ProjectionCoverageRequirementsV0Schema
+>;
+
+export const ProjectionRegistrySnapshotV0Schema = z
+  .object({
+    rendererIds: uniqueStringArraySchema("rendererIds must be unique"),
+    derivationIds: uniqueStringArraySchema("derivationIds must be unique"),
+    sourceSpanIds: uniqueStringArraySchema("sourceSpanIds must be unique"),
+  })
+  .strict();
+export type ProjectionRegistrySnapshotV0 = z.infer<
+  typeof ProjectionRegistrySnapshotV0Schema
+>;
+
+export const ProjectionRegistryCoverageInputV0Schema = z
+  .object({
+    validationCoverage: ValidationCoverageV0Schema,
+    requirements: ProjectionCoverageRequirementsV0Schema,
+    registry: ProjectionRegistrySnapshotV0Schema,
+  })
+  .strict();
+export type ProjectionRegistryCoverageInputV0 = z.infer<
+  typeof ProjectionRegistryCoverageInputV0Schema
+>;
+
+export type ProjectionRegistryCoverageResultV0 =
+  | { valid: true; issues: [] }
+  | { valid: false; issues: ProjectionPerimeterIssueV0[] };
+
+function isSafePlainDataTree(input: unknown, requireFrozen: boolean): boolean {
+  type Frame = { value: unknown; exit: boolean };
+  const stack: Frame[] = [{ value: input, exit: false }];
+  const active = new Set<object>();
+  let nodes = 0;
+  try {
+    while (stack.length > 0) {
+      const frame = stack.pop()!;
+      const value = frame.value;
+      if (value === null || typeof value !== "object") continue;
+      if (frame.exit) {
+        active.delete(value);
+        continue;
+      }
+      if (active.has(value)) return false;
+      active.add(value);
+      nodes += 1;
+      if (nodes > 50_000 || (requireFrozen && !Object.isFrozen(value))) return false;
+      const prototype = Object.getPrototypeOf(value);
+      if (
+        prototype !== Object.prototype &&
+        prototype !== null &&
+        prototype !== Array.prototype
+      ) return false;
+      stack.push({ value, exit: true });
+      for (const key of Reflect.ownKeys(value)) {
+        if (Array.isArray(value) && key === "length") continue;
+        if (typeof key !== "string") return false;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
+          return false;
+        }
+        stack.push({ value: descriptor.value, exit: false });
+      }
+    }
+    return true;
+  } catch {
+    // allow-silent-fallback: descriptor walker treats any inspection fault as unsafe plain data
+    return false;
+  }
+}
+
+function isDeepFrozenPlainData(input: unknown): boolean {
+  return isSafePlainDataTree(input, true);
+}
+
+function coverageMissing(
+  required: readonly string[],
+  available: readonly string[],
+): string[] {
+  const availableSet = new Set(available);
+  return required.filter((value) => !availableSet.has(value)).sort();
+}
+
+/** Checks a frozen declarative registry snapshot; it never reads a live registry. */
+export function validateProjectionRegistryCoverageV0(
+  candidate: unknown,
+): ProjectionRegistryCoverageResultV0 {
+  try {
+    if (!isDeepFrozenPlainData(candidate)) {
+      return {
+        valid: false,
+        issues: [{
+          code: "UNSUPPORTED_PROJECTION",
+          path: [],
+          message: "Projection registry coverage input must be deeply frozen plain data",
+        }],
+      };
+    }
+    const parsed = ProjectionRegistryCoverageInputV0Schema.safeParse(candidate);
+    if (!parsed.success) {
+      return {
+        valid: false,
+        issues: parsed.error.issues.map((issue) => {
+          const dimension = issue.path[0] === "requirements" ? issue.path[1] : undefined;
+          const canonDimensions = new Set([
+            "predicateSchemas",
+            "ruleOperators",
+            "ruleSubjectKinds",
+            "bindingSchemaVersions",
+            "claimTypes",
+          ]);
+          const mapped = mapProjectionZodIssue(issue);
+          return canonDimensions.has(String(dimension))
+            ? { ...mapped, code: "UNSUPPORTED_CANON_CONSTRAINT" as const }
+            : mapped;
+        }).sort(issueSort),
+      };
+    }
+    const { validationCoverage: coverage, requirements, registry } = parsed.data;
+    const issues: ProjectionPerimeterIssueV0[] = [];
+    const addMissing = (
+      required: readonly string[],
+      available: readonly string[],
+      path: string,
+      code: ProjectionPerimeterErrorCode,
+    ) => {
+      for (const value of coverageMissing(required, available)) {
+        issues.push({ code, path: ["requirements", path], message: `Unsupported ${path}: ${value}` });
+      }
+    };
+    addMissing(requirements.predicateSchemas, coverage.supportedPredicateSchemas, "predicateSchemas", "UNSUPPORTED_CANON_CONSTRAINT");
+    addMissing(requirements.ruleOperators, coverage.supportedRuleOperators, "ruleOperators", "UNSUPPORTED_CANON_CONSTRAINT");
+    addMissing(requirements.ruleSubjectKinds, coverage.supportedRuleSubjectKinds, "ruleSubjectKinds", "UNSUPPORTED_CANON_CONSTRAINT");
+    addMissing(requirements.bindingSchemaVersions, coverage.supportedBindingSchemaVersions, "bindingSchemaVersions", "UNSUPPORTED_CANON_CONSTRAINT");
+    addMissing(requirements.claimTypes, coverage.supportedClaimTypes, "claimTypes", "UNSUPPORTED_CANON_CONSTRAINT");
+    addMissing(requirements.rendererIds, registry.rendererIds, "rendererIds", "UNSUPPORTED_PROJECTION");
+    addMissing(requirements.derivationIds, registry.derivationIds, "derivationIds", "UNSUPPORTED_PROJECTION");
+    addMissing(requirements.sourceSpanIds, registry.sourceSpanIds, "sourceSpanIds", "PROJECTION_PERIMETER_VIOLATION");
+    issues.sort(issueSort);
+    return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues };
+  } catch {
+    // allow-silent-fallback: public validator converts inspection faults to a deterministic fail-closed issue
+    return {
+      valid: false,
+      issues: [{
+        code: "UNSUPPORTED_PROJECTION",
+        path: [],
+        message: "Projection registry coverage could not safely inspect the input",
+      }],
+    };
+  }
+}
+
+export const ModelVisibleLeafAuditOptionsV0Schema = z
+  .object({
+    targetAudience: ProjectionAudienceSchema,
+    projectionPolicyHash: Sha256Schema,
+    registeredDerivationIds: uniqueStringArraySchema(
+      "registeredDerivationIds must be unique",
+    ),
+    registeredSourceSpanIds: uniqueStringArraySchema(
+      "registeredSourceSpanIds must be unique",
+    ),
+    machineOnlyPaths: z.record(z.string().startsWith("/"), z.literal(true)),
+  })
+  .strict();
+export type ModelVisibleLeafAuditOptionsV0 = z.infer<
+  typeof ModelVisibleLeafAuditOptionsV0Schema
+>;
+
+export type ModelVisibleLeafAuditResultV0 =
+  | { valid: true; issues: [] }
+  | { valid: false; issues: ProjectionPerimeterIssueV0[] };
+
+export const MODEL_VISIBLE_AUDIT_MAX_DEPTH = 512;
+export const MODEL_VISIBLE_AUDIT_MAX_NODES = 50_000;
+
+function escapePointerPart(part: string): string {
+  return part.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+function pointer(path: readonly (string | number)[]): string {
+  return `/${path.map((part) => escapePointerPart(String(part))).join("/")}`;
+}
+
+function safelyReadDataEntries(value: object): Array<[string, unknown]> | undefined {
+  try {
+    const prototype = Object.getPrototypeOf(value);
+    if (Array.isArray(value)) {
+      if (prototype !== Array.prototype) return undefined;
+      const keys = Reflect.ownKeys(value);
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
+      if (
+        lengthDescriptor === undefined ||
+        !("value" in lengthDescriptor) ||
+        !Number.isInteger(lengthDescriptor.value) ||
+        lengthDescriptor.value < 0 ||
+        keys.length !== lengthDescriptor.value + 1
+      ) return undefined;
+      const entries: Array<[string, unknown]> = [];
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
+          return undefined;
+        }
+        entries.push([String(index), descriptor.value]);
+      }
+      return entries;
+    }
+    if (prototype !== Object.prototype && prototype !== null) return undefined;
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => typeof key !== "string")) return undefined;
+    const entries: Array<[string, unknown]> = [];
+    for (const key of (keys as string[]).sort()) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
+        return undefined;
+      }
+      entries.push([key, descriptor.value]);
+    }
+    return entries;
+  } catch {
+    // allow-silent-fallback: descriptor walker treats any inspection fault as unsafe plain data
+    return undefined;
+  }
+}
+
+function projectedTextCandidate(
+  entries: Array<[string, unknown]>,
+  currentPath: readonly (string | number)[],
+  machineOnlyPaths: Readonly<Record<string, true>>,
+): boolean {
+  const keys = new Set(entries.map(([key]) => key));
+  if (!keys.has("text")) return false;
+  const hasProjectionMetadata = [
+    "sourceSpanIds",
+    "projectionPolicyHash",
+    "targetAudience",
+    "derivationId",
+  ].some((key) => keys.has(key));
+  return hasProjectionMetadata || machineOnlyPaths[pointer([...currentPath, "text"])] !== true;
+}
+
+/** Recursively audits unknown final payloads without invoking accessors or repairing text. */
+export function auditModelVisibleLeavesV0(
+  payload: unknown,
+  optionsCandidate: unknown,
+): ModelVisibleLeafAuditResultV0 {
+  try {
+    if (!isSafePlainDataTree(optionsCandidate, false)) {
+      return {
+        valid: false,
+        issues: [{
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: ["options"],
+          message: "Model-visible audit options must be finite, acyclic plain data",
+        }],
+      };
+    }
+    const options = ModelVisibleLeafAuditOptionsV0Schema.safeParse(optionsCandidate);
+    if (!options.success) {
+      return {
+        valid: false,
+        issues: options.error.issues.map((issue) => ({
+          ...mapProjectionZodIssue(issue),
+          path: ["options", ...issue.path.map((part) => typeof part === "number" ? part : String(part))],
+        })).sort(issueSort),
+      };
+    }
+    type Frame = { value: unknown; path: Array<string | number>; depth: number; exit?: object };
+    const stack: Frame[] = [{ value: payload, path: [], depth: 0 }];
+    const active = new Set<object>();
+    const issues: ProjectionPerimeterIssueV0[] = [];
+    let nodes = 0;
+    while (stack.length > 0) {
+      const frame = stack.pop()!;
+      if (frame.exit !== undefined) {
+        active.delete(frame.exit);
+        continue;
+      }
+      const currentPointer = pointer(frame.path);
+      if (typeof frame.value === "string") {
+        if (options.data.machineOnlyPaths[currentPointer] === true) continue;
+        issues.push({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: frame.path,
+          message: "Model-visible string leaf must be an audience-bound ProjectedText",
+        });
+        continue;
+      }
+      if (
+        frame.value === null ||
+        typeof frame.value === "boolean" ||
+        (typeof frame.value === "number" && Number.isFinite(frame.value))
+      ) continue;
+      if (typeof frame.value !== "object") {
+        issues.push({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: frame.path,
+          message: "Model-visible payload must contain only finite JSON-like data",
+        });
+        continue;
+      }
+      nodes += 1;
+      if (nodes > MODEL_VISIBLE_AUDIT_MAX_NODES || frame.depth > MODEL_VISIBLE_AUDIT_MAX_DEPTH) {
+        issues.push({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: frame.path,
+          message: "Model-visible payload exceeds deterministic audit bounds",
+        });
+        break;
+      }
+      if (active.has(frame.value)) {
+        issues.push({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: frame.path,
+          message: "Model-visible payload must be acyclic",
+        });
+        continue;
+      }
+      const entries = safelyReadDataEntries(frame.value);
+      if (entries === undefined) {
+        issues.push({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: frame.path,
+          message: "Model-visible payload must contain only strict plain data",
+        });
+        continue;
+      }
+      if (
+        !Array.isArray(frame.value) &&
+        projectedTextCandidate(
+          entries,
+          frame.path,
+          options.data.machineOnlyPaths,
+        )
+      ) {
+        const record = Object.fromEntries(entries);
+        const schema = createProjectedTextSchema(options.data.targetAudience);
+        const parsed = schema.safeParse(record);
+        if (!parsed.success) {
+          for (const issue of parsed.error.issues) {
+            issues.push({
+              code: "PROJECTION_PERIMETER_VIOLATION",
+              path: [
+                ...frame.path,
+                ...issue.path.map((part) => typeof part === "number" ? part : String(part)),
+              ],
+              message: issue.message || "Invalid ProjectedText",
+            });
+          }
+        } else if (parsed.data.projectionPolicyHash !== options.data.projectionPolicyHash) {
+          issues.push({
+            code: "PROJECTION_PERIMETER_VIOLATION",
+            path: [...frame.path, "projectionPolicyHash"],
+            message: "ProjectedText policy hash does not match the audited payload policy",
+          });
+        } else {
+          const registeredDerivations = new Set(options.data.registeredDerivationIds);
+          if (!registeredDerivations.has(parsed.data.derivationId)) {
+            issues.push({
+              code: "PROJECTION_PERIMETER_VIOLATION",
+              path: [...frame.path, "derivationId"],
+              message: "ProjectedText derivationId is not registered",
+            });
+          }
+          const registeredSpans = new Set(options.data.registeredSourceSpanIds);
+          parsed.data.sourceSpanIds.forEach((spanId, index) => {
+            if (!registeredSpans.has(spanId)) {
+              issues.push({
+                code: "PROJECTION_PERIMETER_VIOLATION",
+                path: [...frame.path, "sourceSpanIds", index],
+                message: "ProjectedText source span is not registered",
+              });
+            }
+          });
+        }
+        continue;
+      }
+      active.add(frame.value);
+      stack.push({ value: null, path: frame.path, depth: frame.depth, exit: frame.value });
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const [key, value] = entries[index]!;
+        stack.push({
+          value,
+          path: [...frame.path, Array.isArray(frame.value) ? Number(key) : key],
+          depth: frame.depth + 1,
+        });
+      }
+    }
+    issues.sort(issueSort);
+    return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues };
+  } catch {
+    // allow-silent-fallback: public audit converts inspection faults to a deterministic fail-closed issue
+    return {
+      valid: false,
+      issues: [{
+        code: "PROJECTION_PERIMETER_VIOLATION",
+        path: [],
+        message: "Model-visible perimeter audit could not safely inspect the input",
+      }],
+    };
+  }
+}
