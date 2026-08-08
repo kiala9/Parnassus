@@ -25,7 +25,7 @@ const readTool = (state: 'running' | 'done', summary = 'readChapter · 第 12 �
   readonly: true,
 })
 
-const plannerRunning = (): ChainSegment => ({
+const plannerRunning = (): Extract<ChainSegment, { kind: 'toolCall' }> => ({
   kind: 'toolCall',
   toolCallId: 'p1',
   agent: 'planner',
@@ -35,6 +35,16 @@ const plannerRunning = (): ChainSegment => ({
   items: [
     { label: '第 2 章 细纲', state: 'doing' },
     { label: '第 3 章 细纲', state: 'pending' },
+  ],
+})
+
+const plannerDone = (): ChainSegment => ({
+  ...plannerRunning(),
+  state: 'done',
+  resultText: '{"staged":[2,3],"failed":[]}',
+  items: [
+    { label: '第 2 章 细纲', state: 'done', chapter: 2, runId: 'planrun-2-a' },
+    { label: '第 3 章 细纲', state: 'done', chapter: 3, runId: 'planrun-3-b' },
   ],
 })
 
@@ -121,6 +131,17 @@ describe('MessageChain — accordion state machine', () => {
     expect(chain?.getAttribute('data-open')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: /已思考/ }))
     expect(chain?.getAttribute('data-open')).toBe('true')
+  })
+
+  it('exposes a persisted planner result by default and still allows manual collapse', () => {
+    const { container } = render(
+      <MessageChain segments={[thinking('推理'), plannerDone()]} isPending={false} hasTextContent />,
+    )
+    const chain = container.querySelector('.chain')
+    expect(chain?.getAttribute('data-open')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: /已思考 · 已调用工具/ }))
+    expect(chain?.getAttribute('data-open')).toBe('false')
   })
 
   it('a pending consent (non-readonly toolCall) FORCES expanded even after text arrived', () => {

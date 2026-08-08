@@ -4266,6 +4266,20 @@ function withRequestedSynopsisLane(
   return requested ? { ...sidecar, synopsisLane: requested } : sidecar
 }
 
+function stagedPlanTranscriptText(staged: StagedOutline): string {
+  return [
+    '---',
+    `chapter: ${staged.chapter}`,
+    `goal: ${JSON.stringify(staged.goal)}`,
+    `isGoldenOpening: ${staged.isGoldenOpening}`,
+    ...(staged.chapterTag ? [`chapterTag: ${staged.chapterTag}`] : []),
+    `threadRefs: ${JSON.stringify(staged.threadRefs)}`,
+    '---',
+    '',
+    staged.memo,
+  ].join('\n')
+}
+
 function preserveSidecarAcceptanceProvenance(
   previous: WorkingSidecar | null,
   next: WorkingSidecar,
@@ -7151,9 +7165,20 @@ export async function runFullChapter(
               threadRefs: staged.threadRefs,
               wordBudget: staged.wordBudget,
             },
-            rawResponse: staged.memo,
+            rawResponse: stagedPlanTranscriptText(staged),
           } as PlannerOutput)
       : ({ body: resume?.products.memo ?? '' } as PlannerOutput)
+    if (staged && !runPlanning) {
+      // skipPlanning advances the state machine without an agent stream. Mirror
+      // the already-approved plan into the run archive/event plane so the
+      // Transcript planning board is populated instead of blank.
+      activeRecorder?.record({
+        stage: 'planning',
+        agent: 'planner',
+        kind: 'text',
+        delta: plannerOutput.rawResponse,
+      })
+    }
     if (runPlanning || staged) {
       recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
     }

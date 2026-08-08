@@ -203,10 +203,17 @@ export function MessageChain({
   // Automation: expanded while streaming AND no text content yet; collapse
   // once the first text arrives. A manual toggle wins over automation. A
   // pending consent (non-readonly toolCall awaiting the user) FORCES the
-  // chain open — the consent gate must stay visible and interactive.
+  // chain open — the consent gate must stay visible and interactive. A
+  // completed PlannerFilmCard defaults open as well: it is a durable result,
+  // not disposable tool noise. Manual collapse still wins after first render.
   const consentPending = toolSegs.some((s) => s.state === 'pending' && !s.readonly)
+  const hasCompletedPlannerResult = toolSegs.some((s) =>
+    s.agent === 'planner'
+    && s.state === 'done'
+    && !s.resultText?.startsWith('ERROR'),
+  )
   const autoOpen = isPending && !hasTextContent
-  const open = consentPending ? true : manualOpen ?? autoOpen
+  const open = consentPending ? true : manualOpen ?? (autoOpen || hasCompletedPlannerResult)
 
   // ── Accordion chrome wording ──────────────────────────────────────────
   const last = segments[segments.length - 1]

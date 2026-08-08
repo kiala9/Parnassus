@@ -1577,7 +1577,7 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     const outlineHandlers = {
       load: vi.fn(async () => outlineDoc),
       getLoadedDoc: vi.fn(() => outlineDoc),
-      persistBridgeUpdate: vi.fn(async () => {}),
+      persistBridgeUpdate: vi.fn(async (_bookId: string, _doc: OutlineDocument) => {}),
     }
 
     const result = await dispatchStandalone(
@@ -1591,13 +1591,25 @@ describe('dispatchStandalone planner wiring (C3 v2)', () => {
     )
 
     expect(result.ok).toBe(true)
-    expect(setOutlineDocument).toHaveBeenCalledTimes(1)
-    expect(setOutlineDocument).toHaveBeenCalledWith(outlineDoc)
+    expect(setOutlineDocument).toHaveBeenCalledTimes(2)
+    expect(setOutlineDocument).toHaveBeenNthCalledWith(1, outlineDoc)
     const dispatchArg = planSpy.mock.calls[0]?.[0] as
       | { input: { recentSummaries?: string } }
       | undefined
     expect(dispatchArg?.input.recentSummaries).toContain('第4章：outline canonical event')
     expect(dispatchArg?.input.recentSummaries).not.toContain('legacy stale event')
+    expect(outlineHandlers.persistBridgeUpdate).toHaveBeenCalledTimes(1)
+    const persisted = outlineHandlers.persistBridgeUpdate.mock.calls[0]?.[1]
+    const chapter = Object.values(persisted!.nodes).find((node) => node.pipelineChapter === 5)
+    expect(chapter).toMatchObject({ title: '第5章', contentStatus: 'planned' })
+    const activePlan = chapter?.activePlanId ? persisted!.plans[chapter.activePlanId] : undefined
+    expect(activePlan).toMatchObject({
+      source: 'planner',
+      status: 'approved',
+      goal: 'g',
+      memo: '## 当前任务\n推进。',
+    })
+    expect(activePlan?.derivedFromNodeVersion).toBe(chapter?.version)
   })
 
   it('real Pipeline keeps outline summary after enrich strips caller recentSummaries', async () => {

@@ -5340,7 +5340,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         chapterTag: 'opening',
         threadRefs: ['h1'],
       },
-      rawResponse: 'STAGED',
+      rawResponse: expect.stringContaining('goal: "staged goal"'),
     })
     expect(writerInputSeen.memo).toBe('STAGED')
     const planCheckpoint = store.readCheckpoints(runId).find((c) => c.productKind === 'plan')
@@ -5348,6 +5348,15 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(store.readCheckpointProduct(runId, planCheckpoint!.productRef)).toMatchObject({
       body: 'STAGED',
     })
+    const archivedPlanText = store.readEvents(runId)
+      .map((event) => (
+        event.type === 'delta' && event.stage === 'planning' && event.kind === 'text'
+          ? event.text
+          : ''
+      ))
+      .join('')
+    expect(archivedPlanText).toContain('goal: "staged goal"')
+    expect(archivedPlanText).toContain('STAGED')
     expect(findBroadcastPayload('event:staged-outline-claimed')).toMatchObject({
       runId,
       chapter: 12,

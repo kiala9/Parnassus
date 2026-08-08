@@ -2089,6 +2089,9 @@ export type IpcChannel = keyof IpcRequest
 
 export interface RendererEvents {
   'event:bookshelf-updated': undefined
+  /** Canonical Outline V2 document changed outside direct outline IPC (for
+   * example, a Composer planner tool completed and persisted a plan). */
+  'outline:changed': OutlineDocument
   // existing
   'event:muses': MusesEvent
   'event:log': LogLine

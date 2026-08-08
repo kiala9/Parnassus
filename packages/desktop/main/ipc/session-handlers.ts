@@ -17,10 +17,16 @@ import {
   buildPlannerInput,
   buildDecisionDelta,
   buildTasteDelta,
+  addPlan,
+  convertPlannerOutputToPlan,
+  createNode,
+  findByPipelineChapter,
   foldUsageEvents,
   genId,
   parseChapterRange,
   seedDefaultTasteRules,
+  setActivePlan,
+  setPlanDerivedVersion,
   type ExecuteAuthorCodexTransactionResult,
   type RecordClueArgs,
   type RecordDecisionArgs,
@@ -4247,6 +4253,106 @@ function buildStagedOutlineDelta(
   }
 }
 
+function plannerChapterInsertTarget(
+  doc: OutlineDocument,
+  chapter: number,
+): { parentId: string; position?: number } {
+  const parentByChild = new Map<string, { parentId: string; index: number }>()
+  for (const parent of Object.values(doc.nodes)) {
+    parent.children.forEach((childId, index) => {
+      parentByChild.set(childId, { parentId: parent.id, index })
+    })
+  }
+
+  const chapters = Object.values(doc.nodes)
+    .filter((node) => node.type === 'chapter' && node.pipelineChapter !== undefined)
+    .sort((left, right) => left.pipelineChapter! - right.pipelineChapter!)
+  const previous = chapters.filter((node) => node.pipelineChapter! < chapter).at(-1)
+  if (previous) {
+    const parent = parentByChild.get(previous.id)
+    if (parent) return { parentId: parent.parentId, position: parent.index + 1 }
+  }
+  const next = chapters.find((node) => node.pipelineChapter! > chapter)
+  if (next) {
+    const parent = parentByChild.get(next.id)
+    if (parent) return { parentId: parent.parentId, position: parent.index }
+  }
+
+  const root = doc.nodes[doc.rootId]
+  if (!root) throw new Error(`outline root not found: ${doc.rootId}`)
+  const firstVolumeId = root.children.find((childId) => doc.nodes[childId]?.type === 'volume')
+  return { parentId: firstVolumeId ?? doc.rootId }
+}
+
+/**
+ * Composer's planner tool and Outline Workshop must share one canonical plan.
+ * The legacy runtime stagedOutlines lane remains a compatibility mirror for the
+ * pipeline, but this Outline V2 mutation is what makes the result durable and
+ * immediately visible in the workshop.
+ */
+function appendPlannerOutputToOutline(
+  doc: OutlineDocument,
+  chapter: number,
+  staged: StagedOutline,
+): OutlineDocument {
+  let updated = doc
+  let node = findByPipelineChapter(updated, chapter)
+  if (!node) {
+    const target = plannerChapterInsertTarget(updated, chapter)
+    updated = createNode(
+      updated,
+      target.parentId,
+      {
+        type: 'chapter',
+        version: 0,
+        title: `第${chapter}章`,
+        synopsis: {
+          synopsisTemplate: 'chapter-default',
+          summary: staged.goal,
+          beats: [],
+          constraints: { mustInclude: [], mustAvoid: [] },
+          reviewState: 'ai_draft',
+        },
+        contentStatus: 'planned',
+        provenance: { source: 'outliner' },
+        children: [],
+        pipelineChapter: chapter,
+        wordCount: 0,
+      },
+      target.position,
+    )
+    node = findByPipelineChapter(updated, chapter)
+  }
+  if (!node) throw new Error(`failed to create outline chapter ${chapter}`)
+
+  const beforePlanIds = new Set(Object.keys(updated.plans))
+  const planInput = convertPlannerOutputToPlan(
+    {
+      body: staged.memo,
+      rawResponse: staged.memo,
+      frontmatter: {
+        chapter,
+        goal: staged.goal,
+        isGoldenOpening: staged.isGoldenOpening,
+        threadRefs: staged.threadRefs,
+        ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
+        ...(staged.wordBudget ? { wordBudget: staged.wordBudget } : {}),
+      },
+    },
+    node.id,
+    node.version,
+    {
+      ...(staged.brief ? { brief: staged.brief } : {}),
+      createdAtChapter: staged.stagedAtChapter,
+    },
+  )
+  updated = addPlan(updated, node.id, planInput)
+  const planId = Object.keys(updated.plans).find((candidate) => !beforePlanIds.has(candidate))
+  if (!planId) throw new Error(`failed to append outline plan for chapter ${chapter}`)
+  updated = setActivePlan(updated, node.id, planId)
+  return setPlanDerivedVersion(updated, planId, updated.nodes[node.id]!.version)
+}
+
 function summarizePlannerFailures(failed: readonly PlannerFailure[]): string {
   if (failed.length === 0) return 'aborted'
   return failed.map((f) => `第 ${f.chapter} 章失败：${f.error}`).join('; ')
@@ -4300,7 +4406,7 @@ export async function dispatchStandalone(
   onProgress?: (items: ToolCallChecklistItem[]) => void,
   outlineHandlers?: PipelineOutlineBridge,
   authorContext?: AuthorToolCallContext,
-  broadcast?: CodexChangedBroadcast,
+  broadcast?: SessionHandlersDeps['broadcast'],
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   if (agent === 'recordDecision') {
     return executeDecision(bookManager, input, sessionId)
@@ -4412,7 +4518,7 @@ export async function dispatchStandalone(
       const previews: string[] = []
       const stagedOutlines: StagedOutline[] = []
       const outlineBookId = book.summary.bookId ?? bookId
-      const outlineDocument = outlineHandlers
+      let outlineDocument = outlineHandlers
         ? await loadOutlineBridgeDocument(outlineHandlers, outlineBookId, 'session-plan')
         : undefined
       // Real Pipeline.dispatchStandalone(planner) strips caller recentSummaries
@@ -4470,7 +4576,29 @@ export async function dispatchStandalone(
             signal,
           })) as PlannerOutputLike
           const delta = buildStagedOutlineDelta(state, chapter, out, brief)
-          stagedOutlines.push(...(delta.stagedOutlineOps?.upsert ?? []))
+          const stagedOutline = delta.stagedOutlineOps?.upsert[0]
+          if (!stagedOutline) throw new Error(`planner produced no staged outline for chapter ${chapter}`)
+
+          if (outlineHandlers) {
+            const loaded = outlineHandlers.getLoadedDoc(outlineBookId)
+            const base = loaded && (!outlineDocument || loaded.version >= outlineDocument.version)
+              ? loaded
+              : outlineDocument ?? await outlineHandlers.load(outlineBookId)
+            const persisted = appendPlannerOutputToOutline(base, chapter, stagedOutline)
+            await outlineHandlers.persistBridgeUpdate(outlineBookId, persisted)
+            outlineDocument = persisted
+            pipeline.setOutlineDocument?.(persisted)
+            // persistBridgeUpdate has no originating WebContents on a Composer
+            // turn, so publish the canonical document explicitly to refresh an
+            // already-open Outline Workshop.
+            try {
+              broadcast?.('outline:changed', persisted)
+            } catch (error) {
+              console.warn('[session-plan] outline changed broadcast failed:', error)
+            }
+          }
+
+          stagedOutlines.push(stagedOutline)
           staged.push(chapter)
           previews.push(`第 ${chapter} 章：${plannerGoal(out)}`)
           // Record a transcript-viewable planning run + link it on the item.
@@ -4505,16 +4633,25 @@ export async function dispatchStandalone(
 
       if (stagedOutlines.length > 0) {
         const state = pipeline.runtimeState()
-        pipeline.applyStagedOutlineDelta({
-          chapter: state.worldClock.currentChapter,
-          summaryAppends: [],
-          summaryConsolidations: [],
-          notes: [],
-          stagedOutlineOps: {
-            upsert: stagedOutlines,
-            setStatus: [],
-          },
-        })
+        try {
+          pipeline.applyStagedOutlineDelta({
+            chapter: state.worldClock.currentChapter,
+            summaryAppends: [],
+            summaryConsolidations: [],
+            notes: [],
+            stagedOutlineOps: {
+              upsert: stagedOutlines,
+              setStatus: [],
+            },
+          })
+        } catch (error) {
+          // Outline V2 is canonical when the bridge is present; the pipeline can
+          // discover that persisted active plan on launch. Do not turn a durable
+          // successful plan into a failed card merely because the legacy runtime
+          // compatibility mirror rejected its delta.
+          if (!outlineHandlers) throw error
+          console.warn('[session-plan] runtime staged outline mirror failed:', error)
+        }
       }
 
       const result = { staged, failed, preview: previews.join('\n') }
