@@ -33,6 +33,14 @@ import {
   emptyRuntimeState,
   partitionIssues,
   hasBlockingIssues,
+  JsonValueSchema,
+  BeatContractV0Schema,
+  FactAtomSchema,
+  RuleExprSchema,
+  DisclosurePolicyV0Schema,
+  CharacterKnowledgeV0Schema,
+  AuthorAccessV0Schema,
+  validateM1AuthorityCoverage,
 } from "./index.js";
 import {
   ProposalLifecycleEventSchema,
@@ -42,6 +50,19 @@ import {
 describe("MUSES_CONTRACTS_VERSION", () => {
   it("is exported", () => {
     expect(MUSES_CONTRACTS_VERSION).toBe("0.0.1");
+  });
+});
+
+describe("Milestone 1 contract exports", () => {
+  it("exports primitive, canonical, authority schemas and the coverage validator", () => {
+    expect(JsonValueSchema).toBeDefined();
+    expect(BeatContractV0Schema).toBeDefined();
+    expect(FactAtomSchema).toBeDefined();
+    expect(RuleExprSchema).toBeDefined();
+    expect(DisclosurePolicyV0Schema).toBeDefined();
+    expect(CharacterKnowledgeV0Schema).toBeDefined();
+    expect(AuthorAccessV0Schema).toBeDefined();
+    expect(validateM1AuthorityCoverage).toBeTypeOf("function");
   });
 });
 
