@@ -498,17 +498,13 @@ function verifyStoreCasOutcome(
     return fail("INCOMPLETE_CONTEXT_CONTRACT", "Agent bundle store returned an invalid CAS outcome");
   }
   const current = verifiedAgentBundleBlob(cloned.current);
-  if (current.bundleHash !== expectedBlob.bundleHash) {
-    fail("CONTRACT_EDGE_MISMATCH", "Agent bundle CAS outcome is keyed by a different hash");
+  const exactContent = canonicalInput(current, "agent bundle CAS current content") ===
+    canonicalInput(expectedBlob, "agent bundle CAS expected content");
+  if (exactContent) {
+    const status = cloned.status === "APPLIED" ? "APPLIED" : "IDEMPOTENT";
+    return deepFreeze({ status, current }) as AgentBundleStoreCasOutcome;
   }
-  if (
-    cloned.status !== "CONFLICT" &&
-    canonicalInput(current.payload, "agent bundle CAS current payload") !==
-      canonicalInput(expectedBlob.payload, "agent bundle CAS expected payload")
-  ) {
-    return deepFreeze({ status: "CONFLICT", current });
-  }
-  return deepFreeze({ status: cloned.status, current }) as AgentBundleStoreCasOutcome;
+  return deepFreeze({ status: "CONFLICT", current });
 }
 
 /** Runtime boundary that re-verifies every persisted read and CAS outcome. */

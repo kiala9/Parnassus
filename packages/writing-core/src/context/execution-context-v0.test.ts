@@ -50,12 +50,12 @@ function bundleText(value: string): ProjectedText<"PROSE_GENERATOR"> {
   };
 }
 
-function bundleContext(): ProseGeneratorContextPayload {
+function bundleContext(objective = "完成场景"): ProseGeneratorContextPayload {
   return {
     schemaVersion: "m1-v0",
     projectionPolicyHash: hash("bundle-policy"),
     chapter: {
-      writerObjective: bundleText("完成场景"),
+      writerObjective: bundleText(objective),
       writerBeats: [],
       narrativeFunctions: [],
       focalization: { mode: "SINGLE", scopeIds: [], instruction: bundleText("限制视角") },
@@ -99,7 +99,7 @@ function bundleSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
   });
 }
 
-function bundleFixture(execution = "bundle-execution") {
+function bundleFixture(execution = "bundle-execution", objective = "完成场景") {
   const key = { targetAgent: "WRITER" as const, executionContextId: hash(execution) };
   const authority = { targetAgent: "WRITER" as const };
   const snapshot = bundleSnapshot();
@@ -107,7 +107,7 @@ function bundleFixture(execution = "bundle-execution") {
   const envelope = buildAgentBundleEnvelopeV0(
     "bundle-store",
     key,
-    { targetAgent: "WRITER", payload: bundleContext() },
+    { targetAgent: "WRITER", payload: bundleContext(objective) },
     snapshot,
     authority,
     tokenAuthorityHash,
@@ -586,6 +586,42 @@ describe("execution CAS interfaces", () => {
       state: "PRESENT",
       blob: second.blob,
     });
+  });
+
+  it("normalizes the complete backend CAS status/content matrix", () => {
+    const submitted = bundleFixture("matrix-submitted").blob;
+    const divergent = bundleFixture("matrix-divergent", "不同场景").blob;
+    const forged = clone(submitted);
+    forged.payload.payload.chapter.writerObjective.text = "伪造内容";
+    const statuses = ["APPLIED", "IDEMPOTENT", "CONFLICT"] as const;
+
+    for (const backendStatus of statuses) {
+      const sameStore = new AgentBundleStoreBoundaryV0({
+        read: () => ({ state: "ABSENT" }),
+        compareAndSetAbsent: () => ({ status: backendStatus, current: clone(submitted) }),
+      });
+      expect(sameStore.compareAndSetAbsent(submitted).status).toBe(
+        backendStatus === "APPLIED" ? "APPLIED" : "IDEMPOTENT",
+      );
+
+      const divergentStore = new AgentBundleStoreBoundaryV0({
+        read: () => ({ state: "ABSENT" }),
+        compareAndSetAbsent: () => ({ status: backendStatus, current: clone(divergent) }),
+      });
+      expect(divergentStore.compareAndSetAbsent(submitted)).toEqual({
+        status: "CONFLICT",
+        current: divergent,
+      });
+
+      const forgedStore = new AgentBundleStoreBoundaryV0({
+        read: () => ({ state: "ABSENT" }),
+        compareAndSetAbsent: () => ({ status: backendStatus, current: clone(forged) }),
+      });
+      expectCode(
+        () => forgedStore.compareAndSetAbsent(submitted),
+        "CONTEXT_HASH_MISMATCH",
+      );
+    }
   });
 
   it("represents only ABSENT to PENDING to exact READY CAS transitions", () => {
