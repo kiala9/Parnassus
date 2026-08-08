@@ -43,3 +43,4 @@ export * from "./writer-context-contract.js";
 export * from "./phase1-guardrail.js";
 export * from "./milestone1-context-contract.js";
 export * from "./milestone1-projection-perimeter.js";
+export * from "./milestone1-agent-bundle.js";
