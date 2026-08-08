@@ -1,11 +1,9 @@
 import { z } from "zod";
 
 import {
-  CanonicalAtomRefSchema,
   RuleSubjectKindSchema,
   SurfacePolicySchema,
   UsageRequirementSchema,
-  ValidationCoverageV0Schema,
   type CanonicalAtomRef,
   type RuleSubjectKind,
   type SurfacePolicy,
@@ -14,8 +12,20 @@ import {
 } from "./milestone1-context-contract.js";
 import { Sha256Schema } from "./writer-context-contract.js";
 
-const NonBlankStringSchema = z.string().trim().min(1);
+const NonBlankStringSchema = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0 && value === value.trim(), {
+    message: "Expected a nonblank string without surrounding whitespace",
+  });
+const ModelVisibleTextSchema = z.string().refine((value) => value.trim().length > 0, {
+  message: "Expected nonblank model-visible text",
+});
 const NonnegativeIntegerSchema = z.number().int().nonnegative();
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 function duplicateIndexes(values: readonly string[]): number[] {
   const seen = new Set<string>();
@@ -59,7 +69,7 @@ export interface ProjectedText<A extends ProjectionAudience = ProjectionAudience
 export function createProjectedTextSchema<A extends ProjectionAudience>(audience: A) {
   return z
     .object({
-      text: NonBlankStringSchema,
+      text: ModelVisibleTextSchema,
       sourceSpanIds: uniqueNonemptyTupleSchema("sourceSpanIds must be unique"),
       projectionPolicyHash: Sha256Schema,
       targetAudience: z.literal(audience),
@@ -155,6 +165,24 @@ export const WriterViewSchema = z.enum([
 ]);
 export type WriterView = z.infer<typeof WriterViewSchema>;
 
+const ProjectionCanonicalAtomRefSchema: z.ZodType<CanonicalAtomRef> =
+  z.discriminatedUnion("kind", [
+    z
+      .object({
+        kind: z.literal("FACT"),
+        factId: NonBlankStringSchema,
+        revision: NonnegativeIntegerSchema,
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("RULE"),
+        ruleId: NonBlankStringSchema,
+        revision: NonnegativeIntegerSchema,
+      })
+      .strict(),
+  ]);
+
 export interface AgentConstraintProjection<
   A extends ProjectionAudience = ProjectionAudience,
 > {
@@ -208,7 +236,7 @@ export function createAgentConstraintProjectionSchema<
   const knowledge = createKnowledgeProjectionSchema(audience);
   return z
     .object({
-      atomRef: CanonicalAtomRefSchema,
+      atomRef: ProjectionCanonicalAtomRefSchema,
       entityId: NonBlankStringSchema.optional(),
       projectionAudience: z.literal(audience),
       usage: UsageRequirementSchema,
@@ -316,6 +344,25 @@ export function createAgentConstraintProjectionSchema<
           });
         }
       }
+      const knowledgeScopes = new Set<string>();
+      projection.knowledgeByScope.forEach((knowledge, knowledgeIndex) => {
+        knowledge.beatIds.forEach((beatId, beatIndex) => {
+          const key = JSON.stringify([
+            knowledge.focalizerId,
+            beatId,
+            knowledge.atStoryEventId,
+          ]);
+          if (knowledgeScopes.has(key)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: "Knowledge scopes must not overlap for one focalizer/beat/event",
+              path: ["knowledgeByScope", knowledgeIndex, "beatIds", beatIndex],
+              params: { contractCode: "AMBIGUOUS_KNOWLEDGE" },
+            });
+          }
+          knowledgeScopes.add(key);
+        });
+      });
       const hashes = new Set(projectedTextLeaves(projection).map((leaf) => leaf.projectionPolicyHash));
       if (hashes.size !== 1) {
         ctx.addIssue({
@@ -349,7 +396,19 @@ export const SafeHintV0Schema = z
     modelText: ProseGeneratorProjectedTextSchema,
     forbiddenClaims: z.array(ProseGeneratorProjectedTextSchema),
   })
-  .strict();
+  .strict()
+  .superRefine((hint, ctx) => {
+    hint.forbiddenClaims.forEach((claim, index) => {
+      if (claim.projectionPolicyHash !== hint.modelText.projectionPolicyHash) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "SafeHint model text and forbidden claims must use one policy hash",
+          path: ["forbiddenClaims", index, "projectionPolicyHash"],
+          params: { contractCode: "PROJECTION_PERIMETER_VIOLATION" },
+        });
+      }
+    });
+  });
 export type SafeHintV0 = z.infer<typeof SafeHintV0Schema>;
 export const SafeHintSchema = SafeHintV0Schema;
 export type SafeHint = SafeHintV0;
@@ -359,6 +418,7 @@ export const ProjectionPerimeterErrorCodeSchema = z.enum([
   "UNSUPPORTED_CANON_CONSTRAINT",
   "UNSUPPORTED_PROJECTION",
   "PROJECTION_PERIMETER_VIOLATION",
+  "AMBIGUOUS_KNOWLEDGE",
 ]);
 export type ProjectionPerimeterErrorCode = z.infer<
   typeof ProjectionPerimeterErrorCodeSchema
@@ -390,9 +450,10 @@ export function validateAgentConstraintProjectionV0(
         }],
       };
     }
-    const entries = candidate !== null && typeof candidate === "object"
+    const entryResult = candidate !== null && typeof candidate === "object"
       ? safelyReadDataEntries(candidate)
       : undefined;
+    const entries = Array.isArray(entryResult) ? entryResult : undefined;
     const audience = entries === undefined
       ? undefined
       : entries.find(([key]) => key === "projectionAudience")?.[1];
@@ -488,7 +549,7 @@ function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record)
-    .sort()
+    .sort(compareCodeUnits)
     .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
     .join(",")}}`;
 }
@@ -499,7 +560,7 @@ function projectionComparable(projection: AgentConstraintProjection): unknown {
     if (Array.isArray(value)) return value.map(clone);
     const record = value as Record<string, unknown>;
     const result: Record<string, unknown> = {};
-    for (const key of Object.keys(record).sort()) {
+    for (const key of Object.keys(record).sort(compareCodeUnits)) {
       if (key === "sourceSpanIds" || key === "usage") continue;
       result[key] = clone(record[key]);
     }
@@ -523,7 +584,7 @@ function mergeProjectedTextSpans(
   for (let index = 0; index < left.length; index += 1) {
     left[index]!.sourceSpanIds = [
       ...new Set([...left[index]!.sourceSpanIds, ...right[index]!.sourceSpanIds]),
-    ].sort() as [string, ...string[]];
+    ].sort(compareCodeUnits) as [string, ...string[]];
   }
 }
 
@@ -541,10 +602,10 @@ function projectedTextSpansAreWithin(
 }
 
 function issueSort(left: ProjectionPerimeterIssueV0, right: ProjectionPerimeterIssueV0) {
-  const path = JSON.stringify(left.path).localeCompare(JSON.stringify(right.path));
+  const path = compareCodeUnits(JSON.stringify(left.path), JSON.stringify(right.path));
   if (path !== 0) return path;
-  const code = left.code.localeCompare(right.code);
-  return code !== 0 ? code : left.message.localeCompare(right.message);
+  const code = compareCodeUnits(left.code, right.code);
+  return code !== 0 ? code : compareCodeUnits(left.message, right.message);
 }
 
 function mapProjectionZodIssue(
@@ -588,6 +649,31 @@ export function aggregateEffectiveProjectionsV0(
         }],
       };
     }
+    if (Array.isArray(candidate)) {
+      const candidateEntries = safelyReadDataEntries(candidate);
+      if (Array.isArray(candidateEntries)) {
+        const projectionIssues: ProjectionPerimeterIssueV0[] = [];
+        candidateEntries.forEach(([candidateIndex, rawCandidate]) => {
+          if (rawCandidate === null || typeof rawCandidate !== "object") return;
+          const rawCandidateEntries = safelyReadDataEntries(rawCandidate);
+          if (!Array.isArray(rawCandidateEntries)) return;
+          const rawProjection = rawCandidateEntries.find(
+            ([key]) => key === "projection",
+          )?.[1];
+          if (rawProjection === undefined) return;
+          const projectionResult = validateAgentConstraintProjectionV0(rawProjection);
+          if (!projectionResult.valid) {
+            projectionIssues.push(...projectionResult.issues.map((issue) => ({
+              ...issue,
+              path: [Number(candidateIndex), "projection", ...issue.path],
+            })));
+          }
+        });
+        if (projectionIssues.length > 0) {
+          return { valid: false, issues: projectionIssues.sort(issueSort) };
+        }
+      }
+    }
     const parsed = z.array(ProjectionCandidateV0Schema).safeParse(candidate);
     if (!parsed.success) {
       return {
@@ -608,7 +694,7 @@ export function aggregateEffectiveProjectionsV0(
 
     const output: EffectiveProjectionV0[] = [];
     const issues: ProjectionPerimeterIssueV0[] = [];
-    for (const [key, group] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [key, group] of [...groups.entries()].sort(([a], [b]) => compareCodeUnits(a, b))) {
       const required = group.filter(
         ({ candidate: item }) => item.projection.usage !== "MAY_ENRICH",
       );
@@ -673,7 +759,7 @@ export function aggregateEffectiveProjectionsV0(
       if (issues.length === 0 || !issues.some((issue) => issue.message.includes(key))) {
         output.push({
           projectionKey: key,
-          provenanceIds: [...provenance].sort() as [string, ...string[]],
+          provenanceIds: [...provenance].sort(compareCodeUnits) as [string, ...string[]],
           projection: baseline,
         });
       }
@@ -730,9 +816,38 @@ export type ProjectionRegistrySnapshotV0 = z.infer<
   typeof ProjectionRegistrySnapshotV0Schema
 >;
 
+const StrictValidationCoverageV0Schema: z.ZodType<ValidationCoverageV0> = z
+  .object({
+    supportedPredicateSchemas: uniqueStringArraySchema(
+      "supportedPredicateSchemas must be unique",
+    ),
+    supportedRuleOperators: uniqueStringArraySchema(
+      "supportedRuleOperators must be unique",
+    ),
+    supportedRuleSubjectKinds: z.array(RuleSubjectKindSchema).superRefine(
+      (values, ctx) => {
+        for (const index of duplicateIndexes(values)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "supportedRuleSubjectKinds must be unique",
+            path: [index],
+          });
+        }
+      },
+    ),
+    supportedBindingSchemaVersions: uniqueStringArraySchema(
+      "supportedBindingSchemaVersions must be unique",
+    ),
+    supportedClaimTypes: uniqueStringArraySchema(
+      "supportedClaimTypes must be unique",
+    ),
+    validatorSetVersion: NonBlankStringSchema,
+  })
+  .strict();
+
 export const ProjectionRegistryCoverageInputV0Schema = z
   .object({
-    validationCoverage: ValidationCoverageV0Schema,
+    validationCoverage: StrictValidationCoverageV0Schema,
     requirements: ProjectionCoverageRequirementsV0Schema,
     registry: ProjectionRegistrySnapshotV0Schema,
   })
@@ -754,30 +869,24 @@ function isSafePlainDataTree(input: unknown, requireFrozen: boolean): boolean {
     while (stack.length > 0) {
       const frame = stack.pop()!;
       const value = frame.value;
-      if (value === null || typeof value !== "object") continue;
       if (frame.exit) {
-        active.delete(value);
+        active.delete(value as object);
         continue;
       }
+      nodes += 1;
+      if (nodes > MODEL_VISIBLE_AUDIT_MAX_NODES) return false;
+      if (value === null || typeof value !== "object") continue;
       if (active.has(value)) return false;
       active.add(value);
-      nodes += 1;
-      if (nodes > 50_000 || (requireFrozen && !Object.isFrozen(value))) return false;
-      const prototype = Object.getPrototypeOf(value);
-      if (
-        prototype !== Object.prototype &&
-        prototype !== null &&
-        prototype !== Array.prototype
-      ) return false;
+      if (requireFrozen && !Object.isFrozen(value)) return false;
+      const entryResult = safelyReadDataEntries(
+        value,
+        MODEL_VISIBLE_AUDIT_MAX_NODES - nodes,
+      );
+      if (!Array.isArray(entryResult)) return false;
       stack.push({ value, exit: true });
-      for (const key of Reflect.ownKeys(value)) {
-        if (Array.isArray(value) && key === "length") continue;
-        if (typeof key !== "string") return false;
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
-          return false;
-        }
-        stack.push({ value: descriptor.value, exit: false });
+      for (const [, child] of entryResult) {
+        stack.push({ value: child, exit: false });
       }
     }
     return true;
@@ -796,7 +905,7 @@ function coverageMissing(
   available: readonly string[],
 ): string[] {
   const availableSet = new Set(available);
-  return required.filter((value) => !availableSet.has(value)).sort();
+  return required.filter((value) => !availableSet.has(value)).sort(compareCodeUnits);
 }
 
 /** Checks a frozen declarative registry snapshot; it never reads a live registry. */
@@ -901,20 +1010,26 @@ function pointer(path: readonly (string | number)[]): string {
   return `/${path.map((part) => escapePointerPart(String(part))).join("/")}`;
 }
 
-function safelyReadDataEntries(value: object): Array<[string, unknown]> | undefined {
+const DATA_ENTRY_LIMIT = Symbol("DATA_ENTRY_LIMIT");
+
+function safelyReadDataEntries(
+  value: object,
+  maxEntries = Number.POSITIVE_INFINITY,
+): Array<[string, unknown]> | typeof DATA_ENTRY_LIMIT | undefined {
   try {
     const prototype = Object.getPrototypeOf(value);
     if (Array.isArray(value)) {
       if (prototype !== Array.prototype) return undefined;
-      const keys = Reflect.ownKeys(value);
       const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
       if (
         lengthDescriptor === undefined ||
         !("value" in lengthDescriptor) ||
         !Number.isInteger(lengthDescriptor.value) ||
-        lengthDescriptor.value < 0 ||
-        keys.length !== lengthDescriptor.value + 1
+        lengthDescriptor.value < 0
       ) return undefined;
+      if (lengthDescriptor.value > maxEntries) return DATA_ENTRY_LIMIT;
+      const keys = Reflect.ownKeys(value);
+      if (keys.length !== lengthDescriptor.value + 1) return undefined;
       const entries: Array<[string, unknown]> = [];
       for (let index = 0; index < lengthDescriptor.value; index += 1) {
         const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
@@ -927,9 +1042,10 @@ function safelyReadDataEntries(value: object): Array<[string, unknown]> | undefi
     }
     if (prototype !== Object.prototype && prototype !== null) return undefined;
     const keys = Reflect.ownKeys(value);
+    if (keys.length > maxEntries) return DATA_ENTRY_LIMIT;
     if (keys.some((key) => typeof key !== "string")) return undefined;
     const entries: Array<[string, unknown]> = [];
-    for (const key of (keys as string[]).sort()) {
+    for (const key of (keys as string[]).sort(compareCodeUnits)) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
         return undefined;
@@ -950,12 +1066,14 @@ function projectedTextCandidate(
 ): boolean {
   const keys = new Set(entries.map(([key]) => key));
   if (!keys.has("text")) return false;
+  const textValue = entries.find(([key]) => key === "text")?.[1];
   const hasProjectionMetadata = [
     "sourceSpanIds",
     "projectionPolicyHash",
     "targetAudience",
     "derivationId",
   ].some((key) => keys.has(key));
+  if (typeof textValue !== "string") return hasProjectionMetadata;
   return hasProjectionMetadata || machineOnlyPaths[pointer([...currentPath, "text"])] !== true;
 }
 
@@ -989,12 +1107,27 @@ export function auditModelVisibleLeavesV0(
     const stack: Frame[] = [{ value: payload, path: [], depth: 0 }];
     const active = new Set<object>();
     const issues: ProjectionPerimeterIssueV0[] = [];
-    let nodes = 0;
+    let visitedNodes = 0;
+    let scheduledNodes = 1;
     while (stack.length > 0) {
       const frame = stack.pop()!;
       if (frame.exit !== undefined) {
         active.delete(frame.exit);
         continue;
+      }
+      visitedNodes += 1;
+      if (
+        visitedNodes > MODEL_VISIBLE_AUDIT_MAX_NODES ||
+        frame.depth > MODEL_VISIBLE_AUDIT_MAX_DEPTH
+      ) {
+        return {
+          valid: false,
+          issues: [{
+            code: "PROJECTION_PERIMETER_VIOLATION",
+            path: frame.path,
+            message: "Model-visible payload exceeds deterministic audit bounds",
+          }],
+        };
       }
       const currentPointer = pointer(frame.path);
       if (typeof frame.value === "string") {
@@ -1019,15 +1152,6 @@ export function auditModelVisibleLeavesV0(
         });
         continue;
       }
-      nodes += 1;
-      if (nodes > MODEL_VISIBLE_AUDIT_MAX_NODES || frame.depth > MODEL_VISIBLE_AUDIT_MAX_DEPTH) {
-        issues.push({
-          code: "PROJECTION_PERIMETER_VIOLATION",
-          path: frame.path,
-          message: "Model-visible payload exceeds deterministic audit bounds",
-        });
-        break;
-      }
       if (active.has(frame.value)) {
         issues.push({
           code: "PROJECTION_PERIMETER_VIOLATION",
@@ -1036,8 +1160,21 @@ export function auditModelVisibleLeavesV0(
         });
         continue;
       }
-      const entries = safelyReadDataEntries(frame.value);
-      if (entries === undefined) {
+      const entryResult = safelyReadDataEntries(
+        frame.value,
+        MODEL_VISIBLE_AUDIT_MAX_NODES - scheduledNodes,
+      );
+      if (entryResult === DATA_ENTRY_LIMIT) {
+        return {
+          valid: false,
+          issues: [{
+            code: "PROJECTION_PERIMETER_VIOLATION",
+            path: frame.path,
+            message: "Model-visible payload exceeds deterministic audit bounds",
+          }],
+        };
+      }
+      if (entryResult === undefined) {
         issues.push({
           code: "PROJECTION_PERIMETER_VIOLATION",
           path: frame.path,
@@ -1045,6 +1182,8 @@ export function auditModelVisibleLeavesV0(
         });
         continue;
       }
+      const entries = entryResult;
+      scheduledNodes += entries.length;
       if (
         !Array.isArray(frame.value) &&
         projectedTextCandidate(
@@ -1054,6 +1193,14 @@ export function auditModelVisibleLeavesV0(
         )
       ) {
         const record = Object.fromEntries(entries);
+        if (!isSafePlainDataTree(record, false)) {
+          issues.push({
+            code: "PROJECTION_PERIMETER_VIOLATION",
+            path: frame.path,
+            message: "ProjectedText must contain only strict finite plain data",
+          });
+          continue;
+        }
         const schema = createProjectedTextSchema(options.data.targetAudience);
         const parsed = schema.safeParse(record);
         if (!parsed.success) {

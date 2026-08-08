@@ -121,6 +121,26 @@ describe("M1 projected-text contracts", () => {
     }
   });
 
+  it("preserves model-visible text bytes and never trims opaque identities", () => {
+    const paddedText = text("  七日追责\n", "PROSE_GENERATOR");
+    const parsed = ProjectedTextSchema.parse(paddedText);
+    expect(parsed.text).toBe("  七日追责\n");
+
+    for (const candidate of [
+      { ...text("七日", "PROSE_GENERATOR"), derivationId: " renderer-v1" },
+      { ...text("七日", "PROSE_GENERATOR"), derivationId: "renderer-v1 " },
+      { ...text("七日", "PROSE_GENERATOR"), sourceSpanIds: [" span-1"] },
+      { ...text("七日", "PROSE_GENERATOR"), sourceSpanIds: ["span-1 "] },
+    ]) {
+      expect(ProjectedTextSchema.safeParse(candidate).success).toBe(false);
+    }
+
+    const paddedAtom = projection("PROSE_GENERATOR", {
+      atomRef: { kind: "FACT", factId: " fact-1", revision: 2 },
+    });
+    expect(validateAgentConstraintProjectionV0(paddedAtom).valid).toBe(false);
+  });
+
   it("requires BELIEVES_FALSE projected values and omits them for other states", () => {
     const common = {
       focalizerId: "pov-1",
@@ -311,6 +331,64 @@ describe("AgentConstraintProjection invariants", () => {
     expect(ProseGeneratorAgentConstraintProjectionSchema.safeParse(wrongPolicy).success).toBe(false);
   });
 
+  it("rejects duplicate or contradictory overlapping knowledge scopes", () => {
+    const baseKnowledge = {
+      focalizerId: "pov-1",
+      beatIds: ["beat-1"] as [string],
+      atStoryEventId: "event-1",
+      state: "KNOWS" as const,
+    };
+    for (const second of [
+      { ...baseKnowledge },
+      { ...baseKnowledge, state: "UNKNOWN" as const },
+      { ...baseKnowledge, state: "BELIEVES_FALSE" as const, believedValue: text("错误认知", "PROSE_GENERATOR") },
+    ]) {
+      const result = validateAgentConstraintProjectionV0(projection("PROSE_GENERATOR", {
+        knowledgeByScope: [baseKnowledge, second],
+      }));
+      expect(result.valid).toBe(false);
+      if (!result.valid) {
+        expect(result.issues).toContainEqual(expect.objectContaining({
+          code: "AMBIGUOUS_KNOWLEDGE",
+          path: ["knowledgeByScope", 1, "beatIds", 0],
+        }));
+      }
+    }
+
+    expect(validateAgentConstraintProjectionV0(projection("PROSE_GENERATOR", {
+      knowledgeByScope: [
+        { ...baseKnowledge, focalizerId: "a@b", beatIds: ["c"] },
+        { ...baseKnowledge, focalizerId: "a", beatIds: ["b@c"] },
+      ],
+    })).valid).toBe(true);
+  });
+
+  it("rejects sparse or extra-property nested arrays before Zod can normalize them", () => {
+    const sparseProjection = projection("PROSE_GENERATOR");
+    const sparse: unknown[] = [];
+    sparse.length = 2;
+    sparse[1] = text("禁止披露", "PROSE_GENERATOR");
+    sparseProjection.forbiddenClaims = sparse as typeof sparseProjection.forbiddenClaims;
+
+    const extraProjection = projection("PROSE_GENERATOR");
+    const extra = [text("禁止披露", "PROSE_GENERATOR")] as ProjectedText<"PROSE_GENERATOR">[] & {
+      extra?: string;
+    };
+    extra.extra = "must-not-strip";
+    extraProjection.forbiddenClaims = extra;
+
+    for (const candidate of [sparseProjection, extraProjection]) {
+      const result = validateAgentConstraintProjectionV0(candidate);
+      expect(result.valid).toBe(false);
+      if (!result.valid) {
+        expect(result.issues).toEqual([expect.objectContaining({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: [],
+        })]);
+      }
+    }
+  });
+
   it("keeps SafeHintV0 prose-only, strict, and free of raw secret/body fields", () => {
     const hint = {
       hintId: "hint-1",
@@ -323,6 +401,13 @@ describe("AgentConstraintProjection invariants", () => {
     expect(SafeHintV0Schema.safeParse({ ...hint, modelText: text("x", "AUDITOR") }).success).toBe(false);
     expect(SafeHintV0Schema.safeParse({ ...hint, futureSecret: "炭九" }).success).toBe(false);
     expect(SafeHintV0Schema.safeParse({ ...hint, revision: -1 }).success).toBe(false);
+    expect(SafeHintV0Schema.safeParse({
+      ...hint,
+      forbiddenClaims: [{
+        ...text("炭九", "PROSE_GENERATOR"),
+        projectionPolicyHash: HASH_B,
+      }],
+    }).success).toBe(false);
   });
 });
 
@@ -347,6 +432,28 @@ describe("effective projection aggregation", () => {
     expect(JSON.parse(left)).toEqual(["FACT", "a@1", 2, "PROSE_GENERATOR"]);
   });
 
+  it("preserves AMBIGUOUS_KNOWLEDGE through aggregation with a candidate-prefixed path", () => {
+    const duplicateScope = {
+      focalizerId: "pov-1",
+      beatIds: ["beat-1"],
+      atStoryEventId: "event-1",
+      state: "KNOWS" as const,
+    };
+    const result = aggregateEffectiveProjectionsV0([{
+      provenanceIds: ["source-1"],
+      projection: projection("PROSE_GENERATOR", {
+        knowledgeByScope: [duplicateScope, { ...duplicateScope, state: "UNKNOWN" }],
+      }),
+    }]);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.issues).toContainEqual(expect.objectContaining({
+        code: "AMBIGUOUS_KNOWLEDGE",
+        path: [0, "projection", "knowledgeByScope", 1, "beatIds", 0],
+      }));
+    }
+  });
+
   it("merges byte-identical candidates, provenance and source spans deterministically", () => {
     const first = projection("PROSE_GENERATOR");
     const second = projection("PROSE_GENERATOR");
@@ -367,6 +474,60 @@ describe("effective projection aggregation", () => {
       expect(forward.projections[0]!.provenanceIds).toEqual(["use-a", "use-z"]);
       expect(forward.projections[0]!.projection.modelPayload.entityLabel.sourceSpanIds)
         .toEqual(["span-1", "span-2"]);
+    }
+  });
+
+  it("keeps surrounding whitespace byte-significant during aggregation", () => {
+    const first = projection("PROSE_GENERATOR");
+    const second = projection("PROSE_GENERATOR");
+    second.modelPayload.instruction.text = ` ${first.modelPayload.instruction.text} `;
+    const result = aggregateEffectiveProjectionsV0([
+      { provenanceIds: ["first"], projection: first },
+      { provenanceIds: ["second"], projection: second },
+    ]);
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.issues[0]!.code).toBe("POLICY_CONFLICT");
+  });
+
+  it("uses code-unit ordering for composed/decomposed Unicode under permutation", () => {
+    const composed = "é";
+    const decomposed = "e\u0301";
+    const factComposed = projection("PROSE_GENERATOR", {
+      atomRef: { kind: "FACT", factId: composed, revision: 1 },
+    });
+    const factDecomposed = projection("PROSE_GENERATOR", {
+      atomRef: { kind: "FACT", factId: decomposed, revision: 1 },
+    });
+    const forward = aggregateEffectiveProjectionsV0([
+      { provenanceIds: [composed], projection: factComposed },
+      { provenanceIds: [decomposed], projection: factDecomposed },
+    ]);
+    const reverse = aggregateEffectiveProjectionsV0([
+      { provenanceIds: [decomposed], projection: factDecomposed },
+      { provenanceIds: [composed], projection: factComposed },
+    ]);
+    expect(forward).toEqual(reverse);
+    expect(forward.valid).toBe(true);
+    if (forward.valid) {
+      expect(forward.projections.map((item) =>
+        item.projection.atomRef.kind === "FACT" ? item.projection.atomRef.factId : "",
+      )).toEqual([decomposed, composed]);
+    }
+
+    const sameFactForward = aggregateEffectiveProjectionsV0([
+      { provenanceIds: [composed], projection: projection("PROSE_GENERATOR") },
+      { provenanceIds: [decomposed], projection: projection("PROSE_GENERATOR") },
+    ]);
+    const sameFactReverse = aggregateEffectiveProjectionsV0([
+      { provenanceIds: [decomposed], projection: projection("PROSE_GENERATOR") },
+      { provenanceIds: [composed], projection: projection("PROSE_GENERATOR") },
+    ]);
+    expect(sameFactForward).toEqual(sameFactReverse);
+    if (sameFactForward.valid) {
+      expect(sameFactForward.projections[0]!.provenanceIds).toEqual([
+        decomposed,
+        composed,
+      ]);
     }
   });
 
@@ -494,6 +655,28 @@ describe("effective projection aggregation", () => {
     }
     expect(accessed).toBe(false);
   });
+
+  it("rejects sparse or extra-property arrays before Zod can normalize them", () => {
+    const candidate = {
+      provenanceIds: ["source-1"],
+      projection: projection("PROSE_GENERATOR"),
+    };
+    const sparse: unknown[] = [];
+    sparse.length = 2;
+    sparse[1] = candidate;
+    const extra = [candidate] as unknown[] & { extra?: string };
+    extra.extra = "must-not-strip";
+    for (const input of [sparse, extra]) {
+      const result = aggregateEffectiveProjectionsV0(input);
+      expect(result.valid).toBe(false);
+      if (!result.valid) {
+        expect(result.issues).toEqual([expect.objectContaining({
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: [],
+        })]);
+      }
+    }
+  });
 });
 
 describe("frozen projection registry coverage", () => {
@@ -559,6 +742,16 @@ describe("frozen projection registry coverage", () => {
     expect(accessed).toBe(false);
     expect(validateProjectionRegistryCoverageV0(Object.freeze(new Date())).valid).toBe(false);
   });
+
+  it("rejects padded coverage IDs instead of normalizing them", () => {
+    const input = coverageInput();
+    input.validationCoverage.supportedPredicateSchemas = [" duration@1"];
+    const result = validateProjectionRegistryCoverageV0(deepFreeze(input));
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.issues[0]!.path).toContain("supportedPredicateSchemas");
+    }
+  });
 });
 
 describe("recursive model-visible leaf audit", () => {
@@ -584,6 +777,38 @@ describe("recursive model-visible leaf audit", () => {
     expect(result).toEqual({ valid: true, issues: [] });
   });
 
+  it("accepts wrappers whose text property is ProjectedText", () => {
+    const payload = {
+      anchor: {
+        anchorId: "anchor-1",
+        text: text("锚点正文", "PROSE_GENERATOR"),
+      },
+      reference: {
+        referenceId: "reference-1",
+        text: text("参考正文", "PROSE_GENERATOR"),
+        nonCanonicalFlavor: true,
+      },
+    };
+    expect(auditModelVisibleLeavesV0(payload, {
+      ...options,
+      machineOnlyPaths: {
+        "/anchor/anchorId": true,
+        "/reference/referenceId": true,
+      },
+    })).toEqual({ valid: true, issues: [] });
+
+    const malformed = auditModelVisibleLeavesV0({ anchor: { text: "raw anchor" } }, {
+      ...options,
+      machineOnlyPaths: {},
+    });
+    expect(malformed.valid).toBe(false);
+    if (!malformed.valid) {
+      expect(malformed.issues.some((issue) =>
+        issue.path[0] === "anchor" && issue.path.includes("sourceSpanIds"),
+      )).toBe(true);
+    }
+  });
+
   it("reports deterministic JSON-pointer-like paths for nested raw strings", () => {
     const payload = {
       z: { believedValue: { hidden: "炭九" } },
@@ -607,6 +832,27 @@ describe("recursive model-visible leaf audit", () => {
       expect(new Set(first.issues.map((issue) => issue.code))).toEqual(
         new Set(["PROJECTION_PERIMETER_VIOLATION"]),
       );
+    }
+  });
+
+  it("sorts Unicode issue paths by code unit independent of insertion order", () => {
+    const composed = "é";
+    const decomposed = "e\u0301";
+    const forward = auditModelVisibleLeavesV0({
+      [composed]: "composed",
+      [decomposed]: "decomposed",
+    }, { ...options, machineOnlyPaths: {} });
+    const reverse = auditModelVisibleLeavesV0({
+      [decomposed]: "decomposed",
+      [composed]: "composed",
+    }, { ...options, machineOnlyPaths: {} });
+    expect(forward).toEqual(reverse);
+    expect(forward.valid).toBe(false);
+    if (!forward.valid) {
+      expect(forward.issues.map((issue) => issue.path[0])).toEqual([
+        decomposed,
+        composed,
+      ]);
     }
   });
 
@@ -685,6 +931,53 @@ describe("recursive model-visible leaf audit", () => {
       }).valid).toBe(false);
     }
     expect(accessed).toBe(false);
+  });
+
+  it("bounds wide primitive arrays and objects to one deterministic issue", () => {
+    const wideArray = Array.from({ length: 50_001 }, (_, index) => `raw-${index}`);
+    const arrayResult = auditModelVisibleLeavesV0(wideArray, {
+      ...options,
+      machineOnlyPaths: {},
+    });
+    expect(arrayResult).toEqual({
+      valid: false,
+      issues: [{
+        code: "PROJECTION_PERIMETER_VIOLATION",
+        path: [],
+        message: "Model-visible payload exceeds deterministic audit bounds",
+      }],
+    });
+
+    const wideObject: Record<string, string> = {};
+    for (let index = 0; index < 50_001; index += 1) {
+      wideObject[`key-${index}`] = `raw-${index}`;
+    }
+    expect(auditModelVisibleLeavesV0(wideObject, {
+      ...options,
+      machineOnlyPaths: {},
+    })).toEqual(arrayResult);
+  });
+
+  it("rejects sparse and extra-property arrays without invoking their values", () => {
+    const sparse: unknown[] = [];
+    sparse.length = 2;
+    sparse[1] = text("正文", "PROSE_GENERATOR");
+    const extra = [text("正文", "PROSE_GENERATOR")] as unknown[] & { extra?: string };
+    extra.extra = "raw-extra";
+    for (const input of [sparse, extra]) {
+      const result = auditModelVisibleLeavesV0(input, {
+        ...options,
+        machineOnlyPaths: {},
+      });
+      expect(result).toEqual({
+        valid: false,
+        issues: [{
+          code: "PROJECTION_PERIMETER_VIOLATION",
+          path: [],
+          message: "Model-visible payload must contain only strict plain data",
+        }],
+      });
+    }
   });
 
   it("fails closed for malformed options and never wraps or mutates raw text", () => {
