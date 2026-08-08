@@ -18,45 +18,78 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 function isStrictJsonValue(input: unknown): input is JsonValue {
-  const ancestors = new Set<object>();
+  type Frame = { value: unknown; exit: boolean };
+  const active = new Set<object>();
+  const stack: Frame[] = [{ value: input, exit: false }];
 
-  const visit = (value: unknown): value is JsonValue => {
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const value = frame.value;
+    if (frame.exit) {
+      active.delete(value as object);
+      continue;
+    }
+
     if (
       value === null ||
       typeof value === "boolean" ||
       typeof value === "string"
     ) {
-      return true;
+      continue;
     }
     if (typeof value === "number") {
-      return Number.isFinite(value);
+      if (!Number.isFinite(value)) return false;
+      continue;
     }
     if (typeof value !== "object") {
       return false;
     }
 
-    if (ancestors.has(value)) {
+    if (active.has(value)) {
       return false;
     }
-    ancestors.add(value);
+    active.add(value);
+    stack.push({ value, exit: true });
 
     try {
       if (Array.isArray(value)) {
-        const keys = Object.keys(value);
+        if (Object.getPrototypeOf(value) !== Array.prototype) return false;
         const ownKeys = Reflect.ownKeys(value);
+        const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
         if (
-          keys.length !== value.length ||
-          keys.some((key, index) => key !== String(index)) ||
-          ownKeys.length !== value.length + 1 ||
-          ownKeys.some(
-            (key) =>
-              key !== "length" &&
-              (typeof key !== "string" || !/^\d+$/.test(key)),
-          )
-        ) {
-          return false;
+          lengthDescriptor === undefined ||
+          !("value" in lengthDescriptor) ||
+          !Number.isInteger(lengthDescriptor.value) ||
+          lengthDescriptor.value < 0 ||
+          ownKeys.length !== lengthDescriptor.value + 1
+        ) return false;
+
+        for (let index = lengthDescriptor.value - 1; index >= 0; index -= 1) {
+          const key = String(index);
+          const descriptor = Object.getOwnPropertyDescriptor(value, key);
+          if (
+            descriptor === undefined ||
+            !("value" in descriptor) ||
+            !descriptor.enumerable
+          ) return false;
+          stack.push({ value: descriptor.value, exit: false });
         }
-        return value.every((item) => visit(item));
+        if (
+          ownKeys.some(
+            (key) => {
+              if (key === "length") return false;
+              if (typeof key !== "string") return true;
+              const index = Number(key);
+              return (
+                !Number.isInteger(index) ||
+                index < 0 ||
+                index >= lengthDescriptor.value ||
+                String(index) !== key
+              );
+            },
+          )
+        ) return false;
+        continue;
       }
 
       const prototype = Object.getPrototypeOf(value);
@@ -73,19 +106,14 @@ function isStrictJsonValue(input: unknown): input is JsonValue {
         if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
           return false;
         }
-        if (!visit(descriptor.value)) {
-          return false;
-        }
+        stack.push({ value: descriptor.value, exit: false });
       }
-      return true;
     } catch {
       return false;
-    } finally {
-      ancestors.delete(value);
     }
-  };
+  }
 
-  return visit(input);
+  return true;
 }
 
 /** Strict recursive JSON value: plain data only, finite and acyclic. */
@@ -361,53 +389,137 @@ export const BeatContractCollectionV0Schema = z
       });
     });
 
-    const adjacency = new Map<string, string[]>();
-    for (const beat of collection.beats) {
-      adjacency.set(
-        beat.beatId,
-        beat.orderAfter.filter((predecessorId) => beatIdSet.has(predecessorId)),
+    const graphIsStructurallyResolvable =
+      beatIdSet.size === beatIds.length &&
+      collection.beats.every((beat) =>
+        beat.orderAfter.every(
+          (predecessorId) =>
+            predecessorId !== beat.beatId && beatIdSet.has(predecessorId),
+        ),
       );
-    }
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
-    const cycleMembers = new Set<string>();
-    const visit = (beatId: string): void => {
-      if (visited.has(beatId)) return;
-      if (visiting.has(beatId)) {
-        cycleMembers.add(beatId);
-        return;
-      }
-      visiting.add(beatId);
-      for (const predecessorId of adjacency.get(beatId) ?? []) {
-        if (visiting.has(predecessorId)) {
-          cycleMembers.add(beatId);
-          cycleMembers.add(predecessorId);
-        } else {
-          visit(predecessorId);
-          if (cycleMembers.has(predecessorId)) cycleMembers.add(beatId);
+    if (graphIsStructurallyResolvable) {
+      const indegree = new Map<string, number>();
+      const dependents = new Map<string, string[]>();
+      for (const beat of collection.beats) {
+        indegree.set(beat.beatId, beat.orderAfter.length);
+        for (const predecessorId of beat.orderAfter) {
+          const items = dependents.get(predecessorId) ?? [];
+          items.push(beat.beatId);
+          dependents.set(predecessorId, items);
         }
       }
-      visiting.delete(beatId);
-      visited.add(beatId);
-    };
-    [...beatIdSet].sort().forEach(visit);
-    collection.beats.forEach((beat, beatIndex) => {
-      if (cycleMembers.has(beat.beatId)) {
+      const queue = [...indegree.entries()]
+        .filter(([, degree]) => degree === 0)
+        .map(([beatId]) => beatId)
+        .sort();
+      let cursor = 0;
+      let processed = 0;
+      while (cursor < queue.length) {
+        const beatId = queue[cursor++]!;
+        processed += 1;
+        for (const dependentId of (dependents.get(beatId) ?? []).sort()) {
+          const nextDegree = indegree.get(dependentId)! - 1;
+          indegree.set(dependentId, nextDegree);
+          if (nextDegree === 0) queue.push(dependentId);
+        }
+      }
+      if (processed !== beatIds.length) {
         addContractIssue(
           ctx,
           "INCOMPLETE_CONTEXT_CONTRACT",
-          ["beats", beatIndex, "orderAfter"],
+          ["beats"],
           "Beat order graph must be acyclic",
         );
       }
-    });
+    }
   });
 export type BeatContractCollectionV0 = z.infer<
   typeof BeatContractCollectionV0Schema
 >;
 
-export function validateBeatContractCollectionV0(input: unknown) {
-  return BeatContractCollectionV0Schema.safeParse(input);
+export const ContractValidationIssueV0Schema = z
+  .object({
+    code: z.enum([
+      "INCOMPLETE_CONTEXT_CONTRACT",
+      "UNRESOLVED_REF",
+      "UNSUPPORTED_CANON_CONSTRAINT",
+    ]),
+    path: z.array(z.union([z.string(), z.number().int().nonnegative()])),
+    message: NonBlankStringSchema,
+  })
+  .strict();
+export type ContractValidationIssueV0 = z.infer<
+  typeof ContractValidationIssueV0Schema
+>;
+
+export type BeatContractCollectionValidationResultV0 =
+  | {
+      valid: true;
+      data: BeatContractCollectionV0;
+      issues: [];
+    }
+  | {
+      valid: false;
+      issues: ContractValidationIssueV0[];
+    };
+
+function zodPathKey(path: PropertyKey[]): string {
+  return JSON.stringify(path.map((part) => String(part)));
+}
+
+function mapBeatCollectionZodIssue(
+  issue: z.core.$ZodIssue,
+): ContractValidationIssueV0 {
+  const explicitCode =
+    issue.code === "custom" &&
+    typeof issue.params?.contractCode === "string"
+      ? issue.params.contractCode
+      : undefined;
+  let code: ContractValidationIssueV0["code"] =
+    explicitCode === "UNRESOLVED_REF" ||
+    explicitCode === "UNSUPPORTED_CANON_CONSTRAINT"
+      ? explicitCode
+      : "INCOMPLETE_CONTEXT_CONTRACT";
+  if (
+    explicitCode === undefined &&
+    issue.path[0] === "declaredExpectedStateDeltaIds"
+  ) {
+    code = "UNSUPPORTED_CANON_CONSTRAINT";
+  }
+  const path = issue.path.map((part) =>
+    typeof part === "number" ? part : String(part),
+  );
+  return { code, path, message: issue.message || "Invalid M1 beat contract" };
+}
+
+/** Never throws or exposes raw Zod issues; all failures use standard codes. */
+export function validateBeatContractCollectionV0(
+  input: unknown,
+): BeatContractCollectionValidationResultV0 {
+  try {
+    const parsed = BeatContractCollectionV0Schema.safeParse(input);
+    if (parsed.success) return { valid: true, data: parsed.data, issues: [] };
+    const issues = parsed.error.issues
+      .map(mapBeatCollectionZodIssue)
+      .sort((left, right) => {
+        const byPath = zodPathKey(left.path).localeCompare(zodPathKey(right.path));
+        if (byPath !== 0) return byPath;
+        const byCode = left.code.localeCompare(right.code);
+        return byCode !== 0 ? byCode : left.message.localeCompare(right.message);
+      });
+    return { valid: false, issues };
+  } catch {
+    return {
+      valid: false,
+      issues: [
+        {
+          code: "INCOMPLETE_CONTEXT_CONTRACT",
+          path: [],
+          message: "Beat contract validation could not safely inspect the input",
+        },
+      ],
+    };
+  }
 }
 
 export const CanonicalAtomRefSchema = z.discriminatedUnion("kind", [
@@ -478,21 +590,187 @@ export type RuleExpr =
   | { kind: "NOT"; item: RuleExpr }
   | { kind: "IMPLIES"; if: RuleExpr; then: RuleExpr };
 
-export const RuleExprSchema: z.ZodType<RuleExpr> = z.lazy(() =>
-  z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("TEST"), test: FactTestSchema }).strict(),
-    z.object({ kind: z.literal("ALL"), items: z.array(RuleExprSchema) }).strict(),
-    z.object({ kind: z.literal("ANY"), items: z.array(RuleExprSchema) }).strict(),
-    z.object({ kind: z.literal("NOT"), item: RuleExprSchema }).strict(),
-    z
-      .object({
-        kind: z.literal("IMPLIES"),
-        if: RuleExprSchema,
-        then: RuleExprSchema,
-      })
-      .strict(),
-  ]),
+/** Deterministic denial-of-service bounds for one canonical rule expression. */
+export const RULE_EXPR_MAX_DEPTH = 256;
+export const RULE_EXPR_MAX_NODES = 10_000;
+
+function readStrictDataObject(
+  input: unknown,
+  requiredKeys: readonly string[],
+  optionalKeys: readonly string[] = [],
+): Record<string, unknown> | undefined {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    return undefined;
+  }
+  const prototype = Object.getPrototypeOf(input);
+  if (prototype !== Object.prototype && prototype !== null) return undefined;
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
+  const ownKeys = Reflect.ownKeys(input);
+  if (
+    ownKeys.some((key) => typeof key !== "string" || !allowed.has(key)) ||
+    requiredKeys.some((key) => !ownKeys.includes(key))
+  ) return undefined;
+  const result: Record<string, unknown> = {};
+  for (const key of ownKeys) {
+    const descriptor = Object.getOwnPropertyDescriptor(input, key);
+    if (
+      descriptor === undefined ||
+      !("value" in descriptor) ||
+      !descriptor.enumerable
+    ) return undefined;
+    result[key as string] = descriptor.value;
+  }
+  return result;
+}
+
+function readStrictDataArray(input: unknown): unknown[] | undefined {
+  if (!Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype) {
+    return undefined;
+  }
+  const ownKeys = Reflect.ownKeys(input);
+  const lengthDescriptor = Object.getOwnPropertyDescriptor(input, "length");
+  if (
+    lengthDescriptor === undefined ||
+    !("value" in lengthDescriptor) ||
+    !Number.isInteger(lengthDescriptor.value) ||
+    lengthDescriptor.value < 0 ||
+    lengthDescriptor.value > RULE_EXPR_MAX_NODES ||
+    ownKeys.length !== lengthDescriptor.value + 1
+  ) return undefined;
+  const result: unknown[] = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(input, String(index));
+    if (
+      descriptor === undefined ||
+      !("value" in descriptor) ||
+      !descriptor.enumerable
+    ) return undefined;
+    result.push(descriptor.value);
+  }
+  if (
+    ownKeys.some(
+      (key) =>
+        key !== "length" &&
+        (typeof key !== "string" || !/^\d+$/.test(key)),
+    )
+  ) return undefined;
+  return result;
+}
+
+function isStrictFactTestInput(input: unknown): input is FactTest {
+  const record = readStrictDataObject(
+    input,
+    ["subject", "predicateSchemaId", "predicateSchemaVersion", "operator"],
+    ["expected"],
+  );
+  if (record === undefined) return false;
+  const subjectKindRecord = readStrictDataObject(record.subject, ["kind"], [
+    "entityId",
+    "roleId",
+  ]);
+  if (subjectKindRecord === undefined) return false;
+  const subject =
+    subjectKindRecord.kind === "ENTITY"
+      ? readStrictDataObject(record.subject, ["kind", "entityId"])
+      : subjectKindRecord.kind === "ROLE"
+        ? readStrictDataObject(record.subject, ["kind", "roleId"])
+        : undefined;
+  if (subject === undefined) return false;
+  const safeCandidate: Record<string, unknown> = { ...record, subject };
+  return FactTestSchema.safeParse(safeCandidate).success;
+}
+
+function isStrictRuleExpr(input: unknown): input is RuleExpr {
+  type Frame = { node: unknown; depth: number; exit: boolean };
+  const stack: Frame[] = [{ node: input, depth: 1, exit: false }];
+  const active = new Set<object>();
+  let nodeCount = 0;
+
+  try {
+    while (stack.length > 0) {
+      const frame = stack.pop()!;
+      if (frame.exit) {
+        active.delete(frame.node as object);
+        continue;
+      }
+      if (
+        frame.depth > RULE_EXPR_MAX_DEPTH ||
+        frame.node === null ||
+        typeof frame.node !== "object" ||
+        active.has(frame.node)
+      ) return false;
+      nodeCount += 1;
+      if (nodeCount > RULE_EXPR_MAX_NODES) return false;
+      active.add(frame.node);
+      stack.push({ ...frame, exit: true });
+
+      const kindOnly = readStrictDataObject(frame.node, ["kind"], [
+        "test",
+        "items",
+        "item",
+        "if",
+        "then",
+      ]);
+      if (kindOnly === undefined) return false;
+      if (kindOnly.kind === "TEST") {
+        const record = readStrictDataObject(frame.node, ["kind", "test"]);
+        if (record === undefined || !isStrictFactTestInput(record.test)) return false;
+      } else if (kindOnly.kind === "ALL" || kindOnly.kind === "ANY") {
+        const record = readStrictDataObject(frame.node, ["kind", "items"]);
+        const items = record === undefined ? undefined : readStrictDataArray(record.items);
+        if (items === undefined) return false;
+        for (let index = items.length - 1; index >= 0; index -= 1) {
+          stack.push({ node: items[index], depth: frame.depth + 1, exit: false });
+        }
+      } else if (kindOnly.kind === "NOT") {
+        const record = readStrictDataObject(frame.node, ["kind", "item"]);
+        if (record === undefined) return false;
+        stack.push({ node: record.item, depth: frame.depth + 1, exit: false });
+      } else if (kindOnly.kind === "IMPLIES") {
+        const record = readStrictDataObject(frame.node, ["kind", "if", "then"]);
+        if (record === undefined) return false;
+        stack.push({ node: record.then, depth: frame.depth + 1, exit: false });
+        stack.push({ node: record.if, depth: frame.depth + 1, exit: false });
+      } else {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const RuleExprSchema: z.ZodType<RuleExpr> = z.custom<RuleExpr>(
+  isStrictRuleExpr,
+  {
+    message: `RuleExpr must be strict, acyclic, and within ${RULE_EXPR_MAX_DEPTH} depth/${RULE_EXPR_MAX_NODES} nodes`,
+    params: { contractCode: "UNSUPPORTED_CANON_CONSTRAINT" },
+  },
 );
+
+export type RuleExprValidationResultV0 =
+  | { valid: true; data: RuleExpr; issues: [] }
+  | { valid: false; issues: ContractValidationIssueV0[] };
+
+export function validateRuleExprV0(input: unknown): RuleExprValidationResultV0 {
+  try {
+    const parsed = RuleExprSchema.safeParse(input);
+    if (parsed.success) return { valid: true, data: parsed.data, issues: [] };
+  } catch {
+    // The standard issue below is deliberately stable across parser failures.
+  }
+  return {
+    valid: false,
+    issues: [
+      {
+        code: "UNSUPPORTED_CANON_CONSTRAINT",
+        path: [],
+        message: `RuleExpr must be strict, acyclic, and within ${RULE_EXPR_MAX_DEPTH} depth/${RULE_EXPR_MAX_NODES} nodes`,
+      },
+    ],
+  };
+}
 
 export const RuleAtomSchema = z
   .object({
@@ -719,8 +997,12 @@ export type AuthorAccessGrantV0 = z.infer<typeof AuthorAccessGrantV0Schema>;
 
 function atomRefKey(ref: CanonicalAtomRef): string {
   return ref.kind === "FACT"
-    ? `FACT:${ref.factId}:${ref.revision}`
-    : `RULE:${ref.ruleId}:${ref.revision}`;
+    ? tupleKey(["FACT", ref.factId, ref.revision])
+    : tupleKey(["RULE", ref.ruleId, ref.revision]);
+}
+
+function tupleKey(parts: readonly (string | number)[]): string {
+  return JSON.stringify(parts);
 }
 
 /** Local V0 completion: explicit atom/principal grants, independent of disclosure/POV. */
@@ -733,7 +1015,7 @@ export const AuthorAccessV0Schema = z
   .superRefine((authority, ctx) => {
     const seen = new Set<string>();
     authority.grants.forEach((grant, index) => {
-      const key = `${atomRefKey(grant.atomRef)}|${grant.principal}`;
+      const key = tupleKey([atomRefKey(grant.atomRef), grant.principal]);
       if (seen.has(key)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -790,7 +1072,11 @@ export const M1AuthorityCoverageInputSchema = z
 
     const povKeys = input.povRequirements.map(
       (requirement) =>
-        `${requirement.focalizerId}|${requirement.factId}|${requirement.beatId}`,
+        tupleKey([
+          requirement.focalizerId,
+          requirement.factId,
+          requirement.beatId,
+        ]),
     );
     for (const index of duplicateIndexes(povKeys)) {
       ctx.addIssue({
@@ -802,7 +1088,11 @@ export const M1AuthorityCoverageInputSchema = z
 
     const accessKeys = input.authorAccessRequirements.map(
       (requirement) =>
-        `${atomRefKey(requirement.atomRef)}|${requirement.principal}|${requirement.minimumReadLevel}`,
+        tupleKey([
+          atomRefKey(requirement.atomRef),
+          requirement.principal,
+          requirement.minimumReadLevel,
+        ]),
     );
     for (const index of duplicateIndexes(accessKeys)) {
       ctx.addIssue({
@@ -848,12 +1138,43 @@ export type M1AuthorityCoverageResult = z.infer<
 
 function jsonValueKey(value: JsonValue | undefined): string {
   if (value === undefined) return "<absent>";
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(jsonValueKey).join(",")}]`;
-  return `{${Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${jsonValueKey(value[key])}`)
-    .join(",")}}`;
+  type Frame =
+    | { kind: "VALUE"; value: JsonValue }
+    | { kind: "TEXT"; text: string };
+  const frames: Frame[] = [{ kind: "VALUE", value }];
+  const chunks: string[] = [];
+  while (frames.length > 0) {
+    const frame = frames.pop()!;
+    if (frame.kind === "TEXT") {
+      chunks.push(frame.text);
+      continue;
+    }
+    const current = frame.value;
+    if (current === null || typeof current !== "object") {
+      chunks.push(JSON.stringify(current));
+      continue;
+    }
+    if (Array.isArray(current)) {
+      chunks.push("[");
+      frames.push({ kind: "TEXT", text: "]" });
+      for (let index = current.length - 1; index >= 0; index -= 1) {
+        frames.push({ kind: "VALUE", value: current[index]! });
+        if (index > 0) frames.push({ kind: "TEXT", text: "," });
+      }
+      continue;
+    }
+    chunks.push("{");
+    frames.push({ kind: "TEXT", text: "}" });
+    const keys = Object.keys(current).sort();
+    for (let index = keys.length - 1; index >= 0; index -= 1) {
+      const key = keys[index]!;
+      frames.push({ kind: "VALUE", value: current[key]! });
+      frames.push({ kind: "TEXT", text: ":" });
+      frames.push({ kind: "TEXT", text: JSON.stringify(key) });
+      if (index > 0) frames.push({ kind: "TEXT", text: "," });
+    }
+  }
+  return chunks.join("");
 }
 
 function readLevelSatisfies(
@@ -915,7 +1236,11 @@ export function validateM1AuthorityCoverage(
 
   const povRequirements = new Map<string, PovCoverageRequirementV0>();
   for (const requirement of input.povRequirements) {
-    const key = `${requirement.focalizerId}|${requirement.factId}|${requirement.beatId}`;
+    const key = tupleKey([
+      requirement.focalizerId,
+      requirement.factId,
+      requirement.beatId,
+    ]);
     povRequirements.set(key, requirement);
   }
   for (const [key, requirement] of [...povRequirements.entries()].sort(([a], [b]) =>
@@ -944,20 +1269,27 @@ export function validateM1AuthorityCoverage(
 
   const grants = new Map<string, AuthorAccessGrantV0[]>();
   for (const grant of input.authorAccess.grants) {
-    const key = `${atomRefKey(grant.atomRef)}|${grant.principal}`;
+    const key = tupleKey([atomRefKey(grant.atomRef), grant.principal]);
     const existing = grants.get(key) ?? [];
     existing.push(grant);
     grants.set(key, existing);
   }
   const accessRequirements = new Map<string, AuthorAccessRequirementV0>();
   for (const requirement of input.authorAccessRequirements) {
-    const key = `${atomRefKey(requirement.atomRef)}|${requirement.principal}|${requirement.minimumReadLevel}`;
+    const key = tupleKey([
+      atomRefKey(requirement.atomRef),
+      requirement.principal,
+      requirement.minimumReadLevel,
+    ]);
     accessRequirements.set(key, requirement);
   }
   for (const [key, requirement] of [...accessRequirements.entries()].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
-    const grantKey = `${atomRefKey(requirement.atomRef)}|${requirement.principal}`;
+    const grantKey = tupleKey([
+      atomRefKey(requirement.atomRef),
+      requirement.principal,
+    ]);
     const matches = grants.get(grantKey) ?? [];
     if (
       matches.length !== 1 ||

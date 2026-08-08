@@ -40,7 +40,9 @@ import {
   DisclosurePolicyV0Schema,
   CharacterKnowledgeV0Schema,
   AuthorAccessV0Schema,
+  validateBeatContractCollectionV0,
   validateM1AuthorityCoverage,
+  validateRuleExprV0,
 } from "./index.js";
 import {
   ProposalLifecycleEventSchema,
@@ -62,7 +64,9 @@ describe("Milestone 1 contract exports", () => {
     expect(DisclosurePolicyV0Schema).toBeDefined();
     expect(CharacterKnowledgeV0Schema).toBeDefined();
     expect(AuthorAccessV0Schema).toBeDefined();
+    expect(validateBeatContractCollectionV0).toBeTypeOf("function");
     expect(validateM1AuthorityCoverage).toBeTypeOf("function");
+    expect(validateRuleExprV0).toBeTypeOf("function");
   });
 });
 

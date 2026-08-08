@@ -20,10 +20,14 @@ import {
   RuleAtomSchema,
   RuleEvaluationBindingSchema,
   RuleExprSchema,
+  RULE_EXPR_MAX_DEPTH,
+  RULE_EXPR_MAX_NODES,
   SurfacePolicySchema,
   UsageRequirementSchema,
   ValidationCoverageV0Schema,
+  validateBeatContractCollectionV0,
   validateM1AuthorityCoverage,
+  validateRuleExprV0,
   type BeatContractCollectionV0,
   type BeatContractV0,
   type RevisionRef,
@@ -169,6 +173,43 @@ describe("M1 shared values and enums", () => {
     Object.defineProperty(hidden, "value", { value: undefined });
     expect(JsonValueSchema.safeParse(hidden).success).toBe(false);
   });
+
+  it("rejects array subclasses and custom array prototypes", () => {
+    class JsonArraySubclass extends Array<unknown> {}
+    expect(JsonValueSchema.safeParse(new JsonArraySubclass(1, 2)).success).toBe(
+      false,
+    );
+    const customPrototypeArray: unknown[] = [1, 2];
+    Object.setPrototypeOf(customPrototypeArray, { marker: true });
+    expect(JsonValueSchema.safeParse(customPrototypeArray).success).toBe(false);
+  });
+
+  it("rejects accessor, hidden, symbol, and extra array fields without invoking getters", () => {
+    let getterCalls = 0;
+    const accessorArray: unknown[] = [];
+    Object.defineProperty(accessorArray, "0", {
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return "secret";
+      },
+    });
+    expect(JsonValueSchema.safeParse(accessorArray).success).toBe(false);
+    expect(getterCalls).toBe(0);
+
+    const hiddenIndex: unknown[] = [];
+    Object.defineProperty(hiddenIndex, "0", {
+      enumerable: false,
+      value: "hidden",
+    });
+    expect(JsonValueSchema.safeParse(hiddenIndex).success).toBe(false);
+    expect(JsonValueSchema.safeParse(Object.assign([1], { extra: true })).success).toBe(
+      false,
+    );
+    const symbolArray = [1] as unknown[] & { [key: symbol]: unknown };
+    symbolArray[Symbol("extra")] = true;
+    expect(JsonValueSchema.safeParse(symbolArray).success).toBe(false);
+  });
 });
 
 describe("CodexUseV0 and BeatContractV0", () => {
@@ -299,6 +340,118 @@ describe("CodexUseV0 and BeatContractV0", () => {
     expect(parsed.success).toBe(false);
     expect(contractCodes(parsed)).toContain("INCOMPLETE_CONTEXT_CONTRACT");
   });
+
+  it.each([
+    ["NONE dependency", (value: Record<string, unknown>) => {
+      value.dependency = { kind: "NONE" };
+    }],
+    ["empty BOUND", (value: Record<string, unknown>) => {
+      value.dependency = { kind: "BOUND", codexUseIds: [] };
+    }],
+    ["empty proof", (value: Record<string, unknown>) => {
+      value.proofCriteria = [];
+    }],
+    ["missing dependency", (value: Record<string, unknown>) => {
+      delete value.dependency;
+    }],
+    ["missing intent", (value: Record<string, unknown>) => {
+      delete value.intent;
+    }],
+    ["missing order", (value: Record<string, unknown>) => {
+      delete value.orderAfter;
+    }],
+    ["missing proof", (value: Record<string, unknown>) => {
+      delete value.proofCriteria;
+    }],
+  ])("maps %s to a typed standard incomplete-contract issue", (_label, mutate) => {
+    const input = collection() as unknown as { beats: Record<string, unknown>[] };
+    mutate(input.beats[0]!);
+    const result = validateBeatContractCollectionV0(input);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.issues.length).toBeGreaterThan(0);
+      expect(result.issues.every((issue) => issue.code === "INCOMPLETE_CONTEXT_CONTRACT"))
+        .toBe(true);
+      expect(result.issues.every((issue) => "code" in issue && "path" in issue)).toBe(
+        true,
+      );
+    }
+  });
+
+  it("preserves standard unresolved and unsupported collection codes", () => {
+    const unresolved = collection();
+    unresolved.beats[0]!.dependency.codexUseIds = ["missing"];
+    const unresolvedResult = validateBeatContractCollectionV0(unresolved);
+    expect(unresolvedResult.valid).toBe(false);
+    if (!unresolvedResult.valid) {
+      expect(unresolvedResult.issues.map((issue) => issue.code)).toContain(
+        "UNRESOLVED_REF",
+      );
+    }
+
+    const unsupported = collection();
+    unsupported.declaredExpectedStateDeltaIds.push("delta-1");
+    const unsupportedResult = validateBeatContractCollectionV0(unsupported);
+    expect(unsupportedResult.valid).toBe(false);
+    if (!unsupportedResult.valid) {
+      expect(unsupportedResult.issues.map((issue) => issue.code)).toContain(
+        "UNSUPPORTED_CANON_CONSTRAINT",
+      );
+    }
+  });
+
+  it("validates a 12k linear beat graph without recursive overflow", () => {
+    const input = collection();
+    input.beats = Array.from({ length: 12_000 }, (_, index) =>
+      beat({
+        beatId: `beat-${index}`,
+        orderAfter: index === 0 ? [] : [`beat-${index - 1}`],
+        proofCriteria: [
+          {
+            criterionId: `criterion-${index}`,
+            claimSchemaId: "claim.action",
+            claimSchemaVersion: 0,
+            expected: true,
+          },
+        ],
+      }),
+    );
+    const result = validateBeatContractCollectionV0(input);
+    expect(result.valid).toBe(true);
+  }, 20_000);
+
+  it("returns one precise cycle issue for a long cycle without marking dependents", () => {
+    const input = collection();
+    input.beats = Array.from({ length: 12_000 }, (_, index) =>
+      beat({
+        beatId: `beat-${index}`,
+        orderAfter:
+          index === 0 ? ["beat-11998"] : index === 11_999 ? ["beat-11998"] : [`beat-${index - 1}`],
+        proofCriteria: [
+          {
+            criterionId: `criterion-${index}`,
+            claimSchemaId: "claim.action",
+            claimSchemaVersion: 0,
+            expected: true,
+          },
+        ],
+      }),
+    );
+    const result = validateBeatContractCollectionV0(input);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      const cycleIssues = result.issues.filter(
+        (issue) => issue.message === "Beat order graph must be acyclic",
+      );
+      expect(cycleIssues).toEqual([
+        {
+          code: "INCOMPLETE_CONTEXT_CONTRACT",
+          path: ["beats"],
+          message: "Beat order graph must be acyclic",
+        },
+      ]);
+    }
+  }, 20_000);
 });
 
 describe("canonical fact and rule inputs", () => {
@@ -350,6 +503,18 @@ describe("canonical fact and rule inputs", () => {
     },
   );
 
+  it("preserves explicit expected: undefined as accepted optional-field semantics", () => {
+    expect(
+      FactTestSchema.safeParse({
+        subject: entitySubject,
+        predicateSchemaId: "predicate-1",
+        predicateSchemaVersion: 0,
+        operator: "EXISTS",
+        expected: undefined,
+      }).success,
+    ).toBe(true);
+  });
+
   it("preserves recursive ALL/ANY/NOT/IMPLIES rule expressions", () => {
     const test = {
       kind: "TEST" as const,
@@ -375,6 +540,80 @@ describe("canonical fact and rule inputs", () => {
         enforcement: "CONSTRAINT",
       }).success,
     ).toBe(true);
+  });
+
+  it("rejects cyclic and over-depth RuleExpr inputs without throwing", () => {
+    const cyclic: { kind: "NOT"; item?: unknown } = { kind: "NOT" };
+    cyclic.item = cyclic;
+    expect(() => RuleExprSchema.safeParse(cyclic)).not.toThrow();
+    expect(RuleExprSchema.safeParse(cyclic).success).toBe(false);
+    expect(validateRuleExprV0(cyclic)).toEqual({
+      valid: false,
+      issues: [
+        {
+          code: "UNSUPPORTED_CANON_CONSTRAINT",
+          path: [],
+          message: `RuleExpr must be strict, acyclic, and within ${RULE_EXPR_MAX_DEPTH} depth/${RULE_EXPR_MAX_NODES} nodes`,
+        },
+      ],
+    });
+
+    let deep: unknown = {
+      kind: "TEST",
+      test: {
+        subject: entitySubject,
+        predicateSchemaId: "predicate-1",
+        predicateSchemaVersion: 0,
+        operator: "EXISTS",
+      },
+    };
+    for (let index = 0; index < 3_000; index += 1) {
+      deep = { kind: "NOT", item: deep };
+    }
+    expect(() => RuleExprSchema.safeParse(deep)).not.toThrow();
+    expect(RuleExprSchema.safeParse(deep).success).toBe(false);
+  });
+
+  it("accepts the documented RuleExpr bounds and rejects the next depth/node", () => {
+    const testNode = {
+      kind: "TEST" as const,
+      test: {
+        subject: entitySubject,
+        predicateSchemaId: "predicate-1",
+        predicateSchemaVersion: 0,
+        operator: "EXISTS" as const,
+      },
+    };
+    let atDepthBound: unknown = testNode;
+    for (let index = 1; index < RULE_EXPR_MAX_DEPTH; index += 1) {
+      atDepthBound = { kind: "NOT", item: atDepthBound };
+    }
+    expect(RuleExprSchema.safeParse(atDepthBound).success).toBe(true);
+    expect(
+      RuleExprSchema.safeParse({ kind: "NOT", item: atDepthBound }).success,
+    ).toBe(false);
+
+    const atNodeBound = {
+      kind: "ALL",
+      items: Array.from({ length: RULE_EXPR_MAX_NODES - 1 }, () => testNode),
+    };
+    expect(RuleExprSchema.safeParse(atNodeBound).success).toBe(true);
+    atNodeBound.items.push(testNode);
+    expect(RuleExprSchema.safeParse(atNodeBound).success).toBe(false);
+  }, 20_000);
+
+  it("rejects accessor-backed RuleExpr fields without invoking getters", () => {
+    let getterCalls = 0;
+    const accessorRule: Record<string, unknown> = { kind: "NOT" };
+    Object.defineProperty(accessorRule, "item", {
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return { kind: "ALL", items: [] };
+      },
+    });
+    expect(RuleExprSchema.safeParse(accessorRule).success).toBe(false);
+    expect(getterCalls).toBe(0);
   });
 
   it("accepts a strict role binding against a pinned event-order snapshot", () => {
@@ -642,7 +881,7 @@ describe("M1 disclosure, POV, and author-access authority", () => {
     });
     expect(validateM1AuthorityCoverage(duplicateKnowledge).errors).toContainEqual({
       code: "AMBIGUOUS_KNOWLEDGE",
-      requirementKey: "pov:character-1|fact-1|beat-1",
+      requirementKey: 'pov:["character-1","fact-1","beat-1"]',
     });
   });
 
@@ -656,8 +895,35 @@ describe("M1 disclosure, POV, and author-access authority", () => {
     });
     expect(validateM1AuthorityCoverage(input).errors).toContainEqual({
       code: "AMBIGUOUS_KNOWLEDGE",
-      requirementKey: "pov:character-1|fact-1|beat-1",
+      requirementKey: 'pov:["character-1","fact-1","beat-1"]',
     });
+  });
+
+  it("keeps delimiter-collision POV tuples independent", () => {
+    const input = coverageInput();
+    input.disclosureOperationFactIds = [];
+    input.authorAccessRequirements = [];
+    input.povRequirements = [
+      { focalizerId: "a|b", factId: "c", beatId: "d" },
+      { focalizerId: "a", factId: "b|c", beatId: "d" },
+    ];
+    input.characterKnowledge = [
+      {
+        focalizerId: "a|b",
+        factId: "c",
+        beatIds: ["d"],
+        state: "KNOWS",
+        authorityRevision: revision("knowledge-collision-1"),
+      },
+      {
+        focalizerId: "a",
+        factId: "b|c",
+        beatIds: ["d"],
+        state: "UNKNOWN",
+        authorityRevision: revision("knowledge-collision-2"),
+      },
+    ];
+    expect(validateM1AuthorityCoverage(input)).toEqual({ valid: true, errors: [] });
   });
 
   it("does not infer disclosure state from POV or author access", () => {
