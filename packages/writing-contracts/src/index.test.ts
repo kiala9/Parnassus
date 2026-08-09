@@ -50,6 +50,8 @@ import {
   validateProjectionRegistryCoverageV0,
   auditModelVisibleLeavesV0,
   validateAgentConstraintProjectionV0,
+  CodexUseClosureAuthorityV0Schema,
+  PinnedCanonicalAtomSourceV0Schema,
   UnboundCompileResultV0Schema,
 } from "./index.js";
 import {
@@ -64,7 +66,9 @@ describe("MUSES_CONTRACTS_VERSION", () => {
 });
 
 describe("compiler contract barrel", () => {
-  it("exports the unbound compiler result schema", () => {
+  it("exports compiler input authorities and the unbound result schema", () => {
+    expect(CodexUseClosureAuthorityV0Schema).toBeDefined();
+    expect(PinnedCanonicalAtomSourceV0Schema).toBeDefined();
     expect(UnboundCompileResultV0Schema).toBeDefined();
   });
 });

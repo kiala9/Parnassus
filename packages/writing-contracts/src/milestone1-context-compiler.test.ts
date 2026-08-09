@@ -49,7 +49,49 @@ function validationRegistry() {
   };
 }
 
-function surfaceAuthority(audience: "PROSE_GENERATOR" | "AUDITOR", policyHash: string) {
+function atomRef(factId = "fact-1", revision = 1) {
+  return { kind: "FACT" as const, factId, revision };
+}
+
+function profileClosure(factId = "fact-1", revision = 1) {
+  const targetAtomRef = atomRef(factId, revision);
+  return {
+    closureHash: factId === "fact-1" ? H : H2,
+    payload: {
+      targetAtomRef,
+      profile: "CONSTRAIN" as const,
+      closureVersion: "profile-closure-v0" as const,
+      coverage: [{ component: "CURRENT_STATE" as const, atomRefs: [targetAtomRef] }],
+    },
+  };
+}
+
+function canonicalAtomSource(factId = "fact-1", entityId = "entity-1", revisionNumber = 1) {
+  const contentHash = factId === "fact-1" ? H : H2;
+  return {
+    atomRef: atomRef(factId, revisionNumber),
+    sourceHandle: { stableId: factId, authority: "codex", revision: `r${revisionNumber}`, contentHash },
+    atom: {
+      atomHash: contentHash,
+      atom: {
+        factId,
+        entityId,
+        predicateSchemaId: "m1.enum.status",
+        predicateSchemaVersion: 0,
+        value: "ACTIVE",
+        editorialRevision: revisionNumber,
+        enforcement: "CONSTRAINT" as const,
+        sourceSpanId: `span-${factId}`,
+      },
+    },
+  };
+}
+
+function surfaceAuthority(
+  audience: "PROSE_GENERATOR" | "AUDITOR",
+  policyHash: string,
+  profileClosures = [profileClosure()],
+) {
   return {
     expectedRequestSetHash: H,
     registry: {
@@ -113,7 +155,7 @@ function surfaceAuthority(audience: "PROSE_GENERATOR" | "AUDITOR", policyHash: s
     expectedSafeHintDerivationAuthorityHash: H,
     ruleBindings: [],
     expectedRuleBindingAuthorityHash: H,
-    profileClosures: [],
+    profileClosures,
     expectedProfileClosureAuthorityHash: H,
   };
 }
@@ -183,6 +225,21 @@ function compileInput() {
     expectedProseProjectionAuthorityHash: H,
     auditorProjectionAuthority: surfaceAuthority("AUDITOR", H2),
     expectedAuditorProjectionAuthorityHash: H2,
+    codexUseClosureAuthority: {
+      schemaVersion: "codex-use-closure-authority-v0" as const,
+      authorityId: "codex-use-closure-authority",
+      revision: "r1",
+      contentHash: H,
+      chapterSpecRevision: revision,
+      bindings: [{
+        codexUseId: "use-1",
+        entityId: "entity-1",
+        profile: "CONSTRAIN" as const,
+        targetAtomRefs: [atomRef()],
+      }],
+    },
+    expectedCodexUseClosureAuthorityHash: H,
+    canonicalAtomSources: [canonicalAtomSource()],
     chapterFieldProjectionAuthority,
     validationSupportRegistry: validationRegistry(),
     expectedValidationSupportRegistryHash: H,
@@ -794,6 +851,108 @@ describe("M1 compiler contracts", () => {
       expect(roots.has("auditorProjectionAuthority")).toBe(true);
       expect(roots.has("expectedAuditorProjectionAuthorityHash")).toBe(true);
     }
+  });
+
+  it("binds CodexUses to complete input-only closure proofs and pinned atom sources", () => {
+    const valid = compileInput();
+    expect(CompileContextInputV0Schema.safeParse(valid).success).toBe(true);
+
+    const sameProfileUses = compileInput();
+    sameProfileUses.chapterSpec.spec.codexUses.push({
+      entityId: "entity-2",
+      profile: "CONSTRAIN",
+      required: false,
+      surfaceIntent: "EXPLICIT",
+      useId: "use-2",
+    });
+    sameProfileUses.chapterSpec.spec.beats[0]!.dependency.codexUseIds.push("use-2");
+    sameProfileUses.codexUseClosureAuthority.bindings.push({
+      codexUseId: "use-2",
+      entityId: "entity-2",
+      profile: "CONSTRAIN",
+      targetAtomRefs: [atomRef("fact-2")],
+    });
+    sameProfileUses.canonicalAtomSources.push(canonicalAtomSource("fact-2", "entity-2"));
+    sameProfileUses.proseProjectionAuthority.profileClosures.push(profileClosure("fact-2"));
+    sameProfileUses.auditorProjectionAuthority.profileClosures.push(profileClosure("fact-2"));
+    const parsedMultiUse = CompileContextInputV0Schema.safeParse(sameProfileUses);
+    expect(parsedMultiUse.success).toBe(true);
+    if (parsedMultiUse.success) {
+      expect(parsedMultiUse.data.codexUseClosureAuthority.bindings.map((binding) => binding.codexUseId)).toEqual(["use-1", "use-2"]);
+      expect(Object.isFrozen(parsedMultiUse.data.codexUseClosureAuthority.bindings)).toBe(true);
+      expect(Object.isFrozen(parsedMultiUse.data.canonicalAtomSources[0]!.atom.atom)).toBe(true);
+    }
+
+    const expandedCoverage = compileInput();
+    const expandedProof = profileClosure();
+    expandedProof.payload.coverage[0]!.atomRefs.push(atomRef("fact-2"));
+    expandedCoverage.proseProjectionAuthority.profileClosures = [structuredClone(expandedProof)];
+    expandedCoverage.auditorProjectionAuthority.profileClosures = [structuredClone(expandedProof)];
+    expandedCoverage.canonicalAtomSources.push(canonicalAtomSource("fact-2", "entity-1"));
+    expect(CompileContextInputV0Schema.safeParse(expandedCoverage).success).toBe(true);
+    expandedCoverage.canonicalAtomSources.pop();
+    expect(CompileContextInputV0Schema.safeParse(expandedCoverage).success).toBe(false);
+
+    const unbound = structuredClone(valid);
+    unbound.codexUseClosureAuthority.bindings = [];
+    expect(CompileContextInputV0Schema.safeParse(unbound).success).toBe(false);
+
+    const unknownUse = structuredClone(valid);
+    unknownUse.codexUseClosureAuthority.bindings.push({
+      codexUseId: "use-2",
+      entityId: "entity-2",
+      profile: "CONSTRAIN",
+      targetAtomRefs: [atomRef("fact-2")],
+    });
+    expect(CompileContextInputV0Schema.safeParse(unknownUse).success).toBe(false);
+
+    const ambiguousBinding = structuredClone(valid);
+    ambiguousBinding.codexUseClosureAuthority.bindings.push(structuredClone(ambiguousBinding.codexUseClosureAuthority.bindings[0]!));
+    expect(CompileContextInputV0Schema.safeParse(ambiguousBinding).success).toBe(false);
+
+    const missingProof = structuredClone(valid);
+    missingProof.proseProjectionAuthority.profileClosures = [];
+    expect(CompileContextInputV0Schema.safeParse(missingProof).success).toBe(false);
+
+    const incompatibleProofs = structuredClone(valid);
+    incompatibleProofs.auditorProjectionAuthority.profileClosures[0]!.payload.coverage[0]!.component = "CANON_RULE";
+    expect(CompileContextInputV0Schema.safeParse(incompatibleProofs).success).toBe(false);
+
+    const missingAtom = structuredClone(valid);
+    missingAtom.canonicalAtomSources = [];
+    expect(CompileContextInputV0Schema.safeParse(missingAtom).success).toBe(false);
+
+    const ambiguousAtom = structuredClone(valid);
+    ambiguousAtom.canonicalAtomSources.push(structuredClone(ambiguousAtom.canonicalAtomSources[0]!));
+    expect(CompileContextInputV0Schema.safeParse(ambiguousAtom).success).toBe(false);
+
+    const wrongEntity = structuredClone(valid);
+    wrongEntity.canonicalAtomSources[0]!.atom.atom.entityId = "entity-2";
+    expect(CompileContextInputV0Schema.safeParse(wrongEntity).success).toBe(false);
+
+    const staleAuthority = structuredClone(valid);
+    staleAuthority.codexUseClosureAuthority.chapterSpecRevision = { ...revision, revision: "r0" };
+    const staleResult = CompileContextInputV0Schema.safeParse(staleAuthority);
+    expect(staleResult.success).toBe(false);
+    if (!staleResult.success) {
+      expect(staleResult.error.issues.some((issue) => issue.params?.contractCode === "STALE_CONTEXT")).toBe(true);
+    }
+
+    const mismatchedAuthorityHash = structuredClone(valid);
+    mismatchedAuthorityHash.expectedCodexUseClosureAuthorityHash = H2;
+    const hashResult = CompileContextInputV0Schema.safeParse(mismatchedAuthorityHash);
+    expect(hashResult.success).toBe(false);
+    if (!hashResult.success) {
+      expect(hashResult.error.issues.some((issue) => issue.params?.contractCode === "CONTEXT_HASH_MISMATCH")).toBe(true);
+    }
+
+    const mismatchedEnvelope = structuredClone(valid);
+    mismatchedEnvelope.canonicalAtomSources[0]!.atom.atom.editorialRevision = 2;
+    expect(CompileContextInputV0Schema.safeParse(mismatchedEnvelope).success).toBe(false);
+
+    const mismatchedSourceHash = structuredClone(valid);
+    mismatchedSourceHash.canonicalAtomSources[0]!.sourceHandle.contentHash = H2;
+    expect(CompileContextInputV0Schema.safeParse(mismatchedSourceHash).success).toBe(false);
   });
 
   it("models required and optional candidate provenance without coercion", () => {

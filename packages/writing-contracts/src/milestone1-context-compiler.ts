@@ -489,6 +489,53 @@ const FrozenCandidateSetV0InnerSchema = z.object({
 export const FrozenCandidateSetV0Schema = guardedSchema(FrozenCandidateSetV0InnerSchema);
 export type FrozenCandidateSetV0 = DeepReadonlyV0<z.infer<typeof FrozenCandidateSetV0InnerSchema>>;
 
+const CodexUseClosureBindingV0InnerSchema = z.object({
+  codexUseId: MachineTokenSchema,
+  entityId: MachineTokenSchema,
+  profile: CodexUseProfileSchema,
+  targetAtomRefs: BoundedArray(CanonicalAtomRefSchema).min(1),
+}).strict().superRefine((binding, ctx) => {
+  addCanonicalUniqueIssues(binding.targetAtomRefs, atomRefKey, ctx, "targetAtomRefs");
+});
+export const CodexUseClosureBindingV0Schema = guardedSchema(CodexUseClosureBindingV0InnerSchema);
+export type CodexUseClosureBindingV0 = DeepReadonlyV0<z.infer<typeof CodexUseClosureBindingV0InnerSchema>>;
+
+const CodexUseClosureAuthorityV0InnerSchema = z.object({
+  schemaVersion: z.literal("codex-use-closure-authority-v0"),
+  authorityId: MachineTokenSchema,
+  revision: MachineTokenSchema,
+  contentHash: Sha256Schema,
+  chapterSpecRevision: RevisionRefSchema,
+  bindings: BoundedArray(CodexUseClosureBindingV0Schema),
+}).strict().superRefine((authority, ctx) => {
+  addCanonicalUniqueIssues(authority.bindings, (binding) => binding.codexUseId, ctx, "CodexUse closure bindings");
+});
+export const CodexUseClosureAuthorityV0Schema = guardedSchema(CodexUseClosureAuthorityV0InnerSchema);
+export type CodexUseClosureAuthorityV0 = DeepReadonlyV0<z.infer<typeof CodexUseClosureAuthorityV0InnerSchema>>;
+
+const PinnedCanonicalAtomSourceV0InnerSchema = z.object({
+  atomRef: CanonicalAtomRefSchema,
+  sourceHandle: StableReadHandleV0Schema,
+  atom: PinnedCanonicalAtomEnvelopeV0Schema,
+}).strict().superRefine((source, ctx) => {
+  const actualRef = "factId" in source.atom.atom
+    ? { kind: "FACT" as const, factId: source.atom.atom.factId, revision: source.atom.atom.editorialRevision }
+    : { kind: "RULE" as const, ruleId: source.atom.atom.ruleId, revision: source.atom.atom.editorialRevision };
+  if (atomRefKey(actualRef) !== atomRefKey(source.atomRef)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pinned atom envelope must exactly match atomRef", path: ["atom"] });
+  }
+  if (source.sourceHandle.contentHash !== source.atom.atomHash) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Pinned atom source handle must bind the exact atom hash",
+      path: ["sourceHandle", "contentHash"],
+      params: { contractCode: "CONTEXT_HASH_MISMATCH" },
+    });
+  }
+});
+export const PinnedCanonicalAtomSourceV0Schema = guardedSchema(PinnedCanonicalAtomSourceV0InnerSchema);
+export type PinnedCanonicalAtomSourceV0 = DeepReadonlyV0<z.infer<typeof PinnedCanonicalAtomSourceV0InnerSchema>>;
+
 export const ChapterFieldKindV0Schema = z.enum([
   "OBJECTIVE", "BEAT_INTENT", "FOCALIZATION_INSTRUCTION", "CONTINUITY",
   "STYLE", "ANCHOR", "REFERENCE_TEXT",
@@ -556,6 +603,9 @@ const CompileContextInputV0InnerSchema = z.object({
   expectedProseProjectionAuthorityHash: Sha256Schema,
   auditorProjectionAuthority: SurfaceProjectionAuthorityV0Schema,
   expectedAuditorProjectionAuthorityHash: Sha256Schema,
+  codexUseClosureAuthority: CodexUseClosureAuthorityV0Schema,
+  expectedCodexUseClosureAuthorityHash: Sha256Schema,
+  canonicalAtomSources: BoundedArray(PinnedCanonicalAtomSourceV0Schema),
   chapterFieldProjectionAuthority: ChapterFieldProjectionAuthorityV0Schema,
   validationSupportRegistry: ValidationSupportRegistryEnvelopeV0Schema,
   expectedValidationSupportRegistryHash: Sha256Schema,
@@ -575,6 +625,72 @@ const CompileContextInputV0InnerSchema = z.object({
   if (input.expectedProseProjectionAuthorityHash === input.expectedAuditorProjectionAuthorityHash) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Prose and Auditor authorities require distinct independent pins", path: ["expectedAuditorProjectionAuthorityHash"] });
   }
+  if (input.codexUseClosureAuthority.contentHash !== input.expectedCodexUseClosureAuthorityHash) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "CodexUse closure authority must match its external pin",
+      path: ["expectedCodexUseClosureAuthorityHash"],
+      params: { contractCode: "CONTEXT_HASH_MISMATCH" },
+    });
+  }
+  if (!samePlainDataValueV0(input.codexUseClosureAuthority.chapterSpecRevision, input.expectedChapterSpecRevision) ||
+      !samePlainDataValueV0(input.codexUseClosureAuthority.chapterSpecRevision, input.chapterSpec.revision)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "CodexUse closure authority must target the exact pinned ChapterSpec revision",
+      path: ["codexUseClosureAuthority", "chapterSpecRevision"],
+      params: { contractCode: "STALE_CONTEXT" },
+    });
+  }
+  addCanonicalUniqueIssues(input.canonicalAtomSources, (source) => atomRefKey(source.atomRef), ctx, "canonical atom sources");
+  const usesById = new Map(input.chapterSpec.spec.codexUses.map((use) => [use.useId, use]));
+  const bindingsById = new Map(input.codexUseClosureAuthority.bindings.map((binding) => [binding.codexUseId, binding]));
+  input.chapterSpec.spec.codexUses.forEach((use, index) => {
+    const binding = bindingsById.get(use.useId);
+    if (binding === undefined || binding.entityId !== use.entityId || binding.profile !== use.profile) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every CodexUse needs one exact entity/profile closure binding", path: ["codexUseClosureAuthority", "bindings", index] });
+      return;
+    }
+    binding.targetAtomRefs.forEach((targetRef, targetIndex) => {
+      const proseProofs = input.proseProjectionAuthority.profileClosures.filter((proof) =>
+        proof.payload.profile === binding.profile && atomRefKey(proof.payload.targetAtomRef) === atomRefKey(targetRef)
+      );
+      const auditorProofs = input.auditorProjectionAuthority.profileClosures.filter((proof) =>
+        proof.payload.profile === binding.profile && atomRefKey(proof.payload.targetAtomRef) === atomRefKey(targetRef)
+      );
+      if (proseProofs.length !== 1 || auditorProofs.length !== 1) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Each bound target requires one exact profile-closure proof per audience", path: ["codexUseClosureAuthority", "bindings", index, "targetAtomRefs", targetIndex] });
+        return;
+      }
+      if (!samePlainDataValueV0(proseProofs[0], auditorProofs[0])) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Prose and Auditor profile-closure proofs must be structurally compatible", path: ["auditorProjectionAuthority", "profileClosures"] });
+      }
+      const refs = [targetRef, ...proseProofs[0]!.payload.coverage.flatMap((coverage) => coverage.atomRefs)];
+      refs.forEach((ref) => {
+        const sources = input.canonicalAtomSources.filter((source) => atomRefKey(source.atomRef) === atomRefKey(ref));
+        if (sources.length !== 1) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every profile-closure ref must resolve to one exact pinned atom source", path: ["canonicalAtomSources"] });
+        }
+      });
+      const targetSource = input.canonicalAtomSources.find((source) => atomRefKey(source.atomRef) === atomRefKey(targetRef));
+      if (targetSource !== undefined) {
+        const targetAtom = targetSource.atom.atom;
+        const targetEntityId = "factId" in targetAtom
+          ? targetAtom.entityId
+          : targetAtom.expression.kind === "TEST" && targetAtom.expression.test.subject.kind === "ENTITY"
+            ? targetAtom.expression.test.subject.entityId
+            : undefined;
+        if (targetEntityId !== undefined && targetEntityId !== binding.entityId) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Bound target atom must belong to the CodexUse entity", path: ["canonicalAtomSources"] });
+        }
+      }
+    });
+  });
+  input.codexUseClosureAuthority.bindings.forEach((binding, index) => {
+    if (!usesById.has(binding.codexUseId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Closure authority cannot bind an unknown CodexUse", path: ["codexUseClosureAuthority", "bindings", index, "codexUseId"] });
+    }
+  });
   if (!samePlainDataValueV0(input.policyPins, CODE_OWNED_COMPILER_POLICY_PINS_V0)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Compiler policy pins must equal the code-owned V0 identities", path: ["policyPins"] });
   }
