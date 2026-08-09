@@ -47,7 +47,6 @@ import {
   LengthContractSchema,
   RevisionRefSchema,
   Sha256Schema,
-  WriterContextErrorCodeSchema,
 } from "./writer-context-contract.js";
 
 export const CONTEXT_COMPILER_MAX_DEPTH_V0 = 64;
@@ -61,16 +60,19 @@ const encoder = new TextEncoder();
 const NonnegativeIntegerSchema = z.number().int().nonnegative();
 const PositiveIntegerSchema = z.number().int().positive();
 const MachineTokenSchema = z.string().min(1).max(256).regex(/^[A-Za-z0-9][A-Za-z0-9._:@/+~-]*$/);
-const BoundedTextSchema = z.string().min(1).refine(
-  (value) => encoder.encode(value).byteLength <= CONTEXT_COMPILER_MAX_TEXT_UTF8_BYTES_V0,
-  { message: "Text exceeds compiler-contract UTF-8 limit", params: { contractCode: "CONTEXT_WORK_LIMIT" } },
-);
 const PathPartSchema = z.union([MachineTokenSchema, NonnegativeIntegerSchema]);
 const BoundedArray = <T extends z.ZodTypeAny>(item: T) =>
   z.array(item).max(CONTEXT_COMPILER_MAX_ITEMS_V0);
 
-function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+/** Canonical ordering is unsigned UTF-8 byte lexicographic order, never locale order. */
+export function compareCanonicalUtf8V0(left: string, right: string): number {
+  const a = encoder.encode(left);
+  const b = encoder.encode(right);
+  const length = Math.min(a.length, b.length);
+  for (let index = 0; index < length; index += 1) {
+    if (a[index] !== b[index]) return a[index]! - b[index]!;
+  }
+  return a.length - b.length;
 }
 
 function addCanonicalUniqueIssues<T>(
@@ -82,7 +84,7 @@ function addCanonicalUniqueIssues<T>(
   let previous: string | undefined;
   values.forEach((value, index) => {
     const current = key(value);
-    if (previous !== undefined && compareCodeUnits(previous, current) >= 0) {
+    if (previous !== undefined && compareCanonicalUtf8V0(previous, current) >= 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: `${label} must be canonical-sorted and unique`,
@@ -192,8 +194,24 @@ function samePlainDataValueV0(left: unknown, right: unknown): boolean {
   return true;
 }
 
-function guardedSchema<T extends z.ZodTypeAny>(schema: T): z.ZodType<z.output<T>> {
-  return z.unknown().transform((input, ctx): z.output<T> => {
+function cloneAndDeepFreezeV0<T>(value: T): DeepReadonlyV0<T> {
+  const clone = (current: unknown): unknown => {
+    if (current === null || typeof current !== "object") return current;
+    if (Array.isArray(current)) {
+      return Object.freeze(current.map((item) => clone(item)));
+    }
+    const output: Record<string, unknown> = {};
+    for (const key of Reflect.ownKeys(current) as string[]) {
+      const descriptor = Object.getOwnPropertyDescriptor(current, key)!;
+      output[key] = clone((descriptor as PropertyDescriptor & { value: unknown }).value);
+    }
+    return Object.freeze(output);
+  };
+  return clone(value) as DeepReadonlyV0<T>;
+}
+
+function guardedSchema<T extends z.ZodTypeAny>(schema: T): z.ZodType<DeepReadonlyV0<z.output<T>>> {
+  return z.unknown().transform((input, ctx): DeepReadonlyV0<z.output<T>> => {
     const inspection = inspectCompilerPlainDataV0(input);
     if (!inspection.ok) {
       ctx.addIssue({
@@ -206,16 +224,18 @@ function guardedSchema<T extends z.ZodTypeAny>(schema: T): z.ZodType<z.output<T>
     try {
       const parsed = schema.safeParse(input);
       if (parsed.success) {
-        if (samePlainDataValueV0(input, parsed.data)) return parsed.data;
+        if (samePlainDataValueV0(input, parsed.data)) return cloneAndDeepFreezeV0(parsed.data);
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Compiler contracts never normalize, default, or repair caller data" });
         return z.NEVER;
       }
       for (const issue of parsed.error.issues) {
-        ctx.addIssue({
+        const forwarded = {
           code: z.ZodIssueCode.custom,
           message: issue.message,
           path: issue.path,
-        });
+          ...(issue.code === "custom" && issue.params !== undefined ? { params: issue.params } : {}),
+        };
+        ctx.addIssue(forwarded);
       }
     } catch {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Input could not be safely parsed" });
@@ -230,15 +250,40 @@ export type DeepReadonlyV0<T> =
       : T extends object ? { readonly [K in keyof T]: DeepReadonlyV0<T[K]> }
         : T;
 
-export const CompileErrorV0Schema = z.object({
+export const CompileStageErrorCodeV0Schema = z.enum([
+  "INCOMPLETE_CONTEXT_CONTRACT",
+  "CONTRACT_EDGE_MISMATCH",
+  "UNBOUND_CODEX_MENTION",
+  "UNRESOLVED_REF",
+  "UNSUPPORTED_PROJECTION",
+  "UNSUPPORTED_CANON_CONSTRAINT",
+  "UNVALIDATED_HARD_CLAIM",
+  "AMBIGUOUS_FACT",
+  "POLICY_CONFLICT",
+  "DISCLOSURE_CONFLICT",
+  "DISCLOSURE_COVERAGE_UNAVAILABLE",
+  "POV_POLICY_CONFLICT",
+  "POV_COVERAGE_UNAVAILABLE",
+  "AMBIGUOUS_KNOWLEDGE",
+  "STALE_CONTEXT",
+  "CONTEXT_HASH_MISMATCH",
+  "PROJECTION_PERIMETER_VIOLATION",
+  "CONTEXT_WORK_LIMIT",
+  "CORE_OVER_BUDGET",
+  "OPTIONAL_SOURCE_CONFLICT",
+]);
+export type CompileStageErrorCodeV0 = z.infer<typeof CompileStageErrorCodeV0Schema>;
+
+const CompileErrorV0InnerSchema = z.object({
   errorId: MachineTokenSchema,
-  code: WriterContextErrorCodeSchema,
+  code: CompileStageErrorCodeV0Schema,
   requirementId: MachineTokenSchema.optional(),
   dependencyKey: MachineTokenSchema.optional(),
   path: BoundedArray(PathPartSchema),
   detailKey: MachineTokenSchema,
 }).strict();
-export type CompileErrorV0 = DeepReadonlyV0<z.infer<typeof CompileErrorV0Schema>>;
+export const CompileErrorV0Schema = guardedSchema(CompileErrorV0InnerSchema);
+export type CompileErrorV0 = DeepReadonlyV0<z.infer<typeof CompileErrorV0InnerSchema>>;
 
 export const RequirementStatusV0Schema = z.enum([
   "RESOLVED", "MISSING", "AMBIGUOUS", "POLICY_CONFLICT", "REVISION_CONFLICT",
@@ -251,7 +296,7 @@ function atomRefKey(ref: CanonicalAtomRef): string {
     : `RULE:${ref.ruleId}@${ref.revision}`;
 }
 
-export const RequirementResultV0Schema = z.object({
+const RequirementResultV0InnerSchema = z.object({
   requirementId: MachineTokenSchema,
   codexUseId: MachineTokenSchema,
   entityId: MachineTokenSchema,
@@ -270,8 +315,12 @@ export const RequirementResultV0Schema = z.object({
   if (requirement.status === "RESOLVED" && requirement.atomRefs.length === 0) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "RESOLVED requirements need atomRefs", path: ["atomRefs"] });
   }
+  if (requirement.status !== "RESOLVED" && requirement.atomRefs.length !== 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Unresolved requirements cannot expose partial atomRefs", path: ["atomRefs"] });
+  }
 });
-export type RequirementResultV0 = DeepReadonlyV0<z.infer<typeof RequirementResultV0Schema>>;
+export const RequirementResultV0Schema = guardedSchema(RequirementResultV0InnerSchema);
+export type RequirementResultV0 = DeepReadonlyV0<z.infer<typeof RequirementResultV0InnerSchema>>;
 
 const RequiredPlanV0InnerSchema = z.object({
   schemaVersion: z.literal("required-plan-v0"),
@@ -285,13 +334,31 @@ const RequiredPlanV0InnerSchema = z.object({
   addCanonicalUniqueIssues(plan.requiredRequirementIds, (value) => value, ctx, "requiredRequirementIds");
   addCanonicalUniqueIssues(plan.optionalRequirementIds, (value) => value, ctx, "optionalRequirementIds");
   addCanonicalUniqueIssues(plan.blockers, (item) => item.errorId, ctx, "blockers");
-  const known = new Set(plan.requirements.map((item) => item.requirementId));
-  const required = new Set(plan.requiredRequirementIds);
-  plan.requiredRequirementIds.forEach((id, index) => {
-    if (!known.has(id)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Unknown required requirement", path: ["requiredRequirementIds", index] });
+  const expectedRequired = plan.requirements.filter((item) => item.effectiveRequired).map((item) => item.requirementId);
+  const expectedOptional = plan.requirements.filter((item) => !item.effectiveRequired).map((item) => item.requirementId);
+  if (JSON.stringify(plan.requiredRequirementIds) !== JSON.stringify(expectedRequired)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "requiredRequirementIds must exactly equal effectiveRequired requirements", path: ["requiredRequirementIds"] });
+  }
+  if (JSON.stringify(plan.optionalRequirementIds) !== JSON.stringify(expectedOptional)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "optionalRequirementIds must exactly equal non-required requirements", path: ["optionalRequirementIds"] });
+  }
+  const byId = new Map(plan.requirements.map((item) => [item.requirementId, item]));
+  const blockingRequirementIds = new Set<string>();
+  plan.blockers.forEach((blocker, index) => {
+    if (blocker.code === "OPTIONAL_SOURCE_CONFLICT") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "OPTIONAL_SOURCE_CONFLICT is trace-only and cannot block compilation", path: ["blockers", index, "code"] });
+    }
+    if (blocker.requirementId === undefined) return;
+    const requirement = byId.get(blocker.requirementId);
+    if (requirement === undefined || !requirement.effectiveRequired || requirement.status === "RESOLVED") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Requirement blocker must identify an unresolved effective-required item", path: ["blockers", index, "requirementId"] });
+    }
+    blockingRequirementIds.add(blocker.requirementId);
   });
-  plan.optionalRequirementIds.forEach((id, index) => {
-    if (!known.has(id) || required.has(id)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional requirement must be known and disjoint", path: ["optionalRequirementIds", index] });
+  plan.requirements.forEach((requirement, index) => {
+    if (requirement.effectiveRequired && requirement.status !== "RESOLVED" && !blockingRequirementIds.has(requirement.requirementId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every unresolved required requirement needs a blocker", path: ["requirements", index, "status"] });
+    }
   });
 });
 export const RequiredPlanV0Schema = guardedSchema(RequiredPlanV0InnerSchema);
@@ -307,33 +374,55 @@ export const CompileDependencyCategoryV0Schema = z.enum([
 ]);
 export type CompileDependencyCategoryV0 = z.infer<typeof CompileDependencyCategoryV0Schema>;
 
-export const StableReadHandleV0Schema = z.object({
+const StableReadHandleV0InnerSchema = z.object({
   stableId: MachineTokenSchema,
   authority: MachineTokenSchema,
   revision: MachineTokenSchema,
   contentHash: Sha256Schema,
 }).strict();
-export type StableReadHandleV0 = DeepReadonlyV0<z.infer<typeof StableReadHandleV0Schema>>;
+export const StableReadHandleV0Schema = guardedSchema(StableReadHandleV0InnerSchema);
+export type StableReadHandleV0 = DeepReadonlyV0<z.infer<typeof StableReadHandleV0InnerSchema>>;
 
-export const CompileDependencyEvidenceEntryV0Schema = z.object({
+function stableReadIdentityKeyV0(category: string, handle: z.infer<typeof StableReadHandleV0InnerSchema>): string {
+  // Canonical JSON tuple framing is collision-safe for embedded ':'/'@' token characters.
+  return JSON.stringify([category, handle.authority, handle.stableId, handle.revision]);
+}
+
+const CompileDependencyEvidenceEntryV0InnerSchema = z.object({
   category: CompileDependencyCategoryV0Schema,
   handles: BoundedArray(StableReadHandleV0Schema),
   dependencySetHash: Sha256Schema,
 }).strict().superRefine((entry, ctx) => {
-  addCanonicalUniqueIssues(entry.handles, (item) => `${item.stableId}@${item.revision}@${item.contentHash}`, ctx, "handles");
+  addCanonicalUniqueIssues(entry.handles, (item) => stableReadIdentityKeyV0(entry.category, item), ctx, "handles");
+  const hashesByIdentity = new Map<string, string>();
+  entry.handles.forEach((handle, index) => {
+    const identity = stableReadIdentityKeyV0(entry.category, handle);
+    const prior = hashesByIdentity.get(identity);
+    if (prior !== undefined && prior !== handle.contentHash) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "One stable read identity cannot resolve to divergent content hashes",
+        path: ["handles", index, "contentHash"],
+        params: { contractCode: "CONTEXT_HASH_MISMATCH" },
+      });
+    }
+    hashesByIdentity.set(identity, handle.contentHash);
+  });
 });
+export const CompileDependencyEvidenceEntryV0Schema = guardedSchema(CompileDependencyEvidenceEntryV0InnerSchema);
 
-export const CompileDependencyEvidenceV0Schema = z.object({
+const CompileDependencyEvidenceV0InnerSchema = z.object({
   entries: BoundedArray(CompileDependencyEvidenceEntryV0Schema),
 }).strict().superRefine((evidence, ctx) => {
   addCanonicalUniqueIssues(evidence.entries, (item) => item.category, ctx, "evidence entries");
 });
-export type CompileDependencyEvidenceV0 = DeepReadonlyV0<z.infer<typeof CompileDependencyEvidenceV0Schema>>;
+export const CompileDependencyEvidenceV0Schema = guardedSchema(CompileDependencyEvidenceV0InnerSchema);
+export type CompileDependencyEvidenceV0 = DeepReadonlyV0<z.infer<typeof CompileDependencyEvidenceV0InnerSchema>>;
 
 export const CandidateProvenanceV0Schema = z.enum(["REQUIRED", "OPTIONAL"]);
 export const CandidateSourceV0Schema = z.enum(["REQUIRED_PLAN", "OUTLINE", "CONTEXT_SCOUT"]);
 
-export const FrozenCanonicalCandidateV0Schema = z.object({
+const FrozenCanonicalCandidateV0InnerSchema = z.object({
   kind: z.literal("CANONICAL_ATOM"),
   candidateId: MachineTokenSchema,
   provenance: CandidateProvenanceV0Schema,
@@ -346,8 +435,9 @@ export const FrozenCanonicalCandidateV0Schema = z.object({
   atom: PinnedCanonicalAtomEnvelopeV0Schema,
   profileClosure: ProfileClosureProofV0Schema,
 }).strict();
+export const FrozenCanonicalCandidateV0Schema = guardedSchema(FrozenCanonicalCandidateV0InnerSchema);
 
-export const FrozenProjectedTextCandidateV0Schema = z.object({
+const FrozenProjectedTextCandidateV0InnerSchema = z.object({
   kind: z.enum(["CONTINUITY", "ANCHOR", "STYLE", "REFERENCE_TEXT"]),
   candidateId: MachineTokenSchema,
   provenance: CandidateProvenanceV0Schema,
@@ -357,12 +447,14 @@ export const FrozenProjectedTextCandidateV0Schema = z.object({
   projectedText: ProseGeneratorProjectedTextSchema,
   nonCanonicalFlavor: z.boolean().optional(),
 }).strict();
+export const FrozenProjectedTextCandidateV0Schema = guardedSchema(FrozenProjectedTextCandidateV0InnerSchema);
 
-export const FrozenCandidateV0Schema = z.union([
+const FrozenCandidateV0InnerSchema = z.union([
   FrozenCanonicalCandidateV0Schema,
   FrozenProjectedTextCandidateV0Schema,
 ]);
-export type FrozenCandidateV0 = DeepReadonlyV0<z.infer<typeof FrozenCandidateV0Schema>>;
+export const FrozenCandidateV0Schema = guardedSchema(FrozenCandidateV0InnerSchema);
+export type FrozenCandidateV0 = DeepReadonlyV0<z.infer<typeof FrozenCandidateV0InnerSchema>>;
 
 const FrozenCandidateSetV0InnerSchema = z.object({
   schemaVersion: z.literal("frozen-candidate-set-v0"),
@@ -372,6 +464,7 @@ const FrozenCandidateSetV0InnerSchema = z.object({
   candidates: BoundedArray(FrozenCandidateV0Schema),
 }).strict().superRefine((set, ctx) => {
   addCanonicalUniqueIssues(set.candidates, (item) => item.candidateId, ctx, "candidates");
+  const sourceHashesByIdentity = new Map<string, string>();
   set.candidates.forEach((candidate, index) => {
     addCanonicalUniqueIssues(candidate.provenanceIds, (value) => value, ctx, `candidate ${index} provenanceIds`);
     if (candidate.source === "CONTEXT_SCOUT" && candidate.provenance !== "OPTIONAL") {
@@ -380,6 +473,23 @@ const FrozenCandidateSetV0InnerSchema = z.object({
     if (candidate.kind === "CANONICAL_ATOM") {
       addCanonicalUniqueIssues(candidate.beatIds, (value) => value, ctx, `candidate ${index} beatIds`);
     }
+    const sourceIdentity = stableReadIdentityKeyV0(candidate.kind, candidate.sourceHandle);
+    const priorHash = sourceHashesByIdentity.get(sourceIdentity);
+    if (priorHash !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: priorHash === candidate.sourceHandle.contentHash
+          ? "Frozen candidates must not duplicate one stable source identity"
+          : "One frozen candidate source identity cannot resolve to divergent content hashes",
+        path: ["candidates", index, "sourceHandle"],
+        params: {
+          contractCode: priorHash === candidate.sourceHandle.contentHash
+            ? "INCOMPLETE_CONTEXT_CONTRACT"
+            : "CONTEXT_HASH_MISMATCH",
+        },
+      });
+    }
+    sourceHashesByIdentity.set(sourceIdentity, candidate.sourceHandle.contentHash);
   });
 });
 export const FrozenCandidateSetV0Schema = guardedSchema(FrozenCandidateSetV0InnerSchema);
@@ -390,7 +500,7 @@ export const ChapterFieldKindV0Schema = z.enum([
   "STYLE", "ANCHOR", "REFERENCE_TEXT",
 ]);
 
-export const ChapterFieldProjectionRecordV0Schema = z.object({
+const ChapterFieldProjectionRecordV0InnerSchema = z.object({
   projectionId: MachineTokenSchema,
   fieldKind: ChapterFieldKindV0Schema,
   fieldId: MachineTokenSchema,
@@ -400,6 +510,7 @@ export const ChapterFieldProjectionRecordV0Schema = z.object({
   proseProjection: ProseGeneratorProjectedTextSchema,
   auditorProjection: AuditorProjectedTextSchema.optional(),
 }).strict();
+export const ChapterFieldProjectionRecordV0Schema = guardedSchema(ChapterFieldProjectionRecordV0InnerSchema);
 
 const ChapterFieldProjectionAuthorityV0InnerSchema = z.object({
   authorityId: MachineTokenSchema,
@@ -420,15 +531,26 @@ const ChapterFieldProjectionAuthorityV0InnerSchema = z.object({
 export const ChapterFieldProjectionAuthorityV0Schema = guardedSchema(ChapterFieldProjectionAuthorityV0InnerSchema);
 export type ChapterFieldProjectionAuthorityV0 = DeepReadonlyV0<z.infer<typeof ChapterFieldProjectionAuthorityV0InnerSchema>>;
 
-export const CompilerPolicyPinsV0Schema = z.object({
-  compilerVersion: MachineTokenSchema,
-  canonicalSerializationVersion: MachineTokenSchema,
-  tokenizerId: MachineTokenSchema,
-  tokenizerVersion: MachineTokenSchema,
-  packerVersion: MachineTokenSchema,
-  workPolicyVersion: MachineTokenSchema,
-  chapterFieldProjectorVersion: MachineTokenSchema,
+const CompilerPolicyPinsV0InnerSchema = z.object({
+  compilerVersion: z.literal("muses-context-compiler-v0"),
+  canonicalSerializationVersion: z.literal("muses-canonical-json-v0"),
+  tokenizerId: z.literal("muses-context-tokenizer-v0"),
+  tokenizerVersion: z.literal("0"),
+  packerVersion: z.literal("muses-context-packer-v0"),
+  workPolicyVersion: z.literal("muses-context-work-v0"),
+  chapterFieldProjectorVersion: z.literal("muses-chapter-field-projector-v0"),
 }).strict();
+export const CompilerPolicyPinsV0Schema = guardedSchema(CompilerPolicyPinsV0InnerSchema);
+
+export const CODE_OWNED_COMPILER_POLICY_PINS_V0 = Object.freeze({
+  compilerVersion: "muses-context-compiler-v0",
+  canonicalSerializationVersion: "muses-canonical-json-v0",
+  tokenizerId: "muses-context-tokenizer-v0",
+  tokenizerVersion: "0",
+  packerVersion: "muses-context-packer-v0",
+  workPolicyVersion: "muses-context-work-v0",
+  chapterFieldProjectorVersion: "muses-chapter-field-projector-v0",
+});
 
 const CompileContextInputV0InnerSchema = z.object({
   schemaVersion: z.literal("compile-context-input-v0"),
@@ -436,7 +558,10 @@ const CompileContextInputV0InnerSchema = z.object({
   expectedChapterSpecRevision: RevisionRefSchema,
   unboundMentionReport: UnboundMentionReportV0Schema,
   expectedUnboundMentionReportHash: Sha256Schema,
-  surfaceProjectionAuthority: SurfaceProjectionAuthorityV0Schema,
+  proseProjectionAuthority: SurfaceProjectionAuthorityV0Schema,
+  expectedProseProjectionAuthorityHash: Sha256Schema,
+  auditorProjectionAuthority: SurfaceProjectionAuthorityV0Schema,
+  expectedAuditorProjectionAuthorityHash: Sha256Schema,
   chapterFieldProjectionAuthority: ChapterFieldProjectionAuthorityV0Schema,
   validationSupportRegistry: ValidationSupportRegistryEnvelopeV0Schema,
   expectedValidationSupportRegistryHash: Sha256Schema,
@@ -446,17 +571,34 @@ const CompileContextInputV0InnerSchema = z.object({
   characterKnowledge: BoundedArray(CharacterKnowledgeV0Schema),
   ruleBindings: BoundedArray(RuleEvaluationBindingSchema),
   policyPins: CompilerPolicyPinsV0Schema,
-}).strict();
+}).strict().superRefine((input, ctx) => {
+  if (input.proseProjectionAuthority.projectionPolicy.payload.audience !== "PROSE_GENERATOR") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Prose authority must be independently pinned for PROSE_GENERATOR", path: ["proseProjectionAuthority", "projectionPolicy", "payload", "audience"] });
+  }
+  if (input.auditorProjectionAuthority.projectionPolicy.payload.audience !== "AUDITOR") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Auditor authority must be independently pinned for AUDITOR", path: ["auditorProjectionAuthority", "projectionPolicy", "payload", "audience"] });
+  }
+  if (input.expectedProseProjectionAuthorityHash === input.expectedAuditorProjectionAuthorityHash) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Prose and Auditor authorities require distinct independent pins", path: ["expectedAuditorProjectionAuthorityHash"] });
+  }
+  if (!samePlainDataValueV0(input.policyPins, CODE_OWNED_COMPILER_POLICY_PINS_V0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Compiler policy pins must equal the code-owned V0 identities", path: ["policyPins"] });
+  }
+  if (input.chapterFieldProjectionAuthority.projectorVersion !== CODE_OWNED_COMPILER_POLICY_PINS_V0.chapterFieldProjectorVersion) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Chapter-field projector must match the code-owned pin", path: ["chapterFieldProjectionAuthority", "projectorVersion"] });
+  }
+});
 export const CompileContextInputV0Schema = guardedSchema(CompileContextInputV0InnerSchema);
 export type CompileContextInputV0 = DeepReadonlyV0<z.infer<typeof CompileContextInputV0InnerSchema>>;
 
-export const UnboundAgentContextsV0Schema = z.object({
+const UnboundAgentContextsV0InnerSchema = z.object({
   proseContext: ProseGeneratorContextPayloadSchema,
   auditorOnlyProjections: BoundedArray(AuditorAgentConstraintProjectionSchema),
 }).strict();
-export type UnboundAgentContextsV0 = DeepReadonlyV0<z.infer<typeof UnboundAgentContextsV0Schema>>;
+export const UnboundAgentContextsV0Schema = guardedSchema(UnboundAgentContextsV0InnerSchema);
+export type UnboundAgentContextsV0 = DeepReadonlyV0<z.infer<typeof UnboundAgentContextsV0InnerSchema>>;
 
-export const UnboundValidationObligationsV0Schema = z.object({
+const UnboundValidationObligationsV0InnerSchema = z.object({
   beats: BoundedArray(BeatContractV0Schema),
   claimValidationObligations: BoundedArray(ClaimValidationObligationSchema),
   claimMatchers: BoundedArray(FrozenClaimMatcherSchema),
@@ -471,9 +613,10 @@ export const UnboundValidationObligationsV0Schema = z.object({
   addCanonicalUniqueIssues(value.claimMatchers, (item) => `${item.claimSchemaId}@${item.claimSchemaVersion}@${item.matcherVersion}`, ctx, "claim matchers");
   addCanonicalUniqueIssues(value.surfaceEvidence, (item) => item.requirementId, ctx, "surface evidence");
 });
-export type UnboundValidationObligationsV0 = DeepReadonlyV0<z.infer<typeof UnboundValidationObligationsV0Schema>>;
+export const UnboundValidationObligationsV0Schema = guardedSchema(UnboundValidationObligationsV0InnerSchema);
+export type UnboundValidationObligationsV0 = DeepReadonlyV0<z.infer<typeof UnboundValidationObligationsV0InnerSchema>>;
 
-export const TypedRouteSignalsV0Schema = z.object({
+const TypedRouteSignalsV0InnerSchema = z.object({
   chapterId: MachineTokenSchema,
   chapterNumber: PositiveIntegerSchema,
   narrativeFunctions: BoundedArray(NarrativeFunctionSchema),
@@ -490,38 +633,43 @@ export const TypedRouteSignalsV0Schema = z.object({
   addCanonicalUniqueIssues(signals.riskFlags, (value) => value, ctx, "riskFlags");
   addCanonicalUniqueIssues(signals.codexUseProfiles, (value) => value, ctx, "codexUseProfiles");
 });
-export type TypedRouteSignalsV0 = DeepReadonlyV0<z.infer<typeof TypedRouteSignalsV0Schema>>;
+export const TypedRouteSignalsV0Schema = guardedSchema(TypedRouteSignalsV0InnerSchema);
+export type TypedRouteSignalsV0 = DeepReadonlyV0<z.infer<typeof TypedRouteSignalsV0InnerSchema>>;
 
-export const TokenizerPolicyV0Schema = z.object({
-  tokenizerId: MachineTokenSchema,
-  tokenizerVersion: MachineTokenSchema,
+const TokenizerPolicyV0InnerSchema = z.object({
+  tokenizerId: z.literal("muses-context-tokenizer-v0"),
+  tokenizerVersion: z.literal("0"),
   countingUnit: z.literal("MODEL_INPUT_TOKEN"),
 }).strict();
-export const PackerPolicyV0Schema = z.object({
-  packerVersion: MachineTokenSchema,
-  hardTokenCap: PositiveIntegerSchema,
-  optionalTokenCap: NonnegativeIntegerSchema,
-  optionalShareBasisPointsCap: z.number().int().min(0).max(10_000),
+export const TokenizerPolicyV0Schema = guardedSchema(TokenizerPolicyV0InnerSchema);
+const PackerPolicyV0InnerSchema = z.object({
+  packerVersion: z.literal("muses-context-packer-v0"),
+  hardTokenCap: z.literal(14_000),
+  optionalTokenCap: z.literal(1_200),
+  optionalShareBasisPointsCap: z.literal(1_500),
   requiredCompressionModes: z.tuple([z.literal("FULL"), z.literal("REGISTERED_SHORT")]),
   truncationPolicy: z.literal("FORBIDDEN"),
 }).strict();
-export const CompilerWorkPolicyV0Schema = z.object({
-  workPolicyVersion: MachineTokenSchema,
-  maxNodes: PositiveIntegerSchema,
-  maxEdges: PositiveIntegerSchema,
-  maxDepth: PositiveIntegerSchema,
-  maxFanOut: PositiveIntegerSchema,
-  maxCandidateCount: PositiveIntegerSchema,
-  maxCandidateBytes: PositiveIntegerSchema,
-  maxWorkUnits: PositiveIntegerSchema,
+export const PackerPolicyV0Schema = guardedSchema(PackerPolicyV0InnerSchema);
+const CompilerWorkPolicyV0InnerSchema = z.object({
+  workPolicyVersion: z.literal("muses-context-work-v0"),
+  maxNodes: z.literal(CONTEXT_COMPILER_MAX_NODES_V0),
+  maxEdges: z.literal(100_000),
+  maxDepth: z.literal(CONTEXT_COMPILER_MAX_DEPTH_V0),
+  maxFanOut: z.literal(CONTEXT_COMPILER_MAX_WIDTH_V0),
+  maxCandidateCount: z.literal(CONTEXT_COMPILER_MAX_ITEMS_V0),
+  maxCandidateBytes: z.literal(CONTEXT_COMPILER_MAX_INPUT_UTF8_BYTES_V0),
+  maxWorkUnits: z.literal(1_000_000),
 }).strict();
+export const CompilerWorkPolicyV0Schema = guardedSchema(CompilerWorkPolicyV0InnerSchema);
 
-export const CompilePolicySnapshotV0Schema = z.object({
+const CompilePolicySnapshotV0InnerSchema = z.object({
   tokenizer: TokenizerPolicyV0Schema,
   packer: PackerPolicyV0Schema,
   work: CompilerWorkPolicyV0Schema,
 }).strict();
-export type CompilePolicySnapshotV0 = DeepReadonlyV0<z.infer<typeof CompilePolicySnapshotV0Schema>>;
+export const CompilePolicySnapshotV0Schema = guardedSchema(CompilePolicySnapshotV0InnerSchema);
+export type CompilePolicySnapshotV0 = DeepReadonlyV0<z.infer<typeof CompilePolicySnapshotV0InnerSchema>>;
 
 /** V0 policy is code-owned; callers may pin these identities but cannot tune the values. */
 export const CODE_OWNED_COMPILE_POLICY_V0 = Object.freeze({
@@ -550,7 +698,7 @@ export const CODE_OWNED_COMPILE_POLICY_V0 = Object.freeze({
   }),
 }) satisfies CompilePolicySnapshotV0;
 
-export const CompileTokenStatsV0Schema = z.object({
+const CompileTokenStatsV0InnerSchema = z.object({
   hardTokenCap: PositiveIntegerSchema,
   requiredCoreTokens: NonnegativeIntegerSchema,
   optionalCandidateTokens: NonnegativeIntegerSchema,
@@ -558,8 +706,16 @@ export const CompileTokenStatsV0Schema = z.object({
   totalPackedTokens: NonnegativeIntegerSchema,
   droppedOptionalCount: NonnegativeIntegerSchema,
   requiredShortRenderingCount: NonnegativeIntegerSchema,
-}).strict();
-export const CompileWorkStatsV0Schema = z.object({
+}).strict().superRefine((stats, ctx) => {
+  if (stats.admittedOptionalTokens > stats.optionalCandidateTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Admitted optional tokens cannot exceed optional candidates", path: ["admittedOptionalTokens"] });
+  }
+  if (stats.totalPackedTokens !== stats.requiredCoreTokens + stats.admittedOptionalTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "totalPackedTokens must exactly equal required plus admitted optional tokens", path: ["totalPackedTokens"] });
+  }
+});
+export const CompileTokenStatsV0Schema = guardedSchema(CompileTokenStatsV0InnerSchema);
+const CompileWorkStatsV0InnerSchema = z.object({
   nodesVisited: NonnegativeIntegerSchema,
   edgesVisited: NonnegativeIntegerSchema,
   maxDepthObserved: NonnegativeIntegerSchema,
@@ -568,40 +724,115 @@ export const CompileWorkStatsV0Schema = z.object({
   candidateBytesVisited: NonnegativeIntegerSchema,
   workUnits: NonnegativeIntegerSchema,
 }).strict();
+export const CompileWorkStatsV0Schema = guardedSchema(CompileWorkStatsV0InnerSchema);
 
 export const PackTraceActionV0Schema = z.enum([
   "ADMIT_REQUIRED", "ADMIT_OPTIONAL", "MERGE_OPTIONAL_PROVENANCE", "DROP_OPTIONAL_CONFLICT",
   "DROP_OPTIONAL_BUDGET", "USE_REGISTERED_SHORT_RENDERING", "DEDUPE", "BLOCK_CORE_OVER_BUDGET",
 ]);
-export const PackTraceEntryV0Schema = z.object({
+const PackTraceEntryV0InnerSchema = z.object({
   sequence: NonnegativeIntegerSchema,
   candidateId: MachineTokenSchema,
   action: PackTraceActionV0Schema,
   beforeTokens: NonnegativeIntegerSchema,
   afterTokens: NonnegativeIntegerSchema,
-  reasonCode: WriterContextErrorCodeSchema.optional(),
-}).strict();
-export const DeterministicPackTraceV0Schema = z.object({
+  reasonCode: CompileStageErrorCodeV0Schema.optional(),
+}).strict().superRefine((entry, ctx) => {
+  if (entry.action === "DROP_OPTIONAL_CONFLICT" && entry.reasonCode !== "OPTIONAL_SOURCE_CONFLICT") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional conflict drops require OPTIONAL_SOURCE_CONFLICT", path: ["reasonCode"] });
+  }
+  if (entry.action === "BLOCK_CORE_OVER_BUDGET" && entry.reasonCode !== "CORE_OVER_BUDGET") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Core budget blocks require CORE_OVER_BUDGET", path: ["reasonCode"] });
+  }
+  if (entry.action === "BLOCK_CORE_OVER_BUDGET" && entry.afterTokens !== entry.beforeTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Blocking cannot publish partial packed tokens", path: ["afterTokens"] });
+  }
+  if (
+    entry.action !== "DROP_OPTIONAL_CONFLICT"
+    && entry.action !== "BLOCK_CORE_OVER_BUDGET"
+    && entry.reasonCode !== undefined
+  ) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Only typed conflict/block trace actions may carry reasonCode", path: ["reasonCode"] });
+  }
+});
+export const PackTraceEntryV0Schema = guardedSchema(PackTraceEntryV0InnerSchema);
+const DeterministicPackTraceV0InnerSchema = z.object({
   policy: CompilePolicySnapshotV0Schema,
   entries: BoundedArray(PackTraceEntryV0Schema),
 }).strict().superRefine((trace, ctx) => {
   trace.entries.forEach((entry, index) => {
     if (entry.sequence !== index) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace sequence must be contiguous", path: ["entries", index, "sequence"] });
+    if (index === 0 && entry.beforeTokens !== 0) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace must begin at zero tokens", path: ["entries", index, "beforeTokens"] });
+    if (index > 0 && entry.beforeTokens !== trace.entries[index - 1]!.afterTokens) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace token totals must form one exact chain", path: ["entries", index, "beforeTokens"] });
+    }
   });
 });
+export const DeterministicPackTraceV0Schema = guardedSchema(DeterministicPackTraceV0InnerSchema);
 
-export const CompileStatsV0Schema = z.object({
+const CompileStatsV0InnerSchema = z.object({
   token: CompileTokenStatsV0Schema,
   work: CompileWorkStatsV0Schema,
 }).strict();
-export type CompileStatsV0 = DeepReadonlyV0<z.infer<typeof CompileStatsV0Schema>>;
+export const CompileStatsV0Schema = guardedSchema(CompileStatsV0InnerSchema);
+export type CompileStatsV0 = DeepReadonlyV0<z.infer<typeof CompileStatsV0InnerSchema>>;
 
-export const ProjectionReceiptSetV0Schema = z.object({
-  surface: BoundedArray(SurfaceProjectionReceiptV0Schema),
+const ProjectionReceiptSetV0InnerSchema = z.object({
+  proseSurface: BoundedArray(SurfaceProjectionReceiptV0Schema),
+  auditorSurface: BoundedArray(SurfaceProjectionReceiptV0Schema),
+  proseProjectionAuthorityHash: Sha256Schema,
+  auditorProjectionAuthorityHash: Sha256Schema,
   chapterFieldAuthorityHash: Sha256Schema,
-}).strict();
+}).strict().superRefine((receipts, ctx) => {
+  if (receipts.proseProjectionAuthorityHash === receipts.auditorProjectionAuthorityHash) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Prose and Auditor receipt sets require independent authority pins", path: ["auditorProjectionAuthorityHash"] });
+  }
+});
+export const ProjectionReceiptSetV0Schema = guardedSchema(ProjectionReceiptSetV0InnerSchema);
 
-export const ReadyUnboundCompileResultV0Schema = z.object({
+function workLimitExceededV0(stats: z.infer<typeof CompileWorkStatsV0InnerSchema>): boolean {
+  const policy = CODE_OWNED_COMPILE_POLICY_V0.work;
+  return stats.nodesVisited > policy.maxNodes
+    || stats.edgesVisited > policy.maxEdges
+    || stats.maxDepthObserved > policy.maxDepth
+    || stats.maxFanOutObserved > policy.maxFanOut
+    || stats.candidatesVisited > policy.maxCandidateCount
+    || stats.candidateBytesVisited > policy.maxCandidateBytes
+    || stats.workUnits > policy.maxWorkUnits;
+}
+
+function addStatsPolicyIssuesV0(
+  stats: z.infer<typeof CompileStatsV0InnerSchema>,
+  ctx: z.RefinementCtx,
+  allowWorkOverflow: boolean,
+  allowCoreOverflow: boolean,
+): void {
+  const { token } = stats;
+  const policy = CODE_OWNED_COMPILE_POLICY_V0;
+  if (token.hardTokenCap !== policy.packer.hardTokenCap) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Token stats must bind the code-owned hard cap", path: ["stats", "token", "hardTokenCap"] });
+  }
+  if (allowCoreOverflow !== (token.requiredCoreTokens > policy.packer.hardTokenCap)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "CORE_OVER_BUDGET must exactly agree with required-core token overflow", path: ["stats", "token", "requiredCoreTokens"] });
+  }
+  if (!allowCoreOverflow && token.totalPackedTokens > policy.packer.hardTokenCap) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Packed tokens exceed the code-owned hard cap", path: ["stats", "token", "totalPackedTokens"] });
+  }
+  if (token.admittedOptionalTokens > policy.packer.optionalTokenCap) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Admitted optional tokens exceed the code-owned optional cap", path: ["stats", "token", "admittedOptionalTokens"] });
+  }
+  if (
+    token.totalPackedTokens > 0
+    && token.admittedOptionalTokens * 10_000 > token.totalPackedTokens * policy.packer.optionalShareBasisPointsCap
+  ) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Admitted optional share exceeds the code-owned basis-point cap", path: ["stats", "token", "admittedOptionalTokens"] });
+  }
+  if (allowWorkOverflow !== workLimitExceededV0(stats.work)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "CONTEXT_WORK_LIMIT must exactly agree with code-owned work limits", path: ["stats", "work"] });
+  }
+}
+
+const ReadyUnboundCompileResultV0InnerSchema = z.object({
   status: z.literal("READY"),
   requirements: BoundedArray(RequirementResultV0Schema),
   blockers: z.tuple([]),
@@ -613,21 +844,88 @@ export const ReadyUnboundCompileResultV0Schema = z.object({
   packTrace: DeterministicPackTraceV0Schema,
   requiredCoreHash: Sha256Schema,
   projectionReceipts: ProjectionReceiptSetV0Schema,
-}).strict();
+}).strict().superRefine((result, ctx) => {
+  addCanonicalUniqueIssues(result.requirements, (item) => item.requirementId, ctx, "requirements");
+  result.requirements.forEach((requirement, index) => {
+    if (requirement.effectiveRequired && requirement.status !== "RESOLVED") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "READY requires every effective-required item to be resolved", path: ["requirements", index, "status"] });
+    }
+  });
+  if (!samePlainDataValueV0(result.packTrace.policy, CODE_OWNED_COMPILE_POLICY_V0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "READY pack trace must bind the exact code-owned policy", path: ["packTrace", "policy"] });
+  }
+  addStatsPolicyIssuesV0(result.stats, ctx, false, false);
+  const entries = result.packTrace.entries;
+  entries.forEach((entry, index) => {
+    if (entry.action === "BLOCK_CORE_OVER_BUDGET") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "READY trace cannot contain a blocking action", path: ["packTrace", "entries", index, "action"] });
+    }
+    if (
+      (entry.action === "DROP_OPTIONAL_CONFLICT" || entry.action === "DROP_OPTIONAL_BUDGET" || entry.action === "MERGE_OPTIONAL_PROVENANCE")
+      && entry.afterTokens !== entry.beforeTokens
+    ) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Non-admitted optional trace actions cannot change packed tokens", path: ["packTrace", "entries", index, "afterTokens"] });
+    }
+    if ((entry.action === "ADMIT_REQUIRED" || entry.action === "ADMIT_OPTIONAL") && entry.afterTokens < entry.beforeTokens) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Admission cannot reduce packed tokens", path: ["packTrace", "entries", index, "afterTokens"] });
+    }
+    if ((entry.action === "DEDUPE" || entry.action === "USE_REGISTERED_SHORT_RENDERING") && entry.afterTokens > entry.beforeTokens) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Dedupe/compression cannot increase packed tokens", path: ["packTrace", "entries", index, "afterTokens"] });
+    }
+  });
+  const finalTokens = entries.length === 0 ? 0 : entries[entries.length - 1]!.afterTokens;
+  if (finalTokens !== result.stats.token.totalPackedTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace final total must equal token stats", path: ["packTrace", "entries"] });
+  }
+  const dropped = entries.filter((entry) => entry.action === "DROP_OPTIONAL_CONFLICT" || entry.action === "DROP_OPTIONAL_BUDGET").length;
+  if (dropped !== result.stats.token.droppedOptionalCount) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional drop stats must exactly match trace actions", path: ["stats", "token", "droppedOptionalCount"] });
+  }
+  const shortened = entries.filter((entry) => entry.action === "USE_REGISTERED_SHORT_RENDERING").length;
+  if (shortened !== result.stats.token.requiredShortRenderingCount) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Short-rendering stats must exactly match trace actions", path: ["stats", "token", "requiredShortRenderingCount"] });
+  }
+});
 
-export const BlockedUnboundCompileResultV0Schema = z.object({
+const BlockedUnboundCompileResultV0InnerSchema = z.object({
   status: z.literal("BLOCKED"),
   requirements: BoundedArray(RequirementResultV0Schema),
   blockers: BoundedArray(CompileErrorV0Schema).min(1),
   evidence: CompileDependencyEvidenceV0Schema,
   stats: CompileStatsV0Schema,
-}).strict();
+}).strict().superRefine((result, ctx) => {
+  addCanonicalUniqueIssues(result.requirements, (item) => item.requirementId, ctx, "requirements");
+  addCanonicalUniqueIssues(result.blockers, (item) => item.errorId, ctx, "blockers");
+  const requirementsById = new Map(result.requirements.map((item) => [item.requirementId, item]));
+  const blockedRequirementIds = new Set<string>();
+  result.blockers.forEach((blocker, index) => {
+    if (blocker.code === "OPTIONAL_SOURCE_CONFLICT") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional conflicts are trace-only and cannot create BLOCKED", path: ["blockers", index, "code"] });
+    }
+    if (blocker.requirementId !== undefined) {
+      const requirement = requirementsById.get(blocker.requirementId);
+      if (requirement === undefined || !requirement.effectiveRequired || requirement.status === "RESOLVED") {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "BLOCKED requirement errors must bind unresolved effective-required items", path: ["blockers", index, "requirementId"] });
+      }
+      blockedRequirementIds.add(blocker.requirementId);
+    }
+  });
+  result.requirements.forEach((requirement, index) => {
+    if (requirement.effectiveRequired && requirement.status !== "RESOLVED" && !blockedRequirementIds.has(requirement.requirementId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Unresolved required results need an exact blocker", path: ["requirements", index, "status"] });
+    }
+  });
+  const codes = new Set(result.blockers.map((blocker) => blocker.code));
+  addStatsPolicyIssuesV0(result.stats, ctx, codes.has("CONTEXT_WORK_LIMIT"), codes.has("CORE_OVER_BUDGET"));
+});
 
 const UnboundCompileResultV0InnerSchema = z.discriminatedUnion("status", [
-  ReadyUnboundCompileResultV0Schema,
-  BlockedUnboundCompileResultV0Schema,
+  ReadyUnboundCompileResultV0InnerSchema,
+  BlockedUnboundCompileResultV0InnerSchema,
 ]);
+export const ReadyUnboundCompileResultV0Schema = guardedSchema(ReadyUnboundCompileResultV0InnerSchema);
+export const BlockedUnboundCompileResultV0Schema = guardedSchema(BlockedUnboundCompileResultV0InnerSchema);
 export const UnboundCompileResultV0Schema = guardedSchema(UnboundCompileResultV0InnerSchema);
-export type ReadyUnboundCompileResultV0 = DeepReadonlyV0<z.infer<typeof ReadyUnboundCompileResultV0Schema>>;
-export type BlockedUnboundCompileResultV0 = DeepReadonlyV0<z.infer<typeof BlockedUnboundCompileResultV0Schema>>;
+export type ReadyUnboundCompileResultV0 = DeepReadonlyV0<z.infer<typeof ReadyUnboundCompileResultV0InnerSchema>>;
+export type BlockedUnboundCompileResultV0 = DeepReadonlyV0<z.infer<typeof BlockedUnboundCompileResultV0InnerSchema>>;
 export type UnboundCompileResultV0 = ReadyUnboundCompileResultV0 | BlockedUnboundCompileResultV0;

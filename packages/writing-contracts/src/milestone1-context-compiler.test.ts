@@ -2,12 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import {
   ChapterFieldProjectionAuthorityV0Schema,
+  BlockedUnboundCompileResultV0Schema,
+  CODE_OWNED_COMPILER_POLICY_PINS_V0,
   CODE_OWNED_COMPILE_POLICY_V0,
+  CompileContextInputV0Schema,
+  CompileDependencyEvidenceV0Schema,
+  CompileErrorV0Schema,
   CompilePolicySnapshotV0Schema,
+  compareCanonicalUtf8V0,
   CONTEXT_COMPILER_MAX_DEPTH_V0,
   CONTEXT_COMPILER_MAX_WIDTH_V0,
   FrozenCandidateSetV0Schema,
   RequiredPlanV0Schema,
+  ReadyUnboundCompileResultV0Schema,
   UnboundCompileResultV0Schema,
 } from "./milestone1-context-compiler.js";
 
@@ -30,10 +37,168 @@ function projected(text = "写出本章目标") {
   };
 }
 
+function validationRegistry() {
+  return {
+    registryHash: H,
+    payload: {
+      registryVersion: "validation-v0",
+      claimSchemas: [],
+      claimMatchers: [],
+      expectedStateDeltaSchemas: [],
+    },
+  };
+}
+
+function surfaceAuthority(audience: "PROSE_GENERATOR" | "AUDITOR", policyHash: string) {
+  return {
+    expectedRequestSetHash: H,
+    registry: {
+      registryVersion: "surface-registry-v0" as const,
+      registryHash: H,
+      entries: [{
+        predicateSchemaId: "m1.enum.status" as const,
+        predicateSchemaVersion: 0 as const,
+        semanticRole: "STATUS" as const,
+        supportedProfiles: ["CONSTRAIN" as const],
+        supportedClosureComponents: ["CURRENT_STATE" as const],
+        supportedOperators: ["EQ" as const],
+        rendererId: "renderer.status.v0",
+        parserVersion: "parser.status.v0",
+        rendererVersion: "renderer.status.v0",
+        forbiddenVersion: "forbidden.status.v0",
+        comparatorVersion: "comparator.status.v0",
+        behaviorCoverageHash: H,
+        behaviorManifestHash: H,
+        derivationId: "derivation.status.v0",
+        claimSchemaId: "claim.status",
+        claimSchemaVersion: 0 as const,
+        deltaSchemaId: "delta.status",
+        deltaSchemaVersion: 0 as const,
+        matcherVersion: "matcher.status.v0",
+        matcherKind: "TYPED_COMPARATOR" as const,
+      }],
+      validationCoverage: {
+        supportedPredicateSchemas: ["m1.enum.status@0"],
+        supportedRuleOperators: ["EQ"],
+        supportedRuleSubjectKinds: ["ENTITY" as const],
+        supportedBindingSchemaVersions: [],
+        supportedClaimTypes: ["claim.status@0"],
+        validatorSetVersion: "validator-v0",
+      },
+    },
+    expectedRegistryHash: H,
+    projectionPolicy: { policyHash, payload: { policyVersion: "policy-v0", audience } },
+    expectedProjectionPolicyHash: policyHash,
+    sourceSpans: { authorityHash: H, spans: [] },
+    expectedSourceSpanAuthorityHash: H,
+    entityLabels: { authorityHash: H, labels: [] },
+    expectedEntityLabelAuthorityHash: H,
+    eventOrder: { revision, orderedEvents: [] },
+    expectedEventOrderRevision: revision,
+    validationSupportRegistry: validationRegistry(),
+    expectedValidationSupportRegistryHash: H,
+    authorAccess: { authorityRevision: revision, grants: [] },
+    expectedAuthorAccessHash: H,
+    disclosurePolicies: [],
+    expectedDisclosureAuthorityHash: H,
+    readerDisclosureStates: [],
+    expectedReaderStateAuthorityHash: H,
+    characterKnowledge: [],
+    expectedKnowledgeAuthorityHash: H,
+    beliefEvidence: [],
+    expectedBeliefEvidenceAuthorityHash: H,
+    safeHints: [],
+    expectedSafeHintAuthorityHash: H,
+    safeHintDerivations: { authorityHash: H, registryVersion: "safe-hint-v0", derivationIds: [] },
+    expectedSafeHintDerivationAuthorityHash: H,
+    ruleBindings: [],
+    expectedRuleBindingAuthorityHash: H,
+    profileClosures: [],
+    expectedProfileClosureAuthorityHash: H,
+  };
+}
+
+function compileInput() {
+  const chapterFieldProjectionAuthority = {
+    authorityId: "chapter-field-authority",
+    revision: "r1",
+    contentHash: H,
+    projectorVersion: CODE_OWNED_COMPILER_POLICY_PINS_V0.chapterFieldProjectorVersion,
+    projectionPolicyHash: H,
+    records: [{
+      projectionId: "objective-1",
+      fieldKind: "OBJECTIVE" as const,
+      fieldId: "chapter-1",
+      sourceHandle: { stableId: "chapter-1", authority: "runtime", revision: "r1", contentHash: H },
+      sourcePath: ["spec", "objective"],
+      sourceTextHash: H2,
+      proseProjection: projected(),
+    }],
+  };
+  return {
+    schemaVersion: "compile-context-input-v0" as const,
+    chapterSpec: {
+      artifactId: "chapter-1",
+      revision,
+      spec: {
+        schemaVersion: 2 as const,
+        chapterId: "chapter-1",
+        chapterNumber: 1,
+        planningCatalogSnapshotId: "catalog-1",
+        objective: "写出本章目标",
+        narrativeFunctions: ["SETUP" as const],
+        riskFlags: [],
+        beats: [{
+          beatId: "beat-1",
+          required: true,
+          dependency: { kind: "BOUND" as const, codexUseIds: ["use-1"] },
+          intent: "推进剧情",
+          orderAfter: [],
+          proofCriteria: [{ criterionId: "criterion-1", claimSchemaId: "claim-1", claimSchemaVersion: 0, expected: true }],
+          expectedStateDeltaIds: [],
+        }],
+        codexUses: [{ entityId: "entity-1", profile: "CONSTRAIN" as const, required: true, surfaceIntent: "EXPLICIT" as const, useId: "use-1" }],
+        focalization: { mode: "SINGLE" as const, scopeIds: ["scope-1"] },
+        length: { target: 2500, minAcceptable: 2125, metric: "CJK_CONTENT_CHARS" as const, includePunctuation: false, countingPolicyVersion: "cjk-v1" },
+        expectedStateDeltas: [],
+      },
+      planningInputSnapshot: revision,
+      runtimeStampedAt: "2026-08-09T00:00:00.000Z",
+    },
+    expectedChapterSpecRevision: revision,
+    unboundMentionReport: {
+      candidateHash: H,
+      memoUtf8Hash: H,
+      memoByteLength: 1,
+      planningCatalogSnapshotId: "catalog-1",
+      planningCatalogRevision: revision,
+      detectorId: "detector",
+      detectorVersion: "v1",
+      normalizationPolicyVersion: "v1",
+      mentions: [],
+      resultHash: H,
+    },
+    expectedUnboundMentionReportHash: H,
+    proseProjectionAuthority: surfaceAuthority("PROSE_GENERATOR", H),
+    expectedProseProjectionAuthorityHash: H,
+    auditorProjectionAuthority: surfaceAuthority("AUDITOR", H2),
+    expectedAuditorProjectionAuthorityHash: H2,
+    chapterFieldProjectionAuthority,
+    validationSupportRegistry: validationRegistry(),
+    expectedValidationSupportRegistryHash: H,
+    eventOrder: { revision, orderedEvents: [] },
+    disclosurePolicies: [],
+    readerDisclosureStates: [],
+    characterKnowledge: [],
+    ruleBindings: [],
+    policyPins: CODE_OWNED_COMPILER_POLICY_PINS_V0,
+  };
+}
+
 function stats() {
   return {
     token: {
-      hardTokenCap: 12_000,
+      hardTokenCap: 14_000,
       requiredCoreTokens: 100,
       optionalCandidateTokens: 0,
       admittedOptionalTokens: 0,
@@ -175,37 +340,27 @@ function ready() {
     evidence: evidence(),
     stats: stats(),
     packTrace: {
-      policy: {
-        tokenizer: { tokenizerId: "tok", tokenizerVersion: "v1", countingUnit: "MODEL_INPUT_TOKEN" as const },
-        packer: {
-          packerVersion: "v1",
-          hardTokenCap: 12_000,
-          optionalTokenCap: 1200,
-          optionalShareBasisPointsCap: 1500,
-          requiredCompressionModes: ["FULL", "REGISTERED_SHORT"] as const,
-          truncationPolicy: "FORBIDDEN" as const,
-        },
-        work: {
-          workPolicyVersion: "v1",
-          maxNodes: 50_000,
-          maxEdges: 50_000,
-          maxDepth: 64,
-          maxFanOut: 10_000,
-          maxCandidateCount: 10_000,
-          maxCandidateBytes: 4_194_304,
-          maxWorkUnits: 1_000_000,
-        },
-      },
+      policy: CODE_OWNED_COMPILE_POLICY_V0,
       entries: [{ sequence: 0, candidateId: "candidate-1", action: "ADMIT_REQUIRED" as const, beforeTokens: 0, afterTokens: 100 }],
     },
     requiredCoreHash: H,
-    projectionReceipts: { surface: [], chapterFieldAuthorityHash: H },
+    projectionReceipts: {
+      proseSurface: [],
+      auditorSurface: [],
+      proseProjectionAuthorityHash: H,
+      auditorProjectionAuthorityHash: H2,
+      chapterFieldAuthorityHash: H,
+    },
   };
 }
 
 describe("M1 compiler contracts", () => {
   it("publishes one frozen code-owned tokenizer, packer, and work policy", () => {
     expect(CompilePolicySnapshotV0Schema.safeParse(CODE_OWNED_COMPILE_POLICY_V0).success).toBe(true);
+    expect(CompilePolicySnapshotV0Schema.safeParse({
+      ...CODE_OWNED_COMPILE_POLICY_V0,
+      packer: { ...CODE_OWNED_COMPILE_POLICY_V0.packer, hardTokenCap: 12_000 },
+    }).success).toBe(false);
     expect(Object.isFrozen(CODE_OWNED_COMPILE_POLICY_V0)).toBe(true);
     expect(Object.isFrozen(CODE_OWNED_COMPILE_POLICY_V0.packer.requiredCompressionModes)).toBe(true);
   });
@@ -222,6 +377,26 @@ describe("M1 compiler contracts", () => {
     }
     expect(UnboundCompileResultV0Schema.safeParse({ ...blocked(), contexts: ready().contexts }).success).toBe(false);
     expect(UnboundCompileResultV0Schema.safeParse({ ...ready(), blockers: blocked().blockers }).success).toBe(false);
+  });
+
+  it("guards READY and BLOCKED branches with fresh recursively frozen outputs", () => {
+    const readyInput = ready();
+    const parsedReady = ReadyUnboundCompileResultV0Schema.parse(readyInput);
+    expect(parsedReady).not.toBe(readyInput);
+    expect(Object.isFrozen(parsedReady)).toBe(true);
+    expect(Object.isFrozen(parsedReady.contexts.proseContext.chapter.writerBeats)).toBe(true);
+    expect(parsedReady.contexts.proseContext.chapter.writerObjective).not.toBe(readyInput.contexts.proseContext.chapter.writerObjective);
+
+    const blockedInput = blocked();
+    const parsedBlocked = BlockedUnboundCompileResultV0Schema.parse(blockedInput);
+    expect(parsedBlocked).not.toBe(blockedInput);
+    expect(Object.isFrozen(parsedBlocked.blockers[0])).toBe(true);
+
+    let getterCalled = false;
+    const accessor: Record<string, unknown> = {};
+    Object.defineProperty(accessor, "status", { enumerable: true, get() { getterCalled = true; return "READY"; } });
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(accessor).success).toBe(false);
+    expect(getterCalled).toBe(false);
   });
 
   it("rejects strict extras and non-canonical or duplicate requirement keys", () => {
@@ -243,6 +418,129 @@ describe("M1 compiler contracts", () => {
         atomRefs: [{ kind: "FACT" as const, factId: " fact-1 ", revision: 1 }],
       }],
     }).success).toBe(false);
+
+    const optional = {
+      ...requirement(),
+      requirementId: "req-2",
+      codexUseId: "use-2",
+      effectiveRequired: false,
+      usage: "MAY_ENRICH" as const,
+      status: "MISSING" as const,
+      atomRefs: [],
+    };
+    const partitioned = {
+      ...plan,
+      requirements: [requirement(), optional],
+      optionalRequirementIds: ["req-2"],
+    };
+    expect(RequiredPlanV0Schema.safeParse(partitioned).success).toBe(true);
+    expect(RequiredPlanV0Schema.safeParse({ ...partitioned, optionalRequirementIds: [] }).success).toBe(false);
+    expect(RequiredPlanV0Schema.safeParse({ ...partitioned, requiredRequirementIds: ["req-1", "req-2"], optionalRequirementIds: [] }).success).toBe(false);
+    expect(RequiredPlanV0Schema.safeParse({
+      ...plan,
+      requirements: [{ ...requirement(), status: "MISSING", atomRefs: [] }],
+    }).success).toBe(false);
+  });
+
+  it("uses collision-safe UTF-8 evidence identities and preserves hash conflict codes", () => {
+    expect(compareCanonicalUtf8V0("\uE000", "\u{10000}")).toBeLessThan(0);
+    const handleA = { stableId: "item", authority: "alpha", revision: "r1", contentHash: H };
+    const handleB = { stableId: "item", authority: "beta", revision: "r1", contentHash: H2 };
+    const valid = {
+      entries: [{ category: "CANONICAL_ATOM" as const, handles: [handleA, handleB], dependencySetHash: H }],
+    };
+    expect(CompileDependencyEvidenceV0Schema.safeParse(valid).success).toBe(true);
+
+    const divergent = {
+      entries: [{
+        category: "CANONICAL_ATOM" as const,
+        handles: [handleA, { ...handleA, contentHash: H2 }],
+        dependencySetHash: H,
+      }],
+    };
+    const result = CompileDependencyEvidenceV0Schema.safeParse(divergent);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((issue) =>
+        issue.code === "custom" && issue.params?.contractCode === "CONTEXT_HASH_MISMATCH"
+      )).toBe(true);
+    }
+  });
+
+  it("restricts compiler errors to compile-stage codes", () => {
+    const compileError = blocked().blockers[0]!;
+    const parsed = CompileErrorV0Schema.parse(compileError);
+    expect(parsed).not.toBe(compileError);
+    expect(Object.isFrozen(parsed.path)).toBe(true);
+    expect(CompileErrorV0Schema.safeParse({ ...compileError, code: "LENGTH_FAIL" }).success).toBe(false);
+    expect(CompileErrorV0Schema.safeParse({ ...compileError, code: "VALIDATION_PLAN_INCOMPLETE" }).success).toBe(false);
+    expect(CompileErrorV0Schema.safeParse({ ...compileError, path: ["x".repeat(4_194_305)] }).success).toBe(false);
+
+    let getterCalled = false;
+    const accessor = { ...compileError } as Record<string, unknown>;
+    Object.defineProperty(accessor, "code", { enumerable: true, get() { getterCalled = true; return "UNRESOLVED_REF"; } });
+    expect(CompileErrorV0Schema.safeParse(accessor).success).toBe(false);
+    expect(getterCalled).toBe(false);
+  });
+
+  it("binds READY policy, stats, and trace to one code-owned truth", () => {
+    const tunedPolicy = ready();
+    tunedPolicy.packTrace.policy = {
+      ...CODE_OWNED_COMPILE_POLICY_V0,
+      packer: { ...CODE_OWNED_COMPILE_POLICY_V0.packer, hardTokenCap: 12_000 },
+    };
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(tunedPolicy).success).toBe(false);
+
+    const wrongCap = ready();
+    wrongCap.stats.token.hardTokenCap = 12_000;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongCap).success).toBe(false);
+
+    const wrongFinal = ready();
+    wrongFinal.packTrace.entries[0]!.afterTokens = 99;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongFinal).success).toBe(false);
+
+    const wrongDrops = ready();
+    wrongDrops.stats.token.droppedOptionalCount = 1;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongDrops).success).toBe(false);
+
+    const untypedReason = ready();
+    untypedReason.packTrace.entries[0] = { ...untypedReason.packTrace.entries[0]!, reasonCode: "UNRESOLVED_REF" };
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(untypedReason).success).toBe(false);
+
+    const workOverflow = ready();
+    workOverflow.stats.work.nodesVisited = CODE_OWNED_COMPILE_POLICY_V0.work.maxNodes + 1;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(workOverflow).success).toBe(false);
+  });
+
+  it("requires independent prose and Auditor authority pins on compile input", () => {
+    const valid = compileInput();
+    expect(CompileContextInputV0Schema.safeParse(valid).success).toBe(true);
+    expect(CompileContextInputV0Schema.safeParse({
+      ...valid,
+      auditorProjectionAuthority: surfaceAuthority("PROSE_GENERATOR", H2),
+    }).success).toBe(false);
+    expect(CompileContextInputV0Schema.safeParse({
+      ...valid,
+      expectedAuditorProjectionAuthorityHash: H,
+    }).success).toBe(false);
+    expect(CompileContextInputV0Schema.safeParse({
+      ...valid,
+      policyPins: { ...CODE_OWNED_COMPILER_POLICY_PINS_V0, packerVersion: "caller-tuned" },
+    }).success).toBe(false);
+
+    const legacySingleAuthority = {
+      schemaVersion: "compile-context-input-v0",
+      surfaceProjectionAuthority: {},
+    };
+    const result = CompileContextInputV0Schema.safeParse(legacySingleAuthority);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const roots = new Set(result.error.issues.map((issue) => issue.path[0]));
+      expect(roots.has("proseProjectionAuthority")).toBe(true);
+      expect(roots.has("expectedProseProjectionAuthorityHash")).toBe(true);
+      expect(roots.has("auditorProjectionAuthority")).toBe(true);
+      expect(roots.has("expectedAuditorProjectionAuthorityHash")).toBe(true);
+    }
   });
 
   it("models required and optional candidate provenance without coercion", () => {
