@@ -202,6 +202,7 @@ function stats() {
       requiredCoreTokens: 100,
       optionalCandidateTokens: 0,
       admittedOptionalTokens: 0,
+      admittedOptionalCount: 0,
       totalPackedTokens: 100,
       droppedOptionalCount: 0,
       requiredShortRenderingCount: 0,
@@ -341,6 +342,17 @@ function ready() {
     stats: stats(),
     packTrace: {
       policy: CODE_OWNED_COMPILE_POLICY_V0,
+      candidateSetId: "set-1",
+      candidateSetRevision: "r1",
+      candidateSetContentHash: H,
+      candidates: [{
+        candidateId: "candidate-1",
+        provenance: "REQUIRED" as const,
+        sourceCategory: "CANONICAL_ATOM" as const,
+        sourceHandle: { stableId: "fact-1", authority: "codex", revision: "r1", contentHash: H },
+        fullTokens: 100,
+        registeredShortTokens: 80,
+      }],
       entries: [{ sequence: 0, candidateId: "candidate-1", action: "ADMIT_REQUIRED" as const, beforeTokens: 0, afterTokens: 100 }],
     },
     requiredCoreHash: H,
@@ -499,9 +511,105 @@ describe("M1 compiler contracts", () => {
     wrongFinal.packTrace.entries[0]!.afterTokens = 99;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongFinal).success).toBe(false);
 
+    const nonzeroWithoutTrace = ready();
+    nonzeroWithoutTrace.packTrace.candidates = [];
+    nonzeroWithoutTrace.packTrace.entries = [];
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(nonzeroWithoutTrace).success).toBe(false);
+
     const wrongDrops = ready();
     wrongDrops.stats.token.droppedOptionalCount = 1;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongDrops).success).toBe(false);
+
+    const optionalCandidate = {
+      candidateId: "candidate-2",
+      provenance: "OPTIONAL" as const,
+      sourceCategory: "REFERENCE_TEXT" as const,
+      sourceHandle: { stableId: "reference-2", authority: "reference", revision: "r1", contentHash: H2 },
+      fullTokens: 10,
+    };
+    const admittedOptional = ready();
+    admittedOptional.packTrace.candidates = [...admittedOptional.packTrace.candidates, optionalCandidate];
+    admittedOptional.packTrace.entries = [
+      admittedOptional.packTrace.entries[0]!,
+      { sequence: 1, candidateId: "candidate-2", action: "ADMIT_OPTIONAL", beforeTokens: 100, afterTokens: 110 },
+    ];
+    admittedOptional.stats.token.optionalCandidateTokens = 10;
+    admittedOptional.stats.token.admittedOptionalTokens = 10;
+    admittedOptional.stats.token.admittedOptionalCount = 1;
+    admittedOptional.stats.token.totalPackedTokens = 110;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(admittedOptional).success).toBe(true);
+
+    for (const key of ["optionalCandidateTokens", "admittedOptionalTokens", "admittedOptionalCount"] as const) {
+      const mismatch = structuredClone(admittedOptional);
+      mismatch.stats.token[key] += 1;
+      if (key === "admittedOptionalTokens") mismatch.stats.token.totalPackedTokens += 1;
+      expect(ReadyUnboundCompileResultV0Schema.safeParse(mismatch).success).toBe(false);
+    }
+
+    const droppedOptional = ready();
+    droppedOptional.packTrace.candidates = [...droppedOptional.packTrace.candidates, optionalCandidate];
+    droppedOptional.packTrace.entries = [
+      droppedOptional.packTrace.entries[0]!,
+      { sequence: 1, candidateId: "candidate-2", action: "DROP_OPTIONAL_BUDGET", beforeTokens: 100, afterTokens: 100 },
+    ];
+    droppedOptional.stats.token.optionalCandidateTokens = 10;
+    droppedOptional.stats.token.droppedOptionalCount = 1;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(droppedOptional).success).toBe(true);
+    droppedOptional.stats.token.droppedOptionalCount = 0;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(droppedOptional).success).toBe(false);
+
+    const shortRequired = ready();
+    shortRequired.packTrace.entries = [
+      shortRequired.packTrace.entries[0]!,
+      { sequence: 1, candidateId: "candidate-1", action: "USE_REGISTERED_SHORT_RENDERING", beforeTokens: 100, afterTokens: 80 },
+    ];
+    shortRequired.stats.token.requiredCoreTokens = 80;
+    shortRequired.stats.token.totalPackedTokens = 80;
+    shortRequired.stats.token.requiredShortRenderingCount = 1;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(shortRequired).success).toBe(true);
+    const wrongShortCount = structuredClone(shortRequired);
+    wrongShortCount.stats.token.requiredShortRenderingCount = 0;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongShortCount).success).toBe(false);
+    const wrongRequiredDelta = structuredClone(shortRequired);
+    wrongRequiredDelta.packTrace.entries[1]!.afterTokens = 81;
+    wrongRequiredDelta.stats.token.requiredCoreTokens = 81;
+    wrongRequiredDelta.stats.token.totalPackedTokens = 81;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongRequiredDelta).success).toBe(false);
+
+    const unknownCandidate = ready();
+    unknownCandidate.packTrace.entries[0]!.candidateId = "candidate-unknown";
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(unknownCandidate).success).toBe(false);
+    const wrongProvenanceAction = ready();
+    wrongProvenanceAction.packTrace.entries[0]!.action = "ADMIT_OPTIONAL";
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongProvenanceAction).success).toBe(false);
+
+    const mergedDuplicate = ready();
+    mergedDuplicate.packTrace.candidates = [...mergedDuplicate.packTrace.candidates, {
+      candidateId: "candidate-2",
+      provenance: "OPTIONAL",
+      sourceCategory: "CANONICAL_ATOM",
+      sourceHandle: { ...mergedDuplicate.packTrace.candidates[0]!.sourceHandle },
+      fullTokens: 25,
+    }];
+    mergedDuplicate.packTrace.entries = [
+      mergedDuplicate.packTrace.entries[0]!,
+      {
+        sequence: 1,
+        candidateId: "candidate-2",
+        relatedCandidateId: "candidate-1",
+        action: "MERGE_OPTIONAL_PROVENANCE",
+        beforeTokens: 100,
+        afterTokens: 100,
+      },
+    ];
+    mergedDuplicate.stats.token.optionalCandidateTokens = 25;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(mergedDuplicate).success).toBe(true);
+    const mergeUnknownTarget = structuredClone(mergedDuplicate);
+    mergeUnknownTarget.packTrace.entries[1]!.relatedCandidateId = "candidate-unknown";
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(mergeUnknownTarget).success).toBe(false);
+    const divergentMergedSource = structuredClone(mergedDuplicate);
+    divergentMergedSource.packTrace.candidates[1]!.sourceHandle.contentHash = H2;
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(divergentMergedSource).success).toBe(false);
 
     const untypedReason = ready();
     untypedReason.packTrace.entries[0] = { ...untypedReason.packTrace.entries[0]!, reasonCode: "UNRESOLVED_REF" };
@@ -567,6 +675,76 @@ describe("M1 compiler contracts", () => {
     expect(FrozenCandidateSetV0Schema.safeParse(set).success).toBe(true);
     expect(FrozenCandidateSetV0Schema.safeParse({ ...set, candidates: [textCandidate("candidate-1", "REQUIRED", "CONTEXT_SCOUT")] }).success).toBe(false);
     expect(FrozenCandidateSetV0Schema.safeParse({ ...set, candidates: [set.candidates[1], set.candidates[0]] }).success).toBe(false);
+
+    const sharedHandle = { stableId: "fact-1", authority: "codex", revision: "r1", contentHash: H };
+    const canonicalCandidate = (
+      candidateId: string,
+      codexUseId: string,
+      provenance: "REQUIRED" | "OPTIONAL",
+    ) => ({
+      kind: "CANONICAL_ATOM" as const,
+      candidateId,
+      provenance,
+      source: (provenance === "REQUIRED" ? "REQUIRED_PLAN" : "CONTEXT_SCOUT") as "REQUIRED_PLAN" | "CONTEXT_SCOUT",
+      sourceHandle: sharedHandle,
+      provenanceIds: [`use:${codexUseId}`],
+      codexUseId,
+      beatIds: [`beat-${codexUseId}`],
+      profile: "CONSTRAIN" as const,
+      atom: {
+        atomHash: H,
+        atom: {
+          factId: "fact-1",
+          entityId: "entity-1",
+          predicateSchemaId: "m1.enum.status",
+          predicateSchemaVersion: 0,
+          value: "ACTIVE",
+          editorialRevision: 1,
+          enforcement: "CONSTRAINT" as const,
+          sourceSpanId: "span-1",
+        },
+      },
+      profileClosure: {
+        closureHash: H,
+        payload: {
+          targetAtomRef: { kind: "FACT" as const, factId: "fact-1", revision: 1 },
+          profile: "CONSTRAIN" as const,
+          closureVersion: "profile-closure-v0" as const,
+          coverage: [{
+            component: "CANON_RULE" as const,
+            atomRefs: [{ kind: "FACT" as const, factId: "fact-1", revision: 1 }],
+          }],
+        },
+      },
+    });
+    const sharedSourceSet = {
+      ...set,
+      candidates: [
+        canonicalCandidate("candidate-1", "use-1", "REQUIRED"),
+        canonicalCandidate("candidate-2", "use-2", "REQUIRED"),
+        canonicalCandidate("candidate-3", "use-3", "OPTIONAL"),
+      ],
+    };
+    const parsedShared = FrozenCandidateSetV0Schema.safeParse(sharedSourceSet);
+    expect(parsedShared.success).toBe(true);
+    if (parsedShared.success) {
+      expect(parsedShared.data.candidates.map((candidate) => candidate.provenance)).toEqual(["REQUIRED", "REQUIRED", "OPTIONAL"]);
+      expect(parsedShared.data.candidates.map((candidate) => candidate.kind === "CANONICAL_ATOM" ? candidate.codexUseId : "")).toEqual(["use-1", "use-2", "use-3"]);
+      expect(parsedShared.data.candidates.map((candidate) => candidate.provenanceIds[0])).toEqual(["use:use-1", "use:use-2", "use:use-3"]);
+    }
+    const divergentSharedSource = FrozenCandidateSetV0Schema.safeParse({
+      ...sharedSourceSet,
+      candidates: [
+        sharedSourceSet.candidates[0],
+        { ...sharedSourceSet.candidates[1], sourceHandle: { ...sharedHandle, contentHash: H2 } },
+      ],
+    });
+    expect(divergentSharedSource.success).toBe(false);
+    if (!divergentSharedSource.success) {
+      expect(divergentSharedSource.error.issues.some((issue) =>
+        issue.code === "custom" && issue.params?.contractCode === "CONTEXT_HASH_MISMATCH"
+      )).toBe(true);
+    }
   });
 
   it("requires externally pinned ChapterSpec-field projections", () => {
