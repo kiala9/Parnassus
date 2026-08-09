@@ -25,6 +25,7 @@ export * from "./synopsis.js";
 export * from "./synopsis-workset.js";
 export * from "./architect-v2-validation.js";
 export * from "./planner.js";
+export * from "./planner-chapter-spec-v2.js";
 export * from "./composer.js";
 export * from "./writer.js";
 export * from "./extractor.js";

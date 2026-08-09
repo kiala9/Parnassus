@@ -1,0 +1,240 @@
+import { z } from "zod";
+
+import {
+  BeatContractV0Schema,
+  ChapterRiskFlagSchema,
+  CodexUseProfileSchema,
+  CodexUseV0Schema,
+  NarrativeFunctionSchema,
+} from "./milestone1-context-contract.js";
+import {
+  ExpectedStateDeltaV0Schema,
+  ValidationSupportRegistryEnvelopeV0Schema,
+} from "./milestone1-validation.js";
+import {
+  LengthContractSchema,
+  RevisionRefSchema,
+  Sha256Schema,
+} from "./writer-context-contract.js";
+
+const MAX_COLLECTION_ITEMS = 10_000;
+const StableIdSchema = z
+  .string()
+  .min(1)
+  .refine((value) => value === value.trim(), {
+    message: "Stable IDs must not have surrounding whitespace",
+  });
+const BoundedArray = <T extends z.ZodTypeAny>(item: T) =>
+  z.array(item).max(MAX_COLLECTION_ITEMS);
+
+function duplicateIndexes(values: readonly string[]): number[] {
+  const seen = new Set<string>();
+  const duplicateIndexes: number[] = [];
+  values.forEach((value, index) => {
+    if (seen.has(value)) duplicateIndexes.push(index);
+    seen.add(value);
+  });
+  return duplicateIndexes;
+}
+
+function uniqueStableIds(message: string) {
+  return BoundedArray(StableIdSchema).superRefine((values, ctx) => {
+    for (const index of duplicateIndexes(values)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: [index] });
+    }
+  });
+}
+
+/** Narrow V0 completion for the design's otherwise undefined Focalization. */
+export const FocalizationV0Schema = z
+  .object({
+    mode: z.enum(["SINGLE", "SHIFTING", "OMNISCIENT"]),
+    scopeIds: uniqueStableIds("focalization scopeIds must be unique").min(1),
+  })
+  .strict();
+export type FocalizationV0 = z.infer<typeof FocalizationV0Schema>;
+
+/** Planner-owned proposal only. It contains no authoritative RevisionRef. */
+export const ChapterSpecCandidateV0Schema = z
+  .object({
+    schemaVersion: z.literal(0),
+    chapterId: StableIdSchema,
+    chapterNumber: z.number().int().positive(),
+    planningCatalogSnapshotId: StableIdSchema,
+    objective: StableIdSchema,
+    narrativeFunctions: BoundedArray(NarrativeFunctionSchema),
+    riskFlags: BoundedArray(ChapterRiskFlagSchema),
+    beats: BoundedArray(BeatContractV0Schema).min(1),
+    codexUses: BoundedArray(CodexUseV0Schema).min(1),
+    focalization: FocalizationV0Schema,
+    length: LengthContractSchema,
+    openingContractId: StableIdSchema.optional(),
+    expectedStateDeltas: BoundedArray(ExpectedStateDeltaV0Schema),
+  })
+  .strict();
+export type ChapterSpecCandidateV0 = z.infer<
+  typeof ChapterSpecCandidateV0Schema
+>;
+
+export const PlannerChapterSpecCandidateEnvelopeV0Schema = z
+  .object({
+    kind: z.literal("CHAPTER_SPEC_CANDIDATE_V0"),
+    payload: ChapterSpecCandidateV0Schema,
+  })
+  .strict();
+export type PlannerChapterSpecCandidateEnvelopeV0 = z.infer<
+  typeof PlannerChapterSpecCandidateEnvelopeV0Schema
+>;
+
+export const ChapterSpecV2Schema = z
+  .object({
+    schemaVersion: z.literal(2),
+    chapterId: StableIdSchema,
+    chapterNumber: z.number().int().positive(),
+    planningCatalogSnapshotId: StableIdSchema,
+    objective: StableIdSchema,
+    narrativeFunctions: BoundedArray(NarrativeFunctionSchema),
+    riskFlags: BoundedArray(ChapterRiskFlagSchema),
+    beats: BoundedArray(BeatContractV0Schema).min(1),
+    codexUses: BoundedArray(CodexUseV0Schema).min(1),
+    focalization: FocalizationV0Schema,
+    length: LengthContractSchema,
+    openingContractRef: RevisionRefSchema.optional(),
+    expectedStateDeltas: BoundedArray(ExpectedStateDeltaV0Schema),
+  })
+  .strict();
+export type ChapterSpecV2 = z.infer<typeof ChapterSpecV2Schema>;
+
+export const ChapterSpecArtifactV2Schema = z
+  .object({
+    artifactId: StableIdSchema,
+    revision: RevisionRefSchema,
+    spec: ChapterSpecV2Schema,
+    planningInputSnapshot: RevisionRefSchema,
+    runtimeStampedAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type ChapterSpecArtifactV2 = z.infer<
+  typeof ChapterSpecArtifactV2Schema
+>;
+
+export const PlanningCatalogEntityV0Schema = z
+  .object({
+    entityId: StableIdSchema,
+    supportedProfiles: BoundedArray(CodexUseProfileSchema).min(1),
+  })
+  .strict();
+export type PlanningCatalogEntityV0 = z.infer<
+  typeof PlanningCatalogEntityV0Schema
+>;
+
+export const PlanningOpeningContractV0Schema = z
+  .object({
+    openingContractId: StableIdSchema,
+    revision: RevisionRefSchema,
+  })
+  .strict();
+export type PlanningOpeningContractV0 = z.infer<
+  typeof PlanningOpeningContractV0Schema
+>;
+
+export const PlanningCatalogSnapshotV0Schema = z
+  .object({
+    planningCatalogSnapshotId: StableIdSchema,
+    revision: RevisionRefSchema,
+    entities: BoundedArray(PlanningCatalogEntityV0Schema),
+    openingContracts: BoundedArray(PlanningOpeningContractV0Schema),
+  })
+  .strict();
+export type PlanningCatalogSnapshotV0 = z.infer<
+  typeof PlanningCatalogSnapshotV0Schema
+>;
+
+export const ChapterSpecRevisionIssuanceV0Schema = z
+  .object({
+    authority: StableIdSchema,
+    artifactId: StableIdSchema,
+    revision: StableIdSchema,
+  })
+  .strict();
+export type ChapterSpecRevisionIssuanceV0 = z.infer<
+  typeof ChapterSpecRevisionIssuanceV0Schema
+>;
+
+export const ChapterSpecMaterializationAuthorityV0Schema = z
+  .object({
+    planningCatalog: PlanningCatalogSnapshotV0Schema,
+    planningInputSnapshot: RevisionRefSchema,
+    validationSupportRegistry: ValidationSupportRegistryEnvelopeV0Schema,
+    expectedValidationSupportRegistryHash: Sha256Schema,
+    unboundMentionDetectorVersion: StableIdSchema,
+    runtimeArtifactId: StableIdSchema,
+    runtimeStampedAt: z.string().datetime({ offset: true }),
+    revisionIssuance: ChapterSpecRevisionIssuanceV0Schema,
+  })
+  .strict();
+export type ChapterSpecMaterializationAuthorityV0 = z.infer<
+  typeof ChapterSpecMaterializationAuthorityV0Schema
+>;
+
+export const UnboundMentionV0Schema = z
+  .object({
+    mentionId: StableIdSchema,
+    detectedSurfaceHash: Sha256Schema,
+  })
+  .strict();
+export type UnboundMentionV0 = z.infer<typeof UnboundMentionV0Schema>;
+
+export const UnboundMentionReportV0Schema = z
+  .object({
+    candidateHash: Sha256Schema,
+    detectorVersion: StableIdSchema,
+    mentions: BoundedArray(UnboundMentionV0Schema),
+  })
+  .strict()
+  .superRefine((report, ctx) => {
+    for (const index of duplicateIndexes(report.mentions.map((item) => item.mentionId))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Unbound mention IDs must be unique",
+        path: ["mentions", index, "mentionId"],
+      });
+    }
+  });
+export type UnboundMentionReportV0 = z.infer<
+  typeof UnboundMentionReportV0Schema
+>;
+
+export const OutlineCodexLinkCandidateV0Schema = z
+  .object({
+    linkId: StableIdSchema,
+    beatId: StableIdSchema,
+    entityId: StableIdSchema,
+  })
+  .strict();
+export type OutlineCodexLinkCandidateV0 = z.infer<
+  typeof OutlineCodexLinkCandidateV0Schema
+>;
+
+export const OutlineBeatCodexSeedInputV0Schema = z
+  .object({
+    beatId: StableIdSchema,
+    required: z.boolean(),
+    codexLinkIds: BoundedArray(StableIdSchema).min(1),
+    links: BoundedArray(OutlineCodexLinkCandidateV0Schema),
+    catalogEntities: BoundedArray(PlanningCatalogEntityV0Schema),
+  })
+  .strict();
+export type OutlineBeatCodexSeedInputV0 = z.infer<
+  typeof OutlineBeatCodexSeedInputV0Schema
+>;
+
+export const OutlineBeatCodexSeedResultV0Schema = z
+  .object({
+    dependency: BeatContractV0Schema.shape.dependency,
+    codexUses: BoundedArray(CodexUseV0Schema).min(1),
+  })
+  .strict();
+export type OutlineBeatCodexSeedResultV0 = z.infer<
+  typeof OutlineBeatCodexSeedResultV0Schema
+>;
