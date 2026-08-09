@@ -13,12 +13,14 @@ const identity = {
   artifactId: "draft-1", draftContentHash: HASH, executionContextId: HASH,
   sourceBundleHash: HASH, sourceAgentContextId: HASH, producerContextHash: HASH,
 };
+const revision = { authority: "test", artifactId: "spec-1", revision: "r1", contentHash: HASH };
 
 describe("M1 artifact commit contracts", () => {
   it("keeps lifecycle and structural receipts strict", () => {
     expect(ArtifactLifecycleStateV0Schema.options).toEqual(["PENDING", "COMMITTED"]);
     expect(ArtifactPendingRecordV0Schema.safeParse({
       schemaVersion: "artifact-pending-v0", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
+      chapterSpecRevision: revision, manuscriptSnapshotRevision: { ...revision, artifactId: "manuscript-1" },
       chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH, boundDraftIdentity: identity,
       intendedArtifactCommitHash: HASH,
       sourceDependency: null,

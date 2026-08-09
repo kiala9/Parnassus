@@ -122,6 +122,8 @@ export interface FormalWriterInvocationIdentityV0 {
 export interface ArtifactCommitAuthorityV0 {
   readonly artifactId: string;
   readonly chapterSpecArtifactId: string;
+  readonly chapterSpecRevision: RevisionRef;
+  readonly manuscriptSnapshotRevision: RevisionRef;
   readonly chapterNumber: number;
   readonly sourceDependency?: RevisionRef | null;
   readonly expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
@@ -198,6 +200,8 @@ export interface ArtifactCommitPublicationAuthorityV0 {
   readonly invocationAuthorityHash: Sha256;
   readonly draftContentHash: Sha256;
   readonly sourceDependency?: RevisionRef;
+  readonly chapterSpecRevision: RevisionRef;
+  readonly manuscriptSnapshotRevision: RevisionRef;
 }
 
 const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitPersistenceV0, {
@@ -287,7 +291,9 @@ function assertEnvelopePublicationAuthorityV0(
     envelope.payload.writerExecutionContextId !== authority.executionContextId ||
     envelope.payload.writerProducerContextHash !== authority.invocationAuthorityHash ||
     envelope.payload.draftContentHash !== authority.draftContentHash ||
-    !same(envelope.payload.sourceDependency, authority.sourceDependency ?? null)
+    !same(envelope.payload.sourceDependency, authority.sourceDependency ?? null) ||
+    !same(envelope.payload.chapterSpecRevision, authority.chapterSpecRevision) ||
+    !same(envelope.payload.manuscriptSnapshotRevision, authority.manuscriptSnapshotRevision)
   ) fail("CONTEXT_HASH_MISMATCH", "artifact commit envelope is outside the active publication tuple");
   return envelope;
 }
@@ -300,7 +306,9 @@ function assertPendingPublicationAuthorityV0(
   if (
     candidate.artifactId !== publicationArtifactIdV0(authority) ||
     candidate.draftContentHash !== authority.draftContentHash ||
-    !same(candidate.sourceDependency, authority.sourceDependency ?? null)
+    !same(candidate.sourceDependency, authority.sourceDependency ?? null) ||
+    !same(candidate.chapterSpecRevision, authority.chapterSpecRevision) ||
+    !same(candidate.manuscriptSnapshotRevision, authority.manuscriptSnapshotRevision)
   ) fail("CONTEXT_HASH_MISMATCH", "PENDING artifact record is outside the active publication tuple");
 }
 
@@ -390,6 +398,8 @@ function artifactCommitStoreForRuntimeV0(
 export function buildArtifactPendingRecordV0(input: {
   readonly artifactId: string;
   readonly chapterSpecArtifactId: string;
+  readonly chapterSpecRevision: RevisionRef;
+  readonly manuscriptSnapshotRevision: RevisionRef;
   readonly chapterNumber: number;
   readonly sourceDependency?: RevisionRef | null;
   readonly draftContentHash: Sha256;
@@ -471,17 +481,12 @@ export function isScalarReaderGenesisTransitionV0(
   const policies = validationAuthority.validationContext.payload.disclosurePolicies;
   const policy = policies.length === 1 ? policies[0] : undefined;
   const manuscript = transition.baseState.manuscriptSnapshotRevision;
-  const manuscriptBookId = manuscript.artifactId.startsWith("planning-input:")
-    ? manuscript.artifactId.slice("planning-input:".length)
-    : "";
   if (
     source === null || source.authority !== "codex-store-entry-v0" || !/^v\d+$/u.test(source.revision) ||
     atom === undefined || atom.predicateSchemaId !== "m1.scalar.number" || atom.predicateSchemaVersion !== 0 ||
     atom.entityId !== source.artifactId || atom.factId !== transition.factId || source.revision !== `v${atom.editorialRevision}` ||
-    manuscriptBookId.length === 0 ||
-    manuscript.authority !== `book-manager:${manuscriptBookId}:chapter-spec:planning-input` ||
-    manuscript.revision !== `chapter:0:${manuscript.contentHash}` ||
-    !envelope.payload.chapterSpecArtifactId.startsWith(`chapter-spec:${manuscriptBookId}:`) ||
+    envelope.payload.chapterSpecArtifactId !== envelope.payload.chapterSpecRevision.artifactId ||
+    !same(manuscript, envelope.payload.manuscriptSnapshotRevision) ||
     candidate === undefined || candidate.factId !== transition.factId ||
     !same(candidate.readerState.readerStateRevision, transition.baseRevision) ||
     !same(candidate.readerState.payload, transition.baseState) ||
@@ -527,6 +532,10 @@ export function buildArtifactCommitEnvelopeV0(
   authorityCandidate: ArtifactCommitAuthorityV0,
 ): Readonly<ArtifactCommitEnvelopeV0> {
   const authority = cloneFreeze(authorityCandidate) as ArtifactCommitAuthorityV0;
+  if (
+    authority.chapterSpecArtifactId !== authority.chapterSpecRevision.artifactId ||
+    !same(authority.manuscriptSnapshotRevision, authority.disclosureAuthority.candidateSet.payload.manuscriptSnapshotRevision)
+  ) fail("CONTEXT_HASH_MISMATCH", "Commit is outside the exact frozen ChapterSpec/manuscript authority");
   const identityResult = BoundDraftIdentitySchema.safeParse(authority.boundDraftIdentity);
   if (!identityResult.success) fail("INCOMPLETE_CONTEXT_CONTRACT", "Bound draft identity does not match its strict schema");
   const identity = identityResult.data;
@@ -565,6 +574,8 @@ export function buildArtifactCommitEnvelopeV0(
     schemaVersion: "artifact-commit-v0" as const,
     artifactId: authority.artifactId,
     chapterSpecArtifactId: authority.chapterSpecArtifactId,
+    chapterSpecRevision: authority.chapterSpecRevision,
+    manuscriptSnapshotRevision: authority.manuscriptSnapshotRevision,
     chapterNumber: authority.chapterNumber,
     sourceDependency: authority.sourceDependency ?? null,
     expectedChapterHead: authority.expectedChapterHead,
@@ -639,6 +650,8 @@ export function verifyArtifactCommitAuthorityBlobsV0(
   const rebuilt = buildArtifactCommitEnvelopeV0({
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
+    chapterSpecRevision: envelope.payload.chapterSpecRevision,
+    manuscriptSnapshotRevision: envelope.payload.manuscriptSnapshotRevision,
     chapterNumber: envelope.payload.chapterNumber,
     ...(envelope.payload.sourceDependency === null ? {} : { sourceDependency: envelope.payload.sourceDependency }),
     expectedChapterHead: envelope.payload.expectedChapterHead,
@@ -707,6 +720,8 @@ export function commitArtifactV0(
   const pending = buildArtifactPendingRecordV0({
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
+    chapterSpecRevision: envelope.payload.chapterSpecRevision,
+    manuscriptSnapshotRevision: envelope.payload.manuscriptSnapshotRevision,
     chapterNumber: envelope.payload.chapterNumber,
     ...(envelope.payload.sourceDependency === null ? {} : { sourceDependency: envelope.payload.sourceDependency }),
     draftContentHash: envelope.payload.draftContentHash,
@@ -764,7 +779,9 @@ export function commitArtifactForRuntimeV0(
     authority.artifactId !== publicationArtifactIdV0(publicationAuthority) ||
     sha256Utf8(authority.draft) !== publicationAuthority.draftContentHash ||
     authority.writerInvocation.executionContextId !== publicationAuthority.executionContextId ||
-    authority.writerInvocation.authorityHash !== publicationAuthority.invocationAuthorityHash
+    authority.writerInvocation.authorityHash !== publicationAuthority.invocationAuthorityHash ||
+    !same(authority.chapterSpecRevision, publicationAuthority.chapterSpecRevision) ||
+    !same(authority.manuscriptSnapshotRevision, publicationAuthority.manuscriptSnapshotRevision)
   ) fail("CONTEXT_HASH_MISMATCH", "artifact finalization input differs from the active Pipeline publication tuple");
   const retained = store.readArtifact(authority.artifactId);
   let expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;

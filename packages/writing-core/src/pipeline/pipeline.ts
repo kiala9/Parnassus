@@ -8295,7 +8295,9 @@ function exactPipelineWriterPublicationAuthorityV0(
   return current?.runtime === runtime &&
     current.executionContextId === authority.executionContextId &&
     current.invocationAuthorityHash === authority.invocationAuthorityHash &&
-    current.draftContentHash === authority.draftContentHash;
+    current.draftContentHash === authority.draftContentHash &&
+    canonicalJsonStringify(current.chapterSpecRevision as unknown as JsonValue) === canonicalJsonStringify(authority.chapterSpecRevision as unknown as JsonValue) &&
+    canonicalJsonStringify(current.manuscriptSnapshotRevision as unknown as JsonValue) === canonicalJsonStringify(authority.manuscriptSnapshotRevision as unknown as JsonValue);
 }
 
 async function finalizePipelineWriterArtifactV0(
@@ -8310,6 +8312,8 @@ async function finalizePipelineWriterArtifactV0(
     invocationAuthorityHash: ready.invocation.authorityHash,
     draftContentHash: sha256Utf8(draft),
     ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
+    chapterSpecRevision: ready.result.compilationKey.chapterSpecRevision,
+    manuscriptSnapshotRevision: ready.result.repeatableReadBases.manuscriptSnapshotRevision,
   });
   return pipelineWriterCommitAuthorityV0.run(
     { runtime, ...publicationAuthority },

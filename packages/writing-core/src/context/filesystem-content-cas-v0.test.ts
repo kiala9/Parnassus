@@ -68,6 +68,17 @@ function writeAuthorityFixture(runtimeRoot: string, records: readonly JsonValue[
 }
 
 describe("filesystem Writer context stores", () => {
+  it("replays reader authority in one chronological pass with no historical rescans", () => {
+    const source = readFileSync(join(process.cwd(), "src", "context", "filesystem-content-cas-v0.ts"), "utf8");
+    const body = source.slice(
+      source.indexOf("#replayReaderAuthority("),
+      source.indexOf("compareAndSetPending(", source.indexOf("#replayReaderAuthority(")),
+    );
+    expect(body).toContain("for (const record of records)");
+    expect(body).not.toContain("records.filter");
+    expect(body).toContain("prior exact retained authority");
+    expect(body.match(/for \(const record of records\)/g)).toHaveLength(1);
+  });
   it("reopens blob and PENDING crash orphans without implying READY", () => {
     const runtimeRoot = root();
     const firstBlob = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, "validation-contexts"), codec);

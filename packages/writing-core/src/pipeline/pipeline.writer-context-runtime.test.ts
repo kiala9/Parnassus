@@ -20,6 +20,14 @@ import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline, type PipelineWriterRouteAuthoritySnapshotV0 } from "./pipeline.js";
 
 function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
+  const chapterSpecRevision = Object.freeze({
+    authority: "test", artifactId: "chapter-spec:test:chapter-1", revision: "r1",
+    contentHash: `sha256:${"b".repeat(64)}`,
+  });
+  const manuscriptSnapshotRevision = Object.freeze({
+    authority: "test", artifactId: "planning-input:test", revision: "chapter:0",
+    contentHash: `sha256:${"c".repeat(64)}`,
+  });
   const route = frozenResolvedRouteTokenV0({
     matched: true,
     provider: "mock",
@@ -27,7 +35,11 @@ function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
     temperature: 0,
   });
   return Object.freeze({
-    result: Object.freeze({ status: "READY", marker, executionContextId: `sha256:${"f".repeat(64)}` }),
+    result: Object.freeze({
+      status: "READY", marker, executionContextId: `sha256:${"f".repeat(64)}`,
+      compilationKey: Object.freeze({ chapterSpecRevision }),
+      repeatableReadBases: Object.freeze({ manuscriptSnapshotRevision }),
+    }),
     agentContextKey: Object.freeze({ marker }),
     bundleEnvelope: Object.freeze({ marker }),
     validationContext: Object.freeze({

@@ -1042,12 +1042,7 @@ export class CodexStore {
       changedIds.push(id);
     }
 
-    if (effective.length === 0) {
-      this.assertFreshNoOpEntries(noOpEntries);
-      return { entries: noOpEntries, undo: () => undefined, changedIds: [] };
-    }
-
-    const result = this.applyBatch(effective);
+    const result = this.applyBatch(effective, noOpEntries);
     return {
       entries: [...noOpEntries, ...result.entries.map((e) => structuredClone(e))],
       undo: result.undo,
@@ -1057,40 +1052,34 @@ export class CodexStore {
 
   private applyBatch(
     ops: ReadonlyArray<{ input: CodexEntryInput; source?: CodexEntrySource }>,
+    exactUnchangedInputs: readonly CodexEntry[] = [],
   ): { entries: CodexEntry[]; undo: () => void } {
     const prepared = ops.map((op) => this.prepareUpsert(op.input, op.source));
     return this.applyPreparedTransitions(
       prepared.map(({ prev, next }) => ({ before: prev, after: next })),
+      exactUnchangedInputs,
     );
-  }
-
-  /** A semantic no-op still participates in OCC against the canonical disk authority. */
-  private assertFreshNoOpEntries(entries: readonly CodexEntry[]): void {
-    this.assertProcessOwner();
-    const checked = new Set<string>();
-    for (const expected of entries) {
-      if (checked.has(expected.id)) continue;
-      checked.add(expected.id);
-      const disk = this.readCanonicalEntryFromDisk(expected.id);
-      if (disk === null || sha256CanonicalJson(disk as unknown as JsonValue) !== sha256CanonicalJson(expected as unknown as JsonValue)) {
-        throw Object.assign(new Error(`version_mismatch: disk source changed for ${expected.id}`), { code: "version_mismatch" as const });
-      }
-    }
   }
 
   /** Persist precomputed canonical transitions without re-running schema/id/time planning. */
   private applyPreparedTransitions(
     transitions: readonly CodexMutationTransition[],
+    exactUnchangedInputs: readonly CodexEntry[] = [],
   ): { entries: CodexEntry[]; undo: () => void } {
     this.assertProcessOwner();
     const prepared = transitions.map(({ before, after }) => ({
       prev: before ? structuredClone(before) : null,
       next: structuredClone(after),
     }));
-    if (prepared.length === 0) {
-      return { entries: [], undo: () => undefined };
-    }
     const diskView = new Map<string, CodexEntry | null>();
+    for (const expected of exactUnchangedInputs) {
+      if (diskView.has(expected.id)) continue;
+      const disk = this.readCanonicalEntryFromDisk(expected.id);
+      if (disk === null || sha256CanonicalJson(disk as unknown as JsonValue) !== sha256CanonicalJson(expected as unknown as JsonValue)) {
+        throw Object.assign(new Error(`version_mismatch: disk source changed for ${expected.id}`), { code: "version_mismatch" as const });
+      }
+      diskView.set(expected.id, disk);
+    }
     for (const item of prepared) {
       const disk = diskView.has(item.next.id) ? diskView.get(item.next.id)! : this.readCanonicalEntryFromDisk(item.next.id);
       const exactBefore = item.prev === null
@@ -1100,6 +1089,9 @@ export class CodexStore {
         throw Object.assign(new Error(`version_mismatch: disk source changed for ${item.next.id}`), { code: "version_mismatch" as const });
       }
       diskView.set(item.next.id, item.next);
+    }
+    if (prepared.length === 0) {
+      return { entries: [], undo: () => undefined };
     }
 
     type FileSnap = { path: string; prevBytes: Buffer | null };
@@ -1448,25 +1440,23 @@ export class CodexStore {
         batchError: plan.error,
       });
     }
-    if (plan.transitions.length === 0) {
-      this.assertFreshNoOpEntries(plan.entries);
-      return {
-        entries: plan.entries.map((e) => structuredClone(e)),
-        changedIds: [...plan.changedIds],
-      };
-    }
+    const changedIds = new Set(plan.changedIds);
+    const exactUnchangedInputs = plan.entries.filter((entry) => !changedIds.has(entry.id));
     try {
-      this.applyPreparedTransitions(plan.transitions);
+      this.applyPreparedTransitions(plan.transitions, exactUnchangedInputs);
       return {
         entries: plan.entries.map((e) => structuredClone(e)),
         changedIds: [...plan.changedIds],
       };
     } catch (e) {
       const underlying = e instanceof Error ? e.message : String(e);
-      throw Object.assign(new Error(`unknown: ${underlying}`), {
-        code: "unknown" as const,
+      const code = e !== null && typeof e === "object" && (e as { code?: unknown }).code === "version_mismatch"
+        ? "version_mismatch" as const
+        : "unknown" as const;
+      throw Object.assign(new Error(`${code}: ${underlying}`), {
+        code,
         batchError: {
-          code: "unknown" as const,
+          code,
           message: underlying,
         },
       });
@@ -1492,36 +1482,23 @@ export class CodexStore {
       new Date().toISOString(),
     );
     if (!plan.ok) return plan;
-    if (plan.transitions.length === 0) {
-      try {
-        this.assertFreshNoOpEntries(plan.entries);
-      } catch (error) {
-        return {
-          ok: false,
-          error: {
-            code: "version_mismatch",
-            message: error instanceof Error ? error.message : String(error),
-          },
-        };
-      }
-      return {
-        ok: true,
-        changedIds: [...plan.changedIds],
-        entries: plan.entries.map((entry) => structuredClone(entry)),
-      };
-    }
+    const changedIds = new Set(plan.changedIds);
+    const exactUnchangedInputs = plan.entries.filter((entry) => !changedIds.has(entry.id));
     try {
-      this.applyPreparedTransitions(plan.transitions);
+      this.applyPreparedTransitions(plan.transitions, exactUnchangedInputs);
       return {
         ok: true,
         changedIds: [...plan.changedIds],
         entries: plan.entries.map((entry) => structuredClone(entry)),
       };
     } catch (e) {
+      const code = e !== null && typeof e === "object" && (e as { code?: unknown }).code === "version_mismatch"
+        ? "version_mismatch" as const
+        : "unknown" as const;
       return {
         ok: false,
         error: {
-          code: "unknown",
+          code,
           message: e instanceof Error ? e.message : String(e),
         },
       };

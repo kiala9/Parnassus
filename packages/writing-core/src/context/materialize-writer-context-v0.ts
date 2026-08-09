@@ -951,12 +951,6 @@ export class WriterContextMaterializerV0 {
     if (this.#artifactCommitPersistence === undefined) {
       return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization store is unavailable");
     }
-    const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
-      executionContextId: input.ready.result.executionContextId,
-      invocationAuthorityHash: input.ready.invocation.authorityHash,
-      draftContentHash: sha256Utf8(input.draft),
-      ...(input.ready.sourceDependency === undefined ? {} : { sourceDependency: input.ready.sourceDependency }),
-    });
     const ready = await this.verifyReadyWriterContext(input.ready);
     const authority = this.#readyAuthorities.get(ready.result.executionContextId);
     if (authority === undefined) return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization authority is unavailable");
@@ -1084,6 +1078,14 @@ export class WriterContextMaterializerV0 {
       expectedDisclosureReducerVersion: "disclosure-reducer-v0",
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
+    const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
+      executionContextId: ready.result.executionContextId,
+      invocationAuthorityHash: ready.invocation.authorityHash,
+      draftContentHash: draftHash,
+      ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
+      chapterSpecRevision: authority.snapshot.compileInput.expectedChapterSpecRevision,
+      manuscriptSnapshotRevision: disclosureManuscriptRevision,
+    });
     // The validators above are deliberately pure over the frozen context/plan.
     // Current-source freshness is fenced separately at the narrow last boundary
     // supported by CodexStore, immediately before artifact PENDING/COMMITTED CAS.
@@ -1095,6 +1097,8 @@ export class WriterContextMaterializerV0 {
         {
       artifactId,
       chapterSpecArtifactId: authority.snapshot.compileInput.chapterSpec.artifactId,
+      chapterSpecRevision: authority.snapshot.compileInput.expectedChapterSpecRevision,
+      manuscriptSnapshotRevision: disclosureManuscriptRevision,
       chapterNumber: authority.compiled.routeSignals.chapterNumber,
       ...(authority.snapshot.codexEntryPin === undefined ? {} : { sourceDependency: {
         authority: "codex-store-entry-v0",

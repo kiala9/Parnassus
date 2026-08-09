@@ -287,7 +287,11 @@ async function expectCode(action: () => Promise<unknown>, code: string): Promise
 describe("Pipeline-owned ChapterSpec runtime integration", () => {
   it("binds a real accepted ChapterSpec to formal materialization before Writer", async () => {
     const issued = Object.freeze({
-      result: Object.freeze({ status: "READY", executionContextId: HASH_A }),
+      result: Object.freeze({
+        status: "READY", executionContextId: HASH_A,
+        compilationKey: Object.freeze({ chapterSpecRevision: revision("chapter-spec-runtime") }),
+        repeatableReadBases: Object.freeze({ manuscriptSnapshotRevision: revision("manuscript-runtime") }),
+      }),
       agentContextKey: Object.freeze({}),
       bundleEnvelope: Object.freeze({}),
       validationContext: Object.freeze({

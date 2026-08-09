@@ -237,6 +237,98 @@ describe("CodexStore OCC batch (REOPEN-2)", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "version_mismatch" } });
   });
 
+  it("rejects mixed stale no-op plus effective writes atomically on every mutation surface", () => {
+    const make = () => {
+      const root = mkdtempSync(join(tmpdir(), "codex-mixed-noop-occ-"));
+      dirs.push(root);
+      const owner = CodexStore.load(root);
+      const noOp = owner.create({ kind: "glossary", id: `codex:glossary:noop-${dirs.length}`, name: "old", data: { fields: {} } });
+      const effective = owner.create({ kind: "glossary", id: `codex:glossary:write-${dirs.length}`, name: "before", data: { fields: {} } });
+      const stale = CodexStore.load(root);
+      owner.update(noOp.id, noOp.version, { kind: "glossary", ops: [{ op: "set", field: "name", value: "new" }] });
+      return { owner, stale, noOp, effective };
+    };
+
+    {
+      const { owner, stale, noOp, effective } = make();
+      let error: unknown;
+      try {
+        stale.applyOps([
+          { type: "patch", id: noOp.id, expectedVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "old" }] } },
+          { type: "patch", id: effective.id, expectedVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] } },
+        ]);
+      } catch (caught) { error = caught; }
+      expect(error).toMatchObject({ code: "version_mismatch", batchError: { code: "version_mismatch" } });
+      expect(owner.reloadFromDisk()).toBeUndefined();
+      expect(owner.get(effective.id)).toMatchObject({ version: 1, name: "before" });
+    }
+
+    {
+      const { owner, stale, noOp, effective } = make();
+      const result = stale.applyMutationBatch([
+        { action: "update", id: noOp.id, kind: "glossary", expectedVersion: 1, baseVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "old" }] }, ...ev },
+        { action: "update", id: effective.id, kind: "glossary", expectedVersion: 1, baseVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] }, ...ev },
+      ]);
+      expect(result).toMatchObject({ ok: false, error: { code: "version_mismatch" } });
+      owner.reloadFromDisk();
+      expect(owner.get(effective.id)).toMatchObject({ version: 1, name: "before" });
+    }
+
+    {
+      const { owner, stale, noOp, effective } = make();
+      let error: unknown;
+      try {
+        stale.applyBatchForSeed([
+          { input: noOp, expectedVersion: 1, source: "manual" },
+          { input: { ...effective, name: "after" }, expectedVersion: 1, source: "manual" },
+        ]);
+      } catch (caught) { error = caught; }
+      expect(error).toMatchObject({ code: "version_mismatch" });
+      owner.reloadFromDisk();
+      expect(owner.get(effective.id)).toMatchObject({ version: 1, name: "before" });
+    }
+  });
+
+  it("keeps sequential same-id no-op steps inside the transition before-image chain", () => {
+    const store = tmpStore();
+    const entry = store.create({ kind: "glossary", id: "codex:glossary:sequential", name: "before", data: { fields: {} } });
+    const result = store.applyOps([
+      { type: "patch", id: entry.id, expectedVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] } },
+      { type: "patch", id: entry.id, expectedVersion: 2, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] } },
+    ]);
+    expect(result.changedIds).toEqual([entry.id]);
+    expect(store.get(entry.id)).toMatchObject({ version: 2, name: "after" });
+  });
+
+  it("commits fresh mixed no-op plus effective batches without writing the no-op target", () => {
+    const make = (suffix: string) => {
+      const store = tmpStore();
+      const noOp = store.create({ kind: "glossary", id: `codex:glossary:fresh-noop-${suffix}`, name: "same", data: { fields: {} } });
+      const effective = store.create({ kind: "glossary", id: `codex:glossary:fresh-write-${suffix}`, name: "before", data: { fields: {} } });
+      return { store, noOp, effective };
+    };
+    const ops = make("ops");
+    expect(ops.store.applyOps([
+      { type: "patch", id: ops.noOp.id, expectedVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "same" }] } },
+      { type: "patch", id: ops.effective.id, expectedVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] } },
+    ]).changedIds).toEqual([ops.effective.id]);
+    expect(ops.store.get(ops.noOp.id)?.version).toBe(1);
+
+    const mutation = make("mutation");
+    expect(mutation.store.applyMutationBatch([
+      { action: "update", id: mutation.noOp.id, kind: "glossary", expectedVersion: 1, baseVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "same" }] }, ...ev },
+      { action: "update", id: mutation.effective.id, kind: "glossary", expectedVersion: 1, baseVersion: 1, patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] }, ...ev },
+    ])).toMatchObject({ ok: true, changedIds: [mutation.effective.id] });
+    expect(mutation.store.get(mutation.noOp.id)?.version).toBe(1);
+
+    const seed = make("seed");
+    expect(seed.store.applyBatchForSeed([
+      { input: seed.noOp, expectedVersion: 1 },
+      { input: { ...seed.effective, name: "after" }, expectedVersion: 1 },
+    ]).changedIds).toEqual([seed.effective.id]);
+    expect(seed.store.get(seed.noOp.id)?.version).toBe(1);
+  });
+
   it("applyOps rejects existing-id upsert and returns changedIds", () => {
     const store = tmpStore();
     store.create({ kind: "character", id: "codex:character:x", name: "X", data: { role: "minor" } });
