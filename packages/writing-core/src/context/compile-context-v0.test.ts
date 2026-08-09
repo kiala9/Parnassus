@@ -271,7 +271,7 @@ function fixture(options: { auditorLabel?: string } = {}): { input: CompileConte
       dependency: { kind: "BOUND" as const, codexUseIds: ["use-1"] as [string] },
       intent: "Advance the scene",
       orderAfter: [],
-      proofCriteria: [{ criterionId: "criterion-1", claimSchemaId: "claim.status", claimSchemaVersion: 0, expected: true }],
+      proofCriteria: [{ criterionId: "criterion-1", claimSchemaId: "claim.m1.enum.status", claimSchemaVersion: 0, expected: true }],
       expectedStateDeltaIds: [],
     }],
     codexUses: [{ useId: "use-1", entityId: "entity-1", profile: "CONSTRAIN" as const, surfaceIntent: "EXPLICIT" as const, required: false }],
@@ -330,6 +330,7 @@ function fixture(options: { auditorLabel?: string } = {}): { input: CompileConte
     expectedCodexUseClosureAuthorityHash: closureAuthority.contentHash,
     canonicalAtomSources: [atomSource],
     chapterFieldProjectionAuthority,
+    expectedChapterFieldProjectionAuthorityHash: chapterFieldProjectionAuthority.contentHash,
     validationSupportRegistry: prose.validationSupportRegistry,
     expectedValidationSupportRegistryHash: prose.validationSupportRegistry.registryHash,
     eventOrder: prose.eventOrder,
@@ -433,6 +434,7 @@ function focalizedFixture(options: { knowledgeState?: "KNOWS" | "BELIEVES_FALSE"
   const result = fixture();
   const { input } = result;
   input.chapterSpec.spec.focalization = { mode: "SINGLE", scopeIds: ["character-1"] };
+  input.chapterSpec.spec.beats[0]!.focalizationScopeId = "character-1";
   rehashChapterAndClosure(input);
   const fact = input.canonicalAtomSources[0]!.atom.atom as FactAtom;
   const proseRequest = { ...requestFor("PROSE_GENERATOR", fact, "use-1", "beat-1"), focalizerId: "character-1" };
@@ -465,6 +467,7 @@ function focalizedFixture(options: { knowledgeState?: "KNOWS" | "BELIEVES_FALSE"
     projectionPolicyHash: input.chapterFieldProjectionAuthority.projectionPolicyHash,
     records: input.chapterFieldProjectionAuthority.records,
   });
+  input.expectedChapterFieldProjectionAuthorityHash = input.chapterFieldProjectionAuthority.contentHash;
   return result;
 }
 
@@ -546,6 +549,44 @@ describe("compileContextV0", () => {
     });
   });
 
+  it("preserves exact compile-stage codes for revision, hash, closure, and reference failures", () => {
+    const base = fixture();
+    const stale = clone(base.input);
+    stale.chapterSpec.revision.contentHash = hash({ stale: true });
+    stale.expectedChapterSpecRevision = stale.chapterSpec.revision;
+    stale.codexUseClosureAuthority.payload.chapterSpecRevision = stale.chapterSpec.revision;
+    stale.codexUseClosureAuthority.contentHash = hash(stale.codexUseClosureAuthority.payload);
+    stale.expectedCodexUseClosureAuthorityHash = stale.codexUseClosureAuthority.contentHash;
+    expect(compileContextV0(stale, base.candidates)).toMatchObject({
+      status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "STALE_CONTEXT" })]),
+    });
+
+    const hashDrift = clone(base.input);
+    hashDrift.codexUseClosureAuthority.payload.authorityId = "drifted";
+    expect(compileContextV0(hashDrift, base.candidates)).toMatchObject({
+      status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" })]),
+    });
+
+    const unsupportedClosure = clone(base.input);
+    const unsupportedAtom = unsupportedClosure.canonicalAtomSources[0]!.atom.atom as FactAtom;
+    unsupportedAtom.predicateSchemaId = "m1.unsupported";
+    const unsupportedHash = hash(unsupportedAtom);
+    unsupportedClosure.canonicalAtomSources[0]!.atom.atomHash = unsupportedHash;
+    unsupportedClosure.canonicalAtomSources[0]!.sourceHandle.contentHash = unsupportedHash;
+    const unsupportedCandidates = clone(base.candidates);
+    if (unsupportedCandidates.candidates[0]!.kind !== "CANONICAL_ATOM") throw new Error("fixture invariant");
+    unsupportedCandidates.candidates[0]!.atom = clone(unsupportedClosure.canonicalAtomSources[0]!.atom);
+    unsupportedCandidates.candidates[0]!.sourceHandle.contentHash = unsupportedHash;
+    rehashCandidateSet(unsupportedCandidates);
+    expect(compileContextV0(unsupportedClosure, unsupportedCandidates)).toMatchObject({
+      status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "UNSUPPORTED_CANON_CONSTRAINT" })]),
+    });
+
+    const missing = clone(base.input);
+    missing.canonicalAtomSources = [];
+    expect(() => compileContextV0(missing, base.candidates)).toThrow(/UNRESOLVED_REF/);
+  });
+
   it("isolates multiple same-profile uses while allowing their candidates to share one source identity", () => {
     const { input, candidates } = sameProfileMultiUseFixture();
     const plan = deriveRequiredPlan(input);
@@ -557,6 +598,10 @@ describe("compileContextV0", () => {
     expect(result.status, JSON.stringify(result)).toBe("READY");
     if (result.status === "READY") {
       expect(result.requirements).toHaveLength(2);
+      expect(result.validation.claimValidationObligations).toHaveLength(2);
+      expect(result.validation.surfaceEvidence).toHaveLength(2);
+      expect(result.contexts.proseContext.finalChecklist).toHaveLength(2);
+      expect(new Set(result.validation.surfaceEvidence.map((item) => item.requirementId))).toEqual(new Set(["requirement:use-1", "requirement:use-2"]));
       expect(result.packTrace.entries).toEqual(expect.arrayContaining([
         expect.objectContaining({ candidateId: "candidate-2", action: "DEDUPE", relatedCandidateId: "candidate-1" }),
       ]));
@@ -598,6 +643,81 @@ describe("compileContextV0", () => {
     expect(compileContextV0(unbound, candidates)).toMatchObject({
       status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "UNBOUND_CODEX_MENTION" })]),
     });
+  });
+
+  it("validates beat DAG edges, per-beat shifting focalizers, proof support, and exact delta coverage", () => {
+    const valid = fixture().input;
+    valid.chapterSpec.spec.focalization = { mode: "SHIFTING", scopeIds: ["character-1", "character-2"] };
+    valid.chapterSpec.spec.beats[0]!.focalizationScopeId = "character-1";
+    valid.chapterSpec.spec.beats.push({
+      ...clone(valid.chapterSpec.spec.beats[0]!), beatId: "beat-2", focalizationScopeId: "character-2",
+      orderAfter: ["beat-1"], proofCriteria: [{ ...valid.chapterSpec.spec.beats[0]!.proofCriteria[0]!, criterionId: "criterion-2" }],
+    });
+    rehashChapterAndClosure(valid);
+    expect(deriveRequiredPlan(valid).blockers).toEqual([]);
+
+    const cycle = clone(valid);
+    cycle.chapterSpec.spec.beats[0]!.orderAfter = ["beat-2"];
+    rehashChapterAndClosure(cycle);
+    expect(deriveRequiredPlan(cycle).blockers).toEqual(expect.arrayContaining([expect.objectContaining({ code: "CONTRACT_EDGE_MISMATCH" })]));
+
+    const dangling = clone(valid);
+    dangling.chapterSpec.spec.beats[1]!.orderAfter = ["missing-beat"];
+    rehashChapterAndClosure(dangling);
+    expect(deriveRequiredPlan(dangling).blockers).toEqual(expect.arrayContaining([expect.objectContaining({ code: "UNRESOLVED_REF" })]));
+
+    const unknownProof = clone(valid);
+    unknownProof.chapterSpec.spec.beats[0]!.proofCriteria[0]!.claimSchemaId = "claim.unknown";
+    rehashChapterAndClosure(unknownProof);
+    expect(deriveRequiredPlan(unknownProof).blockers).toEqual(expect.arrayContaining([expect.objectContaining({ code: "UNVALIDATED_HARD_CLAIM" })]));
+
+    const delta = clone(valid);
+    delta.chapterSpec.spec.expectedStateDeltas.push({ deltaId: "delta-1", schemaId: "delta.unknown", schemaVersion: 0, payload: {} });
+    rehashChapterAndClosure(delta);
+    expect(deriveRequiredPlan(delta).blockers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "CONTRACT_EDGE_MISMATCH" }),
+      expect.objectContaining({ code: "UNSUPPORTED_CANON_CONSTRAINT" }),
+    ]));
+  });
+
+  it("authenticates validation/disclosure authorities and records every load-bearing evidence class", () => {
+    const base = fixture();
+    const ready = compileContextV0(base.input, base.candidates);
+    expect(ready.status).toBe("READY");
+    if (ready.status === "READY") {
+      const categories = new Set(ready.evidence.entries.map((entry) => entry.category));
+      for (const category of [
+        "AUTHOR_ACCESS", "DISCLOSURE_POLICY", "READER_DISCLOSURE", "CLAIM_MATCHER_REGISTRY",
+        "VALIDATION_REGISTRY", "CANONICAL_ATOM", "CHAPTER_FIELD_PROJECTOR", "PROJECTION_REGISTRY",
+      ]) expect(categories.has(category as never), category).toBe(true);
+    }
+
+    const forgedRegistry = clone(base.input);
+    forgedRegistry.validationSupportRegistry = clone(forgedRegistry.validationSupportRegistry);
+    forgedRegistry.validationSupportRegistry.payload.registryVersion = "validation-support-forged";
+    forgedRegistry.validationSupportRegistry.registryHash = hash(forgedRegistry.validationSupportRegistry.payload);
+    forgedRegistry.expectedValidationSupportRegistryHash = forgedRegistry.validationSupportRegistry.registryHash;
+    expect(compileContextV0(forgedRegistry, base.candidates)).toMatchObject({
+      status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" })]),
+    });
+
+    const divergentDisclosure = clone(base.input);
+    divergentDisclosure.disclosurePolicies[0]!.forbiddenAliases.push("forged-alias");
+    expect(compileContextV0(divergentDisclosure, base.candidates)).toMatchObject({
+      status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" })]),
+    });
+
+    const changedAuthority = clone(base.input);
+    changedAuthority.proseProjectionAuthority.disclosurePolicies[0]!.forbiddenAliases.push("authenticated-alias");
+    changedAuthority.proseProjectionAuthority.expectedDisclosureAuthorityHash = hash(changedAuthority.proseProjectionAuthority.disclosurePolicies);
+    changedAuthority.disclosurePolicies = clone(changedAuthority.proseProjectionAuthority.disclosurePolicies);
+    changedAuthority.expectedProseProjectionAuthorityHash = hash(changedAuthority.proseProjectionAuthority);
+    const changed = compileContextV0(changedAuthority, base.candidates);
+    expect(changed.status, JSON.stringify(changed)).toBe("READY");
+    if (ready.status === "READY" && changed.status === "READY") {
+      expect(changed.evidence.entries.find((entry) => entry.category === "DISCLOSURE_POLICY")?.dependencySetHash)
+        .not.toBe(ready.evidence.entries.find((entry) => entry.category === "DISCLOSURE_POLICY")?.dependencySetHash);
+    }
   });
 
   it("keeps Auditor-only text out of the shared prose context", () => {
@@ -687,9 +807,14 @@ describe("compileContextV0", () => {
     const unusedFact = atom("fact-9", "entity-9");
     const unusedHash = hash(unusedFact);
     const withUnread = clone(input);
-    withUnread.canonicalAtomSources.push({ atomRef: atomRef("fact-9"), sourceHandle: { stableId: "fact-9", authority: "codex", revision: "r1", contentHash: unusedHash }, atom: { atomHash: unusedHash, atom: unusedFact } });
+    const corruptUnread = { ...unusedFact, value: "INACTIVE" } satisfies FactAtom;
+    withUnread.canonicalAtomSources.push({ atomRef: atomRef("fact-9"), sourceHandle: { stableId: "fact-9", authority: "codex", revision: "r1", contentHash: unusedHash }, atom: { atomHash: unusedHash, atom: corruptUnread } });
     const result = compileContextV0(withUnread, widened);
+    const validUnread = clone(withUnread);
+    validUnread.canonicalAtomSources[1]!.atom.atom = unusedFact;
+    const withoutUnreadCorruption = compileContextV0(validUnread, widened);
     expect(result.status).toBe("READY");
+    expect(canonicalJsonStringify(result as unknown as JsonValue)).toBe(canonicalJsonStringify(withoutUnreadCorruption as unknown as JsonValue));
     if (result.status === "READY") {
       expect(result.packTrace.entries).toEqual(expect.arrayContaining([expect.objectContaining({ candidateId: "candidate-2", action: "DROP_OPTIONAL_CONFLICT" })]));
       expect(result.evidence.entries.find((entry) => entry.category === "CANONICAL_ATOM")?.handles).toHaveLength(1);
@@ -722,11 +847,17 @@ describe("compileContextV0", () => {
       provenance: "REQUIRED" | "OPTIONAL",
       text: string,
     ) => {
+      const sourceHandle = { stableId, authority: "fixture-projected", revision: "r1", contentHash: hash({ stableId, text }) };
+      const proseProjection = projected(text, input.proseProjectionAuthority.expectedProjectionPolicyHash);
       candidates.candidates.push({
         kind, candidateId, provenance, source: provenance === "REQUIRED" ? "OUTLINE" : "CONTEXT_SCOUT",
-        sourceHandle: { stableId, authority: "fixture-projected", revision: "r1", contentHash: hash({ stableId, text }) },
-        provenanceIds: [`source:${stableId}`], projectedText: projected(text, input.proseProjectionAuthority.expectedProjectionPolicyHash),
+        sourceHandle,
+        provenanceIds: [`source:${stableId}`], projectedText: proseProjection,
         ...(kind === "REFERENCE_TEXT" ? { nonCanonicalFlavor: true } : {}),
+      });
+      input.chapterFieldProjectionAuthority.records.push({
+        projectionId: `projection-${stableId}`, fieldKind: kind, fieldId: stableId, sourceHandle,
+        sourcePath: ["materialized", kind.toLowerCase(), stableId], sourceTextHash: sha256Utf8(text), proseProjection,
       });
     };
     addProjected("CONTINUITY", "candidate-2", "continuity-1", "REQUIRED", "Continuity state");
@@ -734,6 +865,16 @@ describe("compileContextV0", () => {
     addProjected("STYLE", "candidate-4", "style-1", "REQUIRED", "Style rule");
     addProjected("REFERENCE_TEXT", "candidate-5", "reference-core", "REQUIRED", "r".repeat(4_000));
     addProjected("REFERENCE_TEXT", "candidate-6", "reference-optional", "OPTIONAL", "Optional flavor");
+    input.chapterFieldProjectionAuthority.records.sort((left, right) =>
+      `${left.fieldKind}:${left.fieldId}`.localeCompare(`${right.fieldKind}:${right.fieldId}`));
+    input.chapterFieldProjectionAuthority.contentHash = hash({
+      authorityId: input.chapterFieldProjectionAuthority.authorityId,
+      revision: input.chapterFieldProjectionAuthority.revision,
+      projectorVersion: input.chapterFieldProjectionAuthority.projectorVersion,
+      projectionPolicyHash: input.chapterFieldProjectionAuthority.projectionPolicyHash,
+      records: input.chapterFieldProjectionAuthority.records,
+    });
+    input.expectedChapterFieldProjectionAuthorityHash = input.chapterFieldProjectionAuthority.contentHash;
     rehashCandidateSet(candidates);
     const result = compileContextV0(input, candidates);
     expect(result.status, JSON.stringify(result)).toBe("READY");
@@ -745,26 +886,114 @@ describe("compileContextV0", () => {
       expect(result.contexts.proseContext.optionalEnrichment.map((item) => item.referenceId)).toEqual(["reference-core", "reference-optional"]);
       expect(result.evidence.entries.find((item) => item.category === "REFERENCE_TEXT")?.handles.map((item) => item.stableId)).toEqual(["reference-core", "reference-optional"]);
     }
+    for (const candidateId of ["candidate-2", "candidate-4", "candidate-5"]) {
+      const forged = clone(candidates);
+      const candidate = forged.candidates.find((item) => item.candidateId === candidateId)!;
+      if (candidate.kind === "CANONICAL_ATOM") throw new Error("fixture invariant");
+      candidate.projectedText.text = `forged-${candidate.kind}`;
+      rehashCandidateSet(forged);
+      expect(compileContextV0(input, forged)).toMatchObject({
+        status: "BLOCKED",
+        blockers: expect.arrayContaining([expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" })]),
+      });
+    }
+    const optionalForgery = clone(candidates);
+    const optional = optionalForgery.candidates.find((item) => item.candidateId === "candidate-6")!;
+    if (optional.kind !== "REFERENCE_TEXT") throw new Error("fixture invariant");
+    optional.projectedText.text = "forged optional reference";
+    rehashCandidateSet(optionalForgery);
+    const optionalResult = compileContextV0(input, optionalForgery);
+    expect(optionalResult.status).toBe("READY");
+    if (optionalResult.status === "READY") {
+      expect(optionalResult.packTrace.entries).toEqual(expect.arrayContaining([
+        expect.objectContaining({ candidateId: "candidate-6", action: "DROP_OPTIONAL_CONFLICT", reasonCode: "OPTIONAL_SOURCE_CONFLICT" }),
+      ]));
+      expect(optionalResult.contexts.proseContext.optionalEnrichment.map((item) => item.referenceId)).not.toContain("reference-optional");
+    }
   });
 
   it("uses the code-owned typed registered-short renderer and remeasures its exact token delta", () => {
     const { input, candidates } = fixture();
-    candidates.candidates[0]!.provenanceIds = Array.from(
-      { length: 900 },
-      (_, index) => `p-${String(index).padStart(4, "0")}-${"x".repeat(72)}`,
-    );
+    const facts = [input.canonicalAtomSources[0]!.atom.atom as FactAtom];
+    for (let index = 2; index <= 8; index += 1) {
+      const fact = atom(`fact-${index}`, `entity-${index}`);
+      const ref = atomRef(fact.factId);
+      const atomHash = hash(fact);
+      const sourceHandle = { stableId: fact.factId, authority: "codex", revision: "r1", contentHash: atomHash };
+      facts.push(fact);
+      input.chapterSpec.spec.codexUses.push({ useId: `use-${index}`, entityId: fact.entityId, profile: "CONSTRAIN", surfaceIntent: "EXPLICIT", required: false });
+      const beat = input.chapterSpec.spec.beats[0]!;
+      if (beat.dependency.kind !== "BOUND") throw new Error("fixture invariant");
+      beat.dependency.codexUseIds.push(`use-${index}`);
+      input.codexUseClosureAuthority.payload.bindings.push({ codexUseId: `use-${index}`, entityId: fact.entityId, profile: "CONSTRAIN", targetAtomRefs: [ref] });
+      input.canonicalAtomSources.push({ atomRef: ref, sourceHandle, atom: { atomHash, atom: fact } });
+      candidates.candidates.push({
+        ...clone(candidates.candidates[0]!), candidateId: `candidate-${index}`, sourceHandle,
+        provenanceIds: [`use:use-${index}`], codexUseId: `use-${index}`, atom: { atomHash, atom: fact }, profileClosure: closure(fact.factId),
+      });
+    }
+    rehashChapterAndClosure(input);
+    const prose = authorityFor(facts.map((fact, index) => requestFor("PROSE_GENERATOR", fact, `use-${index + 1}`, "beat-1")), "Public");
+    const auditor = authorityFor(facts.map((fact, index) => requestFor("AUDITOR", fact, `use-${index + 1}`, "beat-1")), "Public");
+    for (const label of prose.authority.entityLabels.labels) label.label = "L".repeat(4_096);
+    prose.authority.entityLabels.authorityHash = hash(prose.authority.entityLabels.labels);
+    prose.authority.expectedEntityLabelAuthorityHash = prose.authority.entityLabels.authorityHash;
+    input.proseProjectionAuthority = prose.authority;
+    input.expectedProseProjectionAuthorityHash = hash(prose.authority);
+    input.auditorProjectionAuthority = auditor.authority;
+    input.expectedAuditorProjectionAuthorityHash = auditor.authorityHash;
+    input.validationSupportRegistry = prose.validationSupportRegistry;
+    input.expectedValidationSupportRegistryHash = prose.validationSupportRegistry.registryHash;
+    input.eventOrder = prose.eventOrder;
+    input.disclosurePolicies = prose.authority.disclosurePolicies;
+    input.readerDisclosureStates = prose.authority.readerDisclosureStates;
     rehashCandidateSet(candidates);
     const result = compileContextV0(input, candidates);
     expect(result.status, JSON.stringify(result)).toBe("READY");
     if (result.status === "READY") {
-      const accounting = result.packTrace.candidateTokens[0]!;
-      const compression = result.packTrace.entries.find((item) => item.action === "USE_REGISTERED_SHORT_RENDERING")!;
-      expect(accounting.fullTokens).toBeGreaterThan(14_000);
-      expect(accounting.registeredShortTokens).toBeLessThan(accounting.fullTokens);
-      expect(compression.beforeTokens - compression.afterTokens).toBe(accounting.fullTokens - accounting.registeredShortTokens!);
-      expect(result.stats.token.requiredCoreTokens).toBe(accounting.registeredShortTokens);
-      expect(result.stats.token.requiredShortRenderingCount).toBe(1);
+      const compressions = result.packTrace.entries.filter((item) => item.action === "USE_REGISTERED_SHORT_RENDERING");
+      expect(compressions).toHaveLength(2);
+      expect(compressions.every((item) => item.rendererId === "registered-short-status-v0")).toBe(true);
+      expect(result.contexts.proseContext.canonicalConstraints[0]!.modelPayload.entityLabel).toMatchObject({
+        text: "entity-1", derivationId: "registered-short-status-v0",
+      });
+      expect(result.stats.token.totalPackedTokens).toBeLessThanOrEqual(14_000);
+      expect(result.stats.token.requiredCoreTokens).toBe(Math.max(
+        result.stats.token.proseTargetTokens, result.stats.token.auditorTargetTokens));
+      expect(result.stats.token.requiredShortRenderingCount).toBe(2);
     }
+  });
+
+  it("never registers chapter-field or optional prose candidates for required shortening", () => {
+    const { input, candidates } = fixture();
+    const text = `Keep${" ".repeat(60_000)}distance`;
+    const sourceHandle = { stableId: "style-not-registered", authority: "outline", revision: "r1", contentHash: hash({ text }) };
+    const proseProjection = projected(text, input.proseProjectionAuthority.expectedProjectionPolicyHash);
+    candidates.candidates.push({
+      kind: "STYLE", candidateId: "candidate-2", provenance: "REQUIRED", source: "OUTLINE",
+      sourceHandle, provenanceIds: ["outline:style-not-registered"], projectedText: proseProjection,
+    });
+    input.chapterFieldProjectionAuthority.records.push({
+      projectionId: "projection-style-not-registered", fieldKind: "STYLE", fieldId: "style-not-registered", sourceHandle,
+      sourcePath: ["materialized", "style", "style-not-registered"], sourceTextHash: sha256Utf8(text), proseProjection,
+    });
+    input.chapterFieldProjectionAuthority.records.sort((left, right) =>
+      `${left.fieldKind}:${left.fieldId}`.localeCompare(`${right.fieldKind}:${right.fieldId}`));
+    input.chapterFieldProjectionAuthority.contentHash = hash({
+      authorityId: input.chapterFieldProjectionAuthority.authorityId,
+      revision: input.chapterFieldProjectionAuthority.revision,
+      projectorVersion: input.chapterFieldProjectionAuthority.projectorVersion,
+      projectionPolicyHash: input.chapterFieldProjectionAuthority.projectionPolicyHash,
+      records: input.chapterFieldProjectionAuthority.records,
+    });
+    input.expectedChapterFieldProjectionAuthorityHash = input.chapterFieldProjectionAuthority.contentHash;
+    rehashCandidateSet(candidates);
+    const result = compileContextV0(input, candidates);
+    expect(result).toMatchObject({
+      status: "BLOCKED",
+      blockers: expect.arrayContaining([expect.objectContaining({ code: "CORE_OVER_BUDGET" })]),
+    });
+    if (result.status === "BLOCKED") expect(JSON.stringify(result)).not.toContain("USE_REGISTERED_SHORT_RENDERING");
   });
 
   it("is byte-stable across property-order permutations and returns fresh recursively frozen values", () => {
@@ -786,47 +1015,42 @@ describe("compileContextV0", () => {
     const make = (textLength: number) => {
       const base = fixture();
       const text = "x".repeat(textLength);
+      const sourceHandle = { stableId: "reference-1", authority: "outline", revision: "r1", contentHash: hash({ text }) };
+      const proseProjection = projected(text, base.input.proseProjectionAuthority.expectedProjectionPolicyHash);
       base.candidates.candidates.push({
         kind: "REFERENCE_TEXT", candidateId: "candidate-2", provenance: "REQUIRED", source: "OUTLINE",
-        sourceHandle: { stableId: "reference-1", authority: "outline", revision: "r1", contentHash: hash({ text }) },
-        provenanceIds: ["outline:reference-1"], projectedText: projected(text, base.input.proseProjectionAuthority.expectedProjectionPolicyHash),
+        sourceHandle,
+        provenanceIds: ["outline:reference-1"], projectedText: proseProjection,
         nonCanonicalFlavor: false,
       });
+      base.input.chapterFieldProjectionAuthority.records.push({
+        projectionId: "projection-reference-1", fieldKind: "REFERENCE_TEXT", fieldId: "reference-1", sourceHandle,
+        sourcePath: ["materialized", "reference", "reference-1"], sourceTextHash: sha256Utf8(text), proseProjection,
+      });
+      base.input.chapterFieldProjectionAuthority.contentHash = hash({
+        authorityId: base.input.chapterFieldProjectionAuthority.authorityId,
+        revision: base.input.chapterFieldProjectionAuthority.revision,
+        projectorVersion: base.input.chapterFieldProjectionAuthority.projectorVersion,
+        projectionPolicyHash: base.input.chapterFieldProjectionAuthority.projectionPolicyHash,
+        records: base.input.chapterFieldProjectionAuthority.records,
+      });
+      base.input.expectedChapterFieldProjectionAuthorityHash = base.input.chapterFieldProjectionAuthority.contentHash;
       rehashCandidateSet(base.candidates);
       return base;
     };
-    const tokenCountOf = (candidate: FrozenCandidateSetV0["candidates"][number]) =>
-      Math.max(1, Math.ceil(Buffer.byteLength(canonicalJsonStringify(candidate as unknown as JsonValue), "utf8") / 4));
-    const base = fixture();
-    const baseTokens = tokenCountOf(base.candidates.candidates[0]!);
-    const canonical = base.candidates.candidates[0]!;
-    if (canonical.kind !== "CANONICAL_ATOM") throw new Error("fixture invariant");
-    const baseShortTokens = Math.ceil(Buffer.byteLength(canonicalJsonStringify({
-      schemaVersion: "registered-short-canonical-atom-v0",
-      candidateId: canonical.candidateId,
-      codexUseId: canonical.codexUseId,
-      beatIds: canonical.beatIds,
-      profile: canonical.profile,
-      atom: canonical.atom,
-    } as JsonValue), "utf8") / 4);
-    const baseShortSaving = baseTokens - baseShortTokens;
-    const findLength = (targetTokens: number) => {
-      let low = 0;
-      let high = 65_536;
-      while (low < high) {
-        const mid = Math.floor((low + high) / 2);
-        const candidate = make(mid).candidates.candidates[1]!;
-        if (tokenCountOf(candidate) < targetTokens) low = mid + 1;
-        else high = mid;
-      }
-      return low;
-    };
-    const atCap = make(findLength(14_000 - baseTokens));
+    let low = 0;
+    let high = 65_536;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (compileContextV0(make(mid).input, make(mid).candidates).status === "READY") low = mid + 1;
+      else high = mid;
+    }
+    const atCap = make(low - 1);
     const ready = compileContextV0(atCap.input, atCap.candidates);
     expect(ready.status, JSON.stringify(ready)).toBe("READY");
     if (ready.status === "READY") expect(ready.stats.token.totalPackedTokens).toBe(14_000);
 
-    const above = make(findLength(14_001 + baseShortSaving - baseTokens));
+    const above = make(low);
     const blocked = compileContextV0(above.input, above.candidates);
     expect(blocked).toMatchObject({
       status: "BLOCKED", stats: { token: { requiredCoreTokens: 14_001 } },
@@ -864,16 +1088,16 @@ describe("compileContextV0", () => {
       enumerable: true,
       get() { getterCalls += 1; return input.expectedChapterSpecRevision; },
     });
-    expect(() => compileContextV0(accessor, candidates)).toThrow(/INCOMPLETE_CONTEXT_CONTRACT/);
+    expect(() => compileContextV0(accessor, candidates)).toThrow(/CONTEXT_WORK_LIMIT/);
     expect(getterCalls).toBe(0);
 
     const cyclic = clone(input) as unknown as Record<string, unknown>;
     cyclic.cycle = cyclic;
-    expect(() => compileContextV0(cyclic as unknown as CompileContextInputV0, candidates)).toThrow(/INCOMPLETE_CONTEXT_CONTRACT/);
+    expect(() => compileContextV0(cyclic as unknown as CompileContextInputV0, candidates)).toThrow(/CONTEXT_WORK_LIMIT/);
 
     const sparse = clone(candidates) as unknown as { candidates: unknown[] };
     sparse.candidates = Array(1);
-    expect(() => compileContextV0(input, sparse as unknown as FrozenCandidateSetV0)).toThrow(/INCOMPLETE_CONTEXT_CONTRACT/);
+    expect(() => compileContextV0(input, sparse as unknown as FrozenCandidateSetV0)).toThrow(/CONTEXT_WORK_LIMIT/);
   });
 
   it("is a static synchronous pure module with no runtime owners", () => {

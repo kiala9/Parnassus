@@ -245,6 +245,7 @@ function compileInput() {
     expectedCodexUseClosureAuthorityHash: H,
     canonicalAtomSources: [canonicalAtomSource()],
     chapterFieldProjectionAuthority,
+    expectedChapterFieldProjectionAuthorityHash: chapterFieldProjectionAuthority.contentHash,
     validationSupportRegistry: validationRegistry(),
     expectedValidationSupportRegistryHash: H,
     eventOrder: { revision, orderedEvents: [] },
@@ -260,6 +261,8 @@ function stats() {
   return {
     token: {
       hardTokenCap: 14_000,
+      proseTargetTokens: 100,
+      auditorTargetTokens: 100,
       requiredCoreTokens: 100,
       optionalCandidateTokens: 0,
       admittedOptionalTokens: 0,
@@ -437,6 +440,10 @@ function ready() {
         registeredShortTokens: 80,
       }],
       entries: [{ sequence: 0, candidateId: "candidate-1", action: "ADMIT_REQUIRED" as const, beforeTokens: 0, afterTokens: 100 }],
+      modelVisibleTargets: [
+        { target: "AUDITOR" as const, contentHash: H2, tokens: 100 },
+        { target: "PROSE_SHARED" as const, contentHash: H, tokens: 100 },
+      ],
     },
     requiredCoreHash: H,
     projectionReceipts: {
@@ -598,6 +605,7 @@ describe("M1 compiler contracts", () => {
     nonzeroWithoutTrace.packTrace.candidateSet.candidates = [];
     nonzeroWithoutTrace.packTrace.candidateTokens = [];
     nonzeroWithoutTrace.packTrace.entries = [];
+    nonzeroWithoutTrace.packTrace.modelVisibleTargets = [] as never;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(nonzeroWithoutTrace).success).toBe(false);
 
     const wrongDrops = ready();
@@ -620,7 +628,12 @@ describe("M1 compiler contracts", () => {
     admittedOptional.stats.token.optionalCandidateTokens = 10;
     admittedOptional.stats.token.admittedOptionalTokens = 10;
     admittedOptional.stats.token.admittedOptionalCount = 1;
+    admittedOptional.stats.token.proseTargetTokens = 110;
+    admittedOptional.stats.token.auditorTargetTokens = 110;
+    admittedOptional.stats.token.requiredCoreTokens = 110;
     admittedOptional.stats.token.totalPackedTokens = 110;
+    admittedOptional.packTrace.modelVisibleTargets[0]!.tokens = 110;
+    admittedOptional.packTrace.modelVisibleTargets[1]!.tokens = 110;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(admittedOptional).success).toBe(true);
 
     const omittedCandidateToken = structuredClone(admittedOptional);
@@ -669,10 +682,14 @@ describe("M1 compiler contracts", () => {
     const shortRequired = ready();
     shortRequired.packTrace.entries = [
       shortRequired.packTrace.entries[0]!,
-      { sequence: 1, candidateId: "candidate-1", action: "USE_REGISTERED_SHORT_RENDERING", beforeTokens: 100, afterTokens: 80 },
+      { sequence: 1, candidateId: "candidate-1", action: "USE_REGISTERED_SHORT_RENDERING", beforeTokens: 100, afterTokens: 80, rendererId: "registered-short-status-v0" },
     ];
     shortRequired.stats.token.requiredCoreTokens = 80;
+    shortRequired.stats.token.proseTargetTokens = 80;
+    shortRequired.stats.token.auditorTargetTokens = 80;
     shortRequired.stats.token.totalPackedTokens = 80;
+    shortRequired.packTrace.modelVisibleTargets[0]!.tokens = 80;
+    shortRequired.packTrace.modelVisibleTargets[1]!.tokens = 80;
     shortRequired.stats.token.requiredShortRenderingCount = 1;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(shortRequired).success).toBe(true);
     const wrongShortCount = structuredClone(shortRequired);
@@ -748,10 +765,10 @@ describe("M1 compiler contracts", () => {
       beforeTokens: 125,
       afterTokens: 25,
     };
-    dedupeRequiredIntoOptional.stats.token.requiredCoreTokens = 0;
+    dedupeRequiredIntoOptional.stats.token.requiredCoreTokens = 100;
     dedupeRequiredIntoOptional.stats.token.admittedOptionalTokens = 25;
     dedupeRequiredIntoOptional.stats.token.admittedOptionalCount = 1;
-    dedupeRequiredIntoOptional.stats.token.totalPackedTokens = 25;
+    dedupeRequiredIntoOptional.stats.token.totalPackedTokens = 100;
     const lostRequired = ReadyUnboundCompileResultV0Schema.safeParse(dedupeRequiredIntoOptional);
     expect(lostRequired.success).toBe(false);
     if (!lostRequired.success) {
@@ -783,8 +800,8 @@ describe("M1 compiler contracts", () => {
         afterTokens: 25,
       },
     ];
-    dedupeRequiredIntoRequired.stats.token.requiredCoreTokens = 25;
-    dedupeRequiredIntoRequired.stats.token.totalPackedTokens = 25;
+    dedupeRequiredIntoRequired.stats.token.requiredCoreTokens = 100;
+    dedupeRequiredIntoRequired.stats.token.totalPackedTokens = 100;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(dedupeRequiredIntoRequired).success).toBe(true);
 
     const mergeOptionalIntoOptional = ready();
@@ -814,7 +831,12 @@ describe("M1 compiler contracts", () => {
     mergeOptionalIntoOptional.stats.token.optionalCandidateTokens = 20;
     mergeOptionalIntoOptional.stats.token.admittedOptionalTokens = 10;
     mergeOptionalIntoOptional.stats.token.admittedOptionalCount = 1;
+    mergeOptionalIntoOptional.stats.token.proseTargetTokens = 110;
+    mergeOptionalIntoOptional.stats.token.auditorTargetTokens = 110;
+    mergeOptionalIntoOptional.stats.token.requiredCoreTokens = 110;
     mergeOptionalIntoOptional.stats.token.totalPackedTokens = 110;
+    mergeOptionalIntoOptional.packTrace.modelVisibleTargets[0]!.tokens = 110;
+    mergeOptionalIntoOptional.packTrace.modelVisibleTargets[1]!.tokens = 110;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(mergeOptionalIntoOptional).success).toBe(true);
 
     const untypedReason = ready();

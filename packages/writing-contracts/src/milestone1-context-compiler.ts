@@ -637,6 +637,7 @@ const CompileContextInputV0InnerSchema = z.object({
   expectedCodexUseClosureAuthorityHash: Sha256Schema,
   canonicalAtomSources: BoundedArray(PinnedCanonicalAtomSourceV0Schema),
   chapterFieldProjectionAuthority: ChapterFieldProjectionAuthorityV0Schema,
+  expectedChapterFieldProjectionAuthorityHash: Sha256Schema,
   validationSupportRegistry: ValidationSupportRegistryEnvelopeV0Schema,
   expectedValidationSupportRegistryHash: Sha256Schema,
   eventOrder: EventOrderAuthorityV0Schema,
@@ -679,7 +680,7 @@ const CompileContextInputV0InnerSchema = z.object({
   input.chapterSpec.spec.codexUses.forEach((use, index) => {
     const binding = bindingsById.get(use.useId);
     if (binding === undefined || binding.entityId !== use.entityId || binding.profile !== use.profile) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every CodexUse needs one exact entity/profile closure binding", path: ["codexUseClosureAuthority", "payload", "bindings", index] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every CodexUse needs one exact entity/profile closure binding", path: ["codexUseClosureAuthority", "payload", "bindings", index], params: { contractCode: "UNRESOLVED_REF" } });
       return;
     }
     binding.targetAtomRefs.forEach((targetRef, targetIndex) => {
@@ -690,7 +691,7 @@ const CompileContextInputV0InnerSchema = z.object({
         proof.payload.profile === binding.profile && atomRefKey(proof.payload.targetAtomRef) === atomRefKey(targetRef)
       );
       if (proseProofs.length !== 1 || auditorProofs.length !== 1) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Each bound target requires one exact profile-closure proof per audience", path: ["codexUseClosureAuthority", "payload", "bindings", index, "targetAtomRefs", targetIndex] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Each bound target requires one exact profile-closure proof per audience", path: ["codexUseClosureAuthority", "payload", "bindings", index, "targetAtomRefs", targetIndex], params: { contractCode: "UNSUPPORTED_CANON_CONSTRAINT" } });
         return;
       }
       if (!samePlainDataValueV0(proseProofs[0], auditorProofs[0])) {
@@ -700,7 +701,7 @@ const CompileContextInputV0InnerSchema = z.object({
       refs.forEach((ref) => {
         const sources = input.canonicalAtomSources.filter((source) => atomRefKey(source.atomRef) === atomRefKey(ref));
         if (sources.length !== 1) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every profile-closure ref must resolve to one exact pinned atom source", path: ["canonicalAtomSources"] });
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every profile-closure ref must resolve to one exact pinned atom source", path: ["canonicalAtomSources"], params: { contractCode: "UNRESOLVED_REF" } });
         }
       });
       const targetSource = input.canonicalAtomSources.find((source) => atomRefKey(source.atomRef) === atomRefKey(targetRef));
@@ -728,6 +729,14 @@ const CompileContextInputV0InnerSchema = z.object({
   if (input.chapterFieldProjectionAuthority.projectorVersion !== CODE_OWNED_COMPILER_POLICY_PINS_V0.chapterFieldProjectorVersion) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Chapter-field projector must match the code-owned pin", path: ["chapterFieldProjectionAuthority", "projectorVersion"] });
   }
+  if (input.chapterFieldProjectionAuthority.contentHash !== input.expectedChapterFieldProjectionAuthorityHash) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Chapter-field projection authority must match its independent external pin",
+      path: ["expectedChapterFieldProjectionAuthorityHash"],
+      params: { contractCode: "CONTEXT_HASH_MISMATCH" },
+    });
+  }
 });
 export const CompileContextInputV0Schema = guardedSchema(CompileContextInputV0InnerSchema);
 export type CompileContextInputV0 = DeepReadonlyV0<z.infer<typeof CompileContextInputV0InnerSchema>>;
@@ -752,7 +761,7 @@ const UnboundValidationObligationsV0InnerSchema = z.object({
 }).strict().superRefine((value, ctx) => {
   addCanonicalUniqueIssues(value.claimValidationObligations, (item) => item.obligationId, ctx, "claim obligations");
   addCanonicalUniqueIssues(value.claimMatchers, (item) => `${item.claimSchemaId}@${item.claimSchemaVersion}@${item.matcherVersion}`, ctx, "claim matchers");
-  addCanonicalUniqueIssues(value.surfaceEvidence, (item) => item.requirementId, ctx, "surface evidence");
+  addCanonicalUniqueIssues(value.surfaceEvidence, (item) => `${item.requirementId}:${atomRefKey(item.atomRef)}`, ctx, "surface evidence");
 });
 export const UnboundValidationObligationsV0Schema = guardedSchema(UnboundValidationObligationsV0InnerSchema);
 export type UnboundValidationObligationsV0 = DeepReadonlyV0<z.infer<typeof UnboundValidationObligationsV0InnerSchema>>;
@@ -841,6 +850,8 @@ export const CODE_OWNED_COMPILE_POLICY_V0 = Object.freeze({
 
 const CompileTokenStatsV0InnerSchema = z.object({
   hardTokenCap: PositiveIntegerSchema,
+  proseTargetTokens: NonnegativeIntegerSchema,
+  auditorTargetTokens: NonnegativeIntegerSchema,
   requiredCoreTokens: NonnegativeIntegerSchema,
   optionalCandidateTokens: NonnegativeIntegerSchema,
   admittedOptionalTokens: NonnegativeIntegerSchema,
@@ -852,8 +863,9 @@ const CompileTokenStatsV0InnerSchema = z.object({
   if (stats.admittedOptionalTokens > stats.optionalCandidateTokens) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Admitted optional tokens cannot exceed optional candidates", path: ["admittedOptionalTokens"] });
   }
-  if (stats.totalPackedTokens !== stats.requiredCoreTokens + stats.admittedOptionalTokens) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "totalPackedTokens must exactly equal required plus admitted optional tokens", path: ["totalPackedTokens"] });
+  const maxTargetTokens = Math.max(stats.proseTargetTokens, stats.auditorTargetTokens);
+  if (stats.totalPackedTokens !== maxTargetTokens || stats.requiredCoreTokens !== maxTargetTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Aggregate token totals must equal the deterministic maximum model-visible target", path: ["totalPackedTokens"] });
   }
 });
 export const CompileTokenStatsV0Schema = guardedSchema(CompileTokenStatsV0InnerSchema);
@@ -884,6 +896,13 @@ const PackCandidateAccountingV0InnerSchema = z.object({
 });
 export const PackCandidateAccountingV0Schema = guardedSchema(PackCandidateAccountingV0InnerSchema);
 
+const ModelVisibleTargetAccountingV0InnerSchema = z.object({
+  target: z.enum(["PROSE_SHARED", "AUDITOR"]),
+  contentHash: Sha256Schema,
+  tokens: NonnegativeIntegerSchema,
+}).strict();
+export const ModelVisibleTargetAccountingV0Schema = guardedSchema(ModelVisibleTargetAccountingV0InnerSchema);
+
 const PackTraceEntryV0InnerSchema = z.object({
   sequence: NonnegativeIntegerSchema,
   candidateId: MachineTokenSchema,
@@ -892,6 +911,7 @@ const PackTraceEntryV0InnerSchema = z.object({
   afterTokens: NonnegativeIntegerSchema,
   relatedCandidateId: MachineTokenSchema.optional(),
   reasonCode: CompileStageErrorCodeV0Schema.optional(),
+  rendererId: MachineTokenSchema.optional(),
 }).strict().superRefine((entry, ctx) => {
   if (entry.action === "DROP_OPTIONAL_CONFLICT" && entry.reasonCode !== "OPTIONAL_SOURCE_CONFLICT") {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional conflict drops require OPTIONAL_SOURCE_CONFLICT", path: ["reasonCode"] });
@@ -913,6 +933,9 @@ const PackTraceEntryV0InnerSchema = z.object({
   if (needsRelated !== (entry.relatedCandidateId !== undefined)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Only merge/dedupe actions require exactly one relatedCandidateId", path: ["relatedCandidateId"] });
   }
+  if ((entry.action === "USE_REGISTERED_SHORT_RENDERING") !== (entry.rendererId !== undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Registered-short actions require exactly one typed rendererId", path: ["rendererId"] });
+  }
 });
 export const PackTraceEntryV0Schema = guardedSchema(PackTraceEntryV0InnerSchema);
 const DeterministicPackTraceV0InnerSchema = z.object({
@@ -920,7 +943,11 @@ const DeterministicPackTraceV0InnerSchema = z.object({
   candidateSet: FrozenCandidateSetV0Schema,
   candidateTokens: BoundedArray(PackCandidateAccountingV0Schema),
   entries: BoundedArray(PackTraceEntryV0Schema),
+  modelVisibleTargets: z.tuple([ModelVisibleTargetAccountingV0Schema, ModelVisibleTargetAccountingV0Schema]),
 }).strict().superRefine((trace, ctx) => {
+  if (trace.modelVisibleTargets[0].target !== "AUDITOR" || trace.modelVisibleTargets[1].target !== "PROSE_SHARED") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Model-visible targets require canonical AUDITOR then PROSE_SHARED order", path: ["modelVisibleTargets"] });
+  }
   addCanonicalUniqueIssues(trace.candidateTokens, (candidate) => candidate.candidateId, ctx, "candidate token records");
   if (trace.candidateTokens.length !== trace.candidateSet.candidates.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Candidate token records must cover the full frozen candidate set exactly", path: ["candidateTokens"] });
@@ -1203,17 +1230,19 @@ const ReadyUnboundCompileResultV0InnerSchema = z.object({
   });
   const derived = derivePackAccountingV0(result.packTrace, ctx);
   for (const key of [
-    "requiredCoreTokens",
     "optionalCandidateTokens",
     "admittedOptionalTokens",
     "admittedOptionalCount",
-    "totalPackedTokens",
     "droppedOptionalCount",
     "requiredShortRenderingCount",
   ] as const) {
     if (result.stats.token[key] !== derived[key]) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key} must equal the mechanically replayed candidate trace`, path: ["stats", "token", key] });
     }
+  }
+  const targets = new Map(result.packTrace.modelVisibleTargets.map((item) => [item.target, item.tokens]));
+  if (result.stats.token.proseTargetTokens !== targets.get("PROSE_SHARED") || result.stats.token.auditorTargetTokens !== targets.get("AUDITOR")) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Target token stats must equal exact model-visible trace accounting", path: ["stats", "token"] });
   }
 });
 
