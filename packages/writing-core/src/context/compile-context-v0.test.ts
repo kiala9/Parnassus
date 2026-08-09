@@ -485,6 +485,13 @@ function futureHintFixture(withHint: boolean) {
     predicateSchemaId: "m1.ownership",
     value: { ownerEntityId: "owner-secret" },
   } satisfies FactAtom;
+  input.chapterSpec.spec.beats[0]!.proofCriteria[0] = {
+    criterionId: "criterion-1",
+    claimSchemaId: "claim.m1.ownership",
+    claimSchemaVersion: 0,
+    expected: { ownerEntityId: "owner-secret" },
+  };
+  rehashChapterAndClosure(input);
   const atomHash = hash(fact);
   input.canonicalAtomSources[0]!.atom = { atomHash, atom: fact };
   input.canonicalAtomSources[0]!.sourceHandle.contentHash = atomHash;
@@ -695,7 +702,10 @@ describe("compileContextV0", () => {
       expect(result.validation.claimValidationObligations).toHaveLength(2);
       expect(result.validation.surfaceEvidence).toHaveLength(2);
       expect(result.contexts.proseContext.finalChecklist).toHaveLength(2);
-      expect(new Set(result.validation.surfaceEvidence.map((item) => item.requirementId))).toEqual(new Set(["requirement:use-1", "requirement:use-2"]));
+      expect(new Set(result.validation.surfaceEvidence.map((item) => item.requirementId))).toEqual(new Set([
+        "obligation:requirement:use-1:beat-1:fact:fact-1",
+        "obligation:requirement:use-2:beat-1:fact:fact-1",
+      ]));
       expect(new Set(result.validation.claimValidationObligations.map((item) => item.projectionRequestId))).toEqual(new Set([
         "request:prose_generator:use-1:fact:fact-1:1:beat-1",
         "request:prose_generator:use-2:fact:fact-1:1:beat-1",

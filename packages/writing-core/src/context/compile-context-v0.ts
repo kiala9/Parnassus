@@ -95,6 +95,14 @@ function refKey(ref: CanonicalAtomRef): string {
     : JSON.stringify(["RULE", ref.ruleId, ref.revision]);
 }
 
+export function finalChecklistRequirementIdV0(requirementId: string, atomRef: CanonicalAtomRef): string {
+  return `${requirementId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}`;
+}
+
+function claimObligationIdV0(requirementId: string, beatId: string, atomRef: CanonicalAtomRef): string {
+  return `obligation:${requirementId}:${beatId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}`;
+}
+
 function candidateAtomRef(candidate: FrozenCandidateV0): CanonicalAtomRef | undefined {
   if (candidate.kind !== "CANONICAL_ATOM") return undefined;
   const atom = candidate.atom.atom;
@@ -538,7 +546,7 @@ function predicateForSource(source: PinnedCanonicalAtomSourceV0) {
   return { id: atom.expression.test.predicateSchemaId, version: atom.expression.test.predicateSchemaVersion };
 }
 
-function requestSet(
+export function deriveSurfaceProjectionRequestSetV0(
   input: CompileContextInputV0,
   plan: RequiredPlanV0,
   audience: "PROSE_GENERATOR" | "AUDITOR",
@@ -600,8 +608,8 @@ function compileReady(
   work: CompileStatsV0["work"],
   optionalSourceConflicts: ReadonlySet<string>,
 ): ReadyUnboundCompileResultV0 {
-  const proseRequests = requestSet(input, plan, "PROSE_GENERATOR");
-  const auditorRequests = requestSet(input, plan, "AUDITOR");
+  const proseRequests = deriveSurfaceProjectionRequestSetV0(input, plan, "PROSE_GENERATOR");
+  const auditorRequests = deriveSurfaceProjectionRequestSetV0(input, plan, "AUDITOR");
   const proseResult = surfaceProjectorV0(proseRequests, input.proseProjectionAuthority, input.expectedProseProjectionAuthorityHash);
   const auditorResult = surfaceProjectorV0(auditorRequests, input.auditorProjectionAuthority, input.expectedAuditorProjectionAuthorityHash);
   const proseProjections = proseResult.payload.projections.map((item) => item.projection).filter((item) => item.projectionAudience === "PROSE_GENERATOR");
@@ -647,7 +655,7 @@ function compileReady(
       styleRules: admittedProjected.filter((item) => item.kind === "STYLE").map((item) => item.projectedText),
       optionalEnrichment: admittedProjected.filter((item) => item.kind === "REFERENCE_TEXT").map((item) => ({ referenceId: item.sourceHandle.stableId, text: item.projectedText, nonCanonicalFlavor: item.nonCanonicalFlavor ?? false })),
       finalChecklist: plan.requirements.filter((item) => item.effectiveRequired).flatMap((item) => item.atomRefs.map((atomRef) => ({
-        requirementId: `${item.requirementId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}`,
+        requirementId: finalChecklistRequirementIdV0(item.requirementId, atomRef),
         atomRef,
         usage: item.usage,
         surface: item.surface,
@@ -813,7 +821,7 @@ function compileReady(
     };
     claimMatchers.set(JSON.stringify([matcher.claimSchemaId, matcher.claimSchemaVersion, matcher.matcherVersion]), matcher);
     return {
-      obligationId: `obligation:${requirement.requirementId}:${beatId}:${projection.atomRef.kind.toLowerCase()}:${projection.atomRef.kind === "FACT" ? projection.atomRef.factId : projection.atomRef.ruleId}`,
+      obligationId: claimObligationIdV0(requirement.requirementId, beatId, projection.atomRef),
       requirementId: requirement.requirementId,
       beatId,
       projectionRequestId: `request:prose_generator:${requirement.codexUseId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}:${beatId}`,
@@ -828,7 +836,7 @@ function compileReady(
   const surfaceEvidence = requiredPairs.map(({ requirement, atomRef, beatId }) => {
     const projection = exactProjection(requirement.requirementId, atomRef, beatId);
     return {
-      requirementId: requirement.requirementId,
+      requirementId: claimObligationIdV0(requirement.requirementId, beatId, atomRef),
       beatId,
       projectionRequestId: `request:prose_generator:${requirement.codexUseId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}:${beatId}`,
       atomRef,
@@ -858,10 +866,28 @@ function compileReady(
       },
     };
     claimMatchers.set(JSON.stringify([matcher.claimSchemaId, matcher.claimSchemaVersion, matcher.matcherVersion]), matcher);
+    const structurallyBoundAtomRefs = plan.requirements
+      .filter((requirement) => beat.dependency.kind === "BOUND"
+        && beat.dependency.codexUseIds.includes(requirement.codexUseId))
+      .flatMap((requirement) => requirement.atomRefs)
+      .filter((atomRef, index, all) => all.findIndex((candidate) => refKey(candidate) === refKey(atomRef)) === index)
+      .filter((atomRef) => {
+        const source = sources.get(refKey(atomRef));
+        if (source === undefined) return false;
+        const predicate = predicateForSource(source);
+        const candidateEntry = registry.entries.find((item) =>
+          item.predicateSchemaId === predicate.id && item.predicateSchemaVersion === predicate.version);
+        return candidateEntry?.claimSchemaId === criterion.claimSchemaId
+          && candidateEntry.claimSchemaVersion === criterion.claimSchemaVersion;
+      });
+    if (structurallyBoundAtomRefs.length !== 1) {
+      throw failure("UNVALIDATED_HARD_CLAIM", `beat-proof-atom-binding-${beat.beatId}-${criterion.criterionId}`);
+    }
     return {
       obligationId: `beat-proof:${beat.beatId}:${criterion.criterionId}`,
       beatId: beat.beatId,
       criterionId: criterion.criterionId,
+      atomRef: structurallyBoundAtomRefs[0]!,
       expected: criterion.expected,
       claimMatcherRef: {
         claimSchemaId: matcher.claimSchemaId,

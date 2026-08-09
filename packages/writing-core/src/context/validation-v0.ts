@@ -47,6 +47,8 @@ import {
   sha256Utf8,
   type JsonValue,
 } from "./canonical-json.js";
+import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
+import { countLength } from "../pipeline/length-contract.js";
 
 const MAX_CANONICAL_NODES = 50_000;
 const MAX_CONTAINER_WIDTH = 10_000;
@@ -251,6 +253,187 @@ function atomRefKey(ref: { kind: "FACT"; factId: string; revision: number } | {
   return ref.kind === "FACT"
     ? JSON.stringify(["FACT", ref.factId, ref.revision])
     : JSON.stringify(["RULE", ref.ruleId, ref.revision]);
+}
+
+export interface ImmutableValidatorDescriptorV0 {
+  readonly validatorId: string;
+  readonly validatorVersion: string;
+}
+
+export interface ImmutableValidatorExecutionV0 {
+  readonly valid: boolean;
+  readonly blockingViolations: readonly {
+    readonly code: string;
+    readonly evidenceSpans: readonly string[];
+    readonly overridePolicy: "NEVER";
+  }[];
+}
+
+function scalarValidationImmutablePayloadV0(context: ValidationImmutable<ValidationContextPayload>) {
+  return {
+    beats: context.beats,
+    canonicalAtoms: context.canonicalAtoms,
+    effectiveProseConstraints: context.effectiveProseConstraints,
+    claimValidationObligations: context.claimValidationObligations,
+    claimMatcherRegistry: context.claimMatcherRegistry,
+    beatProofValidationObligations: context.beatProofValidationObligations,
+  };
+}
+
+function scalarValidationBindingV0(context: ValidationImmutable<ValidationContextPayload>) {
+  if (
+    context.beats.length !== 1
+    || context.canonicalAtoms.length !== 1
+    || context.effectiveProseConstraints.length !== 1
+    || context.claimValidationObligations.length !== 1
+    || context.beatProofValidationObligations.length !== 1
+  ) fail("UNSUPPORTED_CANON_CONSTRAINT", "Scalar validation requires exactly one beat, atom, projection, and claim obligation");
+  const beat = context.beats[0]!;
+  if (
+    !beat.required
+    || beat.proofCriteria.length !== 1
+    || beat.dependency.kind !== "BOUND"
+    || beat.dependency.codexUseIds.length !== 1
+  ) {
+    fail("UNSUPPORTED_CANON_CONSTRAINT", "Scalar validation requires exactly one structurally bound CodexUse");
+  }
+  const atom = context.canonicalAtoms[0]!;
+  if (
+    !("factId" in atom)
+    || atom.predicateSchemaId !== "m1.scalar.number"
+    || atom.predicateSchemaVersion !== 0
+    || typeof atom.value !== "number"
+    || !Number.isFinite(atom.value)
+  ) fail("UNSUPPORTED_CANON_CONSTRAINT", "Scalar validation requires one finite m1.scalar.number FactAtom");
+  const atomRef = { kind: "FACT" as const, factId: atom.factId, revision: atom.editorialRevision };
+  const refIdentity = atomRefKey(atomRef);
+  const projection = context.effectiveProseConstraints[0]!;
+  const claim = context.claimValidationObligations[0]!;
+  if (
+    atomRefKey(projection.atomRef) !== refIdentity
+    || claim.atomRef === undefined
+    || atomRefKey(claim.atomRef) !== refIdentity
+    || projection.entityId !== atom.entityId
+    || projection.usage !== "MUST_CONSTRAIN"
+    || projection.surface !== "EXPLICIT_ALLOWED"
+    || claim.usage !== "MUST_CONSTRAIN"
+    || claim.surface !== "EXPLICIT_ALLOWED"
+    || projection.modelPayload.entityLabel.text.length === 0
+  ) fail("UNSUPPORTED_CANON_CONSTRAINT", "Scalar projection is not the exact entity-bound CONSTRAIN+EXPLICIT authority");
+  const registryEntry = surfaceProjectionRegistrySnapshotV0().entries.find((entry) =>
+    entry.predicateSchemaId === atom.predicateSchemaId
+    && entry.predicateSchemaVersion === atom.predicateSchemaVersion);
+  if (registryEntry === undefined) fail("UNSUPPORTED_CANON_CONSTRAINT", "Scalar registry entry is unavailable");
+  const expectedMatcher = {
+    claimSchemaId: registryEntry.claimSchemaId,
+    claimSchemaVersion: registryEntry.claimSchemaVersion,
+    matcherVersion: registryEntry.matcherVersion,
+    matcherKind: "TYPED_COMPARATOR" as const,
+    matcherPayload: {
+      predicateSchemaId: registryEntry.predicateSchemaId,
+      predicateSchemaVersion: registryEntry.predicateSchemaVersion,
+      comparatorVersion: registryEntry.comparatorVersion,
+      behaviorManifestHash: registryEntry.behaviorManifestHash,
+    },
+  };
+  if (
+    context.claimMatcherRegistry.length !== 1
+    || !sameCanonical(context.claimMatcherRegistry[0], expectedMatcher)
+    || claim.claimMatcherRefs.length !== 1
+    || !sameCanonical(claim.claimMatcherRefs[0], {
+      claimSchemaId: expectedMatcher.claimSchemaId,
+      claimSchemaVersion: expectedMatcher.claimSchemaVersion,
+      matcherVersion: expectedMatcher.matcherVersion,
+    })
+  ) fail("UNVALIDATED_HARD_CLAIM", "Scalar matcher authority differs from the code-owned registry");
+  for (const obligation of context.beatProofValidationObligations) {
+    const criterion = beat.proofCriteria[0]!;
+    if (
+      obligation.beatId !== beat.beatId
+      || obligation.criterionId !== criterion.criterionId
+      || atomRefKey(obligation.atomRef) !== refIdentity
+      || criterion.claimSchemaId !== expectedMatcher.claimSchemaId
+      || criterion.claimSchemaVersion !== expectedMatcher.claimSchemaVersion
+      || !sameCanonical(criterion.expected, atom.value)
+      || obligation.claimMatcherRef.claimSchemaId !== expectedMatcher.claimSchemaId
+      || obligation.claimMatcherRef.claimSchemaVersion !== expectedMatcher.claimSchemaVersion
+      || obligation.claimMatcherRef.matcherVersion !== expectedMatcher.matcherVersion
+      || !sameCanonical(obligation.expected, atom.value)
+    ) fail("UNVALIDATED_HARD_CLAIM", "Beat proof is not structurally bound to the exact scalar atom and matcher");
+  }
+  return { atom: { ...atom, value: atom.value as number }, atomRef, beat, projection, claim };
+}
+
+export function validationImmutableInputHashV0(
+  validator: ImmutableValidatorDescriptorV0,
+  context: ValidationImmutable<ValidationContextPayload>,
+): Sha256 {
+  if (validator.validatorVersion !== "v0") fail("VALIDATION_PLAN_INCOMPLETE", "Unknown immutable validator version");
+  switch (validator.validatorId) {
+    case "length": return hashJson(context.lengthContract);
+    case "beat-proof":
+    case "required-surface":
+    case "scalar-canon":
+      scalarValidationBindingV0(context);
+      return hashJson(scalarValidationImmutablePayloadV0(context));
+    default: return fail("VALIDATION_PLAN_INCOMPLETE", "Unknown immutable validator identity");
+  }
+}
+
+const SCALAR_BINDING_WINDOW_CODE_UNITS_V0 = 128;
+
+function scalarDraftEvidenceV0(draft: string, entityLabel: string, expected: number) {
+  const numbers: number[] = [];
+  let cursor = 0;
+  while (cursor <= draft.length - entityLabel.length) {
+    const index = draft.indexOf(entityLabel, cursor);
+    if (index < 0) break;
+    const end = index + entityLabel.length;
+    const left = index === 0 ? "" : draft[index - 1]!;
+    const right = end === draft.length ? "" : draft[end]!;
+    const leftBound = left === "" || /[\s，,。！？!?；;：:“”"'（）()\[\]{}]/u.test(left);
+    const rightBound = right === "" || /[\s的:：]/u.test(right);
+    if (leftBound && rightBound) {
+      const bounded = draft.slice(end, Math.min(draft.length, end + SCALAR_BINDING_WINDOW_CODE_UNITS_V0))
+        .split(/[。！？!?；;\n\r]/u, 1)[0]!;
+      numbers.push(...[...bounded.matchAll(/-?\d+(?:\.\d+)?/gu)].map((match) => Number(match[0])));
+    }
+    cursor = index + Math.max(1, entityLabel.length);
+  }
+  return {
+    expectedFound: numbers.some((value) => Object.is(value, expected)),
+    contradictoryFound: numbers.some((value) => !Object.is(value, expected)),
+  };
+}
+
+export function executeImmutableValidatorV0(
+  validator: ImmutableValidatorDescriptorV0,
+  context: ValidationImmutable<ValidationContextPayload>,
+  draft: string,
+): ImmutableValidatorExecutionV0 {
+  if (validator.validatorVersion !== "v0") fail("VALIDATION_PLAN_INCOMPLETE", "Unknown immutable validator version");
+  let valid: boolean;
+  let code: string;
+  if (validator.validatorId === "length") {
+    valid = countLength(draft, context.lengthContract) >= context.lengthContract.minAcceptable;
+    code = "LENGTH_FAIL";
+  } else {
+    const binding = scalarValidationBindingV0(context);
+    const evidence = scalarDraftEvidenceV0(draft, binding.projection.modelPayload.entityLabel.text, binding.atom.value);
+    if (validator.validatorId === "scalar-canon") {
+      valid = !evidence.contradictoryFound;
+      code = "CANON_CONFLICT";
+    } else if (validator.validatorId === "required-surface" || validator.validatorId === "beat-proof") {
+      valid = evidence.expectedFound;
+      code = "BEAT_MISSING";
+    } else {
+      return fail("VALIDATION_PLAN_INCOMPLETE", "Unknown immutable validator identity");
+    }
+  }
+  return {
+    valid,
+    blockingViolations: valid ? [] : [{ code, evidenceSpans: [], overridePolicy: "NEVER" }],
+  };
 }
 
 function ruleSubjects(expression: unknown): Array<
@@ -767,15 +950,38 @@ export function verifyValidationPlanEnvelopeV0(
   )) {
     fail("VALIDATION_PLAN_INCOMPLETE", "Validation plan must cover the exact beat-proof obligation set");
   }
-  const beatProofValidator = envelope.payload.requiredValidators.filter((item) => item.validatorId === "beat-proof");
-  const expectedBeatProofHash = hashJson(context.payload.beatProofValidationObligations);
-  if (context.payload.beatProofValidationObligations.length === 0) {
-    if (beatProofValidator.length !== 0) fail("VALIDATION_PLAN_INCOMPLETE", "Empty beat-proof set cannot require a beat-proof validator");
-  } else if (
-    beatProofValidator.length !== 1
-    || beatProofValidator[0]!.immutableInputHash !== expectedBeatProofHash
-  ) {
-    fail("VALIDATION_PLAN_INCOMPLETE", "Beat-proof validator must bind the exact obligation set");
+  if (context.payload.schemaVersion === "validation-context-v0") {
+    const scalarUniverse = context.payload.beats.length !== 0
+      || context.payload.canonicalAtoms.length !== 0
+      || context.payload.effectiveProseConstraints.length !== 0
+      || context.payload.claimValidationObligations.length !== 0
+      || context.payload.beatProofValidationObligations.length !== 0
+      || context.payload.claimMatcherRegistry.length !== 0;
+    const expectedValidators: ImmutableValidatorDescriptorV0[] = scalarUniverse
+      ? [
+        { validatorId: "length", validatorVersion: "v0" },
+        { validatorId: "required-surface", validatorVersion: "v0" },
+        { validatorId: "scalar-canon", validatorVersion: "v0" },
+        { validatorId: "beat-proof", validatorVersion: "v0" },
+      ]
+      : [{ validatorId: "length", validatorVersion: "v0" }];
+    if (
+      envelope.payload.requiredValidators.length !== expectedValidators.length
+      || envelope.payload.requiredValidators.some((validator, index) => {
+        const expected = expectedValidators[index]!;
+        return validator.validatorId !== expected.validatorId
+          || validator.validatorVersion !== expected.validatorVersion
+          || validator.immutableInputHash !== validationImmutableInputHashV0(expected, context.payload);
+      })
+    ) fail("VALIDATION_PLAN_INCOMPLETE", "Validation plan must bind the exact ordered code-owned validator set");
+  } else {
+    const beatProofValidator = envelope.payload.requiredValidators.filter((item) => item.validatorId === "beat-proof");
+    const expectedBeatProofHash = hashJson(context.payload.beatProofValidationObligations);
+    if (context.payload.beatProofValidationObligations.length === 0) {
+      if (beatProofValidator.length !== 0) fail("VALIDATION_PLAN_INCOMPLETE", "Empty beat-proof set cannot require a beat-proof validator");
+    } else if (beatProofValidator.length !== 1 || beatProofValidator[0]!.immutableInputHash !== expectedBeatProofHash) {
+      fail("VALIDATION_PLAN_INCOMPLETE", "Beat-proof validator must bind the exact obligation set");
+    }
   }
   return deepFreeze(envelope);
 }

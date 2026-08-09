@@ -397,6 +397,7 @@ function ready() {
         obligationId: "beat-proof:beat-1:criterion-1",
         beatId: "beat-1",
         criterionId: "criterion-1",
+        atomRef: { kind: "FACT" as const, factId: "fact-1", revision: 1 },
         expected: true,
         claimMatcherRef: { claimSchemaId: "claim-1", claimSchemaVersion: 0, matcherVersion: "matcher-v1" },
       }],

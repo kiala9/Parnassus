@@ -138,11 +138,21 @@ function buildContext(
 }
 
 function bindBeatProofObligations(payload: ValidationContextPayload): void {
+  if (payload.canonicalAtoms.length === 0) payload.canonicalAtoms.push({
+    factId: "fact-beat-proof", entityId: "entity-beat-proof",
+    predicateSchemaId: "scalar", predicateSchemaVersion: 0, value: 1,
+    editorialRevision: 1, enforcement: "CONSTRAINT", sourceSpanId: "span-beat-proof",
+  });
+  const atom = payload.canonicalAtoms[0]!;
+  const atomRef = "factId" in atom
+    ? { kind: "FACT" as const, factId: atom.factId, revision: atom.editorialRevision }
+    : { kind: "RULE" as const, ruleId: atom.ruleId, revision: atom.editorialRevision };
   payload.beatProofValidationObligations = payload.beats.flatMap((beat) =>
     beat.proofCriteria.map((criterion) => ({
       obligationId: `beat-proof:${beat.beatId}:${criterion.criterionId}`,
       beatId: beat.beatId,
       criterionId: criterion.criterionId,
+      atomRef,
       expected: criterion.expected,
       claimMatcherRef: {
         claimSchemaId: criterion.claimSchemaId,

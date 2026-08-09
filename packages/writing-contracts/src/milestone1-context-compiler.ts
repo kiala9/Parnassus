@@ -767,6 +767,7 @@ const BeatProofValidationObligationV0Schema = z.object({
   obligationId: MachineTokenSchema,
   beatId: MachineTokenSchema,
   criterionId: MachineTokenSchema,
+  atomRef: CanonicalAtomRefSchema,
   expected: JsonValueSchema,
   claimMatcherRef: z.object({
     claimSchemaId: MachineTokenSchema,

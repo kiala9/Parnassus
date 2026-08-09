@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ClaimValidationObligationSchema,
+  BeatProofValidationObligationSchema,
   DisclosureDeltaSetPayloadV0Schema,
   DisclosureDeltaV0Schema,
   EventOrderAuthorityV0Schema,
@@ -22,6 +23,17 @@ const REVISION = {
 };
 
 describe("Milestone 1 validation contracts", () => {
+  it("requires every nonempty beat-proof obligation to carry an exact atomRef", () => {
+    const obligation = {
+      obligationId: "proof-1", beatId: "beat-1", criterionId: "criterion-1",
+      expected: 10,
+      claimMatcherRef: { claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0, matcherVersion: "matcher.m1.scalar.number.v0" },
+    };
+    expect(BeatProofValidationObligationSchema.safeParse(obligation).success).toBe(false);
+    expect(BeatProofValidationObligationSchema.safeParse({
+      ...obligation, atomRef: { kind: "FACT", factId: "fact-1", revision: 1 },
+    }).success).toBe(true);
+  });
   it("defines exact frozen claim matcher and audience-bound obligations", () => {
     expect(FrozenClaimMatcherSchema.safeParse({
       claimSchemaId: "claim.scalar",

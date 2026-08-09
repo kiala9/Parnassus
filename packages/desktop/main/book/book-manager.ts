@@ -534,6 +534,7 @@ function createChapterSpecRuntimeDependencies(input: {
 function createWriterContextRuntimeFactory(input: {
   readonly rootDir: string
   readonly bookId: string
+  readonly codexStore: CodexStore
   readonly bindFormalWriterVerifier: (
     capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
   ) => void
@@ -593,6 +594,9 @@ function createWriterContextRuntimeFactory(input: {
           bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
           promptTemplateVersion: 'writer-template-v0',
           modelRoute: writerRoute,
+          codexEntry: accepted.artifact.spec.codexUses.length === 1
+            ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
+            : undefined,
         })
         const repeatableReadBases = Object.freeze({
           ...initialLedgerBases,
@@ -619,12 +623,27 @@ function createWriterContextRuntimeFactory(input: {
           projectionAuditSnapshot: built.projectionAuditSnapshot,
           machineTokenAuthorityHash: built.machineTokenAuthorityHash,
           promptTemplateVersion: 'writer-template-v0',
-          validators: [{ validatorId: 'length', validatorVersion: 'v0' }],
+          validators: built.validators,
         })
       },
       assertPinsCurrent: (snapshot) => {
         const accepted = loadAcceptedChapterSpec(snapshot.compileInput.chapterSpec.artifactId)
         const routeAuthority = snapshotWriterRoutes(accepted.artifact.spec.chapterNumber)
+        const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
+        let rebuilt
+        try {
+          rebuilt = buildMinimalWriterContextInputV0({
+            ...accepted,
+            bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
+            promptTemplateVersion: 'writer-template-v0',
+            modelRoute: writerRoute,
+            codexEntry: accepted.artifact.spec.codexUses.length === 1
+              ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
+              : undefined,
+          })
+        } catch {
+          throw Object.assign(new Error('STALE_CONTEXT: pinned Codex scalar is no longer executable'), { code: 'STALE_CONTEXT' })
+        }
         if (
           accepted.artifact.revision.contentHash !== snapshot.compileInput.expectedChapterSpecRevision.contentHash
           || routeAuthority.routingPolicyVersion !== snapshot.runProtocolFence.routingPolicyVersion
@@ -632,6 +651,10 @@ function createWriterContextRuntimeFactory(input: {
             ...initialLedgerBases,
             manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
           })
+          || chapterSpecRuntimeHash(snapshot.compileInput) !== chapterSpecRuntimeHash(rebuilt.compileInput)
+          || chapterSpecRuntimeHash(snapshot.frozenCandidateSet) !== chapterSpecRuntimeHash(rebuilt.frozenCandidateSet)
+          || snapshot.machineTokenAuthorityHash !== rebuilt.machineTokenAuthorityHash
+          || chapterSpecRuntimeHash(snapshot.validators) !== chapterSpecRuntimeHash(rebuilt.validators)
         ) throw Object.assign(new Error('STALE_CONTEXT: Writer materialization pins changed'), { code: 'STALE_CONTEXT' })
       },
       derivePostPlanRoutePlan: (signals, fence) => {
@@ -1426,6 +1449,7 @@ class DefaultBookManager implements BookManager {
         writerContextRuntimeFactory: createWriterContextRuntimeFactory({
           rootDir,
           bookId: metadata.bookId,
+          codexStore,
           bindFormalWriterVerifier: registryAssembly.bindFormalWriterVerifier,
         }),
         writerContextRuntimeRootDir: path.join(rootDir, '.muses', 'runtime', 'writer-context-v0'),

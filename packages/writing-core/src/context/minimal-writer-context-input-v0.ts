@@ -1,20 +1,25 @@
 import {
   CODE_OWNED_COMPILER_POLICY_PINS_V0,
+  CodexEntrySchema,
   CompileContextInputV0Schema,
   FrozenCandidateSetV0Schema,
   type AgentBundleProjectionAuditSnapshotV0,
   type AgentMachineTokenRegistryV0,
   type ChapterSpecArtifactV2,
   type CompileContextInputV0,
+  type FactAtom,
   type FrozenCandidateSetV0,
+  type ProfileClosureProofV0,
   type RevisionRef,
   type Sha256,
   type SurfaceProjectionAuthorityV0,
+  type SurfaceProjectionRequestV0,
   type UnboundMentionReportV0,
   type ValidationSupportRegistryEnvelopeV0,
 } from "@muses/writing-contracts";
-import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
+import { canonicalJsonStringify, sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
 import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
+import { deriveRequiredPlan, deriveSurfaceProjectionRequestSetV0, finalChecklistRequirementIdV0 } from "./compile-context-v0.js";
 
 const hash = (value: unknown): Sha256 => sha256CanonicalJson(value as JsonValue);
 
@@ -28,7 +33,7 @@ function emptySurfaceAuthority(
   validationSupportRegistry: ValidationSupportRegistryEnvelopeV0,
   eventOrder: { readonly revision: RevisionRef; readonly orderedEvents: readonly [] },
 ): { readonly authority: SurfaceProjectionAuthorityV0; readonly authorityHash: Sha256; readonly policyHash: Sha256 } {
-  const registry = surfaceProjectionRegistrySnapshotV0();
+  const registry = JSON.parse(canonicalJsonStringify(surfaceProjectionRegistrySnapshotV0() as unknown as JsonValue)) as SurfaceProjectionAuthorityV0["registry"];
   const policyPayload = { policyVersion: "projection-policy-v0", audience };
   const policyHash = hash(policyPayload);
   const empty: readonly [] = Object.freeze([]);
@@ -76,6 +81,15 @@ export interface MinimalWriterContextInputV0 {
   readonly frozenCandidateSet: FrozenCandidateSetV0;
   readonly projectionAuditSnapshot: AgentBundleProjectionAuditSnapshotV0;
   readonly machineTokenAuthorityHash: Sha256;
+  readonly validators: readonly {
+    readonly validatorId: string;
+    readonly validatorVersion: string;
+  }[];
+  readonly codexEntryPin?: {
+    readonly entryId: string;
+    readonly version: number;
+    readonly entryHash: Sha256;
+  };
 }
 
 /**
@@ -89,12 +103,12 @@ export function buildMinimalWriterContextInputV0(input: {
   readonly bundleId: string;
   readonly promptTemplateVersion: string;
   readonly modelRoute: string;
+  readonly codexEntry?: unknown;
 }): MinimalWriterContextInputV0 {
   if (input.artifact.spec.codexUses.length !== 0 || input.artifact.spec.beats.length !== 0) {
-    throw Object.assign(new TypeError("UNSUPPORTED_CANON_CONSTRAINT: typed canonical atom authority is unavailable"), {
-      code: "UNSUPPORTED_CANON_CONSTRAINT",
-    });
+    return buildScalarWriterContextInputV0(input);
   }
+  if (input.codexEntry !== undefined && input.codexEntry !== null) unsupported("Empty ChapterSpec cannot carry a Codex entry pin");
   const emptyEvents: readonly [] = Object.freeze([]);
   const eventOrder = {
     revision: revision("writer-context", `event-order:${input.artifact.artifactId}`, emptyEvents),
@@ -209,5 +223,311 @@ export function buildMinimalWriterContextInputV0(input: {
       registeredSourceSpanIds: [objectiveSpan, focalizationSpan],
     },
     machineTokenAuthorityHash,
+    validators: [{ validatorId: "length", validatorVersion: "v0" }],
+  };
+}
+
+function unsupported(message: string): never {
+  throw Object.assign(new TypeError(`UNSUPPORTED_CANON_CONSTRAINT: ${message}`), {
+    code: "UNSUPPORTED_CANON_CONSTRAINT",
+  });
+}
+
+function canonicalSort<T>(items: readonly T[]): T[] {
+  return [...items].sort((left, right) => Buffer.compare(
+    Buffer.from(canonicalJsonStringify(left as JsonValue), "utf8"),
+    Buffer.from(canonicalJsonStringify(right as JsonValue), "utf8"),
+  ));
+}
+
+function buildScalarWriterContextInputV0(input: {
+  readonly artifact: ChapterSpecArtifactV2;
+  readonly unboundMentionReport: UnboundMentionReportV0;
+  readonly validationSupportRegistry: ValidationSupportRegistryEnvelopeV0;
+  readonly bundleId: string;
+  readonly promptTemplateVersion: string;
+  readonly modelRoute: string;
+  readonly codexEntry?: unknown;
+}): MinimalWriterContextInputV0 {
+  const spec = input.artifact.spec;
+  if (spec.beats.length !== 1 || spec.codexUses.length !== 1 || spec.expectedStateDeltas.length !== 0) {
+    unsupported("V0 requires exactly one beat, one CodexUse, and no expected-state deltas");
+  }
+  const beat = spec.beats[0]!;
+  const use = spec.codexUses[0]!;
+  if (
+    !use.required || !beat.required || use.profile !== "CONSTRAIN" || use.surfaceIntent !== "EXPLICIT" ||
+    beat.dependency.kind !== "BOUND" || beat.dependency.codexUseIds.length !== 1 ||
+    beat.dependency.codexUseIds[0] !== use.useId || beat.proofCriteria.length !== 1 ||
+    beat.orderAfter.length !== 0
+  ) unsupported("Only one BOUND CONSTRAIN+EXPLICIT scalar beat is executable");
+  const parsedEntry = CodexEntrySchema.safeParse(input.codexEntry);
+  if (!parsedEntry.success || parsedEntry.data.id !== use.entityId || parsedEntry.data.status !== "active" || parsedEntry.data.kind !== "cheat") {
+    unsupported("CodexUse must resolve to one current active structured cheat entry");
+  }
+  const entry = parsedEntry.data;
+  const registry = JSON.parse(canonicalJsonStringify(surfaceProjectionRegistrySnapshotV0() as unknown as JsonValue)) as SurfaceProjectionAuthorityV0["registry"];
+  const scalarRegistry = registry.entries.find((candidate) =>
+    candidate.predicateSchemaId === "m1.scalar.number" && candidate.predicateSchemaVersion === 0);
+  if (scalarRegistry === undefined) unsupported("The code-owned scalar registry entry is unavailable");
+  if (beat.proofCriteria.some((criterion) =>
+    criterion.claimSchemaId !== scalarRegistry.claimSchemaId ||
+    criterion.claimSchemaVersion !== scalarRegistry.claimSchemaVersion ||
+    criterion.expected !== entry.data.maxLevel
+  )) unsupported("Every beat proof criterion must equal the exact maxLevel scalar claim");
+
+  const factId = `fact:${entry.id}:data.maxLevel`;
+  const atomRef = { kind: "FACT" as const, factId, revision: entry.version };
+  const valueSpan = `codex:${entry.id}:data.maxLevel:v${entry.version}`;
+  const labelSpan = `codex:${entry.id}:name:v${entry.version}`;
+  const fact: FactAtom = {
+    factId,
+    entityId: entry.id,
+    predicateSchemaId: "m1.scalar.number",
+    predicateSchemaVersion: 0,
+    value: entry.data.maxLevel,
+    editorialRevision: entry.version,
+    enforcement: "CONSTRAINT",
+    sourceSpanId: valueSpan,
+  };
+  const atomHash = hash(fact);
+  const atomEnvelope = { atomHash, atom: fact };
+  const sourceHandle = {
+    stableId: factId,
+    authority: `codex-store:${entry.id}`,
+    revision: `v${entry.version}`,
+    contentHash: atomHash,
+  };
+  const closurePayload = {
+    targetAtomRef: atomRef,
+    profile: "CONSTRAIN" as const,
+    closureVersion: "profile-closure-v0" as const,
+    coverage: [{ component: "CANON_RULE" as const, atomRefs: [atomRef] }],
+  };
+  const profileClosure: ProfileClosureProofV0 = {
+    closureHash: hash(closurePayload),
+    payload: closurePayload,
+  };
+  const eventId = `chapter-event:${input.artifact.artifactId}:${beat.beatId}`;
+  const orderedEvents = [{ eventId, index: 0 }];
+  const eventOrder = {
+    revision: revision("writer-context", `event-order:${input.artifact.artifactId}`, orderedEvents),
+    orderedEvents,
+  };
+  const focalizerId = spec.focalization.mode === "OMNISCIENT"
+    ? undefined
+    : spec.focalization.mode === "SHIFTING"
+      ? beat.focalizationScopeId
+      : spec.focalization.scopeIds[0];
+  if (spec.focalization.mode !== "OMNISCIENT" && focalizerId === undefined) {
+    unsupported("The scalar beat lacks exact focalizer authority");
+  }
+
+  const authorityFor = (
+    audience: "PROSE_GENERATOR" | "AUDITOR",
+    expectedRequestSetHash: Sha256,
+  ) => {
+    const policyPayload = { policyVersion: "projection-policy-v0", audience };
+    const policyHash = hash(policyPayload);
+    const spans = canonicalSort([
+      { sourceSpanId: valueSpan, contentHash: hash({ entryId: entry.id, version: entry.version, path: "data.maxLevel", value: entry.data.maxLevel }) },
+      { sourceSpanId: labelSpan, contentHash: hash({ entryId: entry.id, version: entry.version, path: "name", value: entry.name }) },
+    ]);
+    const labels = [{ entityId: entry.id, label: entry.name, sourceSpanId: labelSpan }];
+    const authorAccess = {
+      authorityRevision: revision("codex-store", `author-access:${audience}:${factId}`, { entryId: entry.id, version: entry.version }),
+      grants: [{ atomRef, principal: audience === "PROSE_GENERATOR" ? "WRITER" as const : "AUDITOR" as const, readLevel: "FULL" as const }],
+    };
+    const safeHintDerivationPayload = { registryVersion: "safe-hint-derivations-v0", derivationIds: [] as string[] };
+    const safeHintDerivations = { authorityHash: hash(safeHintDerivationPayload), ...safeHintDerivationPayload };
+    const authority = {
+      expectedRequestSetHash,
+      registry,
+      expectedRegistryHash: registry.registryHash,
+      projectionPolicy: { policyHash, payload: policyPayload },
+      expectedProjectionPolicyHash: policyHash,
+      sourceSpans: { authorityHash: hash(spans), spans },
+      expectedSourceSpanAuthorityHash: hash(spans),
+      entityLabels: { authorityHash: hash(labels), labels },
+      expectedEntityLabelAuthorityHash: hash(labels),
+      eventOrder,
+      expectedEventOrderRevision: eventOrder.revision,
+      validationSupportRegistry: input.validationSupportRegistry,
+      expectedValidationSupportRegistryHash: input.validationSupportRegistry.registryHash,
+      authorAccess,
+      expectedAuthorAccessHash: hash(authorAccess),
+      disclosurePolicies: [],
+      expectedDisclosureAuthorityHash: hash([]),
+      readerDisclosureStates: [],
+      expectedReaderStateAuthorityHash: hash([]),
+      characterKnowledge: [],
+      expectedKnowledgeAuthorityHash: hash([]),
+      beliefEvidence: [],
+      expectedBeliefEvidenceAuthorityHash: hash([]),
+      safeHints: [],
+      expectedSafeHintAuthorityHash: hash([]),
+      safeHintDerivations,
+      expectedSafeHintDerivationAuthorityHash: safeHintDerivations.authorityHash,
+      ruleBindings: [],
+      expectedRuleBindingAuthorityHash: hash([]),
+      profileClosures: [profileClosure],
+      expectedProfileClosureAuthorityHash: hash([profileClosure]),
+    } satisfies SurfaceProjectionAuthorityV0;
+    return { authority, authorityHash: hash(authority), policyHash };
+  };
+  const provisionalRequestSetHash = hash({ schemaVersion: "surface-projector-v0", requests: [] });
+  let prose = authorityFor("PROSE_GENERATOR", provisionalRequestSetHash);
+  let auditor = authorityFor("AUDITOR", provisionalRequestSetHash);
+
+  const derivationId = "muses-chapter-field-projector-v0";
+  const projected = (text: string, span: string) => ({
+    text,
+    sourceSpanIds: [span],
+    projectionPolicyHash: prose.policyHash,
+    targetAudience: "PROSE_GENERATOR" as const,
+    derivationId,
+  });
+  const sourceHandleChapter = {
+    stableId: input.artifact.artifactId,
+    authority: input.artifact.revision.authority,
+    revision: input.artifact.revision.revision,
+    contentHash: input.artifact.revision.contentHash,
+  };
+  const objectiveSpan = `chapter-field:${input.artifact.artifactId}:objective`;
+  const focalizationSpan = `chapter-field:${input.artifact.artifactId}:focalization`;
+  const beatSpan = `chapter-field:${input.artifact.artifactId}:beat:${beat.beatId}:intent`;
+  const focalizationText = `Use ${spec.focalization.mode} focalization${
+    spec.focalization.scopeIds.length === 0 ? "" : ` for ${spec.focalization.scopeIds.join(", ")}`
+  }`;
+  const records = canonicalSort([
+    {
+      projectionId: `objective:${input.artifact.artifactId}`,
+      fieldKind: "OBJECTIVE" as const,
+      fieldId: spec.chapterId,
+      sourceHandle: sourceHandleChapter,
+      sourcePath: ["spec", "objective"] as const,
+      sourceTextHash: sha256Utf8(spec.objective),
+      proseProjection: projected(spec.objective, objectiveSpan),
+    },
+    {
+      projectionId: `focalization:${input.artifact.artifactId}`,
+      fieldKind: "FOCALIZATION_INSTRUCTION" as const,
+      fieldId: spec.chapterId,
+      sourceHandle: sourceHandleChapter,
+      sourcePath: ["spec", "focalization"] as const,
+      sourceTextHash: sha256Utf8(focalizationText),
+      proseProjection: projected(focalizationText, focalizationSpan),
+    },
+    {
+      projectionId: `beat:${input.artifact.artifactId}:${beat.beatId}`,
+      fieldKind: "BEAT_INTENT" as const,
+      fieldId: beat.beatId,
+      sourceHandle: { ...sourceHandleChapter, stableId: beat.beatId },
+      sourcePath: ["spec", "beats", 0, "intent"] as const,
+      sourceTextHash: sha256Utf8(beat.intent),
+      proseProjection: projected(beat.intent, beatSpan),
+    },
+  ]);
+  const fieldPayload = {
+    authorityId: `chapter-fields:${input.artifact.artifactId}`,
+    revision: input.artifact.revision.revision,
+    projectorVersion: CODE_OWNED_COMPILER_POLICY_PINS_V0.chapterFieldProjectorVersion,
+    projectionPolicyHash: prose.policyHash,
+    records,
+  };
+  const chapterFieldProjectionAuthority = { ...fieldPayload, contentHash: hash(fieldPayload) };
+  const closureAuthorityPayload = {
+    schemaVersion: "codex-use-closure-authority-v0" as const,
+    authorityId: `codex-closure:${input.artifact.artifactId}`,
+    revision: `${input.artifact.revision.revision}:codex-v${entry.version}`,
+    chapterSpecRevision: input.artifact.revision,
+    bindings: [{ codexUseId: use.useId, entityId: entry.id, profile: "CONSTRAIN" as const, targetAtomRefs: [atomRef] }],
+  };
+  const codexUseClosureAuthority = { contentHash: hash(closureAuthorityPayload), payload: closureAuthorityPayload };
+  const atomSource = { atomRef, sourceHandle, atom: atomEnvelope };
+  const compileInputFor = () => CompileContextInputV0Schema.parse({
+    schemaVersion: "compile-context-input-v0",
+    chapterSpec: input.artifact,
+    expectedChapterSpecRevision: input.artifact.revision,
+    unboundMentionReport: input.unboundMentionReport,
+    expectedUnboundMentionReportHash: input.unboundMentionReport.resultHash,
+    proseProjectionAuthority: prose.authority,
+    expectedProseProjectionAuthorityHash: prose.authorityHash,
+    auditorProjectionAuthority: auditor.authority,
+    expectedAuditorProjectionAuthorityHash: auditor.authorityHash,
+    codexUseClosureAuthority,
+    expectedCodexUseClosureAuthorityHash: codexUseClosureAuthority.contentHash,
+    canonicalAtomSources: [atomSource],
+    chapterFieldProjectionAuthority,
+    expectedChapterFieldProjectionAuthorityHash: chapterFieldProjectionAuthority.contentHash,
+    validationSupportRegistry: input.validationSupportRegistry,
+    expectedValidationSupportRegistryHash: input.validationSupportRegistry.registryHash,
+    eventOrder,
+    disclosurePolicies: [],
+    readerDisclosureStates: [],
+    characterKnowledge: [],
+    ruleBindings: [],
+    policyPins: CODE_OWNED_COMPILER_POLICY_PINS_V0,
+  });
+  const provisionalCompileInput = compileInputFor();
+  const requiredPlan = deriveRequiredPlan(provisionalCompileInput);
+  const proseRequestSet = deriveSurfaceProjectionRequestSetV0(provisionalCompileInput, requiredPlan, "PROSE_GENERATOR");
+  const auditorRequestSet = deriveSurfaceProjectionRequestSetV0(provisionalCompileInput, requiredPlan, "AUDITOR");
+  prose = authorityFor("PROSE_GENERATOR", hash(proseRequestSet));
+  auditor = authorityFor("AUDITOR", hash(auditorRequestSet));
+  const compileInput = compileInputFor();
+  const candidatePayload = {
+    schemaVersion: "frozen-candidate-set-v0" as const,
+    candidateSetId: `candidate-set:${input.artifact.artifactId}`,
+    revision: `${input.artifact.revision.revision}:codex-v${entry.version}`,
+    candidates: [{
+      kind: "CANONICAL_ATOM" as const,
+      candidateId: `candidate:${use.useId}:${factId}:v${entry.version}`,
+      provenance: "REQUIRED" as const,
+      source: "REQUIRED_PLAN" as const,
+      sourceHandle,
+      provenanceIds: [`beat:${beat.beatId}`, `use:${use.useId}`],
+      codexUseId: use.useId,
+      beatIds: [beat.beatId],
+      profile: "CONSTRAIN" as const,
+      atom: atomEnvelope,
+      profileClosure,
+    }],
+  };
+  const frozenCandidateSet = FrozenCandidateSetV0Schema.parse({
+    ...candidatePayload,
+    contentHash: hash(candidatePayload),
+  });
+  const finalRequirementIds = requiredPlan.requirements.flatMap((requirement) =>
+    requirement.atomRefs.map((ref) => finalChecklistRequirementIdV0(requirement.requirementId, ref)));
+  const registeredSourceSpanIds = [objectiveSpan, focalizationSpan, beatSpan, valueSpan, labelSpan].sort();
+  const registeredDerivationIds = [derivationId, scalarRegistry.derivationId].sort();
+  const tokensByField: AgentMachineTokenRegistryV0 = {
+    schemaVersion: ["m1-v0", "prose-context-v0"], issueId: [], entityId: [entry.id], beatId: [beat.beatId],
+    artifactId: [], taskId: [], evidenceSpanId: [], sourceSpanId: registeredSourceSpanIds,
+    derivationId: registeredDerivationIds, scopeId: [...spec.focalization.scopeIds],
+    stateAtomId: [], anchorId: [], referenceId: [], requirementId: finalRequirementIds, atomId: [factId],
+    claimSchemaId: [scalarRegistry.claimSchemaId], hintId: [], storyEventId: [eventId],
+    countingPolicyVersion: [spec.length.countingPolicyVersion], taskProjectorVersion: [],
+    bundleId: [input.bundleId], promptTemplateVersion: [input.promptTemplateVersion], modelRoute: [input.modelRoute],
+  };
+  const machineTokenAuthorityHash = hash(tokensByField);
+  return {
+    compileInput,
+    frozenCandidateSet,
+    projectionAuditSnapshot: {
+      projectionPolicyHash: prose.policyHash,
+      machineTokenAuthority: { authorityHash: machineTokenAuthorityHash, tokensByField },
+      registeredDerivationIds,
+      registeredSourceSpanIds,
+    },
+    machineTokenAuthorityHash,
+    validators: [
+      { validatorId: "length", validatorVersion: "v0" },
+      { validatorId: "required-surface", validatorVersion: "v0" },
+      { validatorId: "scalar-canon", validatorVersion: "v0" },
+      { validatorId: "beat-proof", validatorVersion: "v0" },
+    ],
+    codexEntryPin: { entryId: entry.id, version: entry.version, entryHash: hash(entry) },
   };
 }

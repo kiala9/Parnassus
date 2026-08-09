@@ -945,11 +945,16 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     fail("POLICY_CONFLICT", "Principal, audience, and projection policy disagree");
   }
   const context = { labels: index.labelText, meter: index.meter };
-  const policyEntry = "factId" in atom
-    ? exactOne(index.policies.get(atom.factId) ?? [], "DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure policy is missing or ambiguous")
+  const policyCandidates = "factId" in atom ? index.policies.get(atom.factId) ?? [] : [];
+  const readerCandidates = "factId" in atom ? index.readers.get(atom.factId) ?? [] : [];
+  const disclosureAuthorityRequired = request.profile === "REVEAL"
+    || policyCandidates.length !== 0
+    || readerCandidates.length !== 0;
+  const policyEntry = "factId" in atom && disclosureAuthorityRequired
+    ? exactOne(policyCandidates, "DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure policy is missing or ambiguous")
     : undefined;
-  const readerPinned = "factId" in atom
-    ? exactOne(index.readers.get(atom.factId) ?? [], "DISCLOSURE_COVERAGE_UNAVAILABLE", "Reader state is missing or ambiguous")
+  const readerPinned = "factId" in atom && disclosureAuthorityRequired
+    ? exactOne(readerCandidates, "DISCLOSURE_COVERAGE_UNAVAILABLE", "Reader state is missing or ambiguous")
     : undefined;
   const reader = readerPinned?.payload;
   const fact = "factId" in atom ? atom : undefined;

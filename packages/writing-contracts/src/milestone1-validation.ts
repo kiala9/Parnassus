@@ -117,6 +117,7 @@ export const BeatProofValidationObligationSchema = z.object({
   obligationId: NonBlankStringSchema,
   beatId: NonBlankStringSchema,
   criterionId: NonBlankStringSchema,
+  atomRef: CanonicalAtomRefSchema,
   expected: JsonValueSchema,
   claimMatcherRef: ClaimMatcherRefSchema,
 }).strict();

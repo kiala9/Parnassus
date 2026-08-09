@@ -70,6 +70,8 @@ import {
   buildValidationAttestationV0,
   buildValidationPlanEnvelopeV0,
   buildValidatorResultEnvelopeV0,
+  executeImmutableValidatorV0,
+  validationImmutableInputHashV0,
   verifyValidationContextEnvelopeV0,
   verifyValidationPlanEnvelopeV0,
   type DisclosureDeltaAttestationAuthorityV0,
@@ -81,7 +83,6 @@ import {
   type ArtifactCommitPublicationAuthorityV0,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "./artifact-commit-v0.js";
-import { countLength } from "../pipeline/length-contract.js";
 
 const MAX_MATERIALIZER_BYTES = 32 * 1024 * 1024;
 const MAX_MATERIALIZER_NODES = 200_000;
@@ -633,20 +634,28 @@ export class WriterContextMaterializerV0 {
       await this.#dependencies.recordBlocked?.(result);
       return deepFreeze({ status: "BLOCKED", result });
     }
+    const scalarProduction = compiled.validation.beats.length !== 0
+      || compiled.requirements.length !== 0
+      || snapshot.compileInput.canonicalAtomSources.length !== 0
+      || snapshot.frozenCandidateSet.candidates.length !== 0
+      || compiled.validation.beatProofValidationObligations.length !== 0;
+    if (scalarProduction && (
+      compiled.validation.beats.length !== 1
+      || compiled.requirements.length !== 1
+      || compiled.requirements[0]!.profile !== "CONSTRAIN"
+      || !compiled.requirements[0]!.effectiveRequired
+      || snapshot.compileInput.canonicalAtomSources.length !== 1
+      || snapshot.frozenCandidateSet.candidates.length !== 1
+      || compiled.validation.beats[0]!.proofCriteria.length !== 1
+      || compiled.validation.beatProofValidationObligations.length !== 1
+    )) return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 supports exactly one beat, CodexUse, scalar atom, and frozen candidate");
+    const expectedValidators = scalarProduction
+      ? ["length", "required-surface", "scalar-canon", "beat-proof"]
+      : ["length"];
     if (
-      compiled.validation.beatProofValidationObligations.length !== 0 ||
-      compiled.validation.beats.some((beat) => beat.proofCriteria.length !== 0) ||
-      compiled.routeSignals.requiredBeatCount !== 0
-    ) {
-      return fail(
-        "UNSUPPORTED_CANON_CONSTRAINT",
-        "V0 has no beat-scoped prose evidence extractor for exact typed beat-proof obligations",
-      );
-    }
-    if (
-      snapshot.validators.length !== 1 ||
-      snapshot.validators[0]?.validatorId !== "length" ||
-      snapshot.validators[0]?.validatorVersion !== "v0"
+      snapshot.validators.length !== expectedValidators.length
+      || snapshot.validators.some((validator, index) =>
+        validator.validatorId !== expectedValidators[index] || validator.validatorVersion !== "v0")
     ) {
       const result = canonicalClone<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>>(WriterContextBuildResultV0Schema.parse({
         status: "BLOCKED",
@@ -721,7 +730,7 @@ export class WriterContextMaterializerV0 {
         validatorId: validator.validatorId,
         validatorVersion: validator.validatorVersion,
         policyVersion: fence.validationPolicyVersion,
-        immutableInputHash: validationContext.validationSubjectHash,
+        immutableInputHash: validationImmutableInputHashV0(validator, validationContext.payload),
       })),
     }, validationContext as unknown as ValidationContextEnvelopeV0);
 
@@ -919,10 +928,12 @@ export class WriterContextMaterializerV0 {
     const authority = this.#readyAuthorities.get(ready.result.executionContextId);
     if (authority === undefined) return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization authority is unavailable");
     if (
-      ready.validationContext.payload.disclosurePolicies.length !== 0 ||
-      ready.validationContext.payload.readerDisclosureStates.length !== 0 ||
-      ready.validationContext.payload.canonicalAtoms.length !== 0
-    ) return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 production disclosure extraction supports only the exact empty universe");
+      ready.validationContext.payload.disclosurePolicies.length !== 0
+      || ready.validationContext.payload.readerDisclosureStates.length !== 0
+    ) return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 production disclosure extraction supports only the exact empty disclosure universe");
+    if (ready.validationContext.payload.canonicalAtoms.length > 1) {
+      return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 production finalization supports at most one canonical scalar atom");
+    }
     const draftHash = sha256Utf8(input.draft);
     const artifactId = `writer-artifact:${sha256CanonicalJson({
       executionContextId: ready.result.executionContextId,
@@ -938,24 +949,22 @@ export class WriterContextMaterializerV0 {
       producerContextHash: ready.invocation.authorityHash,
     };
     const results = ready.validationPlan.payload.requiredValidators.map((validator) => {
-      let valid: boolean;
-      let violationCode: string;
-      if (validator.validatorId === "length" && validator.validatorVersion === "v0") {
-        const actual = countLength(input.draft, ready.validationContext.payload.lengthContract);
-        valid = actual >= ready.validationContext.payload.lengthContract.minAcceptable;
-        violationCode = "LENGTH_FAIL";
-      } else {
-        return fail("VALIDATION_PLAN_INCOMPLETE", "Formal Writer finalization encountered an unregistered validator");
-      }
+      const execution = executeImmutableValidatorV0(validator, ready.validationContext.payload, input.draft);
       return buildValidatorResultEnvelopeV0({
         validatorId: validator.validatorId,
         validatorVersion: validator.validatorVersion,
         policyVersion: validator.policyVersion,
         immutableInputHash: validator.immutableInputHash,
-        valid,
-        blockingViolations: valid ? [] : [{ code: violationCode, evidenceSpans: [], overridePolicy: "NEVER" }],
+        valid: execution.valid,
+        blockingViolations: execution.blockingViolations,
       });
     });
+    const blockingCodes = results.flatMap((result) => result.payload.blockingViolations.map((violation) => violation.code));
+    const firstBlockingCode = blockingCodes.includes("CANON_CONFLICT") ? "CANON_CONFLICT" : blockingCodes[0];
+    if (firstBlockingCode !== undefined) {
+      const parsedCode = WriterContextErrorCodeSchema.safeParse(firstBlockingCode);
+      return fail(parsedCode.success ? parsedCode.data : "INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer validation blocked atomic publication");
+    }
     const completions = ready.validationPlan.payload.requiredValidators.map((validator) => {
       const result = results.find((candidate) => candidate.payload.validatorId === validator.validatorId)!;
       return {
