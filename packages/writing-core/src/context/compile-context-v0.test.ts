@@ -582,9 +582,21 @@ describe("compileContextV0", () => {
 
     const revisionDrift = clone(base.input);
     revisionDrift.eventOrder.revision.revision = "r2";
-    expect(compileContextV0(revisionDrift, base.candidates)).toMatchObject({
-      status: "BLOCKED", blockers: expect.arrayContaining([expect.objectContaining({ code: "STALE_CONTEXT" })]),
-    });
+    const revisionDriftResult = compileContextV0(revisionDrift, base.candidates);
+    expect(revisionDriftResult.status).toBe("BLOCKED");
+    expect(revisionDriftResult.blockers.map((item) => item.code)).toEqual(["STALE_CONTEXT"]);
+
+    const eventDeclaredHashDrift = clone(base.input);
+    eventDeclaredHashDrift.eventOrder.revision.contentHash = hash({ forged: "event-content-hash" });
+    const eventDeclaredHashResult = compileContextV0(eventDeclaredHashDrift, base.candidates);
+    expect(eventDeclaredHashResult.status).toBe("BLOCKED");
+    expect(eventDeclaredHashResult.blockers.map((item) => item.code)).toEqual(["CONTEXT_HASH_MISMATCH"]);
+
+    const eventPayloadDrift = clone(base.input);
+    eventPayloadDrift.eventOrder.orderedEvents[0]!.eventId = "event-forged";
+    const eventPayloadResult = compileContextV0(eventPayloadDrift, base.candidates);
+    expect(eventPayloadResult.status).toBe("BLOCKED");
+    expect(eventPayloadResult.blockers.map((item) => item.code)).toEqual(["CONTEXT_HASH_MISMATCH"]);
 
     const hashDrift = clone(base.input);
     hashDrift.codexUseClosureAuthority.payload.authorityId = "drifted";

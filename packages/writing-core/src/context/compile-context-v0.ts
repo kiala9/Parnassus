@@ -197,15 +197,12 @@ function validateInputPins(input: CompileContextInputV0): CompileFailure[] {
     || validationHash !== input.expectedValidationSupportRegistryHash
     || !sameCanonical(input.validationSupportRegistry, input.proseProjectionAuthority.validationSupportRegistry)
   ) failures.push(failure("CONTEXT_HASH_MISMATCH", "validation-support-registry"));
-  if (input.eventOrder.revision.contentHash !== sha256CanonicalJson(asJson(input.eventOrder.orderedEvents))) {
-    failures.push(failure("CONTEXT_HASH_MISMATCH", "event-order-content-hash"));
-  }
-  if (!sameCanonical(input.eventOrder, input.proseProjectionAuthority.eventOrder)) {
-    failures.push(failure("CONTEXT_HASH_MISMATCH", "event-order-authority-payload"));
-  }
-  if (!sameCanonical(input.eventOrder.revision, input.proseProjectionAuthority.expectedEventOrderRevision)) {
-    failures.push(failure("STALE_CONTEXT", "event-order-revision"));
-  }
+  const eventPayloadMismatch = input.eventOrder.revision.contentHash !== sha256CanonicalJson(asJson(input.eventOrder.orderedEvents))
+    || !sameCanonical(input.eventOrder.orderedEvents, input.proseProjectionAuthority.eventOrder.orderedEvents);
+  const eventRevisionMismatch = !sameCanonical(input.eventOrder.revision, input.proseProjectionAuthority.eventOrder.revision)
+    || !sameCanonical(input.eventOrder.revision, input.proseProjectionAuthority.expectedEventOrderRevision);
+  if (eventPayloadMismatch) failures.push(failure("CONTEXT_HASH_MISMATCH", "event-order-content-hash"));
+  else if (eventRevisionMismatch) failures.push(failure("STALE_CONTEXT", "event-order-revision"));
   for (const [detailKey, actual, authorityValue, expectedHash] of [
     ["disclosure-authority", input.disclosurePolicies, input.proseProjectionAuthority.disclosurePolicies, input.proseProjectionAuthority.expectedDisclosureAuthorityHash],
     ["reader-state-authority", input.readerDisclosureStates, input.proseProjectionAuthority.readerDisclosureStates, input.proseProjectionAuthority.expectedReaderStateAuthorityHash],
