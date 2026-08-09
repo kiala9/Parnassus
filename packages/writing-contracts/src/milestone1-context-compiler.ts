@@ -500,18 +500,36 @@ const CodexUseClosureBindingV0InnerSchema = z.object({
 export const CodexUseClosureBindingV0Schema = guardedSchema(CodexUseClosureBindingV0InnerSchema);
 export type CodexUseClosureBindingV0 = DeepReadonlyV0<z.infer<typeof CodexUseClosureBindingV0InnerSchema>>;
 
-const CodexUseClosureAuthorityV0InnerSchema = z.object({
+const CodexUseClosureAuthorityPayloadV0InnerSchema = z.object({
   schemaVersion: z.literal("codex-use-closure-authority-v0"),
   authorityId: MachineTokenSchema,
   revision: MachineTokenSchema,
-  contentHash: Sha256Schema,
   chapterSpecRevision: RevisionRefSchema,
   bindings: BoundedArray(CodexUseClosureBindingV0Schema),
 }).strict().superRefine((authority, ctx) => {
   addCanonicalUniqueIssues(authority.bindings, (binding) => binding.codexUseId, ctx, "CodexUse closure bindings");
 });
+export const CodexUseClosureAuthorityPayloadV0Schema = guardedSchema(CodexUseClosureAuthorityPayloadV0InnerSchema);
+export type CodexUseClosureAuthorityPayloadV0 = DeepReadonlyV0<z.infer<typeof CodexUseClosureAuthorityPayloadV0InnerSchema>>;
+
+/** Shape-only commitment envelope; schema validation does not authenticate the payload digest. */
+const CodexUseClosureAuthorityV0InnerSchema = z.object({
+  contentHash: Sha256Schema,
+  payload: CodexUseClosureAuthorityPayloadV0Schema,
+}).strict();
 export const CodexUseClosureAuthorityV0Schema = guardedSchema(CodexUseClosureAuthorityV0InnerSchema);
 export type CodexUseClosureAuthorityV0 = DeepReadonlyV0<z.infer<typeof CodexUseClosureAuthorityV0InnerSchema>>;
+
+/**
+ * Exact self-hash-free payload committed by `contentHash`.
+ * `compileContextV0` must canonical-serialize this payload, hash it, and compare the result
+ * with both the envelope hash and the independently supplied expected hash.
+ */
+export function selectCodexUseClosureAuthorityHashPayloadV0(
+  authority: CodexUseClosureAuthorityV0,
+): CodexUseClosureAuthorityPayloadV0 {
+  return authority.payload;
+}
 
 const PinnedCanonicalAtomSourceV0InnerSchema = z.object({
   atomRef: CanonicalAtomRefSchema,
@@ -535,6 +553,18 @@ const PinnedCanonicalAtomSourceV0InnerSchema = z.object({
 });
 export const PinnedCanonicalAtomSourceV0Schema = guardedSchema(PinnedCanonicalAtomSourceV0InnerSchema);
 export type PinnedCanonicalAtomSourceV0 = DeepReadonlyV0<z.infer<typeof PinnedCanonicalAtomSourceV0InnerSchema>>;
+export type PinnedCanonicalAtomHashPayloadV0 = PinnedCanonicalAtomSourceV0["atom"]["atom"];
+
+/**
+ * Exact canonical atom payload committed by `atom.atomHash` and the stable read handle.
+ * Structural parsing does not authenticate these bytes: `compileContextV0` must rederive
+ * the canonical payload hash and compare it with both declared hashes before using the atom.
+ */
+export function selectPinnedCanonicalAtomHashPayloadV0(
+  source: PinnedCanonicalAtomSourceV0,
+): PinnedCanonicalAtomHashPayloadV0 {
+  return source.atom.atom;
+}
 
 export const ChapterFieldKindV0Schema = z.enum([
   "OBJECTIVE", "BEAT_INTENT", "FOCALIZATION_INSTRUCTION", "CONTINUITY",
@@ -633,22 +663,23 @@ const CompileContextInputV0InnerSchema = z.object({
       params: { contractCode: "CONTEXT_HASH_MISMATCH" },
     });
   }
-  if (!samePlainDataValueV0(input.codexUseClosureAuthority.chapterSpecRevision, input.expectedChapterSpecRevision) ||
-      !samePlainDataValueV0(input.codexUseClosureAuthority.chapterSpecRevision, input.chapterSpec.revision)) {
+  if (!samePlainDataValueV0(input.codexUseClosureAuthority.payload.chapterSpecRevision, input.expectedChapterSpecRevision) ||
+      !samePlainDataValueV0(input.codexUseClosureAuthority.payload.chapterSpecRevision, input.chapterSpec.revision)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: "CodexUse closure authority must target the exact pinned ChapterSpec revision",
-      path: ["codexUseClosureAuthority", "chapterSpecRevision"],
+      path: ["codexUseClosureAuthority", "payload", "chapterSpecRevision"],
       params: { contractCode: "STALE_CONTEXT" },
     });
   }
+  addCanonicalUniqueIssues(input.chapterSpec.spec.codexUses, (use) => use.useId, ctx, "ChapterSpec codexUses.useId");
   addCanonicalUniqueIssues(input.canonicalAtomSources, (source) => atomRefKey(source.atomRef), ctx, "canonical atom sources");
   const usesById = new Map(input.chapterSpec.spec.codexUses.map((use) => [use.useId, use]));
-  const bindingsById = new Map(input.codexUseClosureAuthority.bindings.map((binding) => [binding.codexUseId, binding]));
+  const bindingsById = new Map(input.codexUseClosureAuthority.payload.bindings.map((binding) => [binding.codexUseId, binding]));
   input.chapterSpec.spec.codexUses.forEach((use, index) => {
     const binding = bindingsById.get(use.useId);
     if (binding === undefined || binding.entityId !== use.entityId || binding.profile !== use.profile) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every CodexUse needs one exact entity/profile closure binding", path: ["codexUseClosureAuthority", "bindings", index] });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every CodexUse needs one exact entity/profile closure binding", path: ["codexUseClosureAuthority", "payload", "bindings", index] });
       return;
     }
     binding.targetAtomRefs.forEach((targetRef, targetIndex) => {
@@ -659,7 +690,7 @@ const CompileContextInputV0InnerSchema = z.object({
         proof.payload.profile === binding.profile && atomRefKey(proof.payload.targetAtomRef) === atomRefKey(targetRef)
       );
       if (proseProofs.length !== 1 || auditorProofs.length !== 1) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Each bound target requires one exact profile-closure proof per audience", path: ["codexUseClosureAuthority", "bindings", index, "targetAtomRefs", targetIndex] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Each bound target requires one exact profile-closure proof per audience", path: ["codexUseClosureAuthority", "payload", "bindings", index, "targetAtomRefs", targetIndex] });
         return;
       }
       if (!samePlainDataValueV0(proseProofs[0], auditorProofs[0])) {
@@ -686,9 +717,9 @@ const CompileContextInputV0InnerSchema = z.object({
       }
     });
   });
-  input.codexUseClosureAuthority.bindings.forEach((binding, index) => {
+  input.codexUseClosureAuthority.payload.bindings.forEach((binding, index) => {
     if (!usesById.has(binding.codexUseId)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Closure authority cannot bind an unknown CodexUse", path: ["codexUseClosureAuthority", "bindings", index, "codexUseId"] });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Closure authority cannot bind an unknown CodexUse", path: ["codexUseClosureAuthority", "payload", "bindings", index, "codexUseId"] });
     }
   });
   if (!samePlainDataValueV0(input.policyPins, CODE_OWNED_COMPILER_POLICY_PINS_V0)) {

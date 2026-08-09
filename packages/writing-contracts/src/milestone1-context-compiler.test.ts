@@ -15,6 +15,8 @@ import {
   FrozenCandidateSetV0Schema,
   RequiredPlanV0Schema,
   ReadyUnboundCompileResultV0Schema,
+  selectCodexUseClosureAuthorityHashPayloadV0,
+  selectPinnedCanonicalAtomHashPayloadV0,
   UnboundCompileResultV0Schema,
 } from "./milestone1-context-compiler.js";
 
@@ -226,17 +228,19 @@ function compileInput() {
     auditorProjectionAuthority: surfaceAuthority("AUDITOR", H2),
     expectedAuditorProjectionAuthorityHash: H2,
     codexUseClosureAuthority: {
-      schemaVersion: "codex-use-closure-authority-v0" as const,
-      authorityId: "codex-use-closure-authority",
-      revision: "r1",
       contentHash: H,
-      chapterSpecRevision: revision,
-      bindings: [{
-        codexUseId: "use-1",
-        entityId: "entity-1",
-        profile: "CONSTRAIN" as const,
-        targetAtomRefs: [atomRef()],
-      }],
+      payload: {
+        schemaVersion: "codex-use-closure-authority-v0" as const,
+        authorityId: "codex-use-closure-authority",
+        revision: "r1",
+        chapterSpecRevision: revision,
+        bindings: [{
+          codexUseId: "use-1",
+          entityId: "entity-1",
+          profile: "CONSTRAIN" as const,
+          targetAtomRefs: [atomRef()],
+        }],
+      },
     },
     expectedCodexUseClosureAuthorityHash: H,
     canonicalAtomSources: [canonicalAtomSource()],
@@ -827,6 +831,13 @@ describe("M1 compiler contracts", () => {
     expect(CompileContextInputV0Schema.safeParse(valid).success).toBe(true);
     expect(CompileContextInputV0Schema.safeParse({
       ...valid,
+      codexUseClosureAuthority: {
+        ...valid.codexUseClosureAuthority,
+        payload: { ...valid.codexUseClosureAuthority.payload, contentHash: H },
+      },
+    }).success).toBe(false);
+    expect(CompileContextInputV0Schema.safeParse({
+      ...valid,
       auditorProjectionAuthority: surfaceAuthority("PROSE_GENERATOR", H2),
     }).success).toBe(false);
     expect(CompileContextInputV0Schema.safeParse({
@@ -866,7 +877,7 @@ describe("M1 compiler contracts", () => {
       useId: "use-2",
     });
     sameProfileUses.chapterSpec.spec.beats[0]!.dependency.codexUseIds.push("use-2");
-    sameProfileUses.codexUseClosureAuthority.bindings.push({
+    sameProfileUses.codexUseClosureAuthority.payload.bindings.push({
       codexUseId: "use-2",
       entityId: "entity-2",
       profile: "CONSTRAIN",
@@ -878,9 +889,42 @@ describe("M1 compiler contracts", () => {
     const parsedMultiUse = CompileContextInputV0Schema.safeParse(sameProfileUses);
     expect(parsedMultiUse.success).toBe(true);
     if (parsedMultiUse.success) {
-      expect(parsedMultiUse.data.codexUseClosureAuthority.bindings.map((binding) => binding.codexUseId)).toEqual(["use-1", "use-2"]);
-      expect(Object.isFrozen(parsedMultiUse.data.codexUseClosureAuthority.bindings)).toBe(true);
+      expect(parsedMultiUse.data.codexUseClosureAuthority.payload.bindings.map((binding) => binding.codexUseId)).toEqual(["use-1", "use-2"]);
+      expect(Object.isFrozen(parsedMultiUse.data.codexUseClosureAuthority.payload.bindings)).toBe(true);
+      expect(selectCodexUseClosureAuthorityHashPayloadV0(parsedMultiUse.data.codexUseClosureAuthority)).toBe(parsedMultiUse.data.codexUseClosureAuthority.payload);
       expect(Object.isFrozen(parsedMultiUse.data.canonicalAtomSources[0]!.atom.atom)).toBe(true);
+      expect(selectPinnedCanonicalAtomHashPayloadV0(parsedMultiUse.data.canonicalAtomSources[0]!)).toBe(parsedMultiUse.data.canonicalAtomSources[0]!.atom.atom);
+    }
+
+    const duplicateUseId = structuredClone(valid);
+    duplicateUseId.chapterSpec.spec.codexUses.push(structuredClone(duplicateUseId.chapterSpec.spec.codexUses[0]!));
+    expect(duplicateUseId.codexUseClosureAuthority.payload.bindings).toHaveLength(1);
+    expect(CompileContextInputV0Schema.safeParse(duplicateUseId).success).toBe(false);
+
+    const nonCanonicalUses = structuredClone(sameProfileUses);
+    nonCanonicalUses.chapterSpec.spec.codexUses.reverse();
+    expect(CompileContextInputV0Schema.safeParse(nonCanonicalUses).success).toBe(false);
+
+    const authorityPayloadMutation = structuredClone(valid);
+    authorityPayloadMutation.codexUseClosureAuthority.payload.authorityId = "mutated-authority";
+    const structurallyValidAuthorityMutation = CompileContextInputV0Schema.safeParse(authorityPayloadMutation);
+    expect(structurallyValidAuthorityMutation.success).toBe(true);
+    if (structurallyValidAuthorityMutation.success) {
+      expect(structurallyValidAuthorityMutation.data.codexUseClosureAuthority.contentHash).toBe(H);
+      expect(selectCodexUseClosureAuthorityHashPayloadV0(
+        structurallyValidAuthorityMutation.data.codexUseClosureAuthority,
+      ).authorityId).toBe("mutated-authority");
+    }
+
+    const atomPayloadMutation = structuredClone(valid);
+    atomPayloadMutation.canonicalAtomSources[0]!.atom.atom.value = "INACTIVE";
+    const structurallyValidAtomMutation = CompileContextInputV0Schema.safeParse(atomPayloadMutation);
+    expect(structurallyValidAtomMutation.success).toBe(true);
+    if (structurallyValidAtomMutation.success) {
+      const source = structurallyValidAtomMutation.data.canonicalAtomSources[0]!;
+      expect(source.atom.atomHash).toBe(H);
+      expect(source.sourceHandle.contentHash).toBe(H);
+      expect(selectPinnedCanonicalAtomHashPayloadV0(source)).toMatchObject({ value: "INACTIVE" });
     }
 
     const expandedCoverage = compileInput();
@@ -894,11 +938,11 @@ describe("M1 compiler contracts", () => {
     expect(CompileContextInputV0Schema.safeParse(expandedCoverage).success).toBe(false);
 
     const unbound = structuredClone(valid);
-    unbound.codexUseClosureAuthority.bindings = [];
+    unbound.codexUseClosureAuthority.payload.bindings = [];
     expect(CompileContextInputV0Schema.safeParse(unbound).success).toBe(false);
 
     const unknownUse = structuredClone(valid);
-    unknownUse.codexUseClosureAuthority.bindings.push({
+    unknownUse.codexUseClosureAuthority.payload.bindings.push({
       codexUseId: "use-2",
       entityId: "entity-2",
       profile: "CONSTRAIN",
@@ -907,7 +951,7 @@ describe("M1 compiler contracts", () => {
     expect(CompileContextInputV0Schema.safeParse(unknownUse).success).toBe(false);
 
     const ambiguousBinding = structuredClone(valid);
-    ambiguousBinding.codexUseClosureAuthority.bindings.push(structuredClone(ambiguousBinding.codexUseClosureAuthority.bindings[0]!));
+    ambiguousBinding.codexUseClosureAuthority.payload.bindings.push(structuredClone(ambiguousBinding.codexUseClosureAuthority.payload.bindings[0]!));
     expect(CompileContextInputV0Schema.safeParse(ambiguousBinding).success).toBe(false);
 
     const missingProof = structuredClone(valid);
@@ -931,7 +975,7 @@ describe("M1 compiler contracts", () => {
     expect(CompileContextInputV0Schema.safeParse(wrongEntity).success).toBe(false);
 
     const staleAuthority = structuredClone(valid);
-    staleAuthority.codexUseClosureAuthority.chapterSpecRevision = { ...revision, revision: "r0" };
+    staleAuthority.codexUseClosureAuthority.payload.chapterSpecRevision = { ...revision, revision: "r0" };
     const staleResult = CompileContextInputV0Schema.safeParse(staleAuthority);
     expect(staleResult.success).toBe(false);
     if (!staleResult.success) {
