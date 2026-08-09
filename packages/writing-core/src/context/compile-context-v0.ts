@@ -50,6 +50,7 @@ type CompileFailure = Readonly<{
   path?: ReadonlyArray<string | number>;
   requiredCoreTokens?: number;
 }>;
+type FrozenProjectedCandidateV0 = Extract<FrozenCandidateV0, { kind: "CONTINUITY" | "ANCHOR" | "STYLE" | "REFERENCE_TEXT" }>;
 
 const PROFILE_USAGE = {
   MENTION: "MUST_SURFACE",
@@ -374,10 +375,33 @@ function tokenCount(value: unknown): number {
   return Math.max(1, Math.ceil(bytes / 4));
 }
 
+/** The sole V0 registered-short renderer. It preserves the complete typed atom and
+ * application scope while omitting materializer provenance already carried by the frozen set. */
+function registeredShortRenderingV0(candidate: FrozenCandidateV0): JsonValue | undefined {
+  if (candidate.kind !== "CANONICAL_ATOM") return undefined;
+  return {
+    schemaVersion: "registered-short-canonical-atom-v0",
+    candidateId: candidate.candidateId,
+    codexUseId: candidate.codexUseId,
+    beatIds: candidate.beatIds,
+    profile: candidate.profile,
+    atom: candidate.atom,
+  } as JsonValue;
+}
+
 function buildPack(candidates: FrozenCandidateSetV0) {
-  const candidateTokens = candidates.candidates.map((candidate) => ({ candidateId: candidate.candidateId, fullTokens: tokenCount(candidate) }));
+  const candidateTokens = candidates.candidates.map((candidate) => {
+    const fullTokens = tokenCount(candidate);
+    const short = registeredShortRenderingV0(candidate);
+    const registeredShortTokens = short === undefined ? undefined : tokenCount(short);
+    return {
+      candidateId: candidate.candidateId,
+      fullTokens,
+      ...(registeredShortTokens !== undefined && registeredShortTokens < fullTokens ? { registeredShortTokens } : {}),
+    };
+  });
   const entries: Array<{
-    sequence: number; candidateId: string; action: "ADMIT_REQUIRED" | "ADMIT_OPTIONAL" | "MERGE_OPTIONAL_PROVENANCE" | "DROP_OPTIONAL_CONFLICT" | "DROP_OPTIONAL_BUDGET" | "DEDUPE";
+    sequence: number; candidateId: string; action: "ADMIT_REQUIRED" | "ADMIT_OPTIONAL" | "MERGE_OPTIONAL_PROVENANCE" | "DROP_OPTIONAL_CONFLICT" | "DROP_OPTIONAL_BUDGET" | "USE_REGISTERED_SHORT_RENDERING" | "DEDUPE";
     beforeTokens: number; afterTokens: number; relatedCandidateId?: string; reasonCode?: "OPTIONAL_SOURCE_CONFLICT";
   }> = [];
   const representatives = new Map<string, FrozenCandidateV0>();
@@ -387,9 +411,14 @@ function buildPack(candidates: FrozenCandidateSetV0) {
   let admittedOptional = 0;
   let admittedOptionalCount = 0;
   let droppedOptional = 0;
-  for (let index = 0; index < candidates.candidates.length; index += 1) {
-    const candidate = candidates.candidates[index]!;
-    const tokens = candidateTokens[index]!.fullTokens;
+  const admittedCandidateIds = new Set<string>();
+  const admittedRequired: FrozenCandidateV0[] = [];
+  const packOrder = [
+    ...candidates.candidates.filter((candidate) => candidate.provenance === "REQUIRED"),
+    ...candidates.candidates.filter((candidate) => candidate.provenance === "OPTIONAL"),
+  ];
+  for (const candidate of packOrder) {
+    const tokens = candidateTokens.find((item) => item.candidateId === candidate.candidateId)!.fullTokens;
     const before = total;
     const identity = sourceIdentity(candidate);
     const representative = representatives.get(identity);
@@ -406,6 +435,8 @@ function buildPack(candidates: FrozenCandidateSetV0) {
         total += tokens;
         required += tokens;
         representatives.set(identity, candidate);
+        admittedCandidateIds.add(candidate.candidateId);
+        admittedRequired.push(candidate);
       }
       continue;
     }
@@ -431,6 +462,27 @@ function buildPack(candidates: FrozenCandidateSetV0) {
       admittedOptional += tokens;
       admittedOptionalCount += 1;
       representatives.set(identity, candidate);
+      admittedCandidateIds.add(candidate.candidateId);
+    }
+  }
+  let requiredShortRenderingCount = 0;
+  if (required > CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) {
+    for (const candidate of admittedRequired) {
+      const accounting = candidateTokens.find((item) => item.candidateId === candidate.candidateId)!;
+      if (accounting.registeredShortTokens === undefined) continue;
+      const before = total;
+      const saving = accounting.fullTokens - accounting.registeredShortTokens;
+      entries.push({
+        sequence: entries.length,
+        candidateId: candidate.candidateId,
+        action: "USE_REGISTERED_SHORT_RENDERING",
+        beforeTokens: before,
+        afterTokens: before - saving,
+      });
+      total -= saving;
+      required -= saving;
+      requiredShortRenderingCount += 1;
+      if (required <= CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) break;
     }
   }
   return {
@@ -442,7 +494,8 @@ function buildPack(candidates: FrozenCandidateSetV0) {
     admittedOptionalCount,
     totalPackedTokens: total,
     droppedOptionalCount: droppedOptional,
-    requiredShortRenderingCount: 0,
+    requiredShortRenderingCount,
+    admittedCandidateIds,
   };
 }
 
@@ -568,6 +621,10 @@ function compileReady(
   const auditorRequests = requestSet(input, plan, "AUDITOR");
   const proseResult = surfaceProjectorV0(proseRequests, input.proseProjectionAuthority, input.expectedProseProjectionAuthorityHash);
   const auditorResult = surfaceProjectorV0(auditorRequests, input.auditorProjectionAuthority, input.expectedAuditorProjectionAuthorityHash);
+  const pack = buildPack(candidates);
+  if (pack.requiredCoreTokens > CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) {
+    throw failure("CORE_OVER_BUDGET", "required-core-over-budget", { requiredCoreTokens: pack.requiredCoreTokens });
+  }
   const proseProjections = proseResult.payload.projections.map((item) => item.projection).filter((item) => item.projectionAudience === "PROSE_GENERATOR");
   const auditorProjections = auditorResult.payload.projections.map((item) => item.projection).filter((item) => item.projectionAudience === "AUDITOR");
   const objective = fieldRecord(input, "OBJECTIVE", input.chapterSpec.spec.chapterId).proseProjection;
@@ -580,6 +637,8 @@ function compileReady(
     ...(input.chapterSpec.spec.focalization.scopeIds.length === 1 ? { focalizationScopeId: input.chapterSpec.spec.focalization.scopeIds[0] } : {}),
   }));
   const records = input.chapterFieldProjectionAuthority.records;
+  const admittedProjected = candidates.candidates.filter((candidate): candidate is FrozenProjectedCandidateV0 =>
+    candidate.kind !== "CANONICAL_ATOM" && pack.admittedCandidateIds.has(candidate.candidateId));
   const canonicalConstraints = proseProjections.filter((item) => item.usage === "MUST_CONSTRAIN");
   const allowedToState = proseProjections.filter((item) => item.usage === "MUST_SURFACE" && item.surface === "EXPLICIT_ALLOWED");
   const hintOnly = proseProjections.filter((item) => item.surface === "HINT_ONLY");
@@ -599,10 +658,10 @@ function compileReady(
       allowedToState,
       hintOnly,
       forbiddenSurfaceClaims,
-      continuity: { stateAtoms: records.filter((item) => item.fieldKind === "CONTINUITY").map((item) => ({ stateAtomId: item.fieldId, canonicalValueHash: item.sourceTextHash, renderedText: item.proseProjection })) },
-      proseAnchors: records.filter((item) => item.fieldKind === "ANCHOR").map((item) => ({ anchorId: item.fieldId, text: item.proseProjection })),
-      styleRules: records.filter((item) => item.fieldKind === "STYLE").map((item) => item.proseProjection),
-      optionalEnrichment: records.filter((item) => item.fieldKind === "REFERENCE_TEXT").map((item) => ({ referenceId: item.fieldId, text: item.proseProjection, nonCanonicalFlavor: true })),
+      continuity: { stateAtoms: admittedProjected.filter((item) => item.kind === "CONTINUITY").map((item) => ({ stateAtomId: item.sourceHandle.stableId, canonicalValueHash: item.sourceHandle.contentHash, renderedText: item.projectedText })) },
+      proseAnchors: admittedProjected.filter((item) => item.kind === "ANCHOR").map((item) => ({ anchorId: item.sourceHandle.stableId, text: item.projectedText })),
+      styleRules: admittedProjected.filter((item) => item.kind === "STYLE").map((item) => item.projectedText),
+      optionalEnrichment: admittedProjected.filter((item) => item.kind === "REFERENCE_TEXT").map((item) => ({ referenceId: item.sourceHandle.stableId, text: item.projectedText, nonCanonicalFlavor: item.nonCanonicalFlavor ?? false })),
       finalChecklist: plan.requirements.filter((item) => item.effectiveRequired).flatMap((item) => item.atomRefs.map((atomRef) => ({
         requirementId: `${item.requirementId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}`,
         atomRef,
@@ -680,11 +739,7 @@ function compileReady(
     characterKnowledge: input.characterKnowledge,
     lengthContract: input.chapterSpec.spec.length,
   };
-  const pack = buildPack(candidates);
-  if (pack.requiredCoreTokens > CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) {
-    throw failure("CORE_OVER_BUDGET", "required-core-over-budget", { requiredCoreTokens: pack.requiredCoreTokens });
-  }
-  const evidence = buildEvidence(input, plan);
+  const evidence = buildEvidence(input, plan, candidates, pack.admittedCandidateIds);
   const routeSignals = {
     chapterId: input.chapterSpec.spec.chapterId,
     chapterNumber: input.chapterSpec.spec.chapterNumber,
@@ -732,7 +787,12 @@ function compileReady(
   return ReadyUnboundCompileResultV0Schema.parse(result);
 }
 
-function buildEvidence(input: CompileContextInputV0, plan: RequiredPlanV0) {
+function buildEvidence(
+  input: CompileContextInputV0,
+  plan: RequiredPlanV0,
+  candidates?: FrozenCandidateSetV0,
+  admittedCandidateIds?: ReadonlySet<string>,
+) {
   const entries = new Map<CompileDependencyCategoryV0, StableReadHandleV0[]>();
   const add = (category: CompileDependencyCategoryV0, handle: StableReadHandleV0) => {
     const list = entries.get(category) ?? [];
@@ -763,6 +823,13 @@ function buildEvidence(input: CompileContextInputV0, plan: RequiredPlanV0) {
   add("STORY_EVENT_ORDER", { stableId: input.eventOrder.revision.artifactId, authority: input.eventOrder.revision.authority, revision: input.eventOrder.revision.revision, contentHash: input.eventOrder.revision.contentHash });
   const usedRefs = new Set(plan.requirements.filter((item) => item.effectiveRequired).flatMap((item) => item.atomRefs.map(refKey)));
   for (const source of input.canonicalAtomSources) if (usedRefs.has(refKey(source.atomRef))) add("CANONICAL_ATOM", source.sourceHandle);
+  for (const candidate of candidates?.candidates ?? []) {
+    if (candidate.kind === "CANONICAL_ATOM" || !admittedCandidateIds?.has(candidate.candidateId)) continue;
+    const category: CompileDependencyCategoryV0 = candidate.kind === "CONTINUITY"
+      ? "STORY_EVENT"
+      : candidate.kind === "ANCHOR" ? "MANUSCRIPT_ANCHOR" : candidate.kind;
+    add(category, candidate.sourceHandle);
+  }
   return {
     entries: [...entries.entries()]
       .map(([category, handles]) => {

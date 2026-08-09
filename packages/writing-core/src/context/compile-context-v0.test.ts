@@ -713,6 +713,60 @@ describe("compileContextV0", () => {
     }
   });
 
+  it("routes every admitted projected candidate kind into its formal prose section and read evidence", () => {
+    const { input, candidates } = fixture();
+    const addProjected = (
+      kind: "CONTINUITY" | "ANCHOR" | "STYLE" | "REFERENCE_TEXT",
+      candidateId: string,
+      stableId: string,
+      provenance: "REQUIRED" | "OPTIONAL",
+      text: string,
+    ) => {
+      candidates.candidates.push({
+        kind, candidateId, provenance, source: provenance === "REQUIRED" ? "OUTLINE" : "CONTEXT_SCOUT",
+        sourceHandle: { stableId, authority: "fixture-projected", revision: "r1", contentHash: hash({ stableId, text }) },
+        provenanceIds: [`source:${stableId}`], projectedText: projected(text, input.proseProjectionAuthority.expectedProjectionPolicyHash),
+        ...(kind === "REFERENCE_TEXT" ? { nonCanonicalFlavor: true } : {}),
+      });
+    };
+    addProjected("CONTINUITY", "candidate-2", "continuity-1", "REQUIRED", "Continuity state");
+    addProjected("ANCHOR", "candidate-3", "anchor-1", "REQUIRED", "Anchor text");
+    addProjected("STYLE", "candidate-4", "style-1", "REQUIRED", "Style rule");
+    addProjected("REFERENCE_TEXT", "candidate-5", "reference-core", "REQUIRED", "r".repeat(4_000));
+    addProjected("REFERENCE_TEXT", "candidate-6", "reference-optional", "OPTIONAL", "Optional flavor");
+    rehashCandidateSet(candidates);
+    const result = compileContextV0(input, candidates);
+    expect(result.status, JSON.stringify(result)).toBe("READY");
+    if (result.status === "READY") {
+      expect(result.packTrace.entries).toEqual(expect.arrayContaining([expect.objectContaining({ candidateId: "candidate-6", action: "ADMIT_OPTIONAL" })]));
+      expect(result.contexts.proseContext.continuity.stateAtoms[0]).toMatchObject({ stateAtomId: "continuity-1", renderedText: { text: "Continuity state" } });
+      expect(result.contexts.proseContext.proseAnchors[0]).toMatchObject({ anchorId: "anchor-1", text: { text: "Anchor text" } });
+      expect(result.contexts.proseContext.styleRules[0]).toMatchObject({ text: "Style rule" });
+      expect(result.contexts.proseContext.optionalEnrichment.map((item) => item.referenceId)).toEqual(["reference-core", "reference-optional"]);
+      expect(result.evidence.entries.find((item) => item.category === "REFERENCE_TEXT")?.handles.map((item) => item.stableId)).toEqual(["reference-core", "reference-optional"]);
+    }
+  });
+
+  it("uses the code-owned typed registered-short renderer and remeasures its exact token delta", () => {
+    const { input, candidates } = fixture();
+    candidates.candidates[0]!.provenanceIds = Array.from(
+      { length: 900 },
+      (_, index) => `p-${String(index).padStart(4, "0")}-${"x".repeat(72)}`,
+    );
+    rehashCandidateSet(candidates);
+    const result = compileContextV0(input, candidates);
+    expect(result.status, JSON.stringify(result)).toBe("READY");
+    if (result.status === "READY") {
+      const accounting = result.packTrace.candidateTokens[0]!;
+      const compression = result.packTrace.entries.find((item) => item.action === "USE_REGISTERED_SHORT_RENDERING")!;
+      expect(accounting.fullTokens).toBeGreaterThan(14_000);
+      expect(accounting.registeredShortTokens).toBeLessThan(accounting.fullTokens);
+      expect(compression.beforeTokens - compression.afterTokens).toBe(accounting.fullTokens - accounting.registeredShortTokens!);
+      expect(result.stats.token.requiredCoreTokens).toBe(accounting.registeredShortTokens);
+      expect(result.stats.token.requiredShortRenderingCount).toBe(1);
+    }
+  });
+
   it("is byte-stable across property-order permutations and returns fresh recursively frozen values", () => {
     const { input, candidates } = fixture();
     const permutedCandidate = { ...clone(candidates.candidates[0]!) };
@@ -745,6 +799,17 @@ describe("compileContextV0", () => {
       Math.max(1, Math.ceil(Buffer.byteLength(canonicalJsonStringify(candidate as unknown as JsonValue), "utf8") / 4));
     const base = fixture();
     const baseTokens = tokenCountOf(base.candidates.candidates[0]!);
+    const canonical = base.candidates.candidates[0]!;
+    if (canonical.kind !== "CANONICAL_ATOM") throw new Error("fixture invariant");
+    const baseShortTokens = Math.ceil(Buffer.byteLength(canonicalJsonStringify({
+      schemaVersion: "registered-short-canonical-atom-v0",
+      candidateId: canonical.candidateId,
+      codexUseId: canonical.codexUseId,
+      beatIds: canonical.beatIds,
+      profile: canonical.profile,
+      atom: canonical.atom,
+    } as JsonValue), "utf8") / 4);
+    const baseShortSaving = baseTokens - baseShortTokens;
     const findLength = (targetTokens: number) => {
       let low = 0;
       let high = 65_536;
@@ -761,7 +826,7 @@ describe("compileContextV0", () => {
     expect(ready.status, JSON.stringify(ready)).toBe("READY");
     if (ready.status === "READY") expect(ready.stats.token.totalPackedTokens).toBe(14_000);
 
-    const above = make(findLength(14_001 - baseTokens));
+    const above = make(findLength(14_001 + baseShortSaving - baseTokens));
     const blocked = compileContextV0(above.input, above.candidates);
     expect(blocked).toMatchObject({
       status: "BLOCKED", stats: { token: { requiredCoreTokens: 14_001 } },
