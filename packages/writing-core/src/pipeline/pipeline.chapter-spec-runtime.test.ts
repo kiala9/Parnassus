@@ -116,8 +116,8 @@ function catalog(): PlanningCatalogSnapshotV0 {
     planningCatalogSnapshotId: "catalog-1",
     revision: revision("catalog-1"),
     entities: [
-      { entityId: "entity-1", canonicalName: "林秋", aliases: ["Lin Qiu"], kind: "character", supportedProfiles: ["CONSTRAIN", "OPERATE"] },
-      { entityId: "entity-2", canonicalName: "阿萝", aliases: ["A-Luo"], kind: "character", supportedProfiles: ["MENTION"] },
+      { entityId: "entity-1", canonicalName: "林秋", aliases: ["lin qiu"], kind: "character", supportedProfiles: ["CONSTRAIN", "OPERATE"] },
+      { entityId: "entity-2", canonicalName: "阿萝", aliases: ["a-luo"], kind: "character", supportedProfiles: ["MENTION"] },
     ],
     openingContracts: [{ openingContractId: "opening-1", revision: revision("opening-artifact-1") }],
   };

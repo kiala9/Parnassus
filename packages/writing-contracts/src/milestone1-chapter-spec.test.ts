@@ -9,8 +9,11 @@ import {
   FocalizationV0Schema,
   PlannerChapterSpecCandidateEnvelopeV0Schema,
   PlannerMemoArtifactV0Schema,
+  PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
   PlanningCatalogSnapshotV0Schema,
   UnboundMentionReportV0Schema,
+  normalizePlanningCatalogSurfaceV0,
+  planningCatalogUtf8BytesV0,
 } from "./index.js";
 
 const HASH = `sha256:${"a".repeat(64)}`;
@@ -71,7 +74,7 @@ describe("M1 ChapterSpec contracts", () => {
       entities: [{
         entityId: "entity-1",
         canonicalName: "阿萝",
-        aliases: ["A-Luo", "小萝"],
+        aliases: ["a-luo", "小萝"],
         kind: "character",
         supportedProfiles: ["CONSTRAIN", "MENTION"],
       }],
@@ -80,7 +83,7 @@ describe("M1 ChapterSpec contracts", () => {
     expect(PlanningCatalogSnapshotV0Schema.safeParse(valid).success).toBe(true);
     expect(PlanningCatalogSnapshotV0Schema.safeParse({
       ...valid,
-      entities: [{ ...valid.entities[0], aliases: ["小萝", "A-Luo"] }],
+      entities: [{ ...valid.entities[0], aliases: ["小萝", "a-luo"] }],
     }).success).toBe(false);
     expect(PlanningCatalogSnapshotV0Schema.safeParse({
       ...valid,
@@ -90,6 +93,127 @@ describe("M1 ChapterSpec contracts", () => {
       ...valid,
       entities: [{ ...valid.entities[0], kind: "unknown" }],
     }).success).toBe(false);
+  });
+
+  it("normalizes catalog surfaces once and rejects ambiguous global surfaces", () => {
+    expect(normalizePlanningCatalogSurfaceV0("  Ａ－ＬＵＯ\t  ")).toBe("a-luo");
+    expect(normalizePlanningCatalogSurfaceV0("A   Luo")).toBe("a luo");
+    const ambiguous = PlanningCatalogSnapshotV0Schema.safeParse({
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [
+        {
+          entityId: "entity-1",
+          canonicalName: "Ａ－ＬＵＯ",
+          aliases: [],
+          kind: "character",
+          supportedProfiles: ["MENTION"],
+        },
+        {
+          entityId: "entity-2",
+          canonicalName: "阿萝",
+          aliases: ["a-luo"],
+          kind: "character",
+          supportedProfiles: ["MENTION"],
+        },
+      ],
+      openingContracts: [],
+    });
+    expect(ambiguous.success).toBe(false);
+    if (!ambiguous.success) {
+      expect(ambiguous.error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ params: { contractCode: "AMBIGUOUS_FACT" } }),
+      ]));
+    }
+  });
+
+  it("rejects framed-control stable IDs while preserving opaque non-ASCII IDs", () => {
+    const base = {
+      planningCatalogSnapshotId: "目录:一",
+      revision: REVISION,
+      entities: [{
+        entityId: "实体:阿萝",
+        canonicalName: "阿萝",
+        aliases: [],
+        kind: "character",
+        supportedProfiles: ["MENTION"],
+      }],
+      openingContracts: [],
+    };
+    expect(PlanningCatalogSnapshotV0Schema.safeParse(base).success).toBe(true);
+    for (const entityId of [
+      "entity\nINJECT",
+      "entity\u0085next",
+      "entity id",
+      "entity\u200bnext",
+      "界".repeat(6_000),
+    ]) {
+      expect(PlanningCatalogSnapshotV0Schema.safeParse({
+        ...base,
+        entities: [{ ...base.entities[0], entityId }],
+      }).success).toBe(false);
+    }
+  });
+
+  it("uses code-unit ordering for opaque non-ASCII IDs", () => {
+    const entities = [
+      { entityId: "实体:乙", canonicalName: "乙", aliases: [], kind: "character", supportedProfiles: ["MENTION"] },
+      { entityId: "实体:甲", canonicalName: "甲", aliases: [], kind: "character", supportedProfiles: ["MENTION"] },
+    ];
+    const base = {
+      planningCatalogSnapshotId: "目录:一",
+      revision: REVISION,
+      entities,
+      openingContracts: [
+        { openingContractId: "开篇:乙", revision: { ...REVISION, artifactId: "opening-1" } },
+        { openingContractId: "开篇:甲", revision: { ...REVISION, artifactId: "opening-2" } },
+      ],
+    };
+    expect(PlanningCatalogSnapshotV0Schema.safeParse(base).success).toBe(true);
+    expect(PlanningCatalogSnapshotV0Schema.safeParse({ ...base, entities: [...entities].reverse() }).success).toBe(false);
+    expect(PlanningCatalogSnapshotV0Schema.safeParse({
+      ...base,
+      openingContracts: [...base.openingContracts].reverse(),
+    }).success).toBe(false);
+  });
+
+  it("enforces per-surface and aggregate UTF-8 work bounds", () => {
+    const oversized = "界".repeat(700_000);
+    expect(PlanningCatalogSnapshotV0Schema.safeParse({
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [{
+        entityId: "entity-1",
+        canonicalName: oversized,
+        aliases: [],
+        kind: "character",
+        supportedProfiles: ["MENTION"],
+      }],
+      openingContracts: [],
+    }).success).toBe(false);
+
+    const aliases = Array.from({ length: 90 }, (_, index) =>
+      `a${index.toString().padStart(3, "0")}${"x".repeat(11_996)}`);
+    const aggregate = {
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [{
+        entityId: "entity-1",
+        canonicalName: "entity",
+        aliases,
+        kind: "character",
+        supportedProfiles: ["MENTION"],
+      }],
+      openingContracts: [],
+    };
+    expect(planningCatalogUtf8BytesV0(aggregate)).toBeGreaterThan(PLANNING_CATALOG_MAX_UTF8_BYTES_V0);
+    const parsed = PlanningCatalogSnapshotV0Schema.safeParse(aggregate);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ params: { contractCode: "CONTEXT_WORK_LIMIT" } }),
+      ]));
+    }
   });
 
   it("accepts a strict candidate and exact JSON envelope", () => {

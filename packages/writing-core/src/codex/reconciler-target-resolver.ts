@@ -2,7 +2,11 @@
  * P9·RECON-EMIT slice R — pure name normalize + reconciler Codex target resolve.
  * Exact normalized canonical name wins over alias; never guess on ambiguity.
  */
-import type { CodexEntry, CodexKind } from "@muses/writing-contracts";
+import {
+  normalizePlanningCatalogSurfaceV0,
+  type CodexEntry,
+  type CodexKind,
+} from "@muses/writing-contracts";
 
 export type ReconcilerCodexTargetResolved = {
   readonly status: "resolved";
@@ -32,11 +36,7 @@ export interface ResolveReconcilerCodexTargetQuery {
  * Unicode NFKC → trim → collapse consecutive whitespace → case-fold.
  */
 export function normalizeCodexEntityName(raw: string): string {
-  return raw
-    .normalize("NFKC")
-    .trim()
-    .replace(/\s+/gu, " ")
-    .toLowerCase();
+  return normalizePlanningCatalogSurfaceV0(raw);
 }
 
 /**

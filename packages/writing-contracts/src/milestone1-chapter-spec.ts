@@ -19,12 +19,46 @@ import {
 } from "./writer-context-contract.js";
 
 const MAX_COLLECTION_ITEMS = 10_000;
+export const PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0 = 16_384;
+export const PLANNING_CATALOG_MAX_UTF8_BYTES_V0 = 1_048_576;
+const utf8Encoder = new TextEncoder();
+const ambiguousStableIdCodePoint = /[\p{Cc}\p{Cf}\p{Z}]/u;
+
+export function normalizePlanningCatalogSurfaceV0(value: string): string {
+  return value
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toLowerCase();
+}
+
+export function planningCatalogUtf8BytesV0(input: {
+  readonly entities: ReadonlyArray<{
+    readonly entityId: string;
+    readonly canonicalName: string;
+    readonly aliases: readonly string[];
+    readonly kind: string;
+    readonly supportedProfiles: readonly string[];
+  }>;
+  readonly openingContracts: ReadonlyArray<{ readonly openingContractId: string }>;
+}): number {
+  return utf8Encoder.encode(JSON.stringify(input)).byteLength;
+}
+
 const StableIdSchema = z
   .string()
   .min(1)
-  .refine((value) => value === value.trim(), {
-    message: "Stable IDs must not have surrounding whitespace",
+  .refine((value) => !ambiguousStableIdCodePoint.test(value), {
+    message: "Stable IDs must not contain control, format, or separator code points",
+  })
+  .refine((value) => utf8Encoder.encode(value).byteLength <= PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0, {
+    message: `Stable IDs exceed ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
   });
+export const PlanningCatalogStableIdV0Schema = StableIdSchema;
+const BoundedTextSchema = z.string().min(1).refine(
+  (value) => utf8Encoder.encode(value).byteLength <= PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+  { message: `Text exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes` },
+);
 const BoundedArray = <T extends z.ZodTypeAny>(item: T) =>
   z.array(item).max(MAX_COLLECTION_ITEMS);
 
@@ -62,7 +96,7 @@ export const ChapterSpecCandidateV0Schema = z
     chapterId: StableIdSchema,
     chapterNumber: z.number().int().positive(),
     planningCatalogSnapshotId: StableIdSchema,
-    objective: StableIdSchema,
+    objective: BoundedTextSchema,
     narrativeFunctions: BoundedArray(NarrativeFunctionSchema),
     riskFlags: BoundedArray(ChapterRiskFlagSchema),
     beats: BoundedArray(BeatContractV0Schema).min(1),
@@ -107,7 +141,7 @@ export const ChapterSpecV2Schema = z
     chapterId: StableIdSchema,
     chapterNumber: z.number().int().positive(),
     planningCatalogSnapshotId: StableIdSchema,
-    objective: StableIdSchema,
+    objective: BoundedTextSchema,
     narrativeFunctions: BoundedArray(NarrativeFunctionSchema),
     riskFlags: BoundedArray(ChapterRiskFlagSchema),
     beats: BoundedArray(BeatContractV0Schema).min(1),
@@ -136,8 +170,8 @@ export type ChapterSpecArtifactV2 = z.infer<
 export const PlanningCatalogEntityV0Schema = z
   .object({
     entityId: StableIdSchema,
-    canonicalName: z.string().min(1),
-    aliases: BoundedArray(z.string().min(1)),
+    canonicalName: BoundedTextSchema,
+    aliases: BoundedArray(BoundedTextSchema),
     kind: CodexKindSchema,
     supportedProfiles: BoundedArray(CodexUseProfileSchema).min(1),
   })
@@ -145,11 +179,11 @@ export const PlanningCatalogEntityV0Schema = z
   .superRefine((entity, ctx) => {
     const surfaces = [entity.canonicalName, ...entity.aliases];
     for (const [index, surface] of surfaces.entries()) {
-      if (surface !== surface.normalize("NFKC").trim().replace(/\s+/gu, " ")) {
+      if (surface !== normalizePlanningCatalogSurfaceV0(surface)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: index === 0 ? ["canonicalName"] : ["aliases", index - 1],
-          message: "Planning catalog surfaces must be canonical NFKC text",
+          message: "Planning catalog surfaces must use the code-owned canonical normalization",
         });
       }
     }
@@ -212,6 +246,34 @@ export const PlanningCatalogSnapshotV0Schema = z
           message: `${path} must be sorted and unique by stable ID`,
         });
       }
+    }
+    const surfaces = new Map<string, string>();
+    for (const entity of catalog.entities) {
+      for (const surface of [entity.canonicalName, ...entity.aliases]) {
+        const normalizedSurface = normalizePlanningCatalogSurfaceV0(surface);
+        const priorEntityId = surfaces.get(normalizedSurface);
+        if (priorEntityId !== undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["entities"],
+            message: `Planning catalog surface ${normalizedSurface} is ambiguous between ${priorEntityId} and ${entity.entityId}`,
+            params: { contractCode: "AMBIGUOUS_FACT" },
+          });
+        } else {
+          surfaces.set(normalizedSurface, entity.entityId);
+        }
+      }
+    }
+    if (planningCatalogUtf8BytesV0({
+      entities: catalog.entities,
+      openingContracts: catalog.openingContracts,
+    }) > PLANNING_CATALOG_MAX_UTF8_BYTES_V0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["entities"],
+        message: `Planning catalog exceeds ${PLANNING_CATALOG_MAX_UTF8_BYTES_V0} aggregate UTF-8 bytes`,
+        params: { contractCode: "CONTEXT_WORK_LIMIT" },
+      });
     }
   });
 export type PlanningCatalogSnapshotV0 = z.infer<

@@ -10,7 +10,11 @@ import type {
   PlanningCatalogEntityV0,
   PlannerMemoArtifactV0,
 } from "@muses/writing-contracts";
-import type { AgentContext } from "@muses/writing-core";
+import {
+  canonicalJsonStringify,
+  type AgentContext,
+  type JsonValue,
+} from "@muses/writing-core";
 import { BaseAgent, extractFrontmatterAndBody } from "./base.js";
 import {
   CHAPTER_SPEC_CANDIDATE_BEGIN,
@@ -129,13 +133,18 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     if (input.planningCatalogView) {
       lines.push(
         `## Runtime 固定的 ChapterSpec 实体目录`,
-        `候选块的 planningCatalogSnapshotId 必须逐字回显：${input.planningCatalogView.planningCatalogSnapshotId}`,
+        `候选块的 planningCatalogSnapshotId 必须逐字回显下列 JSON 字符串：`,
+        `CATALOG_SNAPSHOT_ID_JSON ${canonicalJsonStringify(input.planningCatalogView.planningCatalogSnapshotId as JsonValue)}`,
         `只能用下列固定目录把正文名称解析为 entityId；不得自行编造 ID：`,
       );
       for (const entity of input.planningCatalogView.entities) {
-        const aliases = entity.aliases.length === 0 ? "无" : entity.aliases.join("、");
         lines.push(
-          `- ${entity.canonicalName}（别名：${aliases}；kind=${entity.kind}） -> ${entity.entityId}; profiles=${entity.supportedProfiles.join(",")}`,
+          `CATALOG_ENTITY_JSON ${canonicalJsonStringify(entity as unknown as JsonValue)}`,
+        );
+      }
+      for (const openingContractId of input.planningCatalogView.openingContractIds) {
+        lines.push(
+          `CATALOG_OPENING_CONTRACT_JSON ${canonicalJsonStringify({ openingContractId } as JsonValue)}`,
         );
       }
       lines.push(``);

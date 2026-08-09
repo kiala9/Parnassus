@@ -6,6 +6,7 @@ import {
   AgentRegistry,
   BookTransactionCoordinator,
   BookTransactionManifestStore,
+  ChapterSpecV0Error,
   ChapterContentVersionStore,
   CodexStore,
   CodexProposalStore,
@@ -35,9 +36,14 @@ import {
 } from '@muses/writing-core'
 import {
   SynopsisStateSchema,
+  PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
+  PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+  PlanningCatalogStableIdV0Schema,
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
+  normalizePlanningCatalogSurfaceV0,
+  planningCatalogUtf8BytesV0,
   type CodexUseProfile,
   type CodexKind,
   type CodexEntry,
@@ -110,11 +116,28 @@ function compareChapterSpecCatalogText(left: string, right: string): number {
 }
 
 function normalizeChapterSpecCatalogSurface(value: string): string {
-  const normalized = value.normalize('NFKC').trim().replace(/\s+/gu, ' ')
+  if (new TextEncoder().encode(value).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0) {
+    throw new ChapterSpecV0Error(
+      'CONTEXT_WORK_LIMIT',
+      `BookManager ChapterSpec catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
+    )
+  }
+  const normalized = normalizePlanningCatalogSurfaceV0(value)
   if (normalized.length === 0) {
-    throw new Error('BookManager ChapterSpec catalog surfaces must not normalize to empty text')
+    throw new ChapterSpecV0Error(
+      'INCOMPLETE_CONTEXT_CONTRACT',
+      'BookManager ChapterSpec catalog surfaces must not normalize to empty text',
+    )
   }
   return normalized
+}
+
+function assertChapterSpecCatalogStableId(value: string, label: string): void {
+  if (PlanningCatalogStableIdV0Schema.safeParse(value).success) return
+  const code = new TextEncoder().encode(value).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0
+    ? 'CONTEXT_WORK_LIMIT'
+    : 'INCOMPLETE_CONTEXT_CONTRACT'
+  throw new ChapterSpecV0Error(code, `BookManager ChapterSpec ${label} is not a stable ID`)
 }
 
 function chapterSpecCatalogAliases(canonicalName: string, aliases: readonly string[]): string[] {
@@ -201,6 +224,7 @@ function createChapterSpecRuntimeDependencies(input: {
     detectorVersion: 'v1',
     pinPlanningCatalog: (request) => {
       const entities = activeCodexEntries().map((entry) => {
+        assertChapterSpecCatalogStableId(entry.id, 'entity ID')
         const canonicalName = normalizeChapterSpecCatalogSurface(entry.name)
         return {
           entityId: entry.id,
@@ -213,22 +237,31 @@ function createChapterSpecRuntimeDependencies(input: {
       const synopsis = synopsisStore.read(request.chapterNumber >= 1 ? 'canonical' : 'pre-chapter-one')
       const opening = synopsis.state.openingContract
       const openingContracts = (opening?.definition.promises ?? [])
-        .map((promise) => ({
-          openingContractId: promise.id,
-          revision: chapterSpecRevision({
-            authority: `${authorityPrefix}:opening-contract`,
-            artifactId: promise.id,
-            revision: `architect:${opening!.architectRevision}`,
-            payload: {
-              architectDraftIndex: opening!.architectDraftIndex,
-              architectRevision: opening!.architectRevision,
-              publishedWithSynopsisVersion: opening!.publishedWithSynopsisVersion,
-              promise,
-            },
-          }),
-        }))
-        .sort((left, right) => left.openingContractId.localeCompare(right.openingContractId))
+        .map((promise) => {
+          assertChapterSpecCatalogStableId(promise.id, 'opening contract ID')
+          return {
+            openingContractId: promise.id,
+            revision: chapterSpecRevision({
+              authority: `${authorityPrefix}:opening-contract`,
+              artifactId: promise.id,
+              revision: `architect:${opening!.architectRevision}`,
+              payload: {
+                architectDraftIndex: opening!.architectDraftIndex,
+                architectRevision: opening!.architectRevision,
+                publishedWithSynopsisVersion: opening!.publishedWithSynopsisVersion,
+                promise,
+              },
+            }),
+          }
+        })
+        .sort((left, right) => compareChapterSpecCatalogText(left.openingContractId, right.openingContractId))
       const payload = { entities, openingContracts }
+      if (planningCatalogUtf8BytesV0(payload) > PLANNING_CATALOG_MAX_UTF8_BYTES_V0) {
+        throw new ChapterSpecV0Error(
+          'CONTEXT_WORK_LIMIT',
+          `BookManager ChapterSpec catalog exceeds ${PLANNING_CATALOG_MAX_UTF8_BYTES_V0} aggregate UTF-8 bytes`,
+        )
+      }
       const catalogHash = chapterSpecRuntimeHash(payload)
       return {
         planningCatalogSnapshotId: `planning-catalog:${catalogHash}`,
@@ -259,11 +292,12 @@ function createChapterSpecRuntimeDependencies(input: {
     detectUnboundMentions: ({ candidate, plannerMemoArtifact, planningCatalog }) => {
       const boundEntityIds = new Set(candidate.codexUses.map((use) => use.entityId))
       const mentions: Array<{ mentionId: string; detectedSurfaceHash: Sha256 }> = []
+      const normalizedMemo = normalizePlanningCatalogSurfaceV0(plannerMemoArtifact.memoText)
       for (const entity of planningCatalog.entities) {
         if (boundEntityIds.has(entity.entityId)) continue
         const surface = [entity.canonicalName, ...entity.aliases]
           .filter((value) => value.trim().length >= 2)
-          .find((value) => plannerMemoArtifact.memoText.includes(value))
+          .find((value) => normalizedMemo.includes(value))
         if (surface === undefined) continue
         mentions.push({
           mentionId: `codex:${entity.entityId}`,

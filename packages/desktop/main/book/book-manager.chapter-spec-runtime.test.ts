@@ -217,9 +217,10 @@ describe('BookManager ChapterSpec production composition', () => {
       id: 'codex:character:alou',
       kind: 'character',
       name: '阿萝',
+      aliases: ['A-Luo', 'A Luo'],
       data: { role: 'ally' },
     })
-    const unboundMemoText = `${memoText}\n阿萝在门外等待。`
+    const unboundMemoText = `${memoText}\nＡ　　ＬＵＯ，也就是Ａ－ＬＵＯ，在门外等待。`
     const listSpy = vi.spyOn(current.codexStore, 'list')
     let listCallsAtPlanner = -1
     handlers.set('planner', {
@@ -237,6 +238,85 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
     expect(listCallsAtPlanner).toBeGreaterThan(0)
     expect(listSpy).toHaveBeenCalledTimes(listCallsAtPlanner)
+  })
+
+  it('rejects normalized cross-entity catalog collisions before invoking Planner', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-collision-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Ambiguous ChapterSpec Catalog',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '目录表面必须唯一。',
+    })
+    const current = bookManager.getCurrent()!
+    current.codexStore.create({
+      id: 'codex:character:one',
+      kind: 'character',
+      name: 'Ａ－ＬＵＯ',
+      data: { role: 'ally' },
+    })
+    current.codexStore.create({
+      id: 'codex:character:two',
+      kind: 'character',
+      name: '旁人',
+      aliases: ['a-luo'],
+      data: { role: 'minor' },
+    })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    const invoke = vi.fn()
+    handlers.set('planner', { name: 'planner', invoke })
+
+    current.pipeline.beginChapter(1)
+    let caught: unknown
+    try {
+      await current.pipeline.plan({ chapterNumber: 1 })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'AMBIGUOUS_FACT',
+    })
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('rejects an oversized catalog surface before hashing or prompting', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-limit-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Bounded ChapterSpec Catalog',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '目录必须有工作量上限。',
+    })
+    const current = bookManager.getCurrent()!
+    current.codexStore.create({
+      id: 'codex:character:oversized',
+      kind: 'character',
+      name: '界'.repeat(700_000),
+      data: { role: 'minor' },
+    })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    const invoke = vi.fn()
+    handlers.set('planner', { name: 'planner', invoke })
+
+    current.pipeline.beginChapter(1)
+    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+      code: 'CONTEXT_WORK_LIMIT',
+    })
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('rejects the former hand-authored scalar support IDs in production', async () => {

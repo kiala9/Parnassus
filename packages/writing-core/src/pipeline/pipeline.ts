@@ -7536,13 +7536,28 @@ function pipelineChapterSpecCanonical(input: unknown, label: string): string {
 
 function pipelineChapterSpecParse<T>(
   input: unknown,
-  schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+  schema: { safeParse(value: unknown):
+    | { success: true; data: T }
+    | { success: false; error?: { issues?: readonly unknown[] } } },
   label: string,
 ): T {
   const canonical = pipelineChapterSpecCanonical(input, label);
   const parsed = schema.safeParse(JSON.parse(canonical) as unknown);
   if (!parsed.success) {
-    return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", `${label} violates its strict schema`);
+    const contractCode = parsed.error?.issues
+      ?.map((issue) => {
+        if (issue === null || typeof issue !== "object" || !("params" in issue)) return undefined;
+        const params = issue.params;
+        return params !== null && typeof params === "object" && "contractCode" in params
+          ? params.contractCode
+          : undefined;
+      })
+      .find((code): code is WriterContextErrorCode =>
+        code === "AMBIGUOUS_FACT" || code === "CONTEXT_WORK_LIMIT");
+    return pipelineChapterSpecFail(
+      contractCode ?? "INCOMPLETE_CONTEXT_CONTRACT",
+      `${label} violates its strict schema`,
+    );
   }
   if (pipelineChapterSpecCanonical(parsed.data, `parsed ${label}`) !== canonical) {
     return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", `${label} must not require repair`);
