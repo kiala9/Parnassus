@@ -5980,6 +5980,7 @@ export class Pipeline {
   }
 
   private bumpChapterCycleNonce(): void {
+    this.pendingChapterSpecReceipt = undefined;
     this.chapterCycleNonce += 1;
   }
 
@@ -7670,7 +7671,7 @@ function createPipelineChapterSpecRuntimeOwner(
   dependencies: PipelineChapterSpecRuntimeDependenciesV0,
 ): PipelineChapterSpecRuntimeOwnerV0 {
   const records = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
-  const operationKeys = new Map<string, string>();
+  const operationKeys = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
   return Object.freeze({
     acceptPlannerOutput(input: { readonly candidate: unknown; readonly plannerMemoArtifact: unknown }) {
       if (pipelineChapterSpecIsPlain(input.candidate)) {
@@ -7710,7 +7711,21 @@ function createPipelineChapterSpecRuntimeOwner(
         pipelineChapterSpecFail("STALE_CONTEXT", "Validation support registry hash drifted");
       }
       validatePipelineChapterSpecCandidate(candidate, catalog, registry);
-      const mentionsRaw = dependencies.detectUnboundMentions({ candidate, plannerMemoArtifact: memo, planningCatalog: catalog });
+      const detectorCandidate = pipelineChapterSpecCloneFrozen(candidate, "detector ChapterSpec candidate");
+      const detectorMemo = pipelineChapterSpecCloneFrozen(memo, "detector Planner memo artifact");
+      const detectorCatalog = pipelineChapterSpecCloneFrozen(catalog, "detector planning catalog");
+      const mentionsRaw = dependencies.detectUnboundMentions({
+        candidate: detectorCandidate,
+        plannerMemoArtifact: detectorMemo,
+        planningCatalog: detectorCatalog,
+      });
+      if (
+        pipelineChapterSpecHash(detectorCandidate) !== candidateHash
+        || pipelineChapterSpecHash(detectorMemo) !== pipelineChapterSpecHash(memo)
+        || pipelineChapterSpecHash(detectorCatalog) !== pipelineChapterSpecHash(catalog)
+      ) {
+        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Runtime detector mutated a pinned input");
+      }
       const mentions = pipelineChapterSpecParse(mentionsRaw, { safeParse(value: unknown) {
         if (!Array.isArray(value) || value.length > 10_000) return { success: false as const };
         const parsed: UnboundMentionV0[] = [];
@@ -7739,10 +7754,9 @@ function createPipelineChapterSpecRuntimeOwner(
         "runtime unbound mention report",
       );
       const operationKey = pipelineChapterSpecHash({ candidateHash, memoUtf8Hash: memo.memoUtf8Hash, catalogRevision: catalog.revision, planningInputSnapshot, registryHash: registry.registryHash, reportHash: report.resultHash });
-      const acceptedId = operationKeys.get(operationKey);
-      if (acceptedId !== undefined) {
-        const accepted = records.get(acceptedId);
-        if (accepted === undefined || accepted[pipelineChapterSpecBrand] !== true) {
+      const accepted = operationKeys.get(operationKey);
+      if (accepted !== undefined) {
+        if (accepted[pipelineChapterSpecBrand] !== true) {
           pipelineChapterSpecFail("STALE_CONTEXT", "Runtime ChapterSpec idempotency record is missing");
         }
         return Object.freeze({ status: "IDEMPOTENT" as const, artifact: pipelineChapterSpecCloneFrozen(accepted.artifact, "idempotent ChapterSpec artifact") });
@@ -7795,7 +7809,7 @@ function createPipelineChapterSpecRuntimeOwner(
       }, ChapterSpecArtifactV2Schema, "runtime ChapterSpec artifact");
       const owned = Object.freeze({ artifact: pipelineChapterSpecCloneFrozen(artifact, "owned ChapterSpec artifact"), [pipelineChapterSpecBrand]: true as const });
       records.set(candidate.chapterId, owned);
-      operationKeys.set(operationKey, candidate.chapterId);
+      operationKeys.set(operationKey, owned);
       return Object.freeze({ status: "APPLIED" as const, artifact: pipelineChapterSpecCloneFrozen(artifact, "accepted ChapterSpec artifact") });
     },
   });

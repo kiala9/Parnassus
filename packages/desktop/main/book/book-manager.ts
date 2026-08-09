@@ -23,9 +23,13 @@ import {
   OutlineSnapshotStore,
   Pipeline,
   Router,
+  buildValidationSupportRegistryEnvelopeV0,
+  sha256CanonicalJson,
   type AgentHandler,
   type EnsureLegacyCodexMigrationResult,
   type ExecuteAuthorCodexTransactionResult,
+  type JsonValue,
+  type PipelineChapterSpecRuntimeDependenciesV0,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import {
@@ -33,8 +37,15 @@ import {
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
+  type CodexUseProfile,
+  type CodexKind,
+  type CodexEntry,
+  type RevisionRef,
+  type RuntimeState,
+  type Sha256,
   type SynopsisPhase,
   type SynopsisState,
+  type ValidationSupportRegistryEnvelopeV0,
 } from '@muses/writing-contracts'
 import {
   AuthorCodexBookMismatchError,
@@ -71,6 +82,7 @@ import {
 } from '../pipeline-host'
 import { isFoundationV2Content } from '../../shared/bookbible-draft-content.js'
 import { FOUNDATION_ANCHOR_KEYS } from '../../shared/session'
+import { SynopsisStore } from './synopsis-store'
 
 /** Host readiness while cache-hit ensure has not yet finished. */
 const MIGRATION_PENDING_READINESS: BookGenerationReadiness = {
@@ -81,6 +93,174 @@ const MIGRATION_PENDING_READINESS: BookGenerationReadiness = {
       message: 'Legacy Codex migration ensure is pending',
     },
   ],
+}
+
+const CHAPTER_SPEC_CODEX_PROFILES: Readonly<Record<CodexKind, readonly CodexUseProfile[]>> = {
+  character: ['MENTION', 'PARTICIPATE', 'OPERATE', 'CONSTRAIN', 'FORESHADOW', 'REVEAL'],
+  hook: ['MENTION', 'CONSTRAIN', 'FORESHADOW', 'REVEAL'],
+  secret: ['MENTION', 'CONSTRAIN', 'FORESHADOW', 'REVEAL'],
+  world_rule: ['CONSTRAIN'],
+  cheat: ['MENTION', 'OPERATE', 'CONSTRAIN', 'REVEAL'],
+  glossary: ['MENTION', 'CONSTRAIN'],
+}
+
+function chapterSpecRuntimeHash(value: unknown): Sha256 {
+  return sha256CanonicalJson(
+    JSON.parse(JSON.stringify(value)) as JsonValue,
+  )
+}
+
+function chapterSpecRevision(input: {
+  readonly authority: string
+  readonly artifactId: string
+  readonly revision: string
+  readonly payload: unknown
+}): RevisionRef {
+  return {
+    authority: input.authority,
+    artifactId: input.artifactId,
+    revision: input.revision,
+    contentHash: chapterSpecRuntimeHash(input.payload),
+  }
+}
+
+/**
+ * BookManager-owned ChapterSpec authorities. Every pin is derived from the
+ * retained stores used by this exact Pipeline instance; Planner output supplies
+ * only selectors and candidate data, never hashes, revisions, or authority roots.
+ */
+function createChapterSpecRuntimeDependencies(input: {
+  readonly rootDir: string
+  readonly bookId: string
+  readonly codexStore: CodexStore
+  readonly snapshotStore: FileSystemSnapshotStore
+  readonly initialState: RuntimeState
+}): PipelineChapterSpecRuntimeDependenciesV0 {
+  const authorityPrefix = `book-manager:${input.bookId}:chapter-spec`
+  const synopsisStore = new SynopsisStore(input.rootDir)
+  const issued = new Map<string, {
+    readonly artifactId: string
+    readonly authority: string
+    readonly revisionNumber: number
+  }>()
+  const supportRegistry = buildValidationSupportRegistryEnvelopeV0({
+    registryVersion: 'writer-context-m1-v0',
+    claimSchemas: [{ claimSchemaId: 'claim.scalar', claimSchemaVersion: 0 }],
+    claimMatchers: [{
+      claimSchemaId: 'claim.scalar',
+      claimSchemaVersion: 0,
+      matcherVersion: 'typed-comparator-v0',
+      matcherKinds: ['TYPED_COMPARATOR'],
+    }],
+    expectedStateDeltaSchemas: [{ schemaId: 'state.scalar', schemaVersion: 0 }],
+  })
+
+  function activeCodexEntries(): CodexEntry[] {
+    return input.codexStore.list()
+      .filter((entry) => entry.status === 'active')
+      .sort((left, right) => left.id.localeCompare(right.id))
+  }
+
+  const dependencies: PipelineChapterSpecRuntimeDependenciesV0 = {
+    detectorId: 'book-manager-codex-surface-detector',
+    detectorVersion: 'v1',
+    pinPlanningCatalog: (request) => {
+      const entities = activeCodexEntries().map((entry) => ({
+        entityId: entry.id,
+        supportedProfiles: [...CHAPTER_SPEC_CODEX_PROFILES[entry.kind]],
+      }))
+      const synopsis = synopsisStore.read(request.chapterNumber >= 1 ? 'canonical' : 'pre-chapter-one')
+      const opening = synopsis.state.openingContract
+      const openingContracts = (opening?.definition.promises ?? [])
+        .map((promise) => ({
+          openingContractId: promise.id,
+          revision: chapterSpecRevision({
+            authority: `${authorityPrefix}:opening-contract`,
+            artifactId: promise.id,
+            revision: `architect:${opening!.architectRevision}`,
+            payload: {
+              architectDraftIndex: opening!.architectDraftIndex,
+              architectRevision: opening!.architectRevision,
+              publishedWithSynopsisVersion: opening!.publishedWithSynopsisVersion,
+              promise,
+            },
+          }),
+        }))
+        .sort((left, right) => left.openingContractId.localeCompare(right.openingContractId))
+      const payload = { entities, openingContracts }
+      return {
+        planningCatalogSnapshotId: request.planningCatalogSnapshotId,
+        revision: chapterSpecRevision({
+          authority: `${authorityPrefix}:planning-catalog`,
+          artifactId: `planning-catalog:${input.bookId}`,
+          revision: chapterSpecRuntimeHash(payload),
+          payload,
+        }),
+        ...payload,
+      }
+    },
+    pinPlanningInputSnapshot: (request) => {
+      const latest = input.snapshotStore.list().at(-1)
+      const payload = latest === undefined
+        ? { chapter: 0, truth: input.initialState, codex: activeCodexEntries() }
+        : { chapter: latest.chapter, truth: latest.truth, codex: activeCodexEntries() }
+      const contentHash = chapterSpecRuntimeHash(payload)
+      return {
+        authority: `${authorityPrefix}:planning-input`,
+        artifactId: `planning-input:${input.bookId}`,
+        revision: `chapter:${latest?.chapter ?? 0}:${contentHash}`,
+        contentHash,
+      }
+    },
+    pinValidationSupportRegistry: () =>
+      structuredClone(supportRegistry) as ValidationSupportRegistryEnvelopeV0,
+    detectUnboundMentions: ({ candidate, plannerMemoArtifact }) => {
+      const boundEntityIds = new Set(candidate.codexUses.map((use) => use.entityId))
+      const mentions: Array<{ mentionId: string; detectedSurfaceHash: Sha256 }> = []
+      for (const entry of activeCodexEntries()) {
+        if (boundEntityIds.has(entry.id)) continue
+        const surface = [entry.name, ...entry.aliases]
+          .filter((value) => value.trim().length >= 2)
+          .find((value) => plannerMemoArtifact.memoText.includes(value))
+        if (surface === undefined) continue
+        mentions.push({
+          mentionId: `codex:${entry.id}`,
+          detectedSurfaceHash: chapterSpecRuntimeHash({
+            entityId: entry.id,
+            surface,
+            memoUtf8Hash: plannerMemoArtifact.memoUtf8Hash,
+          }),
+        })
+      }
+      return mentions
+    },
+    issueRevision: (request) => {
+      const current = issued.get(request.chapterId)
+      const expected = request.expectedHeadRevision
+      if (
+        (current === undefined && expected !== null)
+        || (current !== undefined && (
+          expected === null
+          || expected.authority !== current.authority
+          || expected.artifactId !== current.artifactId
+          || expected.revision !== `r${current.revisionNumber}`
+        ))
+      ) {
+        throw new Error(`BookManager ChapterSpec OCC conflict for ${request.chapterId}`)
+      }
+      const authority = `${authorityPrefix}:revision`
+      const artifactId = current?.artifactId ?? `chapter-spec:${input.bookId}:${request.chapterId}`
+      const revisionNumber = (current?.revisionNumber ?? 0) + 1
+      issued.set(request.chapterId, { artifactId, authority, revisionNumber })
+      return {
+        runtimeArtifactId: artifactId,
+        runtimeStampedAt: new Date().toISOString(),
+        authority,
+        revision: `r${revisionNumber}`,
+      }
+    },
+  }
+  return Object.freeze(dependencies)
 }
 
 export type BookCreateInput = IpcRequest['book:create']
@@ -841,6 +1021,13 @@ class DefaultBookManager implements BookManager {
         generationReadinessGuard: () => {
           PipelineHost.get().assertBookGenerationReady(metadata.bookId)
         },
+        chapterSpecRuntimeDependencies: createChapterSpecRuntimeDependencies({
+          rootDir,
+          bookId: metadata.bookId,
+          codexStore,
+          snapshotStore,
+          initialState: effective,
+        }),
         initialState: effective,
         initialChapter: chapter,
       })

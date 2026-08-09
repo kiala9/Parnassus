@@ -275,6 +275,32 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     await expectCode(() => accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) })), "STALE_CONTEXT");
   });
 
+  it("gives the detector deep-frozen fresh clones so callback mutation cannot drift the artifact", async () => {
+    const source = candidate();
+    const mentions = vi.fn((input: Parameters<PipelineChapterSpecRuntimeDependenciesV0["detectUnboundMentions"]>[0]) => {
+      expect(input.candidate).not.toBe(source);
+      expect(Object.isFrozen(input.candidate)).toBe(true);
+      expect(Object.isFrozen(input.candidate.beats)).toBe(true);
+      expect(Object.isFrozen(input.candidate.beats[0]!.dependency)).toBe(true);
+      expect(Object.isFrozen(input.plannerMemoArtifact)).toBe(true);
+      expect(Object.isFrozen(input.planningCatalog.entities)).toBe(true);
+      expect(() => {
+        (input.candidate as { objective: string }).objective = "mutated";
+      }).toThrow();
+      expect(() => {
+        (input.candidate.beats as ChapterSpecCandidateV0["beats"]).push(clone(input.candidate.beats[0]!));
+      }).toThrow();
+      expect(() => {
+        Object.defineProperty(input.planningCatalog, "entities", { value: [] });
+      }).toThrow();
+      return [];
+    });
+
+    const receipt = await accept(source, dependencies({ mentions }));
+    expect(receipt!.revision.contentHash).toBe(acceptedContentHash(source));
+    expect(source.objective).toBe("Establish the irreversible choice");
+  });
+
   it("rejects graph, reverse/duplicate edges, delta coverage and focalization failures", async () => {
     const unknown = candidate();
     unknown.beats[0]!.dependency.codexUseIds = ["missing"];
@@ -361,7 +387,8 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
 
   it("performs exact OCC, idempotent retry, stale-revision rejection and fresh reads", async () => {
     const source = candidate();
-    const outputs = [source, clone(source), { ...clone(source), objective: "Changed objective" }];
+    const changed = { ...clone(source), objective: "Changed objective" };
+    const outputs = [source, clone(source), changed, clone(source)];
     let cursor = 0;
     const store = emptyCodexStore();
     disposals.push(() => store.dispose());
@@ -392,6 +419,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     const first = pipeline.pendingChapterSpecReceiptView()!;
     pipeline.rejectPlanMemo("retry");
     pipeline.reset();
+    expect(pipeline.pendingChapterSpecReceiptView()).toBeUndefined();
     pipeline.beginChapter(1);
     await pipeline.plan({});
     expect(pipeline.pendingChapterSpecReceiptView()).toMatchObject({
@@ -407,6 +435,17 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     await pipeline.plan({});
     expect(pipeline.pendingChapterSpecReceiptView()!.revision.revision).toBe("r2");
     expect(issue.mock.calls[1]![0].expectedHeadRevision).toEqual(first.revision);
+
+    pipeline.rejectPlanMemo("replay original operation");
+    pipeline.reset();
+    pipeline.beginChapter(1);
+    await pipeline.plan({});
+    expect(pipeline.pendingChapterSpecReceiptView()).toMatchObject({
+      status: "IDEMPOTENT",
+      artifactId: first.artifactId,
+      revision: first.revision,
+    });
+    expect(issue).toHaveBeenCalledTimes(2);
   });
 
   it("does not let fake constructor authorities expose an artifact, repository, owner, or brand", async () => {

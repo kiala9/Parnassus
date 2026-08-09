@@ -72,6 +72,13 @@ interface MockPipelineOptions {
   initialChapter?: number
   bookTransactionContext?: MockBookTransactionContext
   generationReadinessGuard?: () => void
+  chapterSpecRuntimeDependencies?: {
+    readonly pinPlanningCatalog: (request: Record<string, unknown>) => unknown
+    readonly pinPlanningInputSnapshot: (request: Record<string, unknown>) => unknown
+    readonly pinValidationSupportRegistry: (request: Record<string, unknown>) => unknown
+    readonly detectUnboundMentions: (input: Record<string, unknown>) => readonly unknown[]
+    readonly issueRevision: (request: Record<string, unknown>) => unknown
+  }
 }
 
 interface MockHostReadiness {
@@ -842,8 +849,18 @@ vi.mock('@muses/writing-core', () => {
     }
   }
 
+  const testHash = `sha256:${'a'.repeat(64)}`
+  function sha256CanonicalJson(): string {
+    return testHash
+  }
+
+  function buildValidationSupportRegistryEnvelopeV0(payload: unknown) {
+    return { registryHash: testHash, payload }
+  }
+
   return {
     AgentRegistry,
+    buildValidationSupportRegistryEnvelopeV0,
     BookTransactionCoordinator,
     BookTransactionManifestStore,
     ChapterContentVersionStore,
@@ -864,6 +881,7 @@ vi.mock('@muses/writing-core', () => {
     PiAiAgentRuntime,
     Pipeline,
     Router,
+    sha256CanonicalJson,
   }
 })
 
@@ -3672,6 +3690,13 @@ describe('bookManager', () => {
       expect(ensure.state).toBe(testState.lastHydratedTruth)
       expect(pipe.options.initialState).toBe(testState.lastHydratedTruth)
       expect(ensure.state).toBe(pipe.options.initialState)
+      expect(pipe.options.chapterSpecRuntimeDependencies).toEqual(expect.objectContaining({
+        pinPlanningCatalog: expect.any(Function),
+        pinPlanningInputSnapshot: expect.any(Function),
+        pinValidationSupportRegistry: expect.any(Function),
+        detectUnboundMentions: expect.any(Function),
+        issueRevision: expect.any(Function),
+      }))
       expect(typeof pipe.options.generationReadinessGuard).toBe('function')
       expect(() => pipe.options.generationReadinessGuard!()).not.toThrow()
       expect(testState.assertBookGenerationReady).toHaveBeenCalledWith('book-cold')
