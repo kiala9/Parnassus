@@ -127,7 +127,8 @@ interface DependencyOverrides {
   readonly catalog?: () => PlanningCatalogSnapshotV0;
   readonly mentions?: PipelineChapterSpecRuntimeDependenciesV0["detectUnboundMentions"];
   readonly registry?: PipelineChapterSpecRuntimeDependenciesV0["pinValidationSupportRegistry"];
-  readonly issue?: PipelineChapterSpecRuntimeDependenciesV0["issueRevision"];
+  readonly prepare?: PipelineChapterSpecRuntimeDependenciesV0["prepareRevision"];
+  readonly commit?: PipelineChapterSpecRuntimeDependenciesV0["commitRevision"];
   readonly planningInput?: PipelineChapterSpecRuntimeDependenciesV0["pinPlanningInputSnapshot"];
 }
 
@@ -146,12 +147,14 @@ function dependencies(overrides: DependencyOverrides = {}): PipelineChapterSpecR
     pinPlanningInputSnapshot: overrides.planningInput ?? (() => revision("planning-input-1")),
     pinValidationSupportRegistry: overrides.registry ?? (() => support),
     detectUnboundMentions: overrides.mentions ?? (() => []),
-    issueRevision: overrides.issue ?? ((request) => ({
+    prepareRevision: overrides.prepare ?? ((request) => ({
+      commitToken: `commit-${revisionNumber + 1}`,
       runtimeArtifactId: request.chapterId,
       runtimeStampedAt: "2026-08-09T00:00:00.000Z",
       authority: "runtime",
-      revision: `r${++revisionNumber}`,
+      revision: `r${revisionNumber + 1}`,
     })),
+    commitRevision: overrides.commit ?? (() => { revisionNumber += 1; }),
   };
 }
 
@@ -249,6 +252,66 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     expect(first).not.toBe(second);
     expect(Object.isFrozen(first)).toBe(true);
     expect(Object.isFrozen(first.revision)).toBe(true);
+  });
+
+  it("pins and injects the exact catalog before Planner and consumes that frozen attempt across await", async () => {
+    let liveCatalog = catalog();
+    let plannerInput: Record<string, unknown> | undefined;
+    let fabricateOldCatalog = false;
+    const store = emptyCodexStore();
+    disposals.push(() => store.dispose());
+    const registry = new AgentRegistry();
+    registry.register({
+      name: "planner",
+      invoke: async (input) => {
+        plannerInput = input as Record<string, unknown>;
+        if (fabricateOldCatalog) {
+          const fabricated = candidate();
+          fabricated.planningCatalogSnapshotId = "catalog-1";
+          return { chapterSpecCandidate: fabricated, plannerMemoArtifact: memo(fabricated) };
+        }
+        liveCatalog = {
+          ...catalog(),
+          planningCatalogSnapshotId: "catalog-2",
+          revision: revision("catalog-2"),
+          entities: [{ entityId: "entity-later", supportedProfiles: ["MENTION"] }],
+        };
+        await Promise.resolve();
+        const source = candidate();
+        source.planningCatalogSnapshotId = String(plannerInput.planningCatalogSnapshotId);
+        return { chapterSpecCandidate: source, plannerMemoArtifact: memo(source) };
+      },
+    });
+    const pipeline = new Pipeline({
+      bus: new EventBus(),
+      router: new Router({ defaults: { provider: "mock", model: "mock", temperature: 0.7 }, routes: [] }),
+      snapshotStore: new InMemorySnapshotStore(),
+      registry,
+      runtime: new MockAgentRuntime(),
+      bookId: "book-1",
+      codexStore: store.store,
+      chapterSpecRuntimeDependencies: dependencies({ catalog: () => clone(liveCatalog) }),
+    });
+
+    pipeline.beginChapter(1);
+    await pipeline.plan({ chapterNumber: 1, codexConstraints: "retain prior constraint" });
+    expect(plannerInput).toMatchObject({
+      planningCatalogSnapshotId: "catalog-1",
+      planningCatalogView: {
+        planningCatalogSnapshotId: "catalog-1",
+        entities: catalog().entities,
+        openingContractIds: ["opening-1"],
+      },
+    });
+    expect(plannerInput!.codexConstraints).toContain('"planningCatalogSnapshotId":"catalog-1"');
+    expect(Object.isFrozen(plannerInput!.planningCatalogView)).toBe(true);
+    expect(pipeline.pendingChapterSpecReceiptView()?.status).toBe("APPLIED");
+
+    pipeline.rejectPlanMemo("fabricated catalog echo");
+    pipeline.reset();
+    fabricateOldCatalog = true;
+    pipeline.beginChapter(1);
+    await expectCode(() => pipeline.plan({ chapterNumber: 1 }), "STALE_CONTEXT");
   });
 
   it("fails closed when strict Planner output reaches Pipeline without trusted dependencies", async () => {
@@ -351,6 +414,33 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     await expectCode(() => accept(opening), "UNRESOLVED_REF");
   });
 
+  it("does not advance revision issuance when an unknown opening ref fails, so corrected retry is r1", async () => {
+    const invalid = candidate();
+    invalid.openingContractId = "opening-missing";
+    const valid = candidate();
+    let committedRevision = 0;
+    const prepare = vi.fn((request) => ({
+      commitToken: `commit-${committedRevision + 1}`,
+      runtimeArtifactId: request.chapterId,
+      runtimeStampedAt: "2026-08-09T00:00:00.000Z",
+      authority: "runtime",
+      revision: `r${committedRevision + 1}`,
+    }));
+    const commit = vi.fn(() => { committedRevision += 1; });
+    const deps = dependencies({ prepare, commit });
+    const invalidPipeline = makePipeline(invalid, memo(invalid), deps);
+
+    await expectCode(() => invalidPipeline.plan({ chapterNumber: 1 }), "UNRESOLVED_REF");
+    expect(prepare).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+
+    const correctedPipeline = makePipeline(valid, memo(valid), deps);
+    await correctedPipeline.plan({ chapterNumber: 1 });
+    expect(correctedPipeline.pendingChapterSpecReceiptView()!.revision.revision).toBe("r1");
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects schema repair, accessors and over-wide collections", async () => {
     const extra = { ...candidate(), legacyEdge: true } as ChapterSpecCandidateV0;
     await expectCode(() => accept(extra), "INCOMPLETE_CONTEXT_CONTRACT");
@@ -365,24 +455,25 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
   });
 
   it("binds exact rematerialization content while excluding opaque revision issuance from contentHash", async () => {
-    const first = await accept(candidate(), dependencies({ issue: (request) => ({ runtimeArtifactId: request.chapterId, runtimeStampedAt: "2026-08-09T00:00:00.000Z", authority: "runtime", revision: "r1" }) }));
-    const second = await accept(candidate(), dependencies({ issue: (request) => ({ runtimeArtifactId: request.chapterId, runtimeStampedAt: "2026-08-09T00:00:00.000Z", authority: "runtime", revision: "r2" }) }));
+    const first = await accept(candidate(), dependencies({ prepare: (request) => ({ commitToken: "commit-1", runtimeArtifactId: request.chapterId, runtimeStampedAt: "2026-08-09T00:00:00.000Z", authority: "runtime", revision: "r1" }) }));
+    const second = await accept(candidate(), dependencies({ prepare: (request) => ({ commitToken: "commit-2", runtimeArtifactId: request.chapterId, runtimeStampedAt: "2026-08-09T00:00:00.000Z", authority: "runtime", revision: "r2" }) }));
     expect(first!.revision.revision).not.toBe(second!.revision.revision);
     expect(first!.revision.contentHash).toBe(second!.revision.contentHash);
   });
 
   it("keeps authority roots out of the per-plan operation and accepts only runtime-issued identity", async () => {
-    const issue = vi.fn((request) => ({
+    const prepare = vi.fn((request) => ({
+      commitToken: "foreign-commit",
       runtimeArtifactId: "foreign-artifact",
       runtimeStampedAt: "2026-08-09T00:00:00.000Z",
       authority: "runtime",
       revision: request.expectedHeadRevision === null ? "r1" : "r2",
     }));
-    const artifact = await accept(candidate(), dependencies({ issue }));
+    const artifact = await accept(candidate(), dependencies({ prepare }));
     expect(artifact!.artifactId).toBe("foreign-artifact");
-    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ expectedHeadRevision: null }));
-    expect(issue.mock.calls[0]![0]).not.toHaveProperty("materializationAuthority");
-    expect(issue.mock.calls[0]![0]).not.toHaveProperty("unboundMentionReport");
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ expectedHeadRevision: null }));
+    expect(prepare.mock.calls[0]![0]).not.toHaveProperty("materializationAuthority");
+    expect(prepare.mock.calls[0]![0]).not.toHaveProperty("unboundMentionReport");
   });
 
   it("performs exact OCC, idempotent retry, stale-revision rejection and fresh reads", async () => {
@@ -397,12 +488,15 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       const next = outputs[cursor++]!;
       return { chapterSpecCandidate: next, plannerMemoArtifact: memo(next) };
     } });
-    const issue = vi.fn((request) => ({
+    let committedRevision = 0;
+    const prepare = vi.fn((request) => ({
+      commitToken: `commit-${committedRevision + 1}`,
       runtimeArtifactId: request.chapterId,
       runtimeStampedAt: "2026-08-09T00:00:00.000Z",
       authority: "runtime",
-      revision: request.expectedHeadRevision === null ? "r1" : "r2",
+      revision: `r${committedRevision + 1}`,
     }));
+    const commit = vi.fn(() => { committedRevision += 1; });
     const pipeline = new Pipeline({
       bus: new EventBus(),
       router: new Router({ defaults: { provider: "mock", model: "mock", temperature: 0.7 }, routes: [] }),
@@ -411,7 +505,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       runtime: new MockAgentRuntime(),
       bookId: "book-1",
       codexStore: store.store,
-      chapterSpecRuntimeDependencies: dependencies({ issue }),
+      chapterSpecRuntimeDependencies: dependencies({ prepare, commit }),
     });
 
     pipeline.beginChapter(1);
@@ -427,14 +521,14 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       artifactId: first.artifactId,
       revision: first.revision,
     });
-    expect(issue).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(1);
 
     pipeline.rejectPlanMemo("update");
     pipeline.reset();
     pipeline.beginChapter(1);
     await pipeline.plan({});
     expect(pipeline.pendingChapterSpecReceiptView()!.revision.revision).toBe("r2");
-    expect(issue.mock.calls[1]![0].expectedHeadRevision).toEqual(first.revision);
+    expect(prepare.mock.calls[1]![0].expectedHeadRevision).toEqual(first.revision);
 
     pipeline.rejectPlanMemo("replay original operation");
     pipeline.reset();
@@ -445,7 +539,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       artifactId: first.artifactId,
       revision: first.revision,
     });
-    expect(issue).toHaveBeenCalledTimes(2);
+    expect(prepare).toHaveBeenCalledTimes(2);
   });
 
   it("does not let fake constructor authorities expose an artifact, repository, owner, or brand", async () => {

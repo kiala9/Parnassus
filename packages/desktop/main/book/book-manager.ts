@@ -25,6 +25,7 @@ import {
   Router,
   buildValidationSupportRegistryEnvelopeV0,
   sha256CanonicalJson,
+  surfaceProjectionRegistrySnapshotV0,
   type AgentHandler,
   type EnsureLegacyCodexMigrationResult,
   type ExecuteAuthorCodexTransactionResult,
@@ -142,17 +143,32 @@ function createChapterSpecRuntimeDependencies(input: {
     readonly artifactId: string
     readonly authority: string
     readonly revisionNumber: number
+    readonly contentHash: Sha256
   }>()
+  const prepared = new Map<string, {
+    readonly chapterId: string
+    readonly artifactId: string
+    readonly authority: string
+    readonly revisionNumber: number
+    readonly expectedHeadRevision: RevisionRef | null
+  }>()
+  const executableRegistry = surfaceProjectionRegistrySnapshotV0()
   const supportRegistry = buildValidationSupportRegistryEnvelopeV0({
-    registryVersion: 'writer-context-m1-v0',
-    claimSchemas: [{ claimSchemaId: 'claim.scalar', claimSchemaVersion: 0 }],
-    claimMatchers: [{
-      claimSchemaId: 'claim.scalar',
-      claimSchemaVersion: 0,
-      matcherVersion: 'typed-comparator-v0',
-      matcherKinds: ['TYPED_COMPARATOR'],
-    }],
-    expectedStateDeltaSchemas: [{ schemaId: 'state.scalar', schemaVersion: 0 }],
+    registryVersion: executableRegistry.registryVersion,
+    claimSchemas: executableRegistry.entries.map((entry) => ({
+      claimSchemaId: entry.claimSchemaId,
+      claimSchemaVersion: entry.claimSchemaVersion,
+    })),
+    claimMatchers: executableRegistry.entries.map((entry) => ({
+      claimSchemaId: entry.claimSchemaId,
+      claimSchemaVersion: entry.claimSchemaVersion,
+      matcherVersion: entry.matcherVersion,
+      matcherKinds: [entry.matcherKind],
+    })),
+    expectedStateDeltaSchemas: executableRegistry.entries.map((entry) => ({
+      schemaId: entry.deltaSchemaId,
+      schemaVersion: entry.deltaSchemaVersion,
+    })),
   })
 
   function activeCodexEntries(): CodexEntry[] {
@@ -188,12 +204,13 @@ function createChapterSpecRuntimeDependencies(input: {
         }))
         .sort((left, right) => left.openingContractId.localeCompare(right.openingContractId))
       const payload = { entities, openingContracts }
+      const catalogHash = chapterSpecRuntimeHash(payload)
       return {
-        planningCatalogSnapshotId: request.planningCatalogSnapshotId,
+        planningCatalogSnapshotId: `planning-catalog:${catalogHash}`,
         revision: chapterSpecRevision({
           authority: `${authorityPrefix}:planning-catalog`,
           artifactId: `planning-catalog:${input.bookId}`,
-          revision: chapterSpecRuntimeHash(payload),
+          revision: catalogHash,
           payload,
         }),
         ...payload,
@@ -234,7 +251,7 @@ function createChapterSpecRuntimeDependencies(input: {
       }
       return mentions
     },
-    issueRevision: (request) => {
+    prepareRevision: (request) => {
       const current = issued.get(request.chapterId)
       const expected = request.expectedHeadRevision
       if (
@@ -244,6 +261,7 @@ function createChapterSpecRuntimeDependencies(input: {
           || expected.authority !== current.authority
           || expected.artifactId !== current.artifactId
           || expected.revision !== `r${current.revisionNumber}`
+          || expected.contentHash !== current.contentHash
         ))
       ) {
         throw new Error(`BookManager ChapterSpec OCC conflict for ${request.chapterId}`)
@@ -251,13 +269,63 @@ function createChapterSpecRuntimeDependencies(input: {
       const authority = `${authorityPrefix}:revision`
       const artifactId = current?.artifactId ?? `chapter-spec:${input.bookId}:${request.chapterId}`
       const revisionNumber = (current?.revisionNumber ?? 0) + 1
-      issued.set(request.chapterId, { artifactId, authority, revisionNumber })
+      const commitToken = randomUUID()
+      prepared.set(commitToken, {
+        chapterId: request.chapterId,
+        artifactId,
+        authority,
+        revisionNumber,
+        expectedHeadRevision: structuredClone(expected),
+      })
       return {
+        commitToken,
         runtimeArtifactId: artifactId,
         runtimeStampedAt: new Date().toISOString(),
         authority,
         revision: `r${revisionNumber}`,
       }
+    },
+    commitRevision: (request) => {
+      const pending = prepared.get(request.commitToken)
+      if (pending === undefined) {
+        throw new Error('BookManager ChapterSpec commit token is missing or already consumed')
+      }
+      const current = issued.get(pending.chapterId)
+      const currentRevision = current === undefined
+        ? null
+        : {
+            authority: current.authority,
+            artifactId: current.artifactId,
+            revision: `r${current.revisionNumber}`,
+            contentHash: current.contentHash,
+          }
+      const expected = pending.expectedHeadRevision
+      if (
+        (expected === null && currentRevision !== null)
+        || (expected !== null && (
+          currentRevision === null
+          || currentRevision.authority !== expected.authority
+          || currentRevision.artifactId !== expected.artifactId
+          || currentRevision.revision !== expected.revision
+          || currentRevision.contentHash !== expected.contentHash
+        ))
+        || request.expectedHeadRevision?.authority !== expected?.authority
+        || request.expectedHeadRevision?.artifactId !== expected?.artifactId
+        || request.expectedHeadRevision?.revision !== expected?.revision
+        || request.expectedHeadRevision?.contentHash !== expected?.contentHash
+        || request.committedRevision.authority !== pending.authority
+        || request.committedRevision.artifactId !== pending.artifactId
+        || request.committedRevision.revision !== `r${pending.revisionNumber}`
+      ) {
+        throw new Error(`BookManager ChapterSpec commit conflict for ${pending.chapterId}`)
+      }
+      issued.set(pending.chapterId, {
+        artifactId: pending.artifactId,
+        authority: pending.authority,
+        revisionNumber: pending.revisionNumber,
+        contentHash: request.committedRevision.contentHash,
+      })
+      prepared.delete(request.commitToken)
     },
   }
   return Object.freeze(dependencies)

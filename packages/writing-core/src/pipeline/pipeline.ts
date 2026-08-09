@@ -2200,16 +2200,16 @@ export class Pipeline {
     // throws doesn't leave stale state behind.
     this.pendingPlanMemo = undefined;
     this.pendingChapterSpecReceipt = undefined;
-    const plannerInput = this.enrichPlannerInputWithCodex(input);
+    const { plannerInput, chapterSpecAttempt } = preparePipelineChapterSpecPlannerInvocation(this.#chapterSpecRuntimeOwner, this.enrichPlannerInputWithCodex(input), this.chapter());
     const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
     if (
       typeof result === "object" && result !== null &&
       "chapterSpecCandidate" in result && "plannerMemoArtifact" in result
     ) {
-      if (this.#chapterSpecRuntimeOwner === undefined) {
+      if (chapterSpecAttempt === undefined) {
         throw new Error("Pipeline.plan: strict ChapterSpec output requires trusted runtime dependencies");
       }
-      const accepted = this.#chapterSpecRuntimeOwner.acceptPlannerOutput({
+      const accepted = chapterSpecAttempt.acceptPlannerOutput({
         candidate: (result as { chapterSpecCandidate: unknown }).chapterSpecCandidate,
         plannerMemoArtifact: (result as { plannerMemoArtifact: unknown }).plannerMemoArtifact,
       });
@@ -7391,22 +7391,29 @@ function emptyState(): RuntimeState {
 }
 export interface PipelineChapterSpecRuntimePinRequestV0 {
   readonly bookId: string;
-  readonly chapterId: string;
   readonly chapterNumber: number;
-  readonly planningCatalogSnapshotId: string;
 }
 
 export interface PipelineChapterSpecRuntimeIssuanceRequestV0
 extends PipelineChapterSpecRuntimePinRequestV0 {
+  readonly chapterId: string;
+  readonly planningCatalogSnapshotId: string;
   readonly candidateHash: Sha256;
   readonly expectedHeadRevision: RevisionRef | null;
 }
 
-export interface PipelineChapterSpecRuntimeIssuanceV0 {
+export interface PipelineChapterSpecRuntimePreparedIssuanceV0 {
+  readonly commitToken: string;
   readonly runtimeArtifactId: string;
   readonly runtimeStampedAt: string;
   readonly authority: string;
   readonly revision: string;
+}
+
+export interface PipelineChapterSpecRuntimeCommitRequestV0 {
+  readonly commitToken: string;
+  readonly expectedHeadRevision: RevisionRef | null;
+  readonly committedRevision: RevisionRef;
 }
 
 /** Trusted host-owned sources; no per-plan authority root is accepted. */
@@ -7427,12 +7434,23 @@ export interface PipelineChapterSpecRuntimeDependenciesV0 {
     readonly plannerMemoArtifact: PlannerMemoArtifactV0;
     readonly planningCatalog: PlanningCatalogSnapshotV0;
   }) => readonly UnboundMentionV0[];
-  readonly issueRevision: (
+  readonly prepareRevision: (
     request: PipelineChapterSpecRuntimeIssuanceRequestV0,
-  ) => PipelineChapterSpecRuntimeIssuanceV0;
+  ) => PipelineChapterSpecRuntimePreparedIssuanceV0;
+  readonly commitRevision: (
+    request: PipelineChapterSpecRuntimeCommitRequestV0,
+  ) => void;
 }
 
 interface PipelineChapterSpecRuntimeOwnerV0 {
+  preparePlannerAttempt(input: {
+    readonly chapterNumber: number;
+  }): PipelineChapterSpecRuntimeAttemptV0;
+}
+
+interface PipelineChapterSpecRuntimeAttemptV0 {
+  readonly planningCatalogSnapshotId: string;
+  readonly planningCatalogView: PlanningCatalogSnapshotV0;
   acceptPlannerOutput(input: {
     readonly candidate: unknown;
     readonly plannerMemoArtifact: unknown;
@@ -7666,6 +7684,47 @@ function validatePipelineChapterSpecCandidate(
   }
 }
 
+function preparePipelineChapterSpecPlannerInvocation(
+  owner: PipelineChapterSpecRuntimeOwnerV0 | undefined,
+  enrichedInput: unknown,
+  currentChapter: number,
+): { readonly plannerInput: unknown; readonly chapterSpecAttempt: PipelineChapterSpecRuntimeAttemptV0 | undefined } {
+  const requestedChapter = typeof enrichedInput === "object" && enrichedInput !== null
+    ? (enrichedInput as { readonly chapterNumber?: unknown }).chapterNumber
+    : undefined;
+  const chapterNumber = typeof requestedChapter === "number" && Number.isInteger(requestedChapter) && requestedChapter > 0
+    ? requestedChapter
+    : currentChapter;
+  const chapterSpecAttempt = owner?.preparePlannerAttempt({ chapterNumber });
+  if (chapterSpecAttempt === undefined || typeof enrichedInput !== "object" || enrichedInput === null || Array.isArray(enrichedInput)) {
+    return { plannerInput: enrichedInput, chapterSpecAttempt };
+  }
+  const existingConstraints = typeof (enrichedInput as { readonly codexConstraints?: unknown }).codexConstraints === "string"
+    ? (enrichedInput as { readonly codexConstraints: string }).codexConstraints.trim()
+    : "";
+  const catalogView = {
+    planningCatalogSnapshotId: chapterSpecAttempt.planningCatalogSnapshotId,
+    entities: chapterSpecAttempt.planningCatalogView.entities,
+    openingContractIds: chapterSpecAttempt.planningCatalogView.openingContracts.map((item) => item.openingContractId),
+  };
+  const catalogInstruction = [
+    "## Runtime-pinned ChapterSpec planning catalog",
+    "Echo planningCatalogSnapshotId exactly in CHAPTER_SPEC_CANDIDATE_V0; do not invent or rewrite it.",
+    JSON.stringify(catalogView),
+  ].join("\n");
+  return {
+    chapterSpecAttempt,
+    plannerInput: {
+      ...(enrichedInput as Record<string, unknown>),
+      planningCatalogSnapshotId: chapterSpecAttempt.planningCatalogSnapshotId,
+      planningCatalogView: pipelineChapterSpecCloneFrozen(catalogView, "Planner planning catalog view"),
+      codexConstraints: existingConstraints.length === 0
+        ? catalogInstruction
+        : `${existingConstraints}\n\n${catalogInstruction}`,
+    },
+  };
+}
+
 function createPipelineChapterSpecRuntimeOwner(
   bookId: string,
   dependencies: PipelineChapterSpecRuntimeDependenciesV0,
@@ -7673,144 +7732,190 @@ function createPipelineChapterSpecRuntimeOwner(
   const records = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
   const operationKeys = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
   return Object.freeze({
-    acceptPlannerOutput(input: { readonly candidate: unknown; readonly plannerMemoArtifact: unknown }) {
-      if (pipelineChapterSpecIsPlain(input.candidate)) {
-        const rawBeats = (input.candidate as { readonly beats?: unknown }).beats;
-        if (Array.isArray(rawBeats)) {
-          for (const rawBeat of rawBeats) {
-            const edgeIds = (rawBeat as {
-              readonly dependency?: { readonly codexUseIds?: unknown };
-            }).dependency?.codexUseIds;
-            if (Array.isArray(edgeIds) && new Set(edgeIds).size !== edgeIds.length) {
-              pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "Beat Codex edges must be unique");
-            }
-          }
-        }
+    preparePlannerAttempt(input: { readonly chapterNumber: number }) {
+      if (!Number.isInteger(input.chapterNumber) || input.chapterNumber <= 0) {
+        pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "ChapterSpec planning requires a positive chapter number");
       }
-      const candidate = pipelineChapterSpecParse(input.candidate, ChapterSpecCandidateV0Schema, "Planner ChapterSpec candidate");
-      const memo = pipelineChapterSpecParse(input.plannerMemoArtifact, PlannerMemoArtifactV0Schema, "Planner memo artifact");
-      const candidateHash = pipelineChapterSpecHash(candidate);
-      if (
-        memo.candidateHash !== candidateHash ||
-        memo.chapterNumber !== candidate.chapterNumber ||
-        memo.memoUtf8Hash !== sha256Utf8(memo.memoText) ||
-        memo.memoByteLength !== new TextEncoder().encode(memo.memoText).byteLength
-      ) {
-        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Planner memo/candidate pins drifted");
-      }
-      const request = Object.freeze({
-        bookId,
-        chapterId: candidate.chapterId,
-        chapterNumber: candidate.chapterNumber,
-        planningCatalogSnapshotId: candidate.planningCatalogSnapshotId,
-      });
-      const catalog = pipelineChapterSpecParse(dependencies.pinPlanningCatalog(request), PlanningCatalogSnapshotV0Schema, "runtime planning catalog");
-      const planningInputSnapshot = pipelineChapterSpecParse(dependencies.pinPlanningInputSnapshot(request), RevisionRefSchema, "runtime planning input snapshot");
-      const registry = pipelineChapterSpecParse(dependencies.pinValidationSupportRegistry(request), ValidationSupportRegistryEnvelopeV0Schema, "runtime validation support registry");
+      const pinRequest = Object.freeze({ bookId, chapterNumber: input.chapterNumber });
+      const catalog = pipelineChapterSpecCloneFrozen(
+        pipelineChapterSpecParse(
+          dependencies.pinPlanningCatalog(pinRequest),
+          PlanningCatalogSnapshotV0Schema,
+          "runtime planning catalog",
+        ),
+        "pinned runtime planning catalog",
+      );
+      const planningInputSnapshot = pipelineChapterSpecCloneFrozen(
+        pipelineChapterSpecParse(
+          dependencies.pinPlanningInputSnapshot(pinRequest),
+          RevisionRefSchema,
+          "runtime planning input snapshot",
+        ),
+        "pinned runtime planning input snapshot",
+      );
+      const registry = pipelineChapterSpecCloneFrozen(
+        pipelineChapterSpecParse(
+          dependencies.pinValidationSupportRegistry(pinRequest),
+          ValidationSupportRegistryEnvelopeV0Schema,
+          "runtime validation support registry",
+        ),
+        "pinned runtime validation support registry",
+      );
       if (registry.registryHash !== pipelineChapterSpecHash(registry.payload)) {
         pipelineChapterSpecFail("STALE_CONTEXT", "Validation support registry hash drifted");
       }
-      validatePipelineChapterSpecCandidate(candidate, catalog, registry);
-      const detectorCandidate = pipelineChapterSpecCloneFrozen(candidate, "detector ChapterSpec candidate");
-      const detectorMemo = pipelineChapterSpecCloneFrozen(memo, "detector Planner memo artifact");
-      const detectorCatalog = pipelineChapterSpecCloneFrozen(catalog, "detector planning catalog");
-      const mentionsRaw = dependencies.detectUnboundMentions({
-        candidate: detectorCandidate,
-        plannerMemoArtifact: detectorMemo,
-        planningCatalog: detectorCatalog,
-      });
-      if (
-        pipelineChapterSpecHash(detectorCandidate) !== candidateHash
-        || pipelineChapterSpecHash(detectorMemo) !== pipelineChapterSpecHash(memo)
-        || pipelineChapterSpecHash(detectorCatalog) !== pipelineChapterSpecHash(catalog)
-      ) {
-        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Runtime detector mutated a pinned input");
-      }
-      const mentions = pipelineChapterSpecParse(mentionsRaw, { safeParse(value: unknown) {
-        if (!Array.isArray(value) || value.length > 10_000) return { success: false as const };
-        const parsed: UnboundMentionV0[] = [];
-        for (const item of value) {
-          const result = UnboundMentionV0Schema.safeParse(item);
-          if (!result.success) return { success: false as const };
-          parsed.push(result.data);
-        }
-        return { success: true as const, data: parsed };
-      } }, "runtime unbound mention detector output");
-      pipelineChapterSpecUnique(mentions.map((item) => item.mentionId), "INCOMPLETE_CONTEXT_CONTRACT", "unbound mention IDs");
-      if (mentions.length > 0) pipelineChapterSpecFail("UNBOUND_CODEX_MENTION", "Runtime detector found unbound Codex mentions");
-      const reportPayload = {
-        candidateHash,
-        memoUtf8Hash: memo.memoUtf8Hash,
-        memoByteLength: memo.memoByteLength,
-        planningCatalogSnapshotId: candidate.planningCatalogSnapshotId,
-        planningCatalogRevision: catalog.revision,
-        detectorId: dependencies.detectorId,
-        detectorVersion: dependencies.detectorVersion,
-        mentions,
+
+      const attempt: PipelineChapterSpecRuntimeAttemptV0 = {
+        planningCatalogSnapshotId: catalog.planningCatalogSnapshotId,
+        planningCatalogView: pipelineChapterSpecCloneFrozen(catalog, "Planner attempt catalog view"),
+        acceptPlannerOutput(attemptInput: { readonly candidate: unknown; readonly plannerMemoArtifact: unknown }) {
+          if (pipelineChapterSpecIsPlain(attemptInput.candidate)) {
+            const rawBeats = (attemptInput.candidate as { readonly beats?: unknown }).beats;
+            if (Array.isArray(rawBeats)) {
+              for (const rawBeat of rawBeats) {
+                const edgeIds = (rawBeat as {
+                  readonly dependency?: { readonly codexUseIds?: unknown };
+                }).dependency?.codexUseIds;
+                if (Array.isArray(edgeIds) && new Set(edgeIds).size !== edgeIds.length) {
+                  pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "Beat Codex edges must be unique");
+                }
+              }
+            }
+          }
+          const candidate = pipelineChapterSpecParse(attemptInput.candidate, ChapterSpecCandidateV0Schema, "Planner ChapterSpec candidate");
+          const memo = pipelineChapterSpecParse(attemptInput.plannerMemoArtifact, PlannerMemoArtifactV0Schema, "Planner memo artifact");
+          const candidateHash = pipelineChapterSpecHash(candidate);
+          if (
+            memo.candidateHash !== candidateHash ||
+            memo.chapterNumber !== candidate.chapterNumber ||
+            candidate.chapterNumber !== input.chapterNumber ||
+            memo.memoUtf8Hash !== sha256Utf8(memo.memoText) ||
+            memo.memoByteLength !== new TextEncoder().encode(memo.memoText).byteLength
+          ) {
+            pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Planner memo/candidate pins drifted");
+          }
+          validatePipelineChapterSpecCandidate(candidate, catalog, registry);
+          const detectorCandidate = pipelineChapterSpecCloneFrozen(candidate, "detector ChapterSpec candidate");
+          const detectorMemo = pipelineChapterSpecCloneFrozen(memo, "detector Planner memo artifact");
+          const detectorCatalog = pipelineChapterSpecCloneFrozen(catalog, "detector planning catalog");
+          const mentionsRaw = dependencies.detectUnboundMentions({
+            candidate: detectorCandidate,
+            plannerMemoArtifact: detectorMemo,
+            planningCatalog: detectorCatalog,
+          });
+          if (
+            pipelineChapterSpecHash(detectorCandidate) !== candidateHash
+            || pipelineChapterSpecHash(detectorMemo) !== pipelineChapterSpecHash(memo)
+            || pipelineChapterSpecHash(detectorCatalog) !== pipelineChapterSpecHash(catalog)
+          ) {
+            pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Runtime detector mutated a pinned input");
+          }
+          const mentions = pipelineChapterSpecParse(mentionsRaw, { safeParse(value: unknown) {
+            if (!Array.isArray(value) || value.length > 10_000) return { success: false as const };
+            const parsed: UnboundMentionV0[] = [];
+            for (const item of value) {
+              const result = UnboundMentionV0Schema.safeParse(item);
+              if (!result.success) return { success: false as const };
+              parsed.push(result.data);
+            }
+            return { success: true as const, data: parsed };
+          } }, "runtime unbound mention detector output");
+          pipelineChapterSpecUnique(mentions.map((item) => item.mentionId), "INCOMPLETE_CONTEXT_CONTRACT", "unbound mention IDs");
+          if (mentions.length > 0) pipelineChapterSpecFail("UNBOUND_CODEX_MENTION", "Runtime detector found unbound Codex mentions");
+          const reportPayload = {
+            candidateHash,
+            memoUtf8Hash: memo.memoUtf8Hash,
+            memoByteLength: memo.memoByteLength,
+            planningCatalogSnapshotId: catalog.planningCatalogSnapshotId,
+            planningCatalogRevision: catalog.revision,
+            detectorId: dependencies.detectorId,
+            detectorVersion: dependencies.detectorVersion,
+            mentions,
+          };
+          const report = pipelineChapterSpecParse(
+            { ...reportPayload, resultHash: pipelineChapterSpecHash(reportPayload) },
+            UnboundMentionReportV0Schema,
+            "runtime unbound mention report",
+          );
+          const operationKey = pipelineChapterSpecHash({ candidateHash, memoUtf8Hash: memo.memoUtf8Hash, catalogRevision: catalog.revision, planningInputSnapshot, registryHash: registry.registryHash, reportHash: report.resultHash });
+          const accepted = operationKeys.get(operationKey);
+          if (accepted !== undefined) {
+            if (accepted[pipelineChapterSpecBrand] !== true) {
+              pipelineChapterSpecFail("STALE_CONTEXT", "Runtime ChapterSpec idempotency record is missing");
+            }
+            return Object.freeze({ status: "IDEMPOTENT" as const, artifact: pipelineChapterSpecCloneFrozen(accepted.artifact, "idempotent ChapterSpec artifact") });
+          }
+          const requiredUses = new Set(candidate.beats.filter((beat) => beat.required).flatMap((beat) => beat.dependency.codexUseIds));
+          const openingContractRef = candidate.openingContractId === undefined
+            ? undefined
+            : catalog.openingContracts.find((item) => item.openingContractId === candidate.openingContractId)?.revision;
+          if (candidate.openingContractId !== undefined && openingContractRef === undefined) {
+            pipelineChapterSpecFail("UNRESOLVED_REF", "Unknown opening contract ID");
+          }
+          const spec = {
+            schemaVersion: 2 as const,
+            chapterId: candidate.chapterId,
+            chapterNumber: candidate.chapterNumber,
+            planningCatalogSnapshotId: catalog.planningCatalogSnapshotId,
+            objective: candidate.objective,
+            narrativeFunctions: candidate.narrativeFunctions,
+            riskFlags: candidate.riskFlags,
+            beats: candidate.beats,
+            codexUses: candidate.codexUses.map((use) => ({ ...use, required: use.required || requiredUses.has(use.useId) })),
+            focalization: candidate.focalization,
+            length: candidate.length,
+            ...(openingContractRef === undefined ? {} : { openingContractRef }),
+            expectedStateDeltas: candidate.expectedStateDeltas,
+          };
+          const current = records.get(candidate.chapterId);
+          const expectedHeadRevision = current?.artifact.revision ?? null;
+          const issuanceRequest = Object.freeze({
+            bookId,
+            chapterId: candidate.chapterId,
+            chapterNumber: candidate.chapterNumber,
+            planningCatalogSnapshotId: catalog.planningCatalogSnapshotId,
+            candidateHash,
+            expectedHeadRevision,
+          });
+          const issuance = dependencies.prepareRevision(issuanceRequest);
+          pipelineChapterSpecCanonical(issuance, "prepared ChapterSpec revision");
+          if (typeof issuance.commitToken !== "string" || issuance.commitToken.length === 0) {
+            pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Prepared ChapterSpec revision requires an opaque commit token");
+          }
+          const authority = pipelineChapterSpecParse({
+            planningCatalog: catalog,
+            planningInputSnapshot,
+            validationSupportRegistry: registry,
+            runtimeArtifactId: issuance.runtimeArtifactId,
+            runtimeStampedAt: issuance.runtimeStampedAt,
+            revisionIssuance: { authority: issuance.authority, artifactId: issuance.runtimeArtifactId, revision: issuance.revision },
+          }, ChapterSpecMaterializationAuthorityV0Schema, "runtime ChapterSpec authority");
+          if (current !== undefined) {
+            if (current.artifact.revision.authority !== issuance.authority || current.artifact.artifactId !== issuance.runtimeArtifactId) {
+              pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "Runtime issuance crossed artifact authority");
+            }
+            if (current.artifact.revision.revision === issuance.revision) {
+              pipelineChapterSpecFail("STALE_CONTEXT", "Changed ChapterSpec cannot reuse the current revision");
+            }
+          }
+          const artifactBase = { artifactId: authority.runtimeArtifactId, spec, planningInputSnapshot, runtimeStampedAt: authority.runtimeStampedAt };
+          const artifact = pipelineChapterSpecParse({
+            ...artifactBase,
+            revision: { authority: issuance.authority, artifactId: authority.runtimeArtifactId, revision: issuance.revision, contentHash: pipelineChapterSpecHash(artifactBase) },
+          }, ChapterSpecArtifactV2Schema, "runtime ChapterSpec artifact");
+          const owned = Object.freeze({ artifact: pipelineChapterSpecCloneFrozen(artifact, "owned ChapterSpec artifact"), [pipelineChapterSpecBrand]: true as const });
+          const acceptedResult = Object.freeze({ status: "APPLIED" as const, artifact: pipelineChapterSpecCloneFrozen(artifact, "accepted ChapterSpec artifact") });
+          dependencies.commitRevision(Object.freeze({
+            commitToken: issuance.commitToken,
+            expectedHeadRevision,
+            committedRevision: pipelineChapterSpecCloneFrozen(artifact.revision, "committed ChapterSpec revision"),
+          }));
+          records.set(candidate.chapterId, owned);
+          operationKeys.set(operationKey, owned);
+          return acceptedResult;
+        },
       };
-      const report = pipelineChapterSpecParse(
-        { ...reportPayload, resultHash: pipelineChapterSpecHash(reportPayload) },
-        UnboundMentionReportV0Schema,
-        "runtime unbound mention report",
-      );
-      const operationKey = pipelineChapterSpecHash({ candidateHash, memoUtf8Hash: memo.memoUtf8Hash, catalogRevision: catalog.revision, planningInputSnapshot, registryHash: registry.registryHash, reportHash: report.resultHash });
-      const accepted = operationKeys.get(operationKey);
-      if (accepted !== undefined) {
-        if (accepted[pipelineChapterSpecBrand] !== true) {
-          pipelineChapterSpecFail("STALE_CONTEXT", "Runtime ChapterSpec idempotency record is missing");
-        }
-        return Object.freeze({ status: "IDEMPOTENT" as const, artifact: pipelineChapterSpecCloneFrozen(accepted.artifact, "idempotent ChapterSpec artifact") });
-      }
-      const current = records.get(candidate.chapterId);
-      const expectedHeadRevision = current?.artifact.revision ?? null;
-      const issuance = dependencies.issueRevision(Object.freeze({ ...request, candidateHash, expectedHeadRevision }));
-      const authority = pipelineChapterSpecParse({
-        planningCatalog: catalog,
-        planningInputSnapshot,
-        validationSupportRegistry: registry,
-        runtimeArtifactId: issuance.runtimeArtifactId,
-        runtimeStampedAt: issuance.runtimeStampedAt,
-        revisionIssuance: { authority: issuance.authority, artifactId: issuance.runtimeArtifactId, revision: issuance.revision },
-      }, ChapterSpecMaterializationAuthorityV0Schema, "runtime ChapterSpec authority");
-      if (current !== undefined) {
-        if (current.artifact.revision.authority !== issuance.authority || current.artifact.artifactId !== issuance.runtimeArtifactId) {
-          pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "Runtime issuance crossed artifact authority");
-        }
-        if (current.artifact.revision.revision === issuance.revision) {
-          pipelineChapterSpecFail("STALE_CONTEXT", "Changed ChapterSpec cannot reuse the current revision");
-        }
-      }
-      const requiredUses = new Set(candidate.beats.filter((beat) => beat.required).flatMap((beat) => beat.dependency.codexUseIds));
-      const openingContractRef = candidate.openingContractId === undefined
-        ? undefined
-        : catalog.openingContracts.find((item) => item.openingContractId === candidate.openingContractId)?.revision;
-      if (candidate.openingContractId !== undefined && openingContractRef === undefined) {
-        pipelineChapterSpecFail("UNRESOLVED_REF", "Unknown opening contract ID");
-      }
-      const spec = {
-        schemaVersion: 2 as const,
-        chapterId: candidate.chapterId,
-        chapterNumber: candidate.chapterNumber,
-        planningCatalogSnapshotId: candidate.planningCatalogSnapshotId,
-        objective: candidate.objective,
-        narrativeFunctions: candidate.narrativeFunctions,
-        riskFlags: candidate.riskFlags,
-        beats: candidate.beats,
-        codexUses: candidate.codexUses.map((use) => ({ ...use, required: use.required || requiredUses.has(use.useId) })),
-        focalization: candidate.focalization,
-        length: candidate.length,
-        ...(openingContractRef === undefined ? {} : { openingContractRef }),
-        expectedStateDeltas: candidate.expectedStateDeltas,
-      };
-      const artifactBase = { artifactId: authority.runtimeArtifactId, spec, planningInputSnapshot, runtimeStampedAt: authority.runtimeStampedAt };
-      const artifact = pipelineChapterSpecParse({
-        ...artifactBase,
-        revision: { authority: issuance.authority, artifactId: authority.runtimeArtifactId, revision: issuance.revision, contentHash: pipelineChapterSpecHash(artifactBase) },
-      }, ChapterSpecArtifactV2Schema, "runtime ChapterSpec artifact");
-      const owned = Object.freeze({ artifact: pipelineChapterSpecCloneFrozen(artifact, "owned ChapterSpec artifact"), [pipelineChapterSpecBrand]: true as const });
-      records.set(candidate.chapterId, owned);
-      operationKeys.set(operationKey, owned);
-      return Object.freeze({ status: "APPLIED" as const, artifact: pipelineChapterSpecCloneFrozen(artifact, "accepted ChapterSpec artifact") });
+      return Object.freeze(attempt);
     },
   });
 }

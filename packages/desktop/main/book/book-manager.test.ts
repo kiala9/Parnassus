@@ -77,7 +77,8 @@ interface MockPipelineOptions {
     readonly pinPlanningInputSnapshot: (request: Record<string, unknown>) => unknown
     readonly pinValidationSupportRegistry: (request: Record<string, unknown>) => unknown
     readonly detectUnboundMentions: (input: Record<string, unknown>) => readonly unknown[]
-    readonly issueRevision: (request: Record<string, unknown>) => unknown
+    readonly prepareRevision: (request: Record<string, unknown>) => unknown
+    readonly commitRevision: (request: Record<string, unknown>) => void
   }
 }
 
@@ -858,6 +859,20 @@ vi.mock('@muses/writing-core', () => {
     return { registryHash: testHash, payload }
   }
 
+  function surfaceProjectionRegistrySnapshotV0() {
+    return {
+      registryVersion: 'surface-projection-registry-v0',
+      entries: [{
+        claimSchemaId: 'claim.m1.scalar.number',
+        claimSchemaVersion: 0,
+        matcherVersion: 'matcher.m1.scalar.number.v0',
+        matcherKind: 'TYPED_COMPARATOR',
+        deltaSchemaId: 'delta.m1.scalar.number',
+        deltaSchemaVersion: 0,
+      }],
+    }
+  }
+
   return {
     AgentRegistry,
     buildValidationSupportRegistryEnvelopeV0,
@@ -882,6 +897,7 @@ vi.mock('@muses/writing-core', () => {
     Pipeline,
     Router,
     sha256CanonicalJson,
+    surfaceProjectionRegistrySnapshotV0,
   }
 })
 
@@ -3695,7 +3711,8 @@ describe('bookManager', () => {
         pinPlanningInputSnapshot: expect.any(Function),
         pinValidationSupportRegistry: expect.any(Function),
         detectUnboundMentions: expect.any(Function),
-        issueRevision: expect.any(Function),
+        prepareRevision: expect.any(Function),
+        commitRevision: expect.any(Function),
       }))
       expect(typeof pipe.options.generationReadinessGuard).toBe('function')
       expect(() => pipe.options.generationReadinessGuard!()).not.toThrow()
