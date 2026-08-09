@@ -82,6 +82,7 @@ import {
   ChapterSpecCandidateV0Schema,
   ChapterSpecMaterializationAuthorityV0Schema,
   PlannerMemoArtifactV0Schema,
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   PlanningCatalogSnapshotV0Schema,
   RevisionRefSchema,
   Sha256Schema,
@@ -7420,6 +7421,7 @@ export interface PipelineChapterSpecRuntimeCommitRequestV0 {
 export interface PipelineChapterSpecRuntimeDependenciesV0 {
   readonly detectorId: string;
   readonly detectorVersion: string;
+  readonly normalizationPolicyVersion: typeof PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0;
   readonly pinPlanningCatalog: (
     request: PipelineChapterSpecRuntimePinRequestV0,
   ) => PlanningCatalogSnapshotV0;
@@ -7719,6 +7721,7 @@ function preparePipelineChapterSpecPlannerInvocation(
     : "";
   const catalogView = {
     planningCatalogSnapshotId: chapterSpecAttempt.planningCatalogSnapshotId,
+    normalizationPolicyVersion: chapterSpecAttempt.planningCatalogView.normalizationPolicyVersion,
     entities: chapterSpecAttempt.planningCatalogView.entities,
     openingContractIds: chapterSpecAttempt.planningCatalogView.openingContracts.map((item) => item.openingContractId),
   };
@@ -7768,6 +7771,12 @@ function createPipelineChapterSpecRuntimeOwner(
         ),
         "pinned runtime planning input snapshot",
       );
+      if (
+        dependencies.normalizationPolicyVersion !== PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0
+        || catalog.normalizationPolicyVersion !== dependencies.normalizationPolicyVersion
+      ) {
+        pipelineChapterSpecFail("STALE_CONTEXT", "Planning catalog normalization policy drifted");
+      }
       const registry = pipelineChapterSpecCloneFrozen(
         pipelineChapterSpecParse(
           dependencies.pinValidationSupportRegistry(pinRequest),
@@ -7845,6 +7854,7 @@ function createPipelineChapterSpecRuntimeOwner(
             planningCatalogRevision: catalog.revision,
             detectorId: dependencies.detectorId,
             detectorVersion: dependencies.detectorVersion,
+            normalizationPolicyVersion: dependencies.normalizationPolicyVersion,
             mentions,
           };
           const report = pipelineChapterSpecParse(
@@ -7898,6 +7908,7 @@ function createPipelineChapterSpecRuntimeOwner(
             pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Prepared ChapterSpec revision requires an opaque commit token");
           }
           const authority = pipelineChapterSpecParse({
+            normalizationPolicyVersion: dependencies.normalizationPolicyVersion,
             planningCatalog: catalog,
             planningInputSnapshot,
             validationSupportRegistry: registry,

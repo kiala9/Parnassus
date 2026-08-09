@@ -46,6 +46,7 @@ vi.mock('../pipeline-host', () => ({
 }))
 
 import type { ChapterSpecCandidateV0 } from '@muses/writing-contracts'
+import { PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0 } from '@muses/writing-contracts'
 import {
   type AgentHandler,
   type AgentRegistry,
@@ -56,6 +57,7 @@ import {
 import * as bookManagerModule from './book-manager'
 
 const { bookManager } = bookManagerModule
+const require = createRequire(import.meta.url)
 
 const roots: string[] = []
 
@@ -63,6 +65,7 @@ interface PlannerCatalogInput {
   readonly planningCatalogSnapshotId: string
   readonly planningCatalogView: {
     readonly planningCatalogSnapshotId: string
+    readonly normalizationPolicyVersion: string
     readonly entities: ReadonlyArray<{
       readonly entityId: string
       readonly canonicalName: string
@@ -140,6 +143,32 @@ function resolveCatalogEntityId(input: unknown, surface: string): string {
 }
 
 describe('BookManager ChapterSpec production composition', () => {
+  it('pins identical Unicode 15.1 catalog bytes under host Node and shipped Electron 33', () => {
+    const script = [
+      "import { normalizePlanningCatalogSurfaceV0 } from '@muses/writing-contracts'",
+      "const normalized = normalizePlanningCatalogSurfaceV0('\\u{1ccd6}')",
+      "process.stdout.write(JSON.stringify({ hex: Buffer.from(normalized).toString('hex'), electron: process.versions.electron ?? null }))",
+    ].join(';')
+    const options = { cwd: process.cwd(), encoding: 'utf8' as const }
+    const nodeResult = JSON.parse(execFileSync(
+      process.execPath,
+      ['--input-type=module', '-e', script],
+      options,
+    )) as { readonly hex: string; readonly electron: string | null }
+    const electronResult = JSON.parse(execFileSync(
+      require('electron') as string,
+      ['--input-type=module', '-e', script],
+      {
+        ...options,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      },
+    )) as { readonly hex: string; readonly electron: string | null }
+
+    expect(nodeResult).toEqual({ hex: 'f09cb396', electron: null })
+    expect(electronResult.hex).toBe(nodeResult.hex)
+    expect(electronResult.electron).toMatch(/^33\./)
+  })
+
   it('keeps the production authority factory absent from the raw module namespace', () => {
     expect(Object.prototype.hasOwnProperty.call(
       bookManagerModule,
@@ -238,6 +267,54 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
     expect(listCallsAtPlanner).toBeGreaterThan(0)
     expect(listSpy).toHaveBeenCalledTimes(listCallsAtPlanner)
+  })
+
+  it('detects a decomposed Greek combining sequence against the frozen precomposed catalog surface', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-greek-normalization-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Pinned Greek Normalization',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '组合序列必须使用固定的全字符串归一化。',
+    })
+    const current = bookManager.getCurrent()!
+    current.codexStore.create({ id: 'codex:character:lin', kind: 'character', name: '林秋', data: { role: 'protagonist' } })
+    current.codexStore.create({ id: 'codex:character:greek', kind: 'character', name: '\u1f88', data: { role: 'ally' } })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const catalogInput = input as PlannerCatalogInput
+        expect(catalogInput.planningCatalogView.normalizationPolicyVersion)
+          .toBe(PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0)
+        const source = strictCandidate(
+          resolveCatalogEntityId(input, '林秋'),
+          catalogInput.planningCatalogSnapshotId,
+        )
+        const text = '---\nchapter: 1\ngoal: greek\n---\n\u0391\u0313\u0345 arrives.'
+        return {
+          chapterSpecCandidate: source,
+          plannerMemoArtifact: {
+            schemaVersion: 0,
+            parserVersion: 'planner-chapter-spec-v2',
+            chapterNumber: 1,
+            memoText: text,
+            memoUtf8Hash: sha256Utf8(text),
+            memoByteLength: new TextEncoder().encode(text).byteLength,
+            candidateHash: chapterSpecCandidateHashV0(source),
+          },
+        }
+      },
+    })
+    current.pipeline.beginChapter(1)
+    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+      code: 'UNBOUND_CODEX_MENTION',
+    })
   })
 
   it('detects unbound mentions across every forbidden embedded control class', async () => {
@@ -631,3 +708,5 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(kindSnapshotId).not.toBe(snapshotIds[0])
   })
 })
+import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'

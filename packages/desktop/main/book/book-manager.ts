@@ -37,6 +37,7 @@ import {
 import {
   SynopsisStateSchema,
   PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
   PlanningCatalogSurfaceTextV0Schema,
   PlanningCatalogStableIdV0Schema,
@@ -253,7 +254,8 @@ function createChapterSpecRuntimeDependencies(input: {
 
   const dependencies: PipelineChapterSpecRuntimeDependenciesV0 = {
     detectorId: 'book-manager-codex-surface-detector',
-    detectorVersion: 'v1',
+    detectorVersion: 'v2',
+    normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
     pinPlanningCatalog: (request) => {
       const entities = activeCodexEntries().map((entry) => {
         assertChapterSpecCatalogStableId(entry.id, 'entity ID')
@@ -287,7 +289,11 @@ function createChapterSpecRuntimeDependencies(input: {
           }
         })
         .sort((left, right) => compareChapterSpecCatalogText(left.openingContractId, right.openingContractId))
-      const payload = { entities, openingContracts }
+      const payload = {
+        normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+        entities,
+        openingContracts,
+      }
       if (planningCatalogUtf8BytesV0(payload) > PLANNING_CATALOG_MAX_UTF8_BYTES_V0) {
         throw new ChapterSpecV0Error(
           'CONTEXT_WORK_LIMIT',

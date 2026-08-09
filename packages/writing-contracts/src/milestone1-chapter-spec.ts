@@ -1,12 +1,27 @@
 import { z } from "zod";
 import { CodexKindSchema } from "./codex.js";
 import {
-  foldPlanningCatalogCodePointV0,
-  PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0,
-} from "./unicode-case-fold-v0.js";
+  isPlanningCatalogForbiddenCodePointV0,
+  isPlanningCatalogSeparatorCodePointV0,
+  normalizePlanningCatalogSurfaceV0,
+  PlanningCatalogNormalizationLimitV0Error,
+} from "./unicode-normalization-v0.js";
 
 export { PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0 } from "./unicode-case-fold-v0.js";
 export { PLANNING_CATALOG_UNICODE_CASE_FOLD_ENTRY_COUNT_V0 } from "./unicode-case-fold-v0.js";
+export {
+  isPlanningCatalogForbiddenCodePointV0,
+  normalizePlanningCatalogSurfaceV0,
+  PlanningCatalogNormalizationLimitV0Error,
+  PLANNING_CATALOG_NORMALIZATION_MAX_INPUT_CODE_POINTS_V0,
+  PLANNING_CATALOG_NORMALIZATION_MAX_OUTPUT_UTF8_BYTES_V0,
+  PLANNING_CATALOG_NORMALIZATION_MAX_WORK_UNITS_V0,
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+  PLANNING_CATALOG_UNICODE_NFKC_COMPOSITION_COUNT_V0,
+  PLANNING_CATALOG_UNICODE_NFKC_DECOMPOSITION_COUNT_V0,
+  PLANNING_CATALOG_UNICODE_NFKC_VERSION_V0,
+  type PlanningCatalogNormalizationLimitsV0,
+} from "./unicode-normalization-v0.js";
 
 import {
   BeatContractV0Schema,
@@ -30,82 +45,24 @@ export const PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0 = 16_384;
 export const PLANNING_CATALOG_MAX_UTF8_BYTES_V0 = 1_048_576;
 export const PLANNING_CATALOG_ALIASES_MAX_ITEMS_V0 = MAX_COLLECTION_ITEMS;
 export const PLANNING_CATALOG_ALIASES_MAX_RAW_UTF8_BYTES_V0 = PLANNING_CATALOG_MAX_UTF8_BYTES_V0;
-export const PLANNING_CATALOG_NORMALIZATION_MAX_INPUT_CODE_POINTS_V0 = 1_000_000;
-export const PLANNING_CATALOG_NORMALIZATION_MAX_OUTPUT_UTF8_BYTES_V0 = 4_000_000;
 const utf8Encoder = new TextEncoder();
-const ambiguousStableIdCodePoint = /[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}]/u;
-const forbiddenCatalogSurfaceCodePoint = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
-export class PlanningCatalogNormalizationLimitV0Error extends RangeError {
-  readonly code = "CONTEXT_WORK_LIMIT" as const;
+function containsAmbiguousStableIdCodePoint(value: string): boolean {
+  for (const item of value) {
+    const codePoint = item.codePointAt(0)!;
+    if (
+      isPlanningCatalogForbiddenCodePointV0(codePoint)
+      || isPlanningCatalogSeparatorCodePointV0(codePoint)
+    ) return true;
+  }
+  return false;
 }
 
-export interface PlanningCatalogNormalizationLimitsV0 {
-  readonly maxInputCodePoints?: number;
-  readonly maxOutputUtf8Bytes?: number;
-}
-
-export function normalizePlanningCatalogSurfaceV0(
-  value: string,
-  limits: PlanningCatalogNormalizationLimitsV0 = {},
-): string {
-  const maxInputCodePoints = limits.maxInputCodePoints
-    ?? PLANNING_CATALOG_NORMALIZATION_MAX_INPUT_CODE_POINTS_V0;
-  const maxOutputUtf8Bytes = limits.maxOutputUtf8Bytes
-    ?? PLANNING_CATALOG_NORMALIZATION_MAX_OUTPUT_UTF8_BYTES_V0;
-  const foldedParts: string[] = [];
-  let foldedChunk = "";
-  let inputCodePoints = 0;
-  let outputUtf8Bytes = 0;
-  const append = (part: string) => {
-    const codePoint = part.codePointAt(0)!;
-    outputUtf8Bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
-    if (outputUtf8Bytes > maxOutputUtf8Bytes) {
-      throw new PlanningCatalogNormalizationLimitV0Error(
-        `Unicode ${PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0} fold exceeds ${maxOutputUtf8Bytes} output UTF-8 bytes`,
-      );
-    }
-    foldedChunk += part;
-    if (foldedChunk.length >= 4_096) {
-      foldedParts.push(foldedChunk);
-      foldedChunk = "";
-    }
-  };
-  for (const rawCodePoint of value) {
-    inputCodePoints += 1;
-    if (inputCodePoints > maxInputCodePoints) {
-      throw new PlanningCatalogNormalizationLimitV0Error(
-        `Unicode ${PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0} fold exceeds ${maxInputCodePoints} input code points`,
-      );
-    }
-    if (forbiddenCatalogSurfaceCodePoint.test(rawCodePoint)) {
-      continue;
-    }
-    for (const compatibleCodePoint of rawCodePoint.normalize("NFKC")) {
-      if (forbiddenCatalogSurfaceCodePoint.test(compatibleCodePoint)) {
-        continue;
-      }
-      const folded = foldPlanningCatalogCodePointV0(compatibleCodePoint.codePointAt(0)!);
-      for (const foldedCodePoint of folded) {
-        if (forbiddenCatalogSurfaceCodePoint.test(foldedCodePoint)) {
-          continue;
-        } else {
-          append(foldedCodePoint);
-        }
-      }
-    }
+function containsForbiddenCatalogSurfaceCodePoint(value: string): boolean {
+  for (const item of value) {
+    if (isPlanningCatalogForbiddenCodePointV0(item.codePointAt(0)!)) return true;
   }
-  if (foldedChunk.length > 0) foldedParts.push(foldedChunk);
-  const normalized = foldedParts.join("")
-    .trim()
-    .replace(/\s+/gu, " ")
-    .normalize("NFKC");
-  if (utf8Encoder.encode(normalized).byteLength > maxOutputUtf8Bytes) {
-    throw new PlanningCatalogNormalizationLimitV0Error(
-      `Normalized Unicode ${PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0} fold exceeds ${maxOutputUtf8Bytes} output UTF-8 bytes`,
-    );
-  }
-  return normalized;
+  return false;
 }
 
 export function planningCatalogRawAliasesLimitV0(
@@ -122,6 +79,7 @@ export function planningCatalogRawAliasesLimitV0(
 }
 
 export function planningCatalogUtf8BytesV0(input: {
+  readonly normalizationPolicyVersion: string;
   readonly entities: ReadonlyArray<{
     readonly entityId: string;
     readonly canonicalName: string;
@@ -137,7 +95,7 @@ export function planningCatalogUtf8BytesV0(input: {
 const StableIdSchema = z
   .string()
   .min(1)
-  .refine((value) => !ambiguousStableIdCodePoint.test(value), {
+  .refine((value) => !containsAmbiguousStableIdCodePoint(value), {
     message: "Stable IDs must not contain control, format, or separator code points",
   })
   .refine((value) => utf8Encoder.encode(value).byteLength <= PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0, {
@@ -153,7 +111,7 @@ const BoundedTextSchema = z.string().min(1).refine(
   },
 );
 export const PlanningCatalogSurfaceTextV0Schema = BoundedTextSchema.refine(
-  (value) => !forbiddenCatalogSurfaceCodePoint.test(value),
+  (value) => !containsForbiddenCatalogSurfaceCodePoint(value),
   { message: "Planning catalog surfaces must not contain invisible or model-framing controls" },
 );
 const BoundedArray = <T extends z.ZodTypeAny>(item: T) =>
@@ -360,6 +318,7 @@ export type PlanningOpeningContractV0 = z.infer<
 export const PlanningCatalogSnapshotV0Schema = z
   .object({
     planningCatalogSnapshotId: StableIdSchema,
+    normalizationPolicyVersion: StableIdSchema,
     revision: RevisionRefSchema,
     entities: BoundedArray(PlanningCatalogEntityV0Schema),
     openingContracts: BoundedArray(PlanningOpeningContractV0Schema),
@@ -397,6 +356,7 @@ export const PlanningCatalogSnapshotV0Schema = z
       }
     }
     if (planningCatalogUtf8BytesV0({
+      normalizationPolicyVersion: catalog.normalizationPolicyVersion,
       entities: catalog.entities,
       openingContracts: catalog.openingContracts,
     }) > PLANNING_CATALOG_MAX_UTF8_BYTES_V0) {
@@ -425,6 +385,7 @@ export type ChapterSpecRevisionIssuanceV0 = z.infer<
 
 export const ChapterSpecMaterializationAuthorityV0Schema = z
   .object({
+    normalizationPolicyVersion: StableIdSchema,
     planningCatalog: PlanningCatalogSnapshotV0Schema,
     planningInputSnapshot: RevisionRefSchema,
     validationSupportRegistry: ValidationSupportRegistryEnvelopeV0Schema,
@@ -454,6 +415,7 @@ export const UnboundMentionReportV0Schema = z
     planningCatalogRevision: RevisionRefSchema,
     detectorId: StableIdSchema,
     detectorVersion: StableIdSchema,
+    normalizationPolicyVersion: StableIdSchema,
     mentions: BoundedArray(UnboundMentionV0Schema),
     resultHash: Sha256Schema,
   })
@@ -487,6 +449,7 @@ export const ChapterSpecRuntimeVerificationRootV0Schema = z
     expectedPlanningCatalogRevision: RevisionRefSchema,
     expectedDetectorId: StableIdSchema,
     expectedDetectorVersion: StableIdSchema,
+    expectedNormalizationPolicyVersion: StableIdSchema,
     expectedHeadRevision: RevisionRefSchema.nullable(),
   })
   .strict();

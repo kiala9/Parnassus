@@ -3,12 +3,13 @@
  * sections). Output mirrors InkOS planner's PLANNER_MEMO_SYSTEM_PROMPT.
  */
 
-import type {
-  AgentName,
-  ChapterSpecCandidateV0,
-  OpeningContractTask,
-  PlanningCatalogEntityV0,
-  PlannerMemoArtifactV0,
+import {
+  isPlanningCatalogForbiddenCodePointV0,
+  type AgentName,
+  type ChapterSpecCandidateV0,
+  type OpeningContractTask,
+  type PlanningCatalogEntityV0,
+  type PlannerMemoArtifactV0,
 } from "@muses/writing-contracts";
 import {
   canonicalJsonStringify,
@@ -22,16 +23,18 @@ import {
   parsePlannerOutputV2,
 } from "./planner-chapter-spec-v2.js";
 
-const modelFramingCodePoint = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
-
 function planningCatalogPromptJson(value: JsonValue): string {
-  return canonicalJsonStringify(value).replace(modelFramingCodePoint, (matched) => {
-    let escaped = "";
-    for (let index = 0; index < matched.length; index += 1) {
-      escaped += `\\u${matched.charCodeAt(index).toString(16).padStart(4, "0")}`;
+  let escaped = "";
+  for (const item of canonicalJsonStringify(value)) {
+    if (!isPlanningCatalogForbiddenCodePointV0(item.codePointAt(0)!)) {
+      escaped += item;
+      continue;
     }
-    return escaped;
-  });
+    for (let index = 0; index < item.length; index += 1) {
+      escaped += `\\u${item.charCodeAt(index).toString(16).padStart(4, "0")}`;
+    }
+  }
+  return escaped;
 }
 
 export interface PlannerInput {
@@ -46,6 +49,7 @@ export interface PlannerInput {
   readonly planningCatalogSnapshotId?: string;
   readonly planningCatalogView?: {
     readonly planningCatalogSnapshotId: string;
+    readonly normalizationPolicyVersion: string;
     readonly entities: readonly PlanningCatalogEntityV0[];
     readonly openingContractIds: readonly string[];
   };
@@ -147,6 +151,7 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
         `## Runtime 固定的 ChapterSpec 实体目录`,
         `候选块的 planningCatalogSnapshotId 必须逐字回显下列 JSON 字符串：`,
         `CATALOG_SNAPSHOT_ID_JSON ${planningCatalogPromptJson(input.planningCatalogView.planningCatalogSnapshotId as JsonValue)}`,
+        `CATALOG_NORMALIZATION_POLICY_JSON ${planningCatalogPromptJson(input.planningCatalogView.normalizationPolicyVersion as JsonValue)}`,
         `只能用下列固定目录把正文名称解析为 entityId；不得自行编造 ID：`,
       );
       for (const entity of input.planningCatalogView.entities) {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   type ChapterSpecCandidateV0,
   type PlannerMemoArtifactV0,
   type PlanningCatalogSnapshotV0,
@@ -115,6 +116,7 @@ function memo(source = candidate(), memoText = "---\nchapter: 1\ngoal: trusted\n
 function catalog(): PlanningCatalogSnapshotV0 {
   return {
     planningCatalogSnapshotId: "catalog-1",
+    normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
     revision: revision("catalog-1"),
     entities: [
       { entityId: "entity-1", canonicalName: "林秋", aliases: ["lin qiu"], kind: "character", supportedProfiles: ["CONSTRAIN", "OPERATE"] },
@@ -143,7 +145,8 @@ function dependencies(overrides: DependencyOverrides = {}): PipelineChapterSpecR
   let revisionNumber = 0;
   return {
     detectorId: "conservative-codex-mention-detector",
-    detectorVersion: "detector-v1",
+    detectorVersion: "detector-v2",
+    normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
     pinPlanningCatalog: overrides.catalog ?? catalog,
     pinPlanningInputSnapshot: overrides.planningInput ?? (() => revision("planning-input-1")),
     pinValidationSupportRegistry: overrides.registry ?? (() => support),
@@ -300,6 +303,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       planningCatalogSnapshotId: "catalog-1",
       planningCatalogView: {
         planningCatalogSnapshotId: "catalog-1",
+        normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
         entities: catalog().entities,
         openingContractIds: ["opening-1"],
       },
@@ -331,6 +335,14 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     fabricatedNewCatalog.planningCatalogSnapshotId = "catalog-2";
     await expectCode(() => accept(fabricatedNewCatalog), "STALE_CONTEXT");
     await expectCode(() => accept(source, dependencies({ catalog: () => ({ ...catalog(), planningCatalogSnapshotId: "catalog-2" }) })), "STALE_CONTEXT");
+    await expectCode(() => accept(source, {
+      ...dependencies(),
+      normalizationPolicyVersion: "unicode-old" as typeof PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+    }), "STALE_CONTEXT");
+    await expectCode(() => accept(source, dependencies({ catalog: () => ({
+      ...catalog(),
+      normalizationPolicyVersion: "unicode-old",
+    }) })), "STALE_CONTEXT");
     await expectCode(() => accept(source, dependencies({ mentions: () => [{ mentionId: "m1", detectedSurfaceHash: HASH_A }] })), "UNBOUND_CODEX_MENTION");
 
     const badRegistry = buildValidationSupportRegistryEnvelopeV0({

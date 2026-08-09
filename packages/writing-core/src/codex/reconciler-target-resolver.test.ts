@@ -86,6 +86,19 @@ describe("normalizeCodexEntityName", () => {
       expect(normalizeCodexEntityName(`Al${control}ice`)).toBe("alice");
     }
   });
+
+  it("normalizes whole Greek combining sequences before the pinned fold", () => {
+    expect(normalizeCodexEntityName("\u1f88")).toBe(
+      normalizeCodexEntityName("\u0391\u0313\u0345"),
+    );
+    expect(normalizeCodexEntityName("\u03b1\u0345\u0301")).toBe(
+      normalizeCodexEntityName("\u03b1\u0301\u0345"),
+    );
+    expect(resolveReconcilerCodexTarget(
+      [char("codex:character:greek", "\u1f88")],
+      { kind: "character", name: "\u0391\u0313\u0345" },
+    )).toEqual({ status: "resolved", entryId: "codex:character:greek" });
+  });
 });
 
 describe("resolveReconcilerCodexTarget", () => {

@@ -10,8 +10,12 @@ import {
   PlannerChapterSpecCandidateEnvelopeV0Schema,
   PlannerMemoArtifactV0Schema,
   PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   PLANNING_CATALOG_UNICODE_CASE_FOLD_ENTRY_COUNT_V0,
   PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0,
+  PLANNING_CATALOG_UNICODE_NFKC_COMPOSITION_COUNT_V0,
+  PLANNING_CATALOG_UNICODE_NFKC_DECOMPOSITION_COUNT_V0,
+  PLANNING_CATALOG_UNICODE_NFKC_VERSION_V0,
   PlanningCatalogNormalizationLimitV0Error,
   PlanningCatalogSnapshotV0Schema,
   UnboundMentionReportV0Schema,
@@ -73,6 +77,7 @@ describe("M1 ChapterSpec contracts", () => {
   it("requires canonical, sorted entity identity surfaces in planning catalogs", () => {
     const valid = {
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "entity-1",
@@ -109,9 +114,19 @@ describe("M1 ChapterSpec contracts", () => {
     expect(normalizePlanningCatalogSurfaceV0("i")).not.toBe(normalizePlanningCatalogSurfaceV0("ı"));
     expect(normalizePlanningCatalogSurfaceV0("ΟΣ")).toBe("οσ");
     expect(normalizePlanningCatalogSurfaceV0("ος")).toBe("οσ");
+    expect(normalizePlanningCatalogSurfaceV0("\u1f88")).toBe(
+      normalizePlanningCatalogSurfaceV0("\u0391\u0313\u0345"),
+    );
+    expect(normalizePlanningCatalogSurfaceV0("\u03b1\u0345\u0301")).toBe(
+      normalizePlanningCatalogSurfaceV0("\u03b1\u0301\u0345"),
+    );
     expect(normalizePlanningCatalogSurfaceV0("Ａ\u200bＬＵＯ")).toBe("aluo");
+    expect(normalizePlanningCatalogSurfaceV0("\u{1ccd6}")).toBe("\u{1ccd6}");
     expect(PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0).toBe("15.1.0");
     expect(PLANNING_CATALOG_UNICODE_CASE_FOLD_ENTRY_COUNT_V0).toBe(1_530);
+    expect(PLANNING_CATALOG_UNICODE_NFKC_VERSION_V0).toBe("15.1.0");
+    expect(PLANNING_CATALOG_UNICODE_NFKC_DECOMPOSITION_COUNT_V0).toBeGreaterThan(5_000);
+    expect(PLANNING_CATALOG_UNICODE_NFKC_COMPOSITION_COUNT_V0).toBeGreaterThan(900);
     for (const control of ["\u0085", "\u0001", "\u0600", "\ud800", "\u2028", "\u202e"]) {
       expect(normalizePlanningCatalogSurfaceV0(`Al${control}ice`)).toBe(
         "alice",
@@ -121,6 +136,7 @@ describe("M1 ChapterSpec contracts", () => {
       .toThrow(PlanningCatalogNormalizationLimitV0Error);
     const ambiguous = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [
         {
@@ -151,6 +167,7 @@ describe("M1 ChapterSpec contracts", () => {
   it("rejects invisible and model-framing code points from names and aliases", () => {
     const base = {
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "entity-1",
@@ -176,6 +193,7 @@ describe("M1 ChapterSpec contracts", () => {
   it("rejects framed-control stable IDs while preserving opaque non-ASCII IDs", () => {
     const base = {
       planningCatalogSnapshotId: "目录:一",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "实体:阿萝",
@@ -208,6 +226,7 @@ describe("M1 ChapterSpec contracts", () => {
     ];
     const base = {
       planningCatalogSnapshotId: "目录:一",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities,
       openingContracts: [
@@ -227,6 +246,7 @@ describe("M1 ChapterSpec contracts", () => {
     const oversized = "界".repeat(700_000);
     const oversizedResult = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "entity-1",
@@ -246,6 +266,7 @@ describe("M1 ChapterSpec contracts", () => {
 
     const expandedResult = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "entity-1",
@@ -265,6 +286,7 @@ describe("M1 ChapterSpec contracts", () => {
 
     const excessiveRawAliases = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "entity-1",
@@ -286,6 +308,7 @@ describe("M1 ChapterSpec contracts", () => {
       `a${index.toString().padStart(3, "0")}${"x".repeat(11_996)}`);
     const aggregate = {
       planningCatalogSnapshotId: "catalog-1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       revision: REVISION,
       entities: [{
         entityId: "entity-1",
@@ -368,6 +391,7 @@ describe("M1 ChapterSpec contracts", () => {
       planningCatalogRevision: REVISION,
       detectorId: "detector",
       detectorVersion: "detector-v1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       mentions: [],
       resultHash: HASH,
     }).success).toBe(true);
@@ -379,6 +403,7 @@ describe("M1 ChapterSpec contracts", () => {
       planningCatalogRevision: REVISION,
       detectorId: "detector",
       detectorVersion: "detector-v1",
+      normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
       mentions: [],
       resultHash: HASH,
       inferredEdges: [],

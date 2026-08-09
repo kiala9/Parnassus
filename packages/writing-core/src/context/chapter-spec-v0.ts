@@ -4,6 +4,7 @@ import {
   ChapterSpecMaterializationAuthorityV0Schema,
   ChapterSpecRuntimeVerificationRootV0Schema,
   OutlineBeatCodexSeedInputV0Schema,
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   RevisionRefSchema,
   type ChapterSpecArtifactV2,
   type ChapterSpecCandidateV0,
@@ -263,6 +264,7 @@ function unboundReportPayload(report: UnboundMentionReportV0): JsonValue {
     planningCatalogRevision: report.planningCatalogRevision,
     detectorId: report.detectorId,
     detectorVersion: report.detectorVersion,
+    normalizationPolicyVersion: report.normalizationPolicyVersion,
     mentions: report.mentions,
   } as JsonValue;
 }
@@ -372,6 +374,12 @@ function validateCatalogAndSupport(
   ) {
     fail("STALE_CONTEXT", "Candidate used a different planning catalog snapshot");
   }
+  if (
+    authority.normalizationPolicyVersion !== PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0
+    || authority.planningCatalog.normalizationPolicyVersion !== authority.normalizationPolicyVersion
+  ) {
+    fail("STALE_CONTEXT", "Planning catalog normalization policy drifted");
+  }
   assertUnique(
     authority.planningCatalog.entities.map((entity) => entity.entityId),
     "INCOMPLETE_CONTEXT_CONTRACT",
@@ -479,7 +487,9 @@ function verifyRuntimeRoot(rootInput: unknown): VerifiedRootPartsV0 {
     report.planningCatalogSnapshotId !== candidate.planningCatalogSnapshotId ||
     !sameCanonical(report.planningCatalogRevision, authority.planningCatalog.revision) ||
     report.detectorId !== root.expectedDetectorId ||
-    report.detectorVersion !== root.expectedDetectorVersion
+    report.detectorVersion !== root.expectedDetectorVersion ||
+    report.normalizationPolicyVersion !== root.expectedNormalizationPolicyVersion ||
+    report.normalizationPolicyVersion !== authority.normalizationPolicyVersion
   ) {
     fail("STALE_CONTEXT", "Unbound mention receipt is not the externally pinned result");
   }
