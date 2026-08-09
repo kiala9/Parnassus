@@ -174,6 +174,9 @@ function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
         continue;
       }
       if (typeof value === "string") {
+        if (value.length > MAX_MATERIALIZER_STRING_BYTES) {
+          fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization string exceeds its bound");
+        }
         const length = Buffer.byteLength(value, "utf8");
         if (length > MAX_MATERIALIZER_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization string exceeds its bound");
         define(task.target, task.key, value);
@@ -208,6 +211,9 @@ function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
         if (typeof key !== "string") fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input cannot contain symbol keys");
         if (dangerousKeys.has(key)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input contains a forbidden prototype key");
         if (array && key !== String(index)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization arrays must use canonical indices");
+        if (key.length > MAX_MATERIALIZER_STRING_BYTES) {
+          fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization key exceeds its bound");
+        }
         const keyBytes = Buffer.byteLength(key, "utf8");
         if (keyBytes > MAX_MATERIALIZER_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization key exceeds its bound");
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -298,7 +304,6 @@ export interface WriterContextMaterializerDependenciesV0 {
   readonly validationContextStore: ContentCasStoreV0<ValidationContextEnvelopeV0>;
   readonly validationPlanStore: ContentCasStoreV0<ValidationPlanEnvelope>;
   readonly executionManifestStore: ExecutionManifestStore;
-  readonly artifactCommitPersistence?: RuntimeOwnedArtifactCommitPersistenceV0;
   readonly recordBlocked?: (result: Immutable<WriterContextBuildResultV0>) => void | Promise<void>;
   readonly afterBoundary?: (boundary: WriterContextMaterializationBoundaryV0) => void | Promise<void>;
 }
@@ -524,12 +529,19 @@ function expectManifestExact(
 }
 
 export class WriterContextMaterializerV0 {
+  readonly #dependencies: WriterContextMaterializerDependenciesV0;
+  readonly #artifactCommitPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
   readonly #readyAuthorities = new Map<Sha256, Parameters<WriterContextMaterializerV0["verifyReadyArtifacts"]>[0]>();
   readonly #writerVerifierCapability: RuntimeOwnedWriterVerifierCapabilityV0;
 
-  constructor(private readonly dependencies: WriterContextMaterializerDependenciesV0) {
-    if (dependencies.artifactCommitPersistence !== undefined) {
-      bindArtifactCommitPersistenceOwnerV0(dependencies.artifactCommitPersistence, this);
+  constructor(
+    dependencies: WriterContextMaterializerDependenciesV0,
+    artifactCommitPersistence?: RuntimeOwnedArtifactCommitPersistenceV0,
+  ) {
+    this.#dependencies = dependencies;
+    this.#artifactCommitPersistence = artifactCommitPersistence;
+    if (artifactCommitPersistence !== undefined) {
+      bindArtifactCommitPersistenceOwnerV0(artifactCommitPersistence, this);
     }
     this.#writerVerifierCapability = Object.freeze({
       kind: "runtime-owned-writer-verifier-v0",
@@ -553,7 +565,7 @@ export class WriterContextMaterializerV0 {
     }
     let loaded: FrozenWriterContextMaterializationInputV0;
     try {
-      loaded = await this.dependencies.loadFrozenInput(input);
+      loaded = await this.#dependencies.loadFrozenInput(input);
     } catch (error) {
       if (
         error === null || typeof error !== "object" ||
@@ -582,7 +594,7 @@ export class WriterContextMaterializerV0 {
           },
         },
       }), "blocked materializer preflight result");
-      await this.dependencies.recordBlocked?.(result);
+      await this.#dependencies.recordBlocked?.(result);
       return deepFreeze({ status: "BLOCKED", result });
     }
     const snapshot = canonicalClone<FrozenWriterContextMaterializationInputV0>(loaded, "materializer frozen input");
@@ -602,7 +614,7 @@ export class WriterContextMaterializerV0 {
       planningRoute.stage !== "PLANNING" || planningRoute.ruleSetVersion !== fence.routingPolicyVersion ||
       snapshot.compileInput.chapterSpec.artifactId !== input.chapterSpecId
     ) fail("CONTRACT_EDGE_MISMATCH", "Loaded planning/fence/ChapterSpec authority does not match the request");
-    await this.dependencies.assertPinsCurrent(snapshot, "AFTER_LOAD");
+    await this.#dependencies.assertPinsCurrent(snapshot, "AFTER_LOAD");
 
     deriveRequiredPlan(snapshot.compileInput);
     const compiled = verifyCompileContextV0(
@@ -618,7 +630,7 @@ export class WriterContextMaterializerV0 {
         blockers: compiled.blockers,
         stats: compiled.stats,
       }), "blocked writer context result");
-      await this.dependencies.recordBlocked?.(result);
+      await this.#dependencies.recordBlocked?.(result);
       return deepFreeze({ status: "BLOCKED", result });
     }
     if (
@@ -648,13 +660,13 @@ export class WriterContextMaterializerV0 {
         }],
         stats: compiled.stats,
       }), "blocked Writer validator registry result");
-      await this.dependencies.recordBlocked?.(result);
+      await this.#dependencies.recordBlocked?.(result);
       return deepFreeze({ status: "BLOCKED", result });
     }
 
     const compilationKey = buildCompilationKey(snapshot, compiled);
     const postPlanRoute = canonicalClone<RoutePlan>(
-      RoutePlanSchema.parse(this.dependencies.derivePostPlanRoutePlan(compiled.routeSignals, fence)),
+      RoutePlanSchema.parse(this.#dependencies.derivePostPlanRoutePlan(compiled.routeSignals, fence)),
       "post-plan route",
     );
     if (postPlanRoute.stage !== "POST_PLAN" || postPlanRoute.ruleSetVersion !== fence.routingPolicyVersion) {
@@ -713,14 +725,14 @@ export class WriterContextMaterializerV0 {
       })),
     }, validationContext as unknown as ValidationContextEnvelopeV0);
 
-    expectBlobWrite(this.dependencies.bundleStore.compareAndSetAbsent(bundleBlob), "Writer bundle");
-    await this.dependencies.afterBoundary?.("AFTER_BUNDLE_BLOB");
-    expectBlobWrite(this.dependencies.validationContextStore.compareAndSetAbsent(validationContext), "Validation context");
-    await this.dependencies.afterBoundary?.("AFTER_VALIDATION_CONTEXT_BLOB");
-    expectBlobWrite(this.dependencies.validationPlanStore.compareAndSetAbsent(validationPlan), "Validation plan");
-    await this.dependencies.afterBoundary?.("AFTER_VALIDATION_PLAN_BLOB");
+    expectBlobWrite(this.#dependencies.bundleStore.compareAndSetAbsent(bundleBlob), "Writer bundle");
+    await this.#dependencies.afterBoundary?.("AFTER_BUNDLE_BLOB");
+    expectBlobWrite(this.#dependencies.validationContextStore.compareAndSetAbsent(validationContext), "Validation context");
+    await this.#dependencies.afterBoundary?.("AFTER_VALIDATION_CONTEXT_BLOB");
+    expectBlobWrite(this.#dependencies.validationPlanStore.compareAndSetAbsent(validationPlan), "Validation plan");
+    await this.#dependencies.afterBoundary?.("AFTER_VALIDATION_PLAN_BLOB");
 
-    await this.dependencies.assertPinsCurrent(snapshot, "BEFORE_PUBLICATION");
+    await this.#dependencies.assertPinsCurrent(snapshot, "BEFORE_PUBLICATION");
     const prePublicationInvocation = buildAgentInvocationV0(
       bundleEnvelope,
       agentContextKey,
@@ -739,9 +751,9 @@ export class WriterContextMaterializerV0 {
       bundleHash: bundleEnvelope.bundleHash,
       validationPlanHash: validationPlan.validationPlanHash,
     };
-    let manifest = this.dependencies.executionManifestStore.read(executionContextId);
+    let manifest = this.#dependencies.executionManifestStore.read(executionContextId);
     if (manifest.state === "ABSENT") {
-      const pending = this.dependencies.executionManifestStore.compareAndSet({
+      const pending = this.#dependencies.executionManifestStore.compareAndSet({
         executionContextId,
         expected: "ABSENT",
         next: "PENDING",
@@ -750,11 +762,11 @@ export class WriterContextMaterializerV0 {
         manifest = pending.current;
       } else {
         manifest = pending.current;
-        await this.dependencies.afterBoundary?.("AFTER_PENDING_MANIFEST");
+        await this.#dependencies.afterBoundary?.("AFTER_PENDING_MANIFEST");
       }
     }
     if (manifest.state === "PENDING") {
-      const ready = this.dependencies.executionManifestStore.compareAndSet({
+      const ready = this.#dependencies.executionManifestStore.compareAndSet({
         executionContextId,
         expected: "PENDING",
         next: {
@@ -895,7 +907,7 @@ export class WriterContextMaterializerV0 {
     readonly ready: VerifiedReadyWriterContextV0;
     readonly draft: string;
   }): Promise<CommittedArtifactReceiptV0> {
-    if (this.dependencies.artifactCommitPersistence === undefined) {
+    if (this.#artifactCommitPersistence === undefined) {
       return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization store is unavailable");
     }
     const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
@@ -999,7 +1011,7 @@ export class WriterContextMaterializerV0 {
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
     return commitArtifactForRuntimeV0(
-      this.dependencies.artifactCommitPersistence,
+      this.#artifactCommitPersistence,
       this,
       publicationAuthority,
       {
@@ -1040,17 +1052,17 @@ export class WriterContextMaterializerV0 {
     readonly writerRoute: string;
     readonly expectedReady: ExecutionManifestReady;
   }): Promise<VerifiedReadyWriterContextV0> {
-    const manifest = this.dependencies.executionManifestStore.read(input.expectedReady.executionContextId);
+    const manifest = this.#dependencies.executionManifestStore.read(input.expectedReady.executionContextId);
     if (manifest.state !== "READY") fail("CONTEXT_HASH_MISMATCH", "Writer invocation requires a reread READY manifest");
     expectManifestExact(manifest, input.expectedReady);
-    const bundleRead = this.dependencies.bundleStore.read(manifest.bundleHash);
+    const bundleRead = this.#dependencies.bundleStore.read(manifest.bundleHash);
     if (bundleRead.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "READY Writer bundle blob is missing");
     if (!canonicalEqual(bundleRead.blob.payload, input.bundleEnvelope.payload)) {
       fail("CONTEXT_HASH_MISMATCH", "READY Writer bundle blob differs from its verified envelope");
     }
-    const contextRead = this.dependencies.validationContextStore.read(input.validationContext.validationSubjectHash);
+    const contextRead = this.#dependencies.validationContextStore.read(input.validationContext.validationSubjectHash);
     if (contextRead.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "READY validation-context blob is missing");
-    const planRead = this.dependencies.validationPlanStore.read(manifest.validationPlanHash);
+    const planRead = this.#dependencies.validationPlanStore.read(manifest.validationPlanHash);
     if (planRead.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "READY validation-plan blob is missing");
     const verifiedContext = verifyValidationContextEnvelopeV0(
       contextRead.value,
@@ -1092,7 +1104,7 @@ export class WriterContextMaterializerV0 {
     if (invocation.payload.payload.frozenToolCatalog.length !== 0) {
       fail("CONTRACT_EDGE_MISMATCH", "Formal Writer invocation tool catalog must be empty");
     }
-    await this.dependencies.assertPinsCurrent(input.snapshot, "AFTER_READY_REREAD");
+    await this.#dependencies.assertPinsCurrent(input.snapshot, "AFTER_READY_REREAD");
     const result = canonicalClone(WriterContextBuildResultV0Schema.parse({
       status: "READY",
       targetAgent: "WRITER",

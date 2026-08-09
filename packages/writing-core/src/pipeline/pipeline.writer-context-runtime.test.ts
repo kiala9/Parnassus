@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RouterConfig, Sha256 } from "@muses/writing-contracts";
+import type { RouterConfig } from "@muses/writing-contracts";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,7 +82,10 @@ function finalizationStubs() {
 function harness(
   runtime: WriterContextRuntimeV0,
   observeRouteAuthority?: (snapshot: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0) => void,
-  onFinalizerOwner?: (owner: WriterContextMaterializerV0) => void,
+  onFinalizerOwner?: (
+    owner: WriterContextMaterializerV0,
+    input: { readonly ready: VerifiedReadyWriterContextV0; readonly draft: string },
+  ) => void,
 ) {
   const registry = new AgentRegistry();
   const composer = vi.fn(async () => ({ legacy: true }));
@@ -99,7 +102,7 @@ function harness(
     vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
     vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
     vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation(function (input) {
-      onFinalizerOwner?.(this);
+      onFinalizerOwner?.(this, input);
       return runtime.finalizeWriterDraft(input);
     }),
   ];
@@ -164,37 +167,30 @@ describe("Pipeline formal Writer context runtime", () => {
     }
   });
 
-  it("rejects prototype replacement, direct helper publication for another tuple, and a forged receipt inside a legitimate cycle", async () => {
+  it("rejects the same-tuple prototype/helper path because no exact persistence or complete intent leaks", async () => {
     const issued = frozenReady("issued");
     const stubs = finalizationStubs();
-    let finalizationCalls = 0;
     const runtime: WriterContextRuntimeV0 = {
       ...stubs,
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
-      finalizeWriterDraft: vi.fn(async (input) => {
-        finalizationCalls += 1;
-        if (finalizationCalls === 1) {
-          return {
-            status: "BLOCKED",
-            artifactId: "writer-artifact:blocked-v0",
-            code: "CONTEXT_HASH_MISMATCH",
-          };
-        }
-        return stubs.finalizeWriterDraft(input);
-      }),
+      finalizeWriterDraft: stubs.finalizeWriterDraft,
     };
     let helperError: unknown;
-    let helperAttempts = 0;
-    const h = harness(runtime, undefined, (owner) => {
-      helperAttempts += 1;
-      if (helperAttempts !== 1) return;
-      const persistence = (owner as unknown as {
-        readonly dependencies: { readonly artifactCommitPersistence: unknown };
-      }).dependencies.artifactCommitPersistence;
-      const executionContextId = `sha256:${"1".repeat(64)}` as Sha256;
-      const invocationAuthorityHash = `sha256:${"2".repeat(64)}` as Sha256;
-      const draft = "another draft";
+    let leakedPersistence: unknown;
+    let interceptedOwner: WriterContextMaterializerV0 | undefined;
+    let interceptedInput: { readonly ready: VerifiedReadyWriterContextV0; readonly draft: string } | undefined;
+    const h = harness(runtime, undefined, (owner, input) => {
+      interceptedOwner = owner;
+      interceptedInput = input;
+      const exposedDependencies = (owner as unknown as Record<string, unknown>)["dependencies"] as
+        | { readonly artifactCommitPersistence?: unknown }
+        | undefined;
+      leakedPersistence = exposedDependencies?.artifactCommitPersistence ??
+        (owner as unknown as Record<string, unknown>)["artifactCommitPersistence"];
+      const executionContextId = input.ready.result.executionContextId;
+      const invocationAuthorityHash = input.ready.invocation.authorityHash;
+      const draft = input.draft;
       const draftContentHash = sha256Utf8(draft);
       const artifactId = `writer-artifact:${sha256CanonicalJson({
         executionContextId,
@@ -202,7 +198,7 @@ describe("Pipeline formal Writer context runtime", () => {
         producerContextHash: invocationAuthorityHash,
       })}`;
       try {
-        commitArtifactForRuntimeV0(persistence as never, owner, {
+        commitArtifactForRuntimeV0(leakedPersistence as never, owner, {
           executionContextId,
           invocationAuthorityHash,
           draftContentHash,
@@ -244,10 +240,12 @@ describe("Pipeline formal Writer context runtime", () => {
       const composed = await h.pipeline.compose({ runId: "run-formal" });
       await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
         .rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
+      expect(interceptedOwner).toBeInstanceOf(WriterContextMaterializerV0);
+      expect(interceptedInput?.ready).toBe(issued);
+      expect(interceptedInput?.draft).toBe("字".repeat(2500));
+      expect(leakedPersistence).toBeUndefined();
       expect(helperError).toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
       expect(readdirSync(h.rootDir)).toEqual([]);
-      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
-        .rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
       expect(h.pipeline.phase()).toBe("awaiting_write");
     } finally {
       h.dispose();

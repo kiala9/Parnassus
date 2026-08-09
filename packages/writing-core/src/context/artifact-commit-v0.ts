@@ -204,6 +204,18 @@ const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitP
   publicationGuard?: (authority: Readonly<ArtifactCommitPublicationAuthorityV0>) => boolean;
 }>();
 
+/**
+ * A structural receipt is intentionally insufficient publication authority.
+ * Only commitArtifactForRuntimeV0 can bind the exact returned receipt object to
+ * the complete envelope that the guarded runtime intended and durably wrote.
+ */
+const pipelineIntendedArtifactCommits = new WeakMap<object, Readonly<{
+  readonly capability: RuntimeOwnedArtifactCommitPersistenceV0;
+  readonly owner: object;
+  readonly publicationAuthority: ArtifactCommitPublicationAuthorityV0;
+  readonly envelope: ArtifactCommitEnvelopeV0;
+}>>();
+
 /** Internal composition seam. It is deliberately omitted from the package root barrel. */
 export function createArtifactCommitPersistenceCapabilityV0(store: ArtifactCommitStoreV0): RuntimeOwnedArtifactCommitPersistenceV0 {
   const capability = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0" as const });
@@ -660,6 +672,7 @@ export function commitArtifactForRuntimeV0(
   publicationAuthority: ArtifactCommitPublicationAuthorityV0,
   authorityCandidate: Omit<ArtifactCommitAuthorityV0, "expectedChapterHead">,
 ): Readonly<CommittedArtifactReceiptV0> {
+  const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
   const authority = cloneFreeze(authorityCandidate);
   assertBoundDraftPublicationAuthorityV0(authority.boundDraftIdentity, publicationAuthority);
   if (
@@ -668,7 +681,6 @@ export function commitArtifactForRuntimeV0(
     authority.writerInvocation.executionContextId !== publicationAuthority.executionContextId ||
     authority.writerInvocation.authorityHash !== publicationAuthority.invocationAuthorityHash
   ) fail("CONTEXT_HASH_MISMATCH", "artifact finalization input differs from the active Pipeline publication tuple");
-  const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
   const retained = store.readArtifact(authority.artifactId);
   let expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
   if (retained.state === "PENDING") {
@@ -685,7 +697,19 @@ export function commitArtifactForRuntimeV0(
       headHash: chapterHead.head.headHash,
     };
   }
-  return commitArtifactV0({ ...authority, expectedChapterHead }, store);
+  const intendedAuthority = cloneFreeze({ ...authority, expectedChapterHead });
+  const intendedEnvelope = buildArtifactCommitEnvelopeV0(intendedAuthority);
+  const committedReceipt = commitArtifactV0(intendedAuthority, store);
+  if (committedReceipt.artifactCommitHash !== intendedEnvelope.artifactCommitHash) {
+    fail("CONTEXT_HASH_MISMATCH", "runtime commit receipt differs from its complete intended envelope");
+  }
+  pipelineIntendedArtifactCommits.set(committedReceipt, Object.freeze({
+    capability,
+    owner,
+    publicationAuthority: cloneFreeze(publicationAuthority),
+    envelope: intendedEnvelope,
+  }));
+  return committedReceipt;
 }
 
 function parseCommittedReceiptV0(candidate: unknown): Readonly<CommittedArtifactReceiptV0> {
@@ -716,6 +740,18 @@ export function verifyPipelineCommittedArtifactV0(
   publicationAuthority: ArtifactCommitPublicationAuthorityV0,
   receiptCandidate: unknown,
 ): Readonly<CommittedArtifactReceiptV0> {
+  const intended = receiptCandidate !== null && typeof receiptCandidate === "object"
+    ? pipelineIntendedArtifactCommits.get(receiptCandidate)
+    : undefined;
+  if (
+    intended === undefined ||
+    intended.capability !== capability ||
+    intended.owner !== owner ||
+    !same(intended.publicationAuthority, publicationAuthority)
+  ) {
+    fail("CONTEXT_HASH_MISMATCH", "structural receipt lacks runtime-owned complete commit intent");
+  }
+  const intendedEnvelope = intended.envelope;
   const receipt = parseCommittedReceiptV0(receiptCandidate);
   if (
     receipt.artifactId !== publicationArtifactIdV0(publicationAuthority) ||
@@ -725,6 +761,10 @@ export function verifyPipelineCommittedArtifactV0(
   const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
   const reread = store.readArtifact(receipt.artifactId);
   if (reread.state !== "COMMITTED") fail("CONTEXT_HASH_MISMATCH", "formal artifact receipt lacks durable COMMITTED authority");
+  assertEnvelopePublicationAuthorityV0(intendedEnvelope, publicationAuthority);
+  if (!same(reread.commit, intendedEnvelope)) {
+    fail("CONTEXT_HASH_MISMATCH", "durable COMMITTED authority differs from the complete runtime intent");
+  }
   compareReceiptToCommitV0(receipt, reread.commit);
   return receipt;
 }

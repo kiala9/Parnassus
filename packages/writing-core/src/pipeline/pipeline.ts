@@ -463,7 +463,7 @@ export interface PipelineWriterRouteAuthoritySnapshotV0 {
 export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
   readonly loadAcceptedChapterSpec: (artifactId: string) => PipelineAcceptedChapterSpecV0;
   readonly snapshotWriterRoutes: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
-}) => { readonly dependencies: Omit<WriterContextMaterializerDependenciesV0, "artifactCommitPersistence">; readonly bindFormalWriterVerifier: (capability: RuntimeOwnedWriterVerifierCapabilityV0) => void };
+}) => { readonly dependencies: WriterContextMaterializerDependenciesV0; readonly bindFormalWriterVerifier: (capability: RuntimeOwnedWriterVerifierCapabilityV0) => void };
 export type PipelineRouteOverride = Pick<
   ResolvedRoute,
   "provider" | "model" | "temperature"
@@ -772,7 +772,7 @@ export class Pipeline {
     if (writerComposition !== undefined) {
       if (options.writerContextRuntimeRootDir === undefined) throw new TypeError("Formal Writer runtime composition requires a durable Pipeline-owned root");
       const artifactCommitPersistence = createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir);
-      const materializer = new WriterContextMaterializerV0({ ...writerComposition.dependencies, artifactCommitPersistence });
+      const materializer = new WriterContextMaterializerV0(writerComposition.dependencies, artifactCommitPersistence);
       bindArtifactCommitPublicationGuardV0(artifactCommitPersistence, materializer, (authority) => exactPipelineWriterPublicationAuthorityV0(materializer, authority));
       writerComposition.bindFormalWriterVerifier(materializer.writerVerifierCapability());
       this.#writerContextRuntime = materializer;

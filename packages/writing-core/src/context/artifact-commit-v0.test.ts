@@ -166,7 +166,9 @@ describe("M1 artifact commit", () => {
       createFileSystemArtifactCommitPersistenceV0(root);
       expect(await readdir(root)).toEqual([]);
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
-      const callerMaterializer = new WriterContextMaterializerV0({ artifactCommitPersistence: capability } as never);
+      const callerMaterializer = new WriterContextMaterializerV0({} as never, capability);
+      expect(Object.prototype.hasOwnProperty.call(callerMaterializer, "dependencies")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(callerMaterializer, "artifactCommitPersistence")).toBe(false);
       const { expectedChapterHead: _expectedChapterHead, ...callerAuthority } = fixture().authority;
       expectCode(() => commitArtifactForRuntimeV0(capability, callerMaterializer, {
         executionContextId: callerAuthority.writerInvocation.executionContextId,
@@ -372,7 +374,7 @@ describe("M1 artifact commit", () => {
     const { authority } = fixture();
     const store = new InMemoryArtifactCommitStoreV0();
     const capability = createArtifactCommitPersistenceCapabilityV0(store);
-    const materializer = new WriterContextMaterializerV0({ artifactCommitPersistence: capability } as never);
+    const materializer = new WriterContextMaterializerV0({} as never, capability);
     expectCode(() => requirePriorCommittedArtifactForRuntimeV0(capability, materializer, 1), "CONTEXT_HASH_MISMATCH");
     const envelope = buildArtifactCommitEnvelopeV0(authority);
     store.compareAndSetPending(buildArtifactPendingRecordV0({

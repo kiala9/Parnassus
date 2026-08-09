@@ -341,6 +341,9 @@ function harness(options: {
   const manifests = new InMemoryExecutionManifestStoreV0();
   const boundaries: string[] = [];
   const manifestStates: string[] = [];
+  const artifactCommitPersistence = createArtifactCommitPersistenceCapabilityV0(
+    options.artifactStore ?? new InMemoryArtifactCommitStoreV0(),
+  );
   let crashed = false;
   let hideReadyBlobs = false;
   const deps: WriterContextMaterializerDependenciesV0 = {
@@ -378,7 +381,6 @@ function harness(options: {
         return outcome;
       },
     },
-    artifactCommitPersistence: createArtifactCommitPersistenceCapabilityV0(options.artifactStore ?? new InMemoryArtifactCommitStoreV0()),
     afterBoundary: (boundary) => {
       boundaries.push(boundary);
       if (boundary === "AFTER_PENDING_MANIFEST" && options.missingReadyBlob !== undefined) {
@@ -392,7 +394,16 @@ function harness(options: {
       return options.onBoundary?.(boundary);
     },
   };
-  return { materializer: new WriterContextMaterializerV0(deps), manifests, manifestStates, boundaries, bundleBackendValues, contextBackend, planBackend, snapshot };
+  return {
+    materializer: new WriterContextMaterializerV0(deps, artifactCommitPersistence),
+    manifests,
+    manifestStates,
+    boundaries,
+    bundleBackendValues,
+    contextBackend,
+    planBackend,
+    snapshot,
+  };
 }
 
 describe("WriterContextMaterializerV0", () => {
@@ -670,6 +681,50 @@ describe("WriterContextMaterializerV0", () => {
     expect(Object.isFrozen(oversized)).toBe(true);
     expect(getterCalls).toBe(0);
     expect(proxyTrapCount).toBe(0);
+    expect(artifactStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+    expect(h.bundleBackendValues.size).toBe(0);
+    expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
+    expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
+  });
+
+  it("rejects oversized ASCII/CJK values and keys before Buffer.byteLength can scan them", async () => {
+    const artifactStore = new InMemoryArtifactCommitStoreV0();
+    const h = harness({ artifactStore });
+    const overLimitLength = 4 * 1024 * 1024 + 1;
+    const hugeAscii = "a".repeat(overLimitLength);
+    const hugeCjk = "字".repeat(overLimitLength);
+    const hugeAsciiKey = Object.create(null) as Record<string, unknown>;
+    const hugeCjkKey = Object.create(null) as Record<string, unknown>;
+    Object.defineProperty(hugeAsciiKey, hugeAscii, { value: "x", enumerable: true });
+    Object.defineProperty(hugeCjkKey, hugeCjk, { value: "x", enumerable: true });
+    const realByteLength = Buffer.byteLength.bind(Buffer);
+    const byteLengthSpy = vi.spyOn(Buffer, "byteLength").mockImplementation(((value: string | NodeJS.ArrayBufferView | ArrayBuffer | SharedArrayBuffer, encoding?: BufferEncoding) => {
+      if (typeof value === "string" && value.length > 4 * 1024 * 1024) {
+        throw new Error("OVERSIZED_BYTE_LENGTH_SCAN");
+      }
+      return realByteLength(value, encoding);
+    }) as typeof Buffer.byteLength);
+    try {
+      for (const candidate of [
+        { ready: {}, draft: hugeAscii },
+        { ready: {}, draft: hugeCjk },
+        hugeAsciiKey,
+        hugeCjkKey,
+      ]) {
+        const first = await h.materializer.finalizeWriterDraft(candidate);
+        const second = await h.materializer.finalizeWriterDraft(candidate);
+        expect(first).toEqual({
+          status: "BLOCKED",
+          artifactId: "writer-artifact:blocked-v0",
+          code: "CONTEXT_WORK_LIMIT",
+        });
+        expect(second).toEqual(first);
+        expect(second).not.toBe(first);
+        expect(Object.isFrozen(first)).toBe(true);
+      }
+    } finally {
+      byteLengthSpy.mockRestore();
+    }
     expect(artifactStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
     expect(h.bundleBackendValues.size).toBe(0);
     expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
