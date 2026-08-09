@@ -16,14 +16,25 @@ const FORBIDDEN_ISSUANCE_EXPORTS = [
   "buildUnboundMentionReportV0",
 ] as const;
 
+const FORBIDDEN_PIPELINE_INTERNAL_EXPORTS = [
+  "createPipelineChapterSpecRuntimeOwner",
+  "pipelineChapterSpecBrand",
+] as const;
+
 describe("ChapterSpec public capability boundary", () => {
   it("does not expose an issuer binding through the barrel or a raw file URL", async () => {
     const rawModuleUrl = new URL("./context/chapter-spec-v0.ts", import.meta.url).href;
+    const rawPipelineUrl = new URL("./pipeline/pipeline.ts", import.meta.url).href;
     const rawChapterSpecModule = await import(/* @vite-ignore */ rawModuleUrl) as Record<string, unknown>;
+    const rawPipelineModule = await import(/* @vite-ignore */ rawPipelineUrl) as Record<string, unknown>;
 
     for (const name of FORBIDDEN_ISSUANCE_EXPORTS) {
       expect(Object.prototype.hasOwnProperty.call(publicCore, name)).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(rawChapterSpecModule, name)).toBe(false);
+    }
+    for (const name of FORBIDDEN_PIPELINE_INTERNAL_EXPORTS) {
+      expect(Object.prototype.hasOwnProperty.call(publicCore, name)).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(rawPipelineModule, name)).toBe(false);
     }
   });
 

@@ -52,7 +52,15 @@ import type {
   EmergencyContextReceipt,
   Phase1GuardrailSnapshot,
   PipelinePhase1GuardrailEvent,
+  ChapterSpecArtifactV2,
+  ChapterSpecCandidateV0,
+  PlannerMemoArtifactV0,
+  PlanningCatalogSnapshotV0,
+  RevisionRef,
   Sha256,
+  UnboundMentionV0,
+  ValidationSupportRegistryEnvelopeV0,
+  WriterContextErrorCode,
 } from "@muses/writing-contracts";
 import {
   candidateTokensMatch,
@@ -70,7 +78,16 @@ import {
   PHASE1_ROUTE_AUTHORITY,
   EmergencyContextReceiptSchema,
   Phase1GuardrailSnapshotSchema,
+  ChapterSpecArtifactV2Schema,
+  ChapterSpecCandidateV0Schema,
+  ChapterSpecMaterializationAuthorityV0Schema,
+  PlannerMemoArtifactV0Schema,
+  PlanningCatalogSnapshotV0Schema,
+  RevisionRefSchema,
   Sha256Schema,
+  UnboundMentionV0Schema,
+  UnboundMentionReportV0Schema,
+  ValidationSupportRegistryEnvelopeV0Schema,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
@@ -133,6 +150,13 @@ import { resolveCodexEntryIds } from "../codex/codex-select.js";
 import { findByPipelineChapter } from "../outline/outline-manager.js";
 import { parsePendingHooksTable } from "../architect/pending-hooks-parser.js";
 import { generateDiffView } from "../diff/diff-generator.js";
+import {
+  canonicalJsonStringify,
+  sha256CanonicalJson,
+  sha256Utf8,
+  type JsonValue,
+} from "../context/canonical-json.js";
+import { ChapterSpecV0Error } from "../context/chapter-spec-v0.js";
 import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
 import { buildPlannerContext } from "../memory/planner-context.js";
 import { buildNarrativeReadModel, type NarrativeReadModel } from "../memory/read-model.js";
@@ -404,6 +428,7 @@ export interface PipelineOptions {
    * preserves prior behavior.
    */
   readonly generationReadinessGuard?: () => void;
+  readonly chapterSpecRuntimeDependencies?: PipelineChapterSpecRuntimeDependenciesV0;
 }
 
 export type PipelineRouteOverride = Pick<
@@ -483,6 +508,7 @@ export class Pipeline {
    * Live optional host readiness gate (see PipelineOptions.generationReadinessGuard).
    */
   private readonly generationReadinessGuard: (() => void) | undefined;
+  readonly #chapterSpecRuntimeOwner: PipelineChapterSpecRuntimeOwnerV0 | undefined;
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
@@ -591,6 +617,7 @@ export class Pipeline {
    * starts clean.
    */
   private pendingPlanMemo: unknown | undefined = undefined;
+  private pendingChapterSpecReceipt: PipelineChapterSpecReceiptV0 | undefined = undefined;
   /**
    * Subproject C: tracks whether the current chapter's draft was written
    * (or partially written) by the user via `editDraft()`. When true, the
@@ -682,6 +709,9 @@ export class Pipeline {
     this.codexProposalStore = options.codexProposalStore;
     this.bookTransactionContext = options.bookTransactionContext;
     this.generationReadinessGuard = options.generationReadinessGuard;
+    this.#chapterSpecRuntimeOwner = options.chapterSpecRuntimeDependencies === undefined
+      ? undefined
+      : createPipelineChapterSpecRuntimeOwner(this.bookId, options.chapterSpecRuntimeDependencies);
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -2169,14 +2199,41 @@ export class Pipeline {
     // Clear any pre-existing memo so the failure-mode test where invoke
     // throws doesn't leave stale state behind.
     this.pendingPlanMemo = undefined;
+    this.pendingChapterSpecReceipt = undefined;
     const plannerInput = this.enrichPlannerInputWithCodex(input);
     const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
+    if (
+      typeof result === "object" && result !== null &&
+      "chapterSpecCandidate" in result && "plannerMemoArtifact" in result
+    ) {
+      if (this.#chapterSpecRuntimeOwner === undefined) {
+        throw new Error("Pipeline.plan: strict ChapterSpec output requires trusted runtime dependencies");
+      }
+      const accepted = this.#chapterSpecRuntimeOwner.acceptPlannerOutput({
+        candidate: (result as { chapterSpecCandidate: unknown }).chapterSpecCandidate,
+        plannerMemoArtifact: (result as { plannerMemoArtifact: unknown }).plannerMemoArtifact,
+      });
+      this.pendingChapterSpecReceipt = pipelineChapterSpecCloneFrozen({
+        status: accepted.status,
+        artifactId: accepted.artifact.artifactId,
+        revision: accepted.artifact.revision,
+      }, "pending ChapterSpec receipt");
+    }
     // Subproject E: halt at the planner-memo approval gate. The caller
     // must invoke approvePlanMemo()/rejectPlanMemo() before composer/
     // writer can run.
     this.pendingPlanMemo = result;
     this.sm.transitionTo("awaiting_plan_review", "auto");
     return result;
+  }
+
+  pendingChapterSpecReceiptView(): PipelineChapterSpecReceiptV0 | undefined {
+    return this.pendingChapterSpecReceipt === undefined
+      ? undefined
+      : pipelineChapterSpecCloneFrozen(
+        this.pendingChapterSpecReceipt,
+        "pending ChapterSpec receipt view",
+      );
   }
 
   private enrichPlannerInputWithCodex(
@@ -7330,4 +7387,416 @@ function emptyState(): RuntimeState {
     ruleWritebackPatches: [],
     cheatProgress: [],
   };
+}
+export interface PipelineChapterSpecRuntimePinRequestV0 {
+  readonly bookId: string;
+  readonly chapterId: string;
+  readonly chapterNumber: number;
+  readonly planningCatalogSnapshotId: string;
+}
+
+export interface PipelineChapterSpecRuntimeIssuanceRequestV0
+extends PipelineChapterSpecRuntimePinRequestV0 {
+  readonly candidateHash: Sha256;
+  readonly expectedHeadRevision: RevisionRef | null;
+}
+
+export interface PipelineChapterSpecRuntimeIssuanceV0 {
+  readonly runtimeArtifactId: string;
+  readonly runtimeStampedAt: string;
+  readonly authority: string;
+  readonly revision: string;
+}
+
+/** Trusted host-owned sources; no per-plan authority root is accepted. */
+export interface PipelineChapterSpecRuntimeDependenciesV0 {
+  readonly detectorId: string;
+  readonly detectorVersion: string;
+  readonly pinPlanningCatalog: (
+    request: PipelineChapterSpecRuntimePinRequestV0,
+  ) => PlanningCatalogSnapshotV0;
+  readonly pinPlanningInputSnapshot: (
+    request: PipelineChapterSpecRuntimePinRequestV0,
+  ) => RevisionRef;
+  readonly pinValidationSupportRegistry: (
+    request: PipelineChapterSpecRuntimePinRequestV0,
+  ) => ValidationSupportRegistryEnvelopeV0;
+  readonly detectUnboundMentions: (input: {
+    readonly candidate: ChapterSpecCandidateV0;
+    readonly plannerMemoArtifact: PlannerMemoArtifactV0;
+    readonly planningCatalog: PlanningCatalogSnapshotV0;
+  }) => readonly UnboundMentionV0[];
+  readonly issueRevision: (
+    request: PipelineChapterSpecRuntimeIssuanceRequestV0,
+  ) => PipelineChapterSpecRuntimeIssuanceV0;
+}
+
+interface PipelineChapterSpecRuntimeOwnerV0 {
+  acceptPlannerOutput(input: {
+    readonly candidate: unknown;
+    readonly plannerMemoArtifact: unknown;
+  }): { readonly status: "APPLIED" | "IDEMPOTENT"; readonly artifact: ChapterSpecArtifactV2 };
+}
+
+export interface PipelineChapterSpecReceiptV0 {
+  readonly status: "APPLIED" | "IDEMPOTENT";
+  readonly artifactId: string;
+  readonly revision: RevisionRef;
+}
+
+const pipelineChapterSpecBrand = Symbol("PipelineChapterSpecRuntimeArtifactV0");
+type PipelineOwnedChapterSpecArtifactV0 = {
+  readonly artifact: ChapterSpecArtifactV2;
+  readonly [pipelineChapterSpecBrand]: true;
+};
+
+function pipelineChapterSpecFail(code: WriterContextErrorCode, message: string): never {
+  throw new ChapterSpecV0Error(code, message);
+}
+
+function pipelineChapterSpecIsPlain(input: unknown): boolean {
+  type Frame = { readonly value: unknown; readonly exit: boolean };
+  const stack: Frame[] = [{ value: input, exit: false }];
+  const active = new Set<object>();
+  let nodes = 0;
+  try {
+    while (stack.length > 0) {
+      const frame = stack.pop()!;
+      if (frame.exit) {
+        active.delete(frame.value as object);
+        continue;
+      }
+      nodes += 1;
+      if (nodes > 50_000) return false;
+      const value = frame.value;
+      if (
+        value === null ||
+        typeof value === "string" ||
+        typeof value === "boolean" ||
+        (typeof value === "number" && Number.isFinite(value))
+      ) continue;
+      if (typeof value !== "object" || active.has(value)) return false;
+      active.add(value);
+      stack.push({ value, exit: true });
+      const prototype = Object.getPrototypeOf(value);
+      if (Array.isArray(value)) {
+        if (prototype !== Array.prototype || value.length > 10_000) return false;
+      } else if (prototype !== Object.prototype && prototype !== null) {
+        return false;
+      }
+      const keys = Reflect.ownKeys(value);
+      if (keys.length > 10_001) return false;
+      for (const key of keys) {
+        if (typeof key !== "string" || (Array.isArray(value) && key === "length")) continue;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
+          return false;
+        }
+        stack.push({ value: descriptor.value, exit: false });
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pipelineChapterSpecCanonical(input: unknown, label: string): string {
+  if (!pipelineChapterSpecIsPlain(input)) {
+    return pipelineChapterSpecFail(
+      "INCOMPLETE_CONTEXT_CONTRACT",
+      `${label} must be bounded, acyclic plain JSON data without accessors`,
+    );
+  }
+  try {
+    return canonicalJsonStringify(input as JsonValue);
+  } catch {
+    return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", `${label} is not canonical JSON`);
+  }
+}
+
+function pipelineChapterSpecParse<T>(
+  input: unknown,
+  schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+  label: string,
+): T {
+  const canonical = pipelineChapterSpecCanonical(input, label);
+  const parsed = schema.safeParse(JSON.parse(canonical) as unknown);
+  if (!parsed.success) {
+    return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", `${label} violates its strict schema`);
+  }
+  if (pipelineChapterSpecCanonical(parsed.data, `parsed ${label}`) !== canonical) {
+    return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", `${label} must not require repair`);
+  }
+  return parsed.data;
+}
+
+function pipelineChapterSpecCloneFrozen<T>(input: T, label: string): T {
+  const clone = JSON.parse(pipelineChapterSpecCanonical(input, label)) as T;
+  const stack: object[] = clone !== null && typeof clone === "object" ? [clone] : [];
+  while (stack.length > 0) {
+    const value = stack.pop()!;
+    for (const child of Object.values(value)) {
+      if (child !== null && typeof child === "object" && !Object.isFrozen(child)) stack.push(child);
+    }
+    Object.freeze(value);
+  }
+  return clone;
+}
+
+function pipelineChapterSpecHash(input: unknown): Sha256 {
+  return sha256CanonicalJson(
+    JSON.parse(pipelineChapterSpecCanonical(input, "ChapterSpec hash input")) as JsonValue,
+  );
+}
+
+function pipelineChapterSpecSame(left: unknown, right: unknown): boolean {
+  return pipelineChapterSpecCanonical(left, "left ChapterSpec identity") ===
+    pipelineChapterSpecCanonical(right, "right ChapterSpec identity");
+}
+
+function pipelineChapterSpecUnique(
+  values: readonly string[],
+  code: WriterContextErrorCode,
+  label: string,
+): void {
+  if (new Set(values).size !== values.length) pipelineChapterSpecFail(code, `${label} must be unique`);
+}
+
+function validatePipelineChapterSpecCandidate(
+  candidate: ChapterSpecCandidateV0,
+  catalog: PlanningCatalogSnapshotV0,
+  registry: ValidationSupportRegistryEnvelopeV0,
+): void {
+  pipelineChapterSpecUnique(candidate.narrativeFunctions, "INCOMPLETE_CONTEXT_CONTRACT", "narrative functions");
+  pipelineChapterSpecUnique(candidate.riskFlags, "INCOMPLETE_CONTEXT_CONTRACT", "risk flags");
+  pipelineChapterSpecUnique(candidate.beats.map((beat) => beat.beatId), "INCOMPLETE_CONTEXT_CONTRACT", "beat IDs");
+  pipelineChapterSpecUnique(candidate.codexUses.map((use) => use.useId), "INCOMPLETE_CONTEXT_CONTRACT", "Codex use IDs");
+  pipelineChapterSpecUnique(candidate.expectedStateDeltas.map((delta) => delta.deltaId), "INCOMPLETE_CONTEXT_CONTRACT", "delta IDs");
+  pipelineChapterSpecUnique(candidate.beats.flatMap((beat) => beat.proofCriteria.map((item) => item.criterionId)), "INCOMPLETE_CONTEXT_CONTRACT", "proof criterion IDs");
+  if (candidate.planningCatalogSnapshotId !== catalog.planningCatalogSnapshotId) {
+    pipelineChapterSpecFail("STALE_CONTEXT", "Planner candidate used a different catalog snapshot");
+  }
+  pipelineChapterSpecUnique(catalog.entities.map((entity) => entity.entityId), "INCOMPLETE_CONTEXT_CONTRACT", "catalog entity IDs");
+  pipelineChapterSpecUnique(catalog.openingContracts.map((item) => item.openingContractId), "INCOMPLETE_CONTEXT_CONTRACT", "opening contract IDs");
+  for (const entity of catalog.entities) {
+    pipelineChapterSpecUnique(entity.supportedProfiles, "INCOMPLETE_CONTEXT_CONTRACT", `profiles for ${entity.entityId}`);
+  }
+  pipelineChapterSpecUnique(
+    registry.payload.claimSchemas.map((item) => JSON.stringify([item.claimSchemaId, item.claimSchemaVersion])),
+    "INCOMPLETE_CONTEXT_CONTRACT",
+    "support registry claim schemas",
+  );
+  pipelineChapterSpecUnique(
+    registry.payload.expectedStateDeltaSchemas.map((item) => JSON.stringify([item.schemaId, item.schemaVersion])),
+    "INCOMPLETE_CONTEXT_CONTRACT",
+    "support registry delta schemas",
+  );
+  const useIds = new Set(candidate.codexUses.map((use) => use.useId));
+  const beatIds = new Set(candidate.beats.map((beat) => beat.beatId));
+  const scopeIds = new Set(candidate.focalization.scopeIds);
+  const referencedDeltas: string[] = [];
+  const indegree = new Map(candidate.beats.map((beat) => [beat.beatId, beat.orderAfter.length]));
+  const dependents = new Map<string, string[]>();
+  for (const beat of candidate.beats) {
+    if (beat.dependency.kind !== "BOUND" || beat.dependency.codexUseIds.length === 0) {
+      pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "M1 accepts only nonempty BOUND beat dependencies");
+    }
+    pipelineChapterSpecUnique(beat.dependency.codexUseIds, "CONTRACT_EDGE_MISMATCH", `Codex edges for ${beat.beatId}`);
+    for (const useId of beat.dependency.codexUseIds) {
+      if (!useIds.has(useId)) pipelineChapterSpecFail("UNRESOLVED_REF", `Unknown Codex use ${useId}`);
+    }
+    pipelineChapterSpecUnique(beat.orderAfter, "CONTRACT_EDGE_MISMATCH", `order edges for ${beat.beatId}`);
+    for (const predecessor of beat.orderAfter) {
+      if (!beatIds.has(predecessor)) pipelineChapterSpecFail("UNRESOLVED_REF", `Unknown beat ${predecessor}`);
+      if (predecessor === beat.beatId) pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "A beat cannot order itself after itself");
+      const list = dependents.get(predecessor) ?? [];
+      list.push(beat.beatId);
+      dependents.set(predecessor, list);
+    }
+    if (beat.focalizationScopeId !== undefined && !scopeIds.has(beat.focalizationScopeId)) {
+      pipelineChapterSpecFail("POV_COVERAGE_UNAVAILABLE", "Beat references an unknown focalization scope");
+    }
+    referencedDeltas.push(...beat.expectedStateDeltaIds);
+  }
+  if (candidate.riskFlags.includes("POV_SHIFT")) {
+    if (candidate.focalization.mode !== "SHIFTING") {
+      pipelineChapterSpecFail("POV_POLICY_CONFLICT", "POV_SHIFT requires SHIFTING focalization");
+    }
+    if (candidate.beats.some((beat) => beat.focalizationScopeId === undefined)) {
+      pipelineChapterSpecFail("POV_COVERAGE_UNAVAILABLE", "POV_SHIFT requires per-beat scope coverage");
+    }
+  }
+  const queue = candidate.beats.filter((beat) => indegree.get(beat.beatId) === 0).map((beat) => beat.beatId);
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    for (const dependent of dependents.get(queue[cursor]!) ?? []) {
+      const next = indegree.get(dependent)! - 1;
+      indegree.set(dependent, next);
+      if (next === 0) queue.push(dependent);
+    }
+  }
+  if (queue.length !== candidate.beats.length) {
+    pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Beat order graph must be acyclic");
+  }
+  pipelineChapterSpecUnique(referencedDeltas, "INCOMPLETE_CONTEXT_CONTRACT", "delta edges across beats");
+  const declaredDeltas = new Set(candidate.expectedStateDeltas.map((delta) => delta.deltaId));
+  if (declaredDeltas.size !== referencedDeltas.length || referencedDeltas.some((id) => !declaredDeltas.has(id))) {
+    pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Beat delta edges must exactly cover declared deltas");
+  }
+  const entities = new Map(catalog.entities.map((entity) => [entity.entityId, entity]));
+  for (const use of candidate.codexUses) {
+    const entity = entities.get(use.entityId);
+    if (entity === undefined) pipelineChapterSpecFail("UNRESOLVED_REF", `Unknown Codex entity ${use.entityId}`);
+    if (!entity.supportedProfiles.includes(use.profile)) {
+      pipelineChapterSpecFail("UNSUPPORTED_CANON_CONSTRAINT", `Unsupported profile for ${use.entityId}`);
+    }
+  }
+  const supportedClaims = new Set(registry.payload.claimSchemas.map((item) => JSON.stringify([item.claimSchemaId, item.claimSchemaVersion])));
+  for (const criterion of candidate.beats.flatMap((beat) => beat.proofCriteria)) {
+    if (!supportedClaims.has(JSON.stringify([criterion.claimSchemaId, criterion.claimSchemaVersion]))) {
+      pipelineChapterSpecFail("UNSUPPORTED_CANON_CONSTRAINT", "Unknown proof criterion schema");
+    }
+  }
+  const supportedDeltas = new Set(registry.payload.expectedStateDeltaSchemas.map((item) => JSON.stringify([item.schemaId, item.schemaVersion])));
+  for (const delta of candidate.expectedStateDeltas) {
+    if (!supportedDeltas.has(JSON.stringify([delta.schemaId, delta.schemaVersion]))) {
+      pipelineChapterSpecFail("UNSUPPORTED_CANON_CONSTRAINT", "Unknown expected-state delta schema");
+    }
+  }
+}
+
+function createPipelineChapterSpecRuntimeOwner(
+  bookId: string,
+  dependencies: PipelineChapterSpecRuntimeDependenciesV0,
+): PipelineChapterSpecRuntimeOwnerV0 {
+  const records = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
+  const operationKeys = new Map<string, string>();
+  return Object.freeze({
+    acceptPlannerOutput(input: { readonly candidate: unknown; readonly plannerMemoArtifact: unknown }) {
+      if (pipelineChapterSpecIsPlain(input.candidate)) {
+        const rawBeats = (input.candidate as { readonly beats?: unknown }).beats;
+        if (Array.isArray(rawBeats)) {
+          for (const rawBeat of rawBeats) {
+            const edgeIds = (rawBeat as {
+              readonly dependency?: { readonly codexUseIds?: unknown };
+            }).dependency?.codexUseIds;
+            if (Array.isArray(edgeIds) && new Set(edgeIds).size !== edgeIds.length) {
+              pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "Beat Codex edges must be unique");
+            }
+          }
+        }
+      }
+      const candidate = pipelineChapterSpecParse(input.candidate, ChapterSpecCandidateV0Schema, "Planner ChapterSpec candidate");
+      const memo = pipelineChapterSpecParse(input.plannerMemoArtifact, PlannerMemoArtifactV0Schema, "Planner memo artifact");
+      const candidateHash = pipelineChapterSpecHash(candidate);
+      if (
+        memo.candidateHash !== candidateHash ||
+        memo.chapterNumber !== candidate.chapterNumber ||
+        memo.memoUtf8Hash !== sha256Utf8(memo.memoText) ||
+        memo.memoByteLength !== new TextEncoder().encode(memo.memoText).byteLength
+      ) {
+        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Planner memo/candidate pins drifted");
+      }
+      const request = Object.freeze({
+        bookId,
+        chapterId: candidate.chapterId,
+        chapterNumber: candidate.chapterNumber,
+        planningCatalogSnapshotId: candidate.planningCatalogSnapshotId,
+      });
+      const catalog = pipelineChapterSpecParse(dependencies.pinPlanningCatalog(request), PlanningCatalogSnapshotV0Schema, "runtime planning catalog");
+      const planningInputSnapshot = pipelineChapterSpecParse(dependencies.pinPlanningInputSnapshot(request), RevisionRefSchema, "runtime planning input snapshot");
+      const registry = pipelineChapterSpecParse(dependencies.pinValidationSupportRegistry(request), ValidationSupportRegistryEnvelopeV0Schema, "runtime validation support registry");
+      if (registry.registryHash !== pipelineChapterSpecHash(registry.payload)) {
+        pipelineChapterSpecFail("STALE_CONTEXT", "Validation support registry hash drifted");
+      }
+      validatePipelineChapterSpecCandidate(candidate, catalog, registry);
+      const mentionsRaw = dependencies.detectUnboundMentions({ candidate, plannerMemoArtifact: memo, planningCatalog: catalog });
+      const mentions = pipelineChapterSpecParse(mentionsRaw, { safeParse(value: unknown) {
+        if (!Array.isArray(value) || value.length > 10_000) return { success: false as const };
+        const parsed: UnboundMentionV0[] = [];
+        for (const item of value) {
+          const result = UnboundMentionV0Schema.safeParse(item);
+          if (!result.success) return { success: false as const };
+          parsed.push(result.data);
+        }
+        return { success: true as const, data: parsed };
+      } }, "runtime unbound mention detector output");
+      pipelineChapterSpecUnique(mentions.map((item) => item.mentionId), "INCOMPLETE_CONTEXT_CONTRACT", "unbound mention IDs");
+      if (mentions.length > 0) pipelineChapterSpecFail("UNBOUND_CODEX_MENTION", "Runtime detector found unbound Codex mentions");
+      const reportPayload = {
+        candidateHash,
+        memoUtf8Hash: memo.memoUtf8Hash,
+        memoByteLength: memo.memoByteLength,
+        planningCatalogSnapshotId: candidate.planningCatalogSnapshotId,
+        planningCatalogRevision: catalog.revision,
+        detectorId: dependencies.detectorId,
+        detectorVersion: dependencies.detectorVersion,
+        mentions,
+      };
+      const report = pipelineChapterSpecParse(
+        { ...reportPayload, resultHash: pipelineChapterSpecHash(reportPayload) },
+        UnboundMentionReportV0Schema,
+        "runtime unbound mention report",
+      );
+      const operationKey = pipelineChapterSpecHash({ candidateHash, memoUtf8Hash: memo.memoUtf8Hash, catalogRevision: catalog.revision, planningInputSnapshot, registryHash: registry.registryHash, reportHash: report.resultHash });
+      const acceptedId = operationKeys.get(operationKey);
+      if (acceptedId !== undefined) {
+        const accepted = records.get(acceptedId);
+        if (accepted === undefined || accepted[pipelineChapterSpecBrand] !== true) {
+          pipelineChapterSpecFail("STALE_CONTEXT", "Runtime ChapterSpec idempotency record is missing");
+        }
+        return Object.freeze({ status: "IDEMPOTENT" as const, artifact: pipelineChapterSpecCloneFrozen(accepted.artifact, "idempotent ChapterSpec artifact") });
+      }
+      const current = records.get(candidate.chapterId);
+      const expectedHeadRevision = current?.artifact.revision ?? null;
+      const issuance = dependencies.issueRevision(Object.freeze({ ...request, candidateHash, expectedHeadRevision }));
+      const authority = pipelineChapterSpecParse({
+        planningCatalog: catalog,
+        planningInputSnapshot,
+        validationSupportRegistry: registry,
+        runtimeArtifactId: issuance.runtimeArtifactId,
+        runtimeStampedAt: issuance.runtimeStampedAt,
+        revisionIssuance: { authority: issuance.authority, artifactId: issuance.runtimeArtifactId, revision: issuance.revision },
+      }, ChapterSpecMaterializationAuthorityV0Schema, "runtime ChapterSpec authority");
+      if (current !== undefined) {
+        if (current.artifact.revision.authority !== issuance.authority || current.artifact.artifactId !== issuance.runtimeArtifactId) {
+          pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "Runtime issuance crossed artifact authority");
+        }
+        if (current.artifact.revision.revision === issuance.revision) {
+          pipelineChapterSpecFail("STALE_CONTEXT", "Changed ChapterSpec cannot reuse the current revision");
+        }
+      }
+      const requiredUses = new Set(candidate.beats.filter((beat) => beat.required).flatMap((beat) => beat.dependency.codexUseIds));
+      const openingContractRef = candidate.openingContractId === undefined
+        ? undefined
+        : catalog.openingContracts.find((item) => item.openingContractId === candidate.openingContractId)?.revision;
+      if (candidate.openingContractId !== undefined && openingContractRef === undefined) {
+        pipelineChapterSpecFail("UNRESOLVED_REF", "Unknown opening contract ID");
+      }
+      const spec = {
+        schemaVersion: 2 as const,
+        chapterId: candidate.chapterId,
+        chapterNumber: candidate.chapterNumber,
+        planningCatalogSnapshotId: candidate.planningCatalogSnapshotId,
+        objective: candidate.objective,
+        narrativeFunctions: candidate.narrativeFunctions,
+        riskFlags: candidate.riskFlags,
+        beats: candidate.beats,
+        codexUses: candidate.codexUses.map((use) => ({ ...use, required: use.required || requiredUses.has(use.useId) })),
+        focalization: candidate.focalization,
+        length: candidate.length,
+        ...(openingContractRef === undefined ? {} : { openingContractRef }),
+        expectedStateDeltas: candidate.expectedStateDeltas,
+      };
+      const artifactBase = { artifactId: authority.runtimeArtifactId, spec, planningInputSnapshot, runtimeStampedAt: authority.runtimeStampedAt };
+      const artifact = pipelineChapterSpecParse({
+        ...artifactBase,
+        revision: { authority: issuance.authority, artifactId: authority.runtimeArtifactId, revision: issuance.revision, contentHash: pipelineChapterSpecHash(artifactBase) },
+      }, ChapterSpecArtifactV2Schema, "runtime ChapterSpec artifact");
+      const owned = Object.freeze({ artifact: pipelineChapterSpecCloneFrozen(artifact, "owned ChapterSpec artifact"), [pipelineChapterSpecBrand]: true as const });
+      records.set(candidate.chapterId, owned);
+      operationKeys.set(operationKey, candidate.chapterId);
+      return Object.freeze({ status: "APPLIED" as const, artifact: pipelineChapterSpecCloneFrozen(artifact, "accepted ChapterSpec artifact") });
+    },
+  });
 }
