@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  ChapterSpecCandidateV0,
-  PlannerMemoArtifactV0,
-  PlanningCatalogSnapshotV0,
-  RevisionRef,
-  Sha256,
+import {
+  PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+  type ChapterSpecCandidateV0,
+  type PlannerMemoArtifactV0,
+  type PlanningCatalogSnapshotV0,
+  type RevisionRef,
+  type Sha256,
 } from "@muses/writing-contracts";
 import { buildValidationSupportRegistryEnvelopeV0 } from "../context/validation-v0.js";
 import { chapterSpecCandidateHashV0, ChapterSpecV0Error } from "../context/chapter-spec-v0.js";
@@ -339,6 +340,14 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       expectedStateDeltaSchemas: [{ schemaId: "state.scalar", schemaVersion: 0 }],
     });
     await expectCode(() => accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) })), "STALE_CONTEXT");
+  });
+
+  it("maps trusted catalog field limits to CONTEXT_WORK_LIMIT", async () => {
+    await expectCode(() => accept(candidate(), dependencies({ catalog: () => {
+      const value = catalog();
+      value.entities[0]!.canonicalName = "x".repeat(PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0 + 1);
+      return value;
+    } })), "CONTEXT_WORK_LIMIT");
   });
 
   it("gives the detector deep-frozen fresh clones so callback mutation cannot drift the artifact", async () => {

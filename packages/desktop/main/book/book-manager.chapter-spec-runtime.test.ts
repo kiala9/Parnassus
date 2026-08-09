@@ -220,7 +220,7 @@ describe('BookManager ChapterSpec production composition', () => {
       aliases: ['A-Luo', 'A Luo'],
       data: { role: 'ally' },
     })
-    const unboundMemoText = `${memoText}\nＡ　　ＬＵＯ，也就是Ａ－ＬＵＯ，在门外等待。`
+    const unboundMemoText = `${memoText}\nＡ　　ＬＵＯ，也就是Ａ\u200b－ＬＵＯ，在门外等待。`
     const listSpy = vi.spyOn(current.codexStore, 'list')
     let listCallsAtPlanner = -1
     handlers.set('planner', {
@@ -305,6 +305,46 @@ describe('BookManager ChapterSpec production composition', () => {
       name: '界'.repeat(700_000),
       data: { role: 'minor' },
     })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    const invoke = vi.fn()
+    handlers.set('planner', { name: 'planner', invoke })
+
+    current.pipeline.beginChapter(1)
+    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+      code: 'CONTEXT_WORK_LIMIT',
+    })
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('rejects 300k raw aliases by count before reading or normalizing alias items', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-alias-limit-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Bounded ChapterSpec Aliases',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '别名输入必须先限流。',
+    })
+    const current = bookManager.getCurrent()!
+    const entry = current.codexStore.create({
+      id: 'codex:character:alias-limit',
+      kind: 'character',
+      name: '别名角色',
+      data: { role: 'minor' },
+    })
+    const rawAliases = new Proxy(Array<string>(300_001).fill('duplicate'), {
+      get(target, property, receiver) {
+        if (property === 'length') return Reflect.get(target, property, receiver)
+        throw new Error(`raw alias item ${String(property)} was read before count rejection`)
+      },
+    })
+    vi.spyOn(current.codexStore, 'list').mockReturnValue([{ ...entry, aliases: rawAliases }])
     const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
     const handlers = (registry as unknown as {
       readonly handlers: Map<string, AgentHandler>

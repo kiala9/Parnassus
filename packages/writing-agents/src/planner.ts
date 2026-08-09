@@ -22,6 +22,18 @@ import {
   parsePlannerOutputV2,
 } from "./planner-chapter-spec-v2.js";
 
+const modelFramingCodePoint = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
+function planningCatalogPromptJson(value: JsonValue): string {
+  return canonicalJsonStringify(value).replace(modelFramingCodePoint, (matched) => {
+    let escaped = "";
+    for (let index = 0; index < matched.length; index += 1) {
+      escaped += `\\u${matched.charCodeAt(index).toString(16).padStart(4, "0")}`;
+    }
+    return escaped;
+  });
+}
+
 export interface PlannerInput {
   readonly chapterNumber: number;
   readonly previousChapterExcerpt?: string;
@@ -134,17 +146,17 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
       lines.push(
         `## Runtime 固定的 ChapterSpec 实体目录`,
         `候选块的 planningCatalogSnapshotId 必须逐字回显下列 JSON 字符串：`,
-        `CATALOG_SNAPSHOT_ID_JSON ${canonicalJsonStringify(input.planningCatalogView.planningCatalogSnapshotId as JsonValue)}`,
+        `CATALOG_SNAPSHOT_ID_JSON ${planningCatalogPromptJson(input.planningCatalogView.planningCatalogSnapshotId as JsonValue)}`,
         `只能用下列固定目录把正文名称解析为 entityId；不得自行编造 ID：`,
       );
       for (const entity of input.planningCatalogView.entities) {
         lines.push(
-          `CATALOG_ENTITY_JSON ${canonicalJsonStringify(entity as unknown as JsonValue)}`,
+          `CATALOG_ENTITY_JSON ${planningCatalogPromptJson(entity as unknown as JsonValue)}`,
         );
       }
       for (const openingContractId of input.planningCatalogView.openingContractIds) {
         lines.push(
-          `CATALOG_OPENING_CONTRACT_JSON ${canonicalJsonStringify({ openingContractId } as JsonValue)}`,
+          `CATALOG_OPENING_CONTRACT_JSON ${planningCatalogPromptJson({ openingContractId } as JsonValue)}`,
         );
       }
       lines.push(``);

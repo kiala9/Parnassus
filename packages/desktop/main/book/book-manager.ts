@@ -38,11 +38,13 @@ import {
   SynopsisStateSchema,
   PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
   PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+  PlanningCatalogSurfaceTextV0Schema,
   PlanningCatalogStableIdV0Schema,
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
   normalizePlanningCatalogSurfaceV0,
+  planningCatalogRawAliasesLimitV0,
   planningCatalogUtf8BytesV0,
   type CodexUseProfile,
   type CodexKind,
@@ -119,7 +121,14 @@ function normalizeChapterSpecCatalogSurface(value: string): string {
   if (new TextEncoder().encode(value).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0) {
     throw new ChapterSpecV0Error(
       'CONTEXT_WORK_LIMIT',
-      `BookManager ChapterSpec catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
+      `BookManager ChapterSpec catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} raw UTF-8 bytes`,
+    )
+  }
+  const raw = PlanningCatalogSurfaceTextV0Schema.safeParse(value)
+  if (!raw.success) {
+    throw new ChapterSpecV0Error(
+      'INCOMPLETE_CONTEXT_CONTRACT',
+      'BookManager ChapterSpec catalog surface is not safe canonical source text',
     )
   }
   const normalized = normalizePlanningCatalogSurfaceV0(value)
@@ -127,6 +136,12 @@ function normalizeChapterSpecCatalogSurface(value: string): string {
     throw new ChapterSpecV0Error(
       'INCOMPLETE_CONTEXT_CONTRACT',
       'BookManager ChapterSpec catalog surfaces must not normalize to empty text',
+    )
+  }
+  if (new TextEncoder().encode(normalized).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0) {
+    throw new ChapterSpecV0Error(
+      'CONTEXT_WORK_LIMIT',
+      `BookManager normalized ChapterSpec catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
     )
   }
   return normalized
@@ -141,6 +156,13 @@ function assertChapterSpecCatalogStableId(value: string, label: string): void {
 }
 
 function chapterSpecCatalogAliases(canonicalName: string, aliases: readonly string[]): string[] {
+  const rawLimit = planningCatalogRawAliasesLimitV0(aliases)
+  if (rawLimit !== null) {
+    throw new ChapterSpecV0Error(
+      'CONTEXT_WORK_LIMIT',
+      `BookManager ChapterSpec raw aliases exceed the ${rawLimit.toLowerCase()} work limit`,
+    )
+  }
   return [...new Set(aliases
     .map(normalizeChapterSpecCatalogSurface)
     .filter((alias) => alias !== canonicalName))]

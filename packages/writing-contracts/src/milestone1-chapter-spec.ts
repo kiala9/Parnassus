@@ -21,15 +21,37 @@ import {
 const MAX_COLLECTION_ITEMS = 10_000;
 export const PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0 = 16_384;
 export const PLANNING_CATALOG_MAX_UTF8_BYTES_V0 = 1_048_576;
+export const PLANNING_CATALOG_ALIASES_MAX_ITEMS_V0 = MAX_COLLECTION_ITEMS;
+export const PLANNING_CATALOG_ALIASES_MAX_RAW_UTF8_BYTES_V0 = PLANNING_CATALOG_MAX_UTF8_BYTES_V0;
 const utf8Encoder = new TextEncoder();
-const ambiguousStableIdCodePoint = /[\p{Cc}\p{Cf}\p{Z}]/u;
+const ambiguousStableIdCodePoint = /[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}]/u;
+const forbiddenCatalogSurfaceCodePoint = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const defaultIgnorableCodePoint = /\p{Default_Ignorable_Code_Point}/gu;
 
 export function normalizePlanningCatalogSurfaceV0(value: string): string {
-  return value
-    .normalize("NFKC")
+  const compatibilityNormalized = value.normalize("NFKC");
+  const caselessFolded = Array.from(
+    compatibilityNormalized,
+    (codePoint) => codePoint.toUpperCase().toLowerCase(),
+  ).join("");
+  return caselessFolded
+    .replace(defaultIgnorableCodePoint, "")
     .trim()
     .replace(/\s+/gu, " ")
-    .toLowerCase();
+    .normalize("NFKC");
+}
+
+export function planningCatalogRawAliasesLimitV0(
+  aliases: readonly unknown[],
+): "COUNT" | "BYTES" | null {
+  if (aliases.length > PLANNING_CATALOG_ALIASES_MAX_ITEMS_V0) return "COUNT";
+  let bytes = 0;
+  for (const alias of aliases) {
+    if (typeof alias !== "string") continue;
+    bytes += utf8Encoder.encode(alias).byteLength;
+    if (bytes > PLANNING_CATALOG_ALIASES_MAX_RAW_UTF8_BYTES_V0) return "BYTES";
+  }
+  return null;
 }
 
 export function planningCatalogUtf8BytesV0(input: {
@@ -53,14 +75,40 @@ const StableIdSchema = z
   })
   .refine((value) => utf8Encoder.encode(value).byteLength <= PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0, {
     message: `Stable IDs exceed ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
+    params: { contractCode: "CONTEXT_WORK_LIMIT" },
   });
 export const PlanningCatalogStableIdV0Schema = StableIdSchema;
 const BoundedTextSchema = z.string().min(1).refine(
   (value) => utf8Encoder.encode(value).byteLength <= PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
-  { message: `Text exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes` },
+  {
+    message: `Text exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
+    params: { contractCode: "CONTEXT_WORK_LIMIT" },
+  },
+);
+export const PlanningCatalogSurfaceTextV0Schema = BoundedTextSchema.refine(
+  (value) => !forbiddenCatalogSurfaceCodePoint.test(value),
+  { message: "Planning catalog surfaces must not contain invisible or model-framing controls" },
 );
 const BoundedArray = <T extends z.ZodTypeAny>(item: T) =>
   z.array(item).max(MAX_COLLECTION_ITEMS);
+const PlanningCatalogAliasesV0Schema = z.preprocess(
+  (value, ctx) => {
+    if (!Array.isArray(value)) return value;
+    const limit = planningCatalogRawAliasesLimitV0(value);
+    if (limit !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: limit === "COUNT"
+          ? `Planning catalog aliases exceed ${PLANNING_CATALOG_ALIASES_MAX_ITEMS_V0} raw items`
+          : `Planning catalog aliases exceed ${PLANNING_CATALOG_ALIASES_MAX_RAW_UTF8_BYTES_V0} raw UTF-8 bytes`,
+        params: { contractCode: "CONTEXT_WORK_LIMIT" },
+      });
+      return z.NEVER;
+    }
+    return value;
+  },
+  BoundedArray(PlanningCatalogSurfaceTextV0Schema),
+);
 
 function duplicateIndexes(values: readonly string[]): number[] {
   const seen = new Set<string>();
@@ -170,8 +218,8 @@ export type ChapterSpecArtifactV2 = z.infer<
 export const PlanningCatalogEntityV0Schema = z
   .object({
     entityId: StableIdSchema,
-    canonicalName: BoundedTextSchema,
-    aliases: BoundedArray(BoundedTextSchema),
+    canonicalName: PlanningCatalogSurfaceTextV0Schema,
+    aliases: PlanningCatalogAliasesV0Schema,
     kind: CodexKindSchema,
     supportedProfiles: BoundedArray(CodexUseProfileSchema).min(1),
   })
@@ -179,7 +227,16 @@ export const PlanningCatalogEntityV0Schema = z
   .superRefine((entity, ctx) => {
     const surfaces = [entity.canonicalName, ...entity.aliases];
     for (const [index, surface] of surfaces.entries()) {
-      if (surface !== normalizePlanningCatalogSurfaceV0(surface)) {
+      const normalizedSurface = normalizePlanningCatalogSurfaceV0(surface);
+      if (utf8Encoder.encode(normalizedSurface).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: index === 0 ? ["canonicalName"] : ["aliases", index - 1],
+          message: `Normalized planning catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
+          params: { contractCode: "CONTEXT_WORK_LIMIT" },
+        });
+      }
+      if (surface !== normalizedSurface) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: index === 0 ? ["canonicalName"] : ["aliases", index - 1],

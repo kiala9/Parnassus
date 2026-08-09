@@ -98,13 +98,18 @@ describe("M1 ChapterSpec contracts", () => {
   it("normalizes catalog surfaces once and rejects ambiguous global surfaces", () => {
     expect(normalizePlanningCatalogSurfaceV0("  Ａ－ＬＵＯ\t  ")).toBe("a-luo");
     expect(normalizePlanningCatalogSurfaceV0("A   Luo")).toBe("a luo");
+    expect(normalizePlanningCatalogSurfaceV0("Straße")).toBe("strasse");
+    expect(normalizePlanningCatalogSurfaceV0("STRASSE")).toBe("strasse");
+    expect(normalizePlanningCatalogSurfaceV0("ΟΣ")).toBe("οσ");
+    expect(normalizePlanningCatalogSurfaceV0("ος")).toBe("οσ");
+    expect(normalizePlanningCatalogSurfaceV0("Ａ\u200bＬＵＯ")).toBe("aluo");
     const ambiguous = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
       revision: REVISION,
       entities: [
         {
           entityId: "entity-1",
-          canonicalName: "Ａ－ＬＵＯ",
+          canonicalName: "Straße",
           aliases: [],
           kind: "character",
           supportedProfiles: ["MENTION"],
@@ -112,7 +117,7 @@ describe("M1 ChapterSpec contracts", () => {
         {
           entityId: "entity-2",
           canonicalName: "阿萝",
-          aliases: ["a-luo"],
+          aliases: ["STRASSE"],
           kind: "character",
           supportedProfiles: ["MENTION"],
         },
@@ -124,6 +129,31 @@ describe("M1 ChapterSpec contracts", () => {
       expect(ambiguous.error.issues).toEqual(expect.arrayContaining([
         expect.objectContaining({ params: { contractCode: "AMBIGUOUS_FACT" } }),
       ]));
+    }
+  });
+
+  it("rejects invisible and model-framing code points from names and aliases", () => {
+    const base = {
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [{
+        entityId: "entity-1",
+        canonicalName: "safe",
+        aliases: [] as string[],
+        kind: "character",
+        supportedProfiles: ["MENTION"],
+      }],
+      openingContracts: [],
+    };
+    for (const control of ["\u0085", "\u202e", "\u200b", "\u2028", "\u2029", "\ufe0f", "\ud800"]) {
+      expect(PlanningCatalogSnapshotV0Schema.safeParse({
+        ...base,
+        entities: [{ ...base.entities[0], canonicalName: `a${control}b` }],
+      }).success).toBe(false);
+      expect(PlanningCatalogSnapshotV0Schema.safeParse({
+        ...base,
+        entities: [{ ...base.entities[0], aliases: [`a${control}b`] }],
+      }).success).toBe(false);
     }
   });
 
@@ -179,7 +209,7 @@ describe("M1 ChapterSpec contracts", () => {
 
   it("enforces per-surface and aggregate UTF-8 work bounds", () => {
     const oversized = "界".repeat(700_000);
-    expect(PlanningCatalogSnapshotV0Schema.safeParse({
+    const oversizedResult = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
       revision: REVISION,
       entities: [{
@@ -190,7 +220,51 @@ describe("M1 ChapterSpec contracts", () => {
         supportedProfiles: ["MENTION"],
       }],
       openingContracts: [],
-    }).success).toBe(false);
+    });
+    expect(oversizedResult.success).toBe(false);
+    if (!oversizedResult.success) {
+      expect(oversizedResult.error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ params: { contractCode: "CONTEXT_WORK_LIMIT" } }),
+      ]));
+    }
+
+    const expandedResult = PlanningCatalogSnapshotV0Schema.safeParse({
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [{
+        entityId: "entity-1",
+        canonicalName: "\ufdfa".repeat(500),
+        aliases: [],
+        kind: "character",
+        supportedProfiles: ["MENTION"],
+      }],
+      openingContracts: [],
+    });
+    expect(expandedResult.success).toBe(false);
+    if (!expandedResult.success) {
+      expect(expandedResult.error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ params: { contractCode: "CONTEXT_WORK_LIMIT" } }),
+      ]));
+    }
+
+    const excessiveRawAliases = PlanningCatalogSnapshotV0Schema.safeParse({
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [{
+        entityId: "entity-1",
+        canonicalName: "entity",
+        aliases: Array<string>(300_001).fill("duplicate"),
+        kind: "character",
+        supportedProfiles: ["MENTION"],
+      }],
+      openingContracts: [],
+    });
+    expect(excessiveRawAliases.success).toBe(false);
+    if (!excessiveRawAliases.success) {
+      expect(excessiveRawAliases.error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ params: { contractCode: "CONTEXT_WORK_LIMIT" } }),
+      ]));
+    }
 
     const aliases = Array.from({ length: 90 }, (_, index) =>
       `a${index.toString().padStart(3, "0")}${"x".repeat(11_996)}`);
