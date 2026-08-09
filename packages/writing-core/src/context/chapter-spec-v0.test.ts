@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   ChapterSpecMaterializationAuthorityV0,
+  JsonValue,
   RevisionRef,
   Sha256,
 } from "@muses/writing-contracts";
@@ -10,11 +11,13 @@ import {
   ChapterSpecV0Error,
   InMemoryChapterSpecArtifactRepositoryV0,
   buildOutlineConstrainCandidateV0,
-  buildUnboundMentionReportV0,
   buildValidationSupportRegistryEnvelopeV0,
-  materializeChapterSpecArtifactV0,
+  chapterSpecCandidateHashV0,
+  sha256CanonicalJson,
+  sha256Utf8,
   verifyChapterSpecArtifactV2,
 } from "../index.js";
+import { materializeChapterSpecArtifactV0 } from "./chapter-spec-v0.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
 const HASH_B = `sha256:${"b".repeat(64)}` as Sha256;
@@ -153,8 +156,6 @@ function authority(
     },
     planningInputSnapshot: revision("planning-input-1"),
     validationSupportRegistry: registry,
-    expectedValidationSupportRegistryHash: registry.registryHash,
-    unboundMentionDetectorVersion: "detector-v1",
     runtimeArtifactId: artifactId,
     runtimeStampedAt: "2026-08-09T00:00:00.000Z",
     revisionIssuance: {
@@ -165,9 +166,73 @@ function authority(
   };
 }
 
+interface RootOptions {
+  readonly memoText?: string;
+  readonly mentions?: readonly { mentionId: string; detectedSurfaceHash: Sha256 }[];
+  readonly expectedHeadRevision?: RevisionRef | null;
+  readonly expectedReportHash?: Sha256;
+  readonly expectedAuthorityHash?: Sha256;
+  readonly expectedCatalogRevision?: RevisionRef;
+  readonly expectedSupportRegistryHash?: Sha256;
+}
+
+function verificationRoot(
+  candidateInput = candidate(),
+  authorityInput = authority(),
+  options: RootOptions = {},
+) {
+  const memoText = options.memoText ?? [
+    "---",
+    `chapter: ${candidateInput.chapterNumber}`,
+    "goal: trusted memo",
+    "---",
+    "## memo",
+    "Only externally scanned author-facing prose.",
+  ].join("\n");
+  const candidateHash = chapterSpecCandidateHashV0(candidateInput);
+  const memoUtf8Hash = sha256Utf8(memoText);
+  const memoByteLength = new TextEncoder().encode(memoText).byteLength;
+  const reportPayload = {
+    candidateHash,
+    memoUtf8Hash,
+    memoByteLength,
+    planningCatalogSnapshotId: candidateInput.planningCatalogSnapshotId,
+    planningCatalogRevision: authorityInput.planningCatalog.revision,
+    detectorId: "conservative-codex-mention-detector",
+    detectorVersion: "detector-v1",
+    mentions: options.mentions ?? [],
+  };
+  const resultHash = sha256CanonicalJson(reportPayload as JsonValue);
+  return freezeDeep({
+    candidate: candidateInput,
+    plannerMemoArtifact: {
+      schemaVersion: 0 as const,
+      parserVersion: "planner-chapter-spec-v2",
+      chapterNumber: candidateInput.chapterNumber,
+      memoText,
+      memoUtf8Hash,
+      memoByteLength,
+      candidateHash,
+    },
+    unboundMentionReport: { ...reportPayload, resultHash },
+    materializationAuthority: authorityInput,
+    expectedUnboundMentionReportHash: options.expectedReportHash ?? resultHash,
+    expectedMaterializationAuthorityHash:
+      options.expectedAuthorityHash ?? sha256CanonicalJson(authorityInput as unknown as JsonValue),
+    expectedValidationSupportRegistryHash:
+      options.expectedSupportRegistryHash ??
+      authorityInput.validationSupportRegistry.registryHash,
+    expectedPlanningCatalogRevision:
+      options.expectedCatalogRevision ?? authorityInput.planningCatalog.revision,
+    expectedDetectorId: "conservative-codex-mention-detector",
+    expectedDetectorVersion: "detector-v1",
+    expectedHeadRevision: options.expectedHeadRevision ?? null,
+  });
+}
+
 function materialize(candidateInput = candidate(), authorityInput = authority()) {
-  const report = buildUnboundMentionReportV0(candidateInput, "detector-v1", []);
-  return materializeChapterSpecArtifactV0(candidateInput, report, authorityInput);
+  const root = verificationRoot(candidateInput, authorityInput);
+  return materializeChapterSpecArtifactV0(root);
 }
 
 describe("ChapterSpec V0 materialization", () => {
@@ -228,7 +293,7 @@ describe("ChapterSpec V0 materialization", () => {
   it("pins proof, delta, opening, and external support registry authority", () => {
     const unknownProof = candidate();
     unknownProof.beats[0]!.proofCriteria[0]!.claimSchemaId = "claim.unknown";
-    expectCode(() => materialize(unknownProof), "UNVALIDATED_HARD_CLAIM");
+    expectCode(() => materialize(unknownProof), "UNSUPPORTED_CANON_CONSTRAINT");
 
     const unknownDelta = candidate();
     unknownDelta.expectedStateDeltas[0]!.schemaId = "state.unknown";
@@ -238,32 +303,48 @@ describe("ChapterSpec V0 materialization", () => {
     unknownOpening.openingContractId = "opening-missing";
     expectCode(() => materialize(unknownOpening), "UNRESOLVED_REF");
 
-    const driftedRegistry = authority();
-    driftedRegistry.expectedValidationSupportRegistryHash = HASH_B;
-    expectCode(() => materialize(candidate(), driftedRegistry), "STALE_CONTEXT");
+    expectCode(
+      () => materializeChapterSpecArtifactV0(
+        verificationRoot(candidate(), authority(), { expectedSupportRegistryHash: HASH_B }),
+      ),
+      "STALE_CONTEXT",
+    );
   });
 
-  it("requires a frozen candidate-bound empty external mention report", () => {
+  it("requires a frozen memo/candidate/catalog-bound external detector receipt", () => {
     const source = candidate();
-    const unfrozen = clone(buildUnboundMentionReportV0(source, "detector-v1", []));
+    const unfrozen = clone(verificationRoot(source));
     expectCode(
-      () => materializeChapterSpecArtifactV0(source, unfrozen, authority()),
+      () => materializeChapterSpecArtifactV0(unfrozen),
       "INCOMPLETE_CONTEXT_CONTRACT",
     );
 
-    const stale = freezeDeep({ ...unfrozen, candidateHash: HASH_B });
     expectCode(
-      () => materializeChapterSpecArtifactV0(source, stale, authority()),
+      () => materializeChapterSpecArtifactV0(
+        verificationRoot(source, authority(), { expectedReportHash: HASH_B }),
+      ),
       "STALE_CONTEXT",
     );
 
-    const nonempty = buildUnboundMentionReportV0(source, "detector-v1", [{
-      mentionId: "mention-1",
-      detectedSurfaceHash: HASH_A,
-    }]);
     expectCode(
-      () => materializeChapterSpecArtifactV0(source, nonempty, authority()),
+      () => materializeChapterSpecArtifactV0(verificationRoot(source, authority(), {
+        mentions: [{ mentionId: "mention-1", detectedSurfaceHash: HASH_A }],
+      })),
       "UNBOUND_CODEX_MENTION",
+    );
+
+    const memoWithMention = "---\nchapter: 1\ngoal: x\n---\n正文要求提到未绑定别名。";
+    const detected = verificationRoot(source, authority(), {
+      memoText: memoWithMention,
+      mentions: [{ mentionId: "mention-1", detectedSurfaceHash: HASH_A }],
+    });
+    const callerCreatedEmpty = verificationRoot(source, authority(), {
+      memoText: memoWithMention,
+      expectedReportHash: detected.unboundMentionReport.resultHash,
+    });
+    expectCode(
+      () => materializeChapterSpecArtifactV0(callerCreatedEmpty),
+      "STALE_CONTEXT",
     );
   });
 
@@ -284,18 +365,40 @@ describe("ChapterSpec V0 materialization", () => {
   });
 
   it("verifies public artifacts against exact runtime and planning authority", () => {
-    const artifact = materialize();
-    expect(verifyChapterSpecArtifactV2(artifact, authority())).toEqual(artifact);
+    const root = verificationRoot();
+    const artifact = materializeChapterSpecArtifactV0(root);
+    expect(verifyChapterSpecArtifactV2(artifact, root)).toEqual(artifact);
 
     const forged = clone(artifact);
     forged.spec.objective = "forged";
-    expectCode(() => verifyChapterSpecArtifactV2(forged, authority()), "CONTEXT_HASH_MISMATCH");
+    expectCode(() => verifyChapterSpecArtifactV2(forged, root), "CONTEXT_HASH_MISMATCH");
 
     const stalePlanning = authority();
     stalePlanning.planningInputSnapshot = revision("planning-input-2");
     expectCode(
-      () => verifyChapterSpecArtifactV2(artifact, stalePlanning),
+      () => verifyChapterSpecArtifactV2(artifact, verificationRoot(candidate(), stalePlanning)),
       "CONTEXT_HASH_MISMATCH",
+    );
+
+    const driftedCatalogAuthority = authority();
+    driftedCatalogAuthority.planningCatalog.revision = revision("catalog-1", "r2");
+    expectCode(
+      () => materializeChapterSpecArtifactV0(verificationRoot(
+        candidate(),
+        driftedCatalogAuthority,
+        { expectedCatalogRevision: revision("catalog-1") },
+      )),
+      "STALE_CONTEXT",
+    );
+
+    const legacySelfAuthorizingCall = materializeChapterSpecArtifactV0 as unknown as (
+      candidateInput: unknown,
+      reportInput: unknown,
+      authorityInput: unknown,
+    ) => unknown;
+    expectCode(
+      () => legacySelfAuthorizingCall(candidate(), {}, authority()),
+      "INCOMPLETE_CONTEXT_CONTRACT",
     );
   });
 });
@@ -332,12 +435,23 @@ describe("ChapterSpec outline adapter and repository", () => {
   });
 
   it("provides exact OCC, divergent retry conflicts, and fresh frozen reads", () => {
-    const repository = new InMemoryChapterSpecArtifactRepositoryV0();
     const firstAuthority = authority("r1");
-    const first = materialize(candidate(), firstAuthority);
-    expect(repository.compareAndSwap(first.artifactId, undefined, first, firstAuthority).status)
+    const firstRoot = verificationRoot(candidate(), firstAuthority);
+    const first = materializeChapterSpecArtifactV0(firstRoot);
+    const changedCandidate = candidate();
+    changedCandidate.objective = "A different accepted objective";
+    const secondAuthority = authority("r2");
+    const secondRoot = verificationRoot(changedCandidate, secondAuthority, {
+      expectedHeadRevision: first.revision,
+    });
+    const second = materializeChapterSpecArtifactV0(secondRoot);
+    const repository = new InMemoryChapterSpecArtifactRepositoryV0(
+      freezeDeep([firstRoot, secondRoot]),
+    );
+
+    expect(repository.compareAndSwap(first.artifactId, undefined, first).status)
       .toBe("APPLIED");
-    expect(repository.compareAndSwap(first.artifactId, undefined, first, firstAuthority).status)
+    expect(repository.compareAndSwap(first.artifactId, undefined, first).status)
       .toBe("IDEMPOTENT");
 
     const readOne = repository.read(first.artifactId);
@@ -345,25 +459,21 @@ describe("ChapterSpec outline adapter and repository", () => {
     expect(readOne).not.toBe(readTwo);
     expect(Object.isFrozen(readOne)).toBe(true);
 
-    const changedCandidate = candidate();
-    changedCandidate.objective = "A different accepted objective";
-    const divergentSameRevision = materialize(changedCandidate, firstAuthority);
+    const divergentSameRevision = clone(first);
+    divergentSameRevision.spec.objective = "Caller-forged divergence";
     expect(
       repository.compareAndSwap(
         first.artifactId,
-        first.revision,
+        undefined,
         divergentSameRevision,
-        firstAuthority,
       ).status,
     ).toBe("CONFLICT");
 
-    const secondAuthority = authority("r2");
-    const second = materialize(changedCandidate, secondAuthority);
     expect(
-      repository.compareAndSwap(first.artifactId, first.revision, second, secondAuthority).status,
+      repository.compareAndSwap(first.artifactId, first.revision, second).status,
     ).toBe("APPLIED");
     expect(
-      repository.compareAndSwap(first.artifactId, first.revision, first, firstAuthority).status,
+      repository.compareAndSwap(first.artifactId, undefined, first).status,
     ).toBe("CONFLICT");
 
     expectCode(
@@ -371,7 +481,6 @@ describe("ChapterSpec outline adapter and repository", () => {
         first.artifactId,
         { ...second.revision, artifactId: "foreign" },
         second,
-        secondAuthority,
       ),
       "CONTRACT_EDGE_MISMATCH",
     );
@@ -380,20 +489,22 @@ describe("ChapterSpec outline adapter and repository", () => {
         first.artifactId,
         { ...second.revision, authority: "foreign" },
         second,
-        secondAuthority,
       ),
       "CONTRACT_EDGE_MISMATCH",
     );
 
     const foreignNextAuthority = authority("r3");
     foreignNextAuthority.revisionIssuance.authority = "foreign";
-    const foreignNext = materialize(changedCandidate, foreignNextAuthority);
+    const foreignNext = materializeChapterSpecArtifactV0(verificationRoot(
+      changedCandidate,
+      foreignNextAuthority,
+      { expectedHeadRevision: { ...second.revision, authority: "foreign" } },
+    ));
     expectCode(
       () => repository.compareAndSwap(
         first.artifactId,
         second.revision,
         foreignNext,
-        foreignNextAuthority,
       ),
       "CONTRACT_EDGE_MISMATCH",
     );

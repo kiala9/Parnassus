@@ -83,6 +83,17 @@ defer:
 - 不要产生正文片段或对话片段
 - 如果卷纲和上章摘要冲突，**信上章摘要**（剧情已实际发生）
 
+## 终端机器候选块（必须且只能有一个）
+
+memo 的 markdown 完整结束后，追加一个严格 JSON 候选块。该块不属于 memo，不能把 memo 文句当成依赖边，也不能省略、复制或在块后补充解释：
+
+- 开始行：`=== CHAPTER_SPEC_CANDIDATE_V0_BEGIN ===`
+- JSON：`{"kind":"CHAPTER_SPEC_CANDIDATE_V0","payload":{...}}`
+- 结束行：`=== CHAPTER_SPEC_CANDIDATE_V0_END ===`
+- 最后一行：`=== PLAN_END ===`
+
+`payload` 必须包含 `schemaVersion:0`、输入给定的 `chapterId` / `chapterNumber` / `planningCatalogSnapshotId`、机器目标 `objective`、`narrativeFunctions`、`riskFlags`、非空 `beats`、非空 `codexUses`、`focalization`、`length`、`expectedStateDeltas`；如需开篇契约只能写稳定的 `openingContractId`。每个 beat 只能用非空 `BOUND.codexUseIds` 建立显式边。不得输出 `RevisionRef`、反向 `beatIds`、推断边、别名边或任何未声明字段。
+
 ## 字数预算（wordBudget）
 
 `wordBudget` 是每章目标字数，Planner 必须按预算切场景密度：

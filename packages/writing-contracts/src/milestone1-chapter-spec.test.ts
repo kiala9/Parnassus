@@ -4,9 +4,11 @@ import {
   ChapterSpecArtifactV2Schema,
   ChapterSpecCandidateV0Schema,
   ChapterSpecMaterializationAuthorityV0Schema,
+  ChapterSpecRuntimeVerificationRootV0Schema,
   ChapterSpecV2Schema,
   FocalizationV0Schema,
   PlannerChapterSpecCandidateEnvelopeV0Schema,
+  PlannerMemoArtifactV0Schema,
   UnboundMentionReportV0Schema,
 } from "./index.js";
 
@@ -117,15 +119,37 @@ describe("M1 ChapterSpec contracts", () => {
   it("keeps authority and unbound detector reports strict", () => {
     expect(UnboundMentionReportV0Schema.safeParse({
       candidateHash: HASH,
+      memoUtf8Hash: HASH,
+      memoByteLength: 10,
+      planningCatalogSnapshotId: "catalog-1",
+      planningCatalogRevision: REVISION,
+      detectorId: "detector",
       detectorVersion: "detector-v1",
       mentions: [],
+      resultHash: HASH,
     }).success).toBe(true);
     expect(UnboundMentionReportV0Schema.safeParse({
       candidateHash: HASH,
+      memoUtf8Hash: HASH,
+      memoByteLength: 10,
+      planningCatalogSnapshotId: "catalog-1",
+      planningCatalogRevision: REVISION,
+      detectorId: "detector",
       detectorVersion: "detector-v1",
       mentions: [],
+      resultHash: HASH,
       inferredEdges: [],
     }).success).toBe(false);
+    expect(PlannerMemoArtifactV0Schema.safeParse({
+      schemaVersion: 0,
+      parserVersion: "planner-chapter-spec-v2",
+      chapterNumber: 1,
+      memoText: "memo",
+      memoUtf8Hash: HASH,
+      memoByteLength: 4,
+      candidateHash: HASH,
+    }).success).toBe(true);
     expect(ChapterSpecMaterializationAuthorityV0Schema.safeParse({}).success).toBe(false);
+    expect(ChapterSpecRuntimeVerificationRootV0Schema.safeParse({}).success).toBe(false);
   });
 });

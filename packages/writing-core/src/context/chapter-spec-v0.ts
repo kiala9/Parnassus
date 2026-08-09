@@ -2,13 +2,13 @@ import {
   ChapterSpecArtifactV2Schema,
   ChapterSpecCandidateV0Schema,
   ChapterSpecMaterializationAuthorityV0Schema,
-  ChapterSpecV2Schema,
+  ChapterSpecRuntimeVerificationRootV0Schema,
   OutlineBeatCodexSeedInputV0Schema,
   RevisionRefSchema,
-  UnboundMentionReportV0Schema,
   type ChapterSpecArtifactV2,
   type ChapterSpecCandidateV0,
   type ChapterSpecMaterializationAuthorityV0,
+  type ChapterSpecRuntimeVerificationRootV0,
   type ChapterSpecV2,
   type CodexUseV0,
   type OutlineBeatCodexSeedResultV0,
@@ -23,6 +23,7 @@ import type { z } from "zod";
 import {
   canonicalJsonStringify,
   sha256CanonicalJson,
+  sha256Utf8,
   type JsonValue,
 } from "./canonical-json.js";
 
@@ -253,21 +254,17 @@ export function chapterSpecCandidateHashV0(candidate: unknown): Sha256 {
   return hashJson(parsed);
 }
 
-export function buildUnboundMentionReportV0(
-  candidate: unknown,
-  detectorVersion: string,
-  mentions: readonly { mentionId: string; detectedSurfaceHash: Sha256 }[],
-): ChapterSpecImmutable<UnboundMentionReportV0> {
-  const report = parseExact(
-    {
-      candidateHash: chapterSpecCandidateHashV0(candidate),
-      detectorVersion,
-      mentions,
-    },
-    UnboundMentionReportV0Schema,
-    "unbound mention report",
-  );
-  return deepFreeze(report);
+function unboundReportPayload(report: UnboundMentionReportV0): JsonValue {
+  return {
+    candidateHash: report.candidateHash,
+    memoUtf8Hash: report.memoUtf8Hash,
+    memoByteLength: report.memoByteLength,
+    planningCatalogSnapshotId: report.planningCatalogSnapshotId,
+    planningCatalogRevision: report.planningCatalogRevision,
+    detectorId: report.detectorId,
+    detectorVersion: report.detectorVersion,
+    mentions: report.mentions,
+  } as JsonValue;
 }
 
 function validateCandidateGraph(candidate: ChapterSpecCandidateV0): void {
@@ -409,7 +406,7 @@ function validateCatalogAndSupport(
   );
   for (const criterion of candidate.beats.flatMap((beat) => beat.proofCriteria)) {
     if (!supportedClaims.has(JSON.stringify([criterion.claimSchemaId, criterion.claimSchemaVersion]))) {
-      fail("UNVALIDATED_HARD_CLAIM", "Unknown proof criterion schema");
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "Unknown proof criterion schema");
     }
   }
   const supportedDeltas = new Set(
@@ -445,76 +442,55 @@ function deriveEffectiveUses(candidate: ChapterSpecCandidateV0): CodexUseV0[] {
   }));
 }
 
-function validateAcceptedSpec(
-  spec: ChapterSpecV2,
-  authority: ChapterSpecMaterializationAuthorityV0,
-  registry: ChapterSpecImmutable<ValidationSupportRegistryEnvelopeV0>,
-): void {
-  const candidateLike: ChapterSpecCandidateV0 = {
-    schemaVersion: 0,
-    chapterId: spec.chapterId,
-    chapterNumber: spec.chapterNumber,
-    planningCatalogSnapshotId: spec.planningCatalogSnapshotId,
-    objective: spec.objective,
-    narrativeFunctions: spec.narrativeFunctions,
-    riskFlags: spec.riskFlags,
-    beats: spec.beats,
-    codexUses: spec.codexUses,
-    focalization: spec.focalization,
-    length: spec.length,
-    expectedStateDeltas: spec.expectedStateDeltas,
-  };
-  validateCandidateGraph(candidateLike);
-  validateCatalogAndSupport(candidateLike, authority, registry);
-  const requiredUseIds = new Set(
-    spec.beats
-      .filter((beat) => beat.required)
-      .flatMap((beat) => beat.dependency.codexUseIds),
-  );
-  for (const use of spec.codexUses) {
-    if (requiredUseIds.has(use.useId) && !use.required) {
-      fail("CONTRACT_EDGE_MISMATCH", "Required beat dependency cannot be downgraded");
-    }
-  }
-  if (spec.openingContractRef !== undefined) {
-    const matches = authority.planningCatalog.openingContracts.filter((item) =>
-      sameCanonical(item.revision, spec.openingContractRef),
-    );
-    if (matches.length !== 1) {
-      fail("CONTRACT_EDGE_MISMATCH", "Opening contract revision is not exactly catalog-resolved");
-    }
-  }
+interface VerifiedRootPartsV0 {
+  readonly root: ChapterSpecImmutable<ChapterSpecRuntimeVerificationRootV0>;
+  readonly candidate: ChapterSpecCandidateV0;
+  readonly authority: ChapterSpecMaterializationAuthorityV0;
+  readonly registry: ChapterSpecImmutable<ValidationSupportRegistryEnvelopeV0>;
 }
 
-export function materializeChapterSpecArtifactV0(
-  candidateInput: unknown,
-  mentionReportInput: unknown,
-  authorityInput: unknown,
-): VerifiedChapterSpecArtifactV2 {
-  const candidate = parseExact(
-    candidateInput,
-    ChapterSpecCandidateV0Schema,
-    "chapter spec candidate",
-  );
-  const authority = parseExact(
-    authorityInput,
-    ChapterSpecMaterializationAuthorityV0Schema,
-    "chapter spec materialization authority",
-  );
-  const report = parseExact(
-    mentionReportInput,
-    UnboundMentionReportV0Schema,
-    "unbound mention report",
+function verifyRuntimeRoot(rootInput: unknown): VerifiedRootPartsV0 {
+  const root = parseExact(
+    rootInput,
+    ChapterSpecRuntimeVerificationRootV0Schema,
+    "ChapterSpec runtime verification root",
     true,
   );
+  const candidate = root.candidate;
+  const memo = root.plannerMemoArtifact;
+  const report = root.unboundMentionReport;
+  const authority = root.materializationAuthority;
+  const candidateHash = hashJson(candidate);
+  const memoByteLength = new TextEncoder().encode(memo.memoText).byteLength;
   if (
-    report.candidateHash !== hashJson(candidate) ||
-    report.detectorVersion !== authority.unboundMentionDetectorVersion
+    memo.memoUtf8Hash !== sha256Utf8(memo.memoText) ||
+    memo.memoByteLength !== memoByteLength ||
+    memo.candidateHash !== candidateHash ||
+    memo.chapterNumber !== candidate.chapterNumber
   ) {
-    fail("STALE_CONTEXT", "Unbound mention report is not bound to this candidate/detector");
+    fail("CONTEXT_HASH_MISMATCH", "Parsed Planner memo artifact drifted");
+  }
+  if (
+    report.resultHash !== hashJson(unboundReportPayload(report)) ||
+    report.resultHash !== root.expectedUnboundMentionReportHash ||
+    report.candidateHash !== candidateHash ||
+    report.memoUtf8Hash !== memo.memoUtf8Hash ||
+    report.memoByteLength !== memo.memoByteLength ||
+    report.planningCatalogSnapshotId !== candidate.planningCatalogSnapshotId ||
+    !sameCanonical(report.planningCatalogRevision, authority.planningCatalog.revision) ||
+    report.detectorId !== root.expectedDetectorId ||
+    report.detectorVersion !== root.expectedDetectorVersion
+  ) {
+    fail("STALE_CONTEXT", "Unbound mention receipt is not the externally pinned result");
   }
   if (report.mentions.length > 0) {
     fail("UNBOUND_CODEX_MENTION", "External conservative detector found unbound mentions");
+  }
+  if (
+    hashJson(authority) !== root.expectedMaterializationAuthorityHash ||
+    !sameCanonical(authority.planningCatalog.revision, root.expectedPlanningCatalogRevision)
+  ) {
+    fail("STALE_CONTEXT", "Catalog/runtime authority is not the externally pinned revision");
   }
   if (
     authority.runtimeArtifactId !== authority.revisionIssuance.artifactId ||
@@ -522,10 +498,33 @@ export function materializeChapterSpecArtifactV0(
   ) {
     fail("CONTRACT_EDGE_MISMATCH", "Runtime artifact/revision issuance IDs disagree");
   }
+  if (
+    root.expectedHeadRevision !== null &&
+    (
+      root.expectedHeadRevision.artifactId !== authority.runtimeArtifactId ||
+      root.expectedHeadRevision.authority !== authority.revisionIssuance.authority ||
+      root.expectedHeadRevision.revision === authority.revisionIssuance.revision
+    )
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Runtime issuance is not based on the exact prior head");
+  }
   const registry = verifySupportRegistry(
     authority.validationSupportRegistry,
-    authority.expectedValidationSupportRegistryHash,
+    root.expectedValidationSupportRegistryHash,
   );
+  return {
+    root: deepFreeze(root),
+    candidate,
+    authority,
+    registry,
+  };
+}
+
+/** Runtime-internal materializer. It is intentionally not re-exported publicly. */
+export function materializeChapterSpecArtifactV0(
+  rootInput: unknown,
+): VerifiedChapterSpecArtifactV2 {
+  const { candidate, authority, registry } = verifyRuntimeRoot(rootInput);
   validateCandidateGraph(candidate);
   const openingContractRef = validateCatalogAndSupport(candidate, authority, registry);
   const spec: ChapterSpecV2 = {
@@ -561,45 +560,24 @@ export function materializeChapterSpecArtifactV0(
     planningInputSnapshot: artifactBase.planningInputSnapshot,
     runtimeStampedAt: artifactBase.runtimeStampedAt,
   };
-  return verifyChapterSpecArtifactV2(artifact, authority);
+  return deepFreeze(artifact) as VerifiedChapterSpecArtifactV2;
 }
 
 export function verifyChapterSpecArtifactV2(
   artifactInput: unknown,
-  authorityInput: unknown,
+  rootInput: unknown,
 ): VerifiedChapterSpecArtifactV2 {
   const artifact = parseExact(
     artifactInput,
     ChapterSpecArtifactV2Schema,
     "chapter spec artifact",
   );
-  const authority = parseExact(
-    authorityInput,
-    ChapterSpecMaterializationAuthorityV0Schema,
-    "chapter spec verification authority",
-  );
-  const registry = verifySupportRegistry(
-    authority.validationSupportRegistry,
-    authority.expectedValidationSupportRegistryHash,
-  );
-  validateAcceptedSpec(artifact.spec, authority, registry);
-  const contentHash = hashJson({
-    artifactId: artifact.artifactId,
-    spec: artifact.spec,
-    planningInputSnapshot: artifact.planningInputSnapshot,
-    runtimeStampedAt: artifact.runtimeStampedAt,
-  });
-  if (
-    artifact.artifactId !== authority.runtimeArtifactId ||
-    artifact.revision.authority !== authority.revisionIssuance.authority ||
-    artifact.revision.artifactId !== authority.revisionIssuance.artifactId ||
-    artifact.revision.revision !== authority.revisionIssuance.revision ||
-    artifact.revision.contentHash !== contentHash ||
-    artifact.revision.artifactId !== artifact.artifactId ||
-    !sameCanonical(artifact.planningInputSnapshot, authority.planningInputSnapshot) ||
-    artifact.runtimeStampedAt !== authority.runtimeStampedAt
-  ) {
-    fail("CONTEXT_HASH_MISMATCH", "ChapterSpec artifact stamp or revision drifted");
+  const expected = materializeChapterSpecArtifactV0(rootInput);
+  if (!sameCanonical(artifact, expected)) {
+    fail(
+      "CONTEXT_HASH_MISMATCH",
+      "ChapterSpec artifact does not exactly match deterministic rematerialization",
+    );
   }
   return deepFreeze(artifact) as VerifiedChapterSpecArtifactV2;
 }
@@ -660,7 +638,6 @@ export interface ChapterSpecArtifactRepositoryV0 {
     artifactId: string,
     expectedRevision: RevisionRef | undefined,
     nextArtifact: VerifiedChapterSpecArtifactV2,
-    authority: ChapterSpecMaterializationAuthorityV0,
   ): ChapterSpecRepositoryCasOutcomeV0;
 }
 
@@ -668,10 +645,38 @@ interface StoredArtifactV0 {
   readonly artifact: VerifiedChapterSpecArtifactV2;
 }
 
+interface TrustedArtifactV0 {
+  readonly root: ChapterSpecImmutable<ChapterSpecRuntimeVerificationRootV0>;
+  readonly artifact: VerifiedChapterSpecArtifactV2;
+}
+
+function revisionIdentityKey(revision: RevisionRef): string {
+  return JSON.stringify([revision.authority, revision.artifactId, revision.revision]);
+}
+
 /** Runtime-only in-memory OCC repository; persistence integration follows later. */
 export class InMemoryChapterSpecArtifactRepositoryV0
 implements ChapterSpecArtifactRepositoryV0 {
   readonly #records = new Map<string, StoredArtifactV0>();
+  readonly #trustedArtifacts = new Map<string, TrustedArtifactV0>();
+
+  constructor(rootInputs: readonly unknown[]) {
+    if (!Array.isArray(rootInputs) || !Object.isFrozen(rootInputs)) {
+      fail("INCOMPLETE_CONTEXT_CONTRACT", "Repository trust-root collection must be frozen");
+    }
+    for (const rootInput of rootInputs) {
+      const parts = verifyRuntimeRoot(rootInput);
+      const artifact = materializeChapterSpecArtifactV0(parts.root);
+      const key = revisionIdentityKey(artifact.revision);
+      if (this.#trustedArtifacts.has(key)) {
+        fail("INCOMPLETE_CONTEXT_CONTRACT", "Repository runtime issuance roots must be unique");
+      }
+      this.#trustedArtifacts.set(key, {
+        root: parts.root,
+        artifact,
+      });
+    }
+  }
 
   read(artifactId: string): ChapterSpecRepositoryReadV0 {
     if (artifactId.length === 0 || artifactId !== artifactId.trim()) {
@@ -690,44 +695,70 @@ implements ChapterSpecArtifactRepositoryV0 {
     artifactId: string,
     expectedRevision: RevisionRef | undefined,
     nextArtifact: VerifiedChapterSpecArtifactV2,
-    authority: ChapterSpecMaterializationAuthorityV0,
   ): ChapterSpecRepositoryCasOutcomeV0 {
     const parsedExpectedRevision =
       expectedRevision === undefined
         ? undefined
         : parseExact(expectedRevision, RevisionRefSchema, "expected repository revision");
-    if (artifactId !== nextArtifact.artifactId) {
-      fail("CONTRACT_EDGE_MISMATCH", "Repository key differs from artifact ID");
-    }
     if (
       parsedExpectedRevision !== undefined &&
       parsedExpectedRevision.artifactId !== artifactId
     ) {
       fail("CONTRACT_EDGE_MISMATCH", "Expected revision belongs to a foreign artifact");
     }
-    const verified = verifyChapterSpecArtifactV2(nextArtifact, authority);
+    const parsedNext = parseExact(
+      nextArtifact,
+      ChapterSpecArtifactV2Schema,
+      "next repository ChapterSpec artifact",
+    );
+    if (artifactId !== parsedNext.artifactId) {
+      fail("CONTRACT_EDGE_MISMATCH", "Repository key differs from artifact ID");
+    }
+    const trusted = this.#trustedArtifacts.get(revisionIdentityKey(parsedNext.revision));
+    if (trusted === undefined) {
+      fail("CONTRACT_EDGE_MISMATCH", "Next revision has no repository-pinned runtime root");
+    }
+    const trustedHead = trusted.root.expectedHeadRevision;
+    if ((parsedExpectedRevision === undefined) !== (trustedHead === null)) {
+      fail("STALE_CONTEXT", "CAS expectation does not match the runtime-pinned head");
+    }
+    if (parsedExpectedRevision !== undefined && trustedHead !== null) {
+      if (
+        parsedExpectedRevision.artifactId !== trustedHead.artifactId ||
+        parsedExpectedRevision.authority !== trustedHead.authority
+      ) {
+        fail("CONTRACT_EDGE_MISMATCH", "CAS expectation is a foreign revision");
+      }
+      if (!sameCanonical(parsedExpectedRevision, trustedHead)) {
+        fail("STALE_CONTEXT", "CAS expectation does not match the runtime-pinned head");
+      }
+    }
     const existing = this.#records.get(artifactId);
     if (
       existing !== undefined &&
-      parsedExpectedRevision !== undefined &&
-      parsedExpectedRevision.authority !== existing.artifact.revision.authority
+      sameRevisionIdentity(existing.artifact.revision, parsedNext.revision)
     ) {
-      fail("CONTRACT_EDGE_MISMATCH", "Expected revision belongs to a foreign authority");
-    }
-    if (
-      existing !== undefined &&
-      verified.revision.authority !== existing.artifact.revision.authority
-    ) {
-      fail("CONTRACT_EDGE_MISMATCH", "Next revision belongs to a foreign authority");
-    }
-    if (existing !== undefined && sameCanonical(existing.artifact, verified)) {
+      if (!sameCanonical(existing.artifact, parsedNext)) {
+        return deepFreeze({
+          status: "CONFLICT",
+          current: cloneFrozen(
+            existing.artifact,
+            "same-revision conflicting ChapterSpec artifact",
+          ) as VerifiedChapterSpecArtifactV2,
+        });
+      }
+      const verifiedRetry = verifyChapterSpecArtifactV2(nextArtifact, trusted.root);
       return deepFreeze({
         status: "IDEMPOTENT",
-        current: cloneFrozen(existing.artifact, "idempotent ChapterSpec artifact") as VerifiedChapterSpecArtifactV2,
+        current: cloneFrozen(
+          verifiedRetry,
+          "idempotent ChapterSpec artifact",
+        ) as VerifiedChapterSpecArtifactV2,
       });
     }
+    const verified = verifyChapterSpecArtifactV2(nextArtifact, trusted.root);
     if (existing === undefined) {
-      if (parsedExpectedRevision !== undefined) {
+      if (trustedHead !== null) {
         fail("CONTRACT_EDGE_MISMATCH", "Expected revision does not exist");
       }
       const stored = cloneFrozen(verified, "new ChapterSpec artifact") as VerifiedChapterSpecArtifactV2;
@@ -738,8 +769,8 @@ implements ChapterSpecArtifactRepositoryV0 {
       });
     }
     if (
-      parsedExpectedRevision === undefined ||
-      !sameCanonical(existing.artifact.revision, parsedExpectedRevision) ||
+      trustedHead === null ||
+      !sameCanonical(existing.artifact.revision, trustedHead) ||
       sameRevisionIdentity(existing.artifact.revision, verified.revision)
     ) {
       return deepFreeze({

@@ -14,7 +14,18 @@ export * from "./context/emergency-prompt-receipt.js";
 export * from "./context/agent-bundle-v0.js";
 export * from "./context/execution-context-v0.js";
 export * from "./context/validation-v0.js";
-export * from "./context/chapter-spec-v0.js";
+export {
+  ChapterSpecV0Error,
+  chapterSpecCandidateHashV0,
+  verifyChapterSpecArtifactV2,
+  buildOutlineConstrainCandidateV0,
+  InMemoryChapterSpecArtifactRepositoryV0,
+  type ChapterSpecImmutable,
+  type VerifiedChapterSpecArtifactV2,
+  type ChapterSpecRepositoryReadV0,
+  type ChapterSpecRepositoryCasOutcomeV0,
+  type ChapterSpecArtifactRepositoryV0,
+} from "./context/chapter-spec-v0.js";
 
 export * from "./events/event-bus.js";
 export * from "./routing/router.js";

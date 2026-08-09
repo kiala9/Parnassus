@@ -5,10 +5,17 @@
 
 import type {
   AgentName,
+  ChapterSpecCandidateV0,
   OpeningContractTask,
+  PlannerMemoArtifactV0,
 } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
 import { BaseAgent, extractFrontmatterAndBody } from "./base.js";
+import {
+  CHAPTER_SPEC_CANDIDATE_BEGIN,
+  CHAPTER_SPEC_CANDIDATE_END,
+  parsePlannerOutputV2,
+} from "./planner-chapter-spec-v2.js";
 
 export interface PlannerInput {
   readonly chapterNumber: number;
@@ -40,6 +47,9 @@ export interface PlannerOutput {
   };
   readonly body: string;
   readonly rawResponse: string;
+  /** Present only for strict V2 Planner output; legacy memo parsing stays read-compatible. */
+  readonly chapterSpecCandidate?: ChapterSpecCandidateV0;
+  readonly plannerMemoArtifact?: PlannerMemoArtifactV0;
 }
 
 export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
@@ -127,8 +137,10 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
       );
     }
     lines.push(
-      `请为第 ${input.chapterNumber} 章产生 memo。严格按 YAML frontmatter + markdown 格式输出，`
-        + `并在 memo 完整输出后单独一行写出 === PLAN_END === 哨兵，哨兵之后不要再输出任何内容。`,
+      `请为第 ${input.chapterNumber} 章产生 memo。严格按 YAML frontmatter + markdown 格式输出。`,
+      `memo 完整输出后，必须追加且只追加一个严格 JSON 候选块：先单独一行写 ${CHAPTER_SPEC_CANDIDATE_BEGIN}，`
+        + `下一行写 {"kind":"CHAPTER_SPEC_CANDIDATE_V0","payload":{...}}，再单独一行写 ${CHAPTER_SPEC_CANDIDATE_END}。`,
+      `候选块后单独一行写出 === PLAN_END === 哨兵，哨兵之后不要再输出任何内容。`,
     );
     return lines.join("\n");
   }
@@ -138,6 +150,12 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     input: PlannerInput,
     _ctx: AgentContext,
   ): PlannerOutput {
+    if (
+      raw.includes(CHAPTER_SPEC_CANDIDATE_BEGIN) ||
+      raw.includes(CHAPTER_SPEC_CANDIDATE_END)
+    ) {
+      return parsePlannerOutputV2(raw, input);
+    }
     // Tolerant sentinel: cut at a standalone === PLAN_END === line when the
     // model emits one (it terminates the settle window upstream); absence is
     // fully legal — old plans and sentinel-ignoring models parse unchanged.

@@ -86,6 +86,20 @@ export type PlannerChapterSpecCandidateEnvelopeV0 = z.infer<
   typeof PlannerChapterSpecCandidateEnvelopeV0Schema
 >;
 
+/** Parsed author memo with the machine-only candidate envelope removed. */
+export const PlannerMemoArtifactV0Schema = z
+  .object({
+    schemaVersion: z.literal(0),
+    parserVersion: StableIdSchema,
+    chapterNumber: z.number().int().positive(),
+    memoText: z.string().min(1).max(1_000_000),
+    memoUtf8Hash: Sha256Schema,
+    memoByteLength: z.number().int().positive(),
+    candidateHash: Sha256Schema,
+  })
+  .strict();
+export type PlannerMemoArtifactV0 = z.infer<typeof PlannerMemoArtifactV0Schema>;
+
 export const ChapterSpecV2Schema = z
   .object({
     schemaVersion: z.literal(2),
@@ -166,8 +180,6 @@ export const ChapterSpecMaterializationAuthorityV0Schema = z
     planningCatalog: PlanningCatalogSnapshotV0Schema,
     planningInputSnapshot: RevisionRefSchema,
     validationSupportRegistry: ValidationSupportRegistryEnvelopeV0Schema,
-    expectedValidationSupportRegistryHash: Sha256Schema,
-    unboundMentionDetectorVersion: StableIdSchema,
     runtimeArtifactId: StableIdSchema,
     runtimeStampedAt: z.string().datetime({ offset: true }),
     revisionIssuance: ChapterSpecRevisionIssuanceV0Schema,
@@ -188,8 +200,14 @@ export type UnboundMentionV0 = z.infer<typeof UnboundMentionV0Schema>;
 export const UnboundMentionReportV0Schema = z
   .object({
     candidateHash: Sha256Schema,
+    memoUtf8Hash: Sha256Schema,
+    memoByteLength: z.number().int().positive(),
+    planningCatalogSnapshotId: StableIdSchema,
+    planningCatalogRevision: RevisionRefSchema,
+    detectorId: StableIdSchema,
     detectorVersion: StableIdSchema,
     mentions: BoundedArray(UnboundMentionV0Schema),
+    resultHash: Sha256Schema,
   })
   .strict()
   .superRefine((report, ctx) => {
@@ -203,6 +221,29 @@ export const UnboundMentionReportV0Schema = z
   });
 export type UnboundMentionReportV0 = z.infer<
   typeof UnboundMentionReportV0Schema
+>;
+
+/**
+ * Externally supplied verification root. Runtime fixes these pins before any
+ * artifact is materialized or accepted by a repository.
+ */
+export const ChapterSpecRuntimeVerificationRootV0Schema = z
+  .object({
+    candidate: ChapterSpecCandidateV0Schema,
+    plannerMemoArtifact: PlannerMemoArtifactV0Schema,
+    unboundMentionReport: UnboundMentionReportV0Schema,
+    materializationAuthority: ChapterSpecMaterializationAuthorityV0Schema,
+    expectedUnboundMentionReportHash: Sha256Schema,
+    expectedMaterializationAuthorityHash: Sha256Schema,
+    expectedValidationSupportRegistryHash: Sha256Schema,
+    expectedPlanningCatalogRevision: RevisionRefSchema,
+    expectedDetectorId: StableIdSchema,
+    expectedDetectorVersion: StableIdSchema,
+    expectedHeadRevision: RevisionRefSchema.nullable(),
+  })
+  .strict();
+export type ChapterSpecRuntimeVerificationRootV0 = z.infer<
+  typeof ChapterSpecRuntimeVerificationRootV0Schema
 >;
 
 export const OutlineCodexLinkCandidateV0Schema = z

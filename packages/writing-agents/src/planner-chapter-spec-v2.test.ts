@@ -73,8 +73,11 @@ describe("Planner ChapterSpec V2 parser", () => {
     expect(output.body).toContain("这是自然语言说明");
     expect(output.body).not.toContain("machine-only objective");
     expect(output.body).not.toContain(CHAPTER_SPEC_CANDIDATE_BEGIN);
+    expect(output.rawResponse).not.toContain(CHAPTER_SPEC_CANDIDATE_BEGIN);
     expect(output.chapterSpecCandidate.objective).toBe("machine-only objective");
     expect(output.frontmatter.goal).toBe("作者可读目标");
+    expect(output.plannerMemoArtifact.memoText).toBe(output.rawResponse);
+    expect(output.plannerMemoArtifact.candidateHash).toMatch(/^sha256:/);
   });
 
   it("recognizes the exact terminal envelope with CRLF line endings", () => {

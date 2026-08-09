@@ -2,6 +2,10 @@
 import { describe, expect, it } from "vitest";
 import type { AgentContext } from "@muses/writing-core";
 
+import {
+  CHAPTER_SPEC_CANDIDATE_BEGIN,
+  CHAPTER_SPEC_CANDIDATE_END,
+} from "./planner-chapter-spec-v2.js";
 import { PlannerAgent } from "./planner.js";
 import type { PlannerInput, PlannerOutput } from "./planner.js";
 
@@ -18,6 +22,65 @@ function baseInput(overrides: Partial<PlannerInput> = {}): PlannerInput {
     chapterNumber: 5,
     ...overrides,
   };
+}
+
+function strictCandidate() {
+  return {
+    schemaVersion: 0,
+    chapterId: "chapter-5",
+    chapterNumber: 5,
+    planningCatalogSnapshotId: "catalog-1",
+    objective: "machine-only objective",
+    narrativeFunctions: ["HOOK"],
+    riskFlags: [],
+    beats: [{
+      beatId: "beat-1",
+      required: true,
+      dependency: { kind: "BOUND", codexUseIds: ["use-1"] },
+      intent: "machine-only intent",
+      orderAfter: [],
+      proofCriteria: [{
+        criterionId: "criterion-1",
+        claimSchemaId: "claim.scalar",
+        claimSchemaVersion: 0,
+        expected: true,
+      }],
+      expectedStateDeltaIds: [],
+    }],
+    codexUses: [{
+      useId: "use-1",
+      entityId: "entity-1",
+      profile: "CONSTRAIN",
+      surfaceIntent: "NONE",
+      required: false,
+    }],
+    focalization: { mode: "SINGLE", scopeIds: ["scope-1"] },
+    length: {
+      target: 3000,
+      minAcceptable: 2500,
+      metric: "CJK_CONTENT_CHARS",
+      includePunctuation: true,
+      countingPolicyVersion: "count-v1",
+    },
+    expectedStateDeltas: [],
+  };
+}
+
+function strictPlannerRaw(): string {
+  return [
+    "---",
+    "chapter: 5",
+    "goal: 测试",
+    "isGoldenOpening: false",
+    "wordBudget: 3000",
+    "---",
+    "## 当前任务",
+    "推进。",
+    CHAPTER_SPEC_CANDIDATE_BEGIN,
+    JSON.stringify({ kind: "CHAPTER_SPEC_CANDIDATE_V0", payload: strictCandidate() }),
+    CHAPTER_SPEC_CANDIDATE_END,
+    "=== PLAN_END ===",
+  ].join("\n");
 }
 
 describe("PlannerAgent.buildUserMessage", () => {
@@ -64,6 +127,15 @@ describe("PlannerAgent.buildUserMessage", () => {
     );
     expect(msg).toContain("Codex 规划约束");
     expect(msg).toContain("不得越化境");
+  });
+
+  it("requests exactly one terminal strict ChapterSpec candidate block", () => {
+    const msg = builder.buildUserMessage(baseInput());
+    expect(msg.match(new RegExp(CHAPTER_SPEC_CANDIDATE_BEGIN, "g"))).toHaveLength(1);
+    expect(msg.match(new RegExp(CHAPTER_SPEC_CANDIDATE_END, "g"))).toHaveLength(1);
+    expect(msg.indexOf(CHAPTER_SPEC_CANDIDATE_BEGIN)).toBeLessThan(
+      msg.indexOf("=== PLAN_END ==="),
+    );
   });
 
   it("turns due Architect opening promises into non-optional memo tasks", () => {
@@ -165,6 +237,32 @@ describe("PlannerAgent.parseResponse", () => {
     );
     expect(parsed.frontmatter.isGoldenOpening).toBe(true);
     expect(parsed.frontmatter.wordBudget).toBe(2500);
+  });
+
+  it("uses the strict V2 parser in the production Planner path", () => {
+    const parsed = parser.parseResponse(strictPlannerRaw(), baseInput(), stubCtx);
+    expect(parsed.chapterSpecCandidate?.chapterId).toBe("chapter-5");
+    expect(parsed.plannerMemoArtifact?.candidateHash).toMatch(/^sha256:/);
+    expect(parsed.body).not.toContain(CHAPTER_SPEC_CANDIDATE_BEGIN);
+    expect(parsed.rawResponse).not.toContain(CHAPTER_SPEC_CANDIDATE_BEGIN);
+  });
+
+  it("keeps candidate absent for legacy memo compatibility", () => {
+    const parsed = parser.parseResponse(
+      wrapFrontmatter("chapter: 5\ngoal: legacy\nisGoldenOpening: false"),
+      baseInput(),
+      stubCtx,
+    );
+    expect(parsed.chapterSpecCandidate).toBeUndefined();
+    expect(parsed.plannerMemoArtifact).toBeUndefined();
+  });
+
+  it("fails closed when production output contains a malformed V2 marker", () => {
+    expect(() => parser.parseResponse(
+      `${wrapFrontmatter("chapter: 5\ngoal: x")}\n${CHAPTER_SPEC_CANDIDATE_BEGIN}`,
+      baseInput(),
+      stubCtx,
+    )).toThrow(/exactly one/);
   });
 });
 

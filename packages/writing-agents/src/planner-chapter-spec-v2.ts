@@ -1,7 +1,9 @@
 import {
   PlannerChapterSpecCandidateEnvelopeV0Schema,
   type ChapterSpecCandidateV0,
+  type PlannerMemoArtifactV0,
 } from "@muses/writing-contracts";
+import { chapterSpecCandidateHashV0, sha256Utf8 } from "@muses/writing-core";
 
 import { extractFrontmatterAndBody } from "./base.js";
 import type { PlannerInput, PlannerOutput } from "./planner.js";
@@ -13,6 +15,7 @@ export const CHAPTER_SPEC_CANDIDATE_END =
 
 export interface PlannerOutputV2 extends PlannerOutput {
   readonly chapterSpecCandidate: ChapterSpecCandidateV0;
+  readonly plannerMemoArtifact: PlannerMemoArtifactV0;
 }
 
 function standaloneMarkerIndexes(input: string, marker: string): number[] {
@@ -114,6 +117,16 @@ export function parsePlannerOutputV2(
       : typeof input.wordBudget === "number" && input.wordBudget > 0
         ? input.wordBudget
         : 3000;
+  const candidateHash = chapterSpecCandidateHashV0(envelope.data.payload);
+  const plannerMemoArtifact: PlannerMemoArtifactV0 = {
+    schemaVersion: 0,
+    parserVersion: "planner-chapter-spec-v2",
+    chapterNumber: chapter,
+    memoText: memo,
+    memoUtf8Hash: sha256Utf8(memo),
+    memoByteLength: new TextEncoder().encode(memo).byteLength,
+    candidateHash,
+  };
 
   return {
     frontmatter: {
@@ -124,7 +137,8 @@ export function parsePlannerOutputV2(
       wordBudget,
     },
     body,
-    rawResponse: raw,
+    rawResponse: memo,
     chapterSpecCandidate: envelope.data.payload,
+    plannerMemoArtifact,
   };
 }
