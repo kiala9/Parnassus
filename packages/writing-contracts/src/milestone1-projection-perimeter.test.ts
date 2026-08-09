@@ -14,6 +14,7 @@ import {
   auditModelVisibleLeavesV0,
   compareSurfaceInformationOrder,
   compareWriterViewInformationOrder,
+  createProjectionPerimeterWorkCounterV0,
   projectionIdentityKeyV0,
   validateProjectionRegistryCoverageV0,
   validateAgentConstraintProjectionV0,
@@ -966,6 +967,43 @@ describe("recursive model-visible leaf audit", () => {
       ...options,
       machineOnlyPaths: {},
     })).toEqual(arrayResult);
+  });
+
+  it("meters repeated ProjectedText span membership during the actual audit", () => {
+    const spans = Array.from({ length: 5_004 }, (_, index) => `span-${index}`) as [string, ...string[]];
+    const leaf = text("bounded belief", "PROSE_GENERATOR", spans);
+    const payload = Array.from({ length: 1_500 }, () => leaf);
+    const counter = createProjectionPerimeterWorkCounterV0();
+    const result = auditModelVisibleLeavesV0(payload, {
+      ...options,
+      registeredSourceSpanIds: spans,
+      machineOnlyPaths: {},
+    }, counter);
+    expect(result).toEqual({
+      valid: false,
+      issues: [expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" })],
+    });
+    expect(counter.workUnits).toBeGreaterThan(10_000_000);
+    expect(counter.workUnits).toBeLessThanOrEqual(10_005_004);
+    expect(counter.auditUnits).toBe(counter.workUnits);
+  });
+
+  it("reuses one counter across audit and aggregation without synthetic estimates", () => {
+    const counter = createProjectionPerimeterWorkCounterV0();
+    expect(auditModelVisibleLeavesV0({ value: text("visible", "PROSE_GENERATOR") }, {
+      ...options,
+      machineOnlyPaths: {},
+    }, counter)).toEqual({ valid: true, issues: [] });
+    const afterAudit = counter.workUnits;
+    expect(afterAudit).toBe(counter.auditUnits);
+    const aggregated = aggregateEffectiveProjectionsV0([{
+      provenanceIds: ["source-1"],
+      projection: projection("PROSE_GENERATOR"),
+    }], counter);
+    expect(aggregated.valid).toBe(true);
+    expect(counter.aggregateUnits).toBeGreaterThan(0);
+    expect(counter.workUnits).toBe(counter.auditUnits + counter.aggregateUnits);
+    expect(counter.workUnits).toBeGreaterThan(afterAudit);
   });
 
   it("rejects sparse and extra-property arrays without invoking their values", () => {

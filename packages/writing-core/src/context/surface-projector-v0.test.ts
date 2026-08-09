@@ -354,7 +354,7 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:184fd3ba9a468074e1d6bec9c6e9b42b27a6de5b0583453b9a2373d6238ac3b0");
+    expect(first.registryHash).toBe("sha256:021dadd0f2522f674bedb4a860ac0e9a117ff29260d3741fbd8e4629f9fed44c");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
@@ -370,8 +370,15 @@ describe("surfaceProjectorV0", () => {
       graphProbeDiscovered: boolean;
       publicCoreEntrypointDiscovered: boolean;
       workingDivergenceRejected: boolean;
+      fingerprintModuleDivergenceRejected: boolean;
       distMutationRejected: boolean;
       distMissingRejected: boolean;
+      selfInitializerNormalized: boolean;
+      stagedModuleRejected: boolean;
+      markerBeforeRealRejected: boolean;
+      changedExportRejected: boolean;
+      alternateInitializerRejected: boolean;
+      extraHashLiteralRejected: boolean;
     };
     const computedSourceSet = fingerprintChecks.baseline;
     expect(computedSourceSet).toBe(SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0);
@@ -392,8 +399,15 @@ describe("surfaceProjectorV0", () => {
     expect(fingerprintChecks.graphProbeDiscovered).toBe(true);
     expect(fingerprintChecks.publicCoreEntrypointDiscovered).toBe(true);
     expect(fingerprintChecks.workingDivergenceRejected).toBe(true);
+    expect(fingerprintChecks.fingerprintModuleDivergenceRejected).toBe(true);
     expect(fingerprintChecks.distMutationRejected).toBe(true);
     expect(fingerprintChecks.distMissingRejected).toBe(true);
+    expect(fingerprintChecks.selfInitializerNormalized).toBe(true);
+    expect(fingerprintChecks.stagedModuleRejected).toBe(true);
+    expect(fingerprintChecks.markerBeforeRealRejected).toBe(true);
+    expect(fingerprintChecks.changedExportRejected).toBe(true);
+    expect(fingerprintChecks.alternateInitializerRejected).toBe(true);
+    expect(fingerprintChecks.extraHashLiteralRejected).toBe(true);
     const durationFingerprint = surfaceProjectionBehaviorFingerprintV0("m1.duration");
     expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
       render: (value) => (value as { amount: number; unit: string }).unit === "HOUR"
@@ -984,6 +998,6 @@ describe("surfaceProjectorV0", () => {
     );
     const bounded = run(requests).result;
     expect(bounded.payload.projections).toHaveLength(300);
-    expect(bounded.payload.receipt.workUnits).toBeLessThan(1_000_000);
+    expect(bounded.payload.receipt.workUnits).toBeLessThan(10_000_000);
   });
 });

@@ -8,6 +8,7 @@ import {
   ValidationSupportRegistryEnvelopeV0Schema,
   aggregateEffectiveProjectionsV0,
   auditModelVisibleLeavesV0,
+  createProjectionPerimeterWorkCounterV0,
   type AgentConstraintProjection,
   type CanonicalAtomRef,
   type CharacterKnowledgeV0,
@@ -18,6 +19,7 @@ import {
   type ProfileClosureComponentV0,
   type ProjectedText,
   type ProjectionAudience,
+  type ProjectionPerimeterWorkCounterV0,
   type RuleAtom,
   type Sha256,
   type SurfacePredicateSchemaIdV0,
@@ -44,7 +46,7 @@ const MAX_NODES = 50_000;
 const MAX_WIDTH = 10_000;
 const MAX_STRING_BYTES = 16_384;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
-const MAX_WORK_UNITS = 1_000_000;
+const MAX_WORK_UNITS = 10_000_000;
 
 const PROFILE_REQUIREMENTS: Readonly<Record<SurfaceProjectionRequestV0["profile"], readonly ProfileClosureComponentV0[]>> = {
   MENTION: ["IDENTITY", "ALIASES"],
@@ -645,6 +647,7 @@ type AuthorityIndexV0 = {
   bindingVersions: Set<string>;
   subjectKinds: Set<string>;
   safeHintDerivations: Set<string>;
+  perimeterWork: ProjectionPerimeterWorkCounterV0;
   meter: CanonicalPassMeterV0;
   operations: number;
 };
@@ -659,7 +662,7 @@ function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: 
   const index: AuthorityIndexV0 = {
     grants: new Map(), labels: new Map(), labelText: new Map(), spans: new Set(), policies: new Map(), readers: new Map(),
     knowledge: new Map(), beliefEvidence: new Map(), approvedHints: new Map(), allowedHintRefs: new Map(), bindings: new Map(), closures: new Map(), atoms: new Map(), atomRequests: new Map(),
-    events: new Map(), claimSchemas: new Set(), claimMatchers: new Set(), deltaSchemas: new Set(), bindingVersions: new Set(), subjectKinds: new Set(), safeHintDerivations: new Set(), meter, operations: 0,
+    events: new Map(), claimSchemas: new Set(), claimMatchers: new Set(), deltaSchemas: new Set(), bindingVersions: new Set(), subjectKinds: new Set(), safeHintDerivations: new Set(), perimeterWork: createProjectionPerimeterWorkCounterV0(MAX_WORK_UNITS), meter, operations: 0,
   };
   const tick = (count = 1) => {
     index.operations += count;
@@ -1097,6 +1100,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   };
   const auditPass = boundedPlainDataCost([auditPayload]);
   chargeCanonicalWork(index.meter, auditPass.workUnits, "projection audit input", "MEASURE");
+  const auditUnitsBefore = index.perimeterWork.auditUnits;
   const audit = auditModelVisibleLeavesV0(auditPayload, {
     targetAudience: audience,
     projectionPolicyHash: policy,
@@ -1106,11 +1110,11 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     ])],
     registeredSourceSpanIds: authority.sourceSpans.spans.map((span) => span.sourceSpanId),
     machineOnlyPaths: {},
-  });
+  }, index.perimeterWork);
   const auditResultCost = boundedPlainDataCost([audit]);
   chargeCanonicalWork(index.meter, auditResultCost.workUnits, "projection audit result", "MEASURE");
-  chargeCanonicalWork(index.meter, auditPass.workUnits + auditResultCost.workUnits, "Task8 projection audit", "AUDIT");
-  if (!audit.valid) fail("PROJECTION_PERIMETER_VIOLATION", audit.issues[0]?.message ?? "Projection audit failed");
+  chargeCanonicalWork(index.meter, index.perimeterWork.auditUnits - auditUnitsBefore, "Task8 projection audit", "AUDIT");
+  if (!audit.valid) fail(audit.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", audit.issues[0]?.message ?? "Projection audit failed");
   const disclosureObligation = revealRequested && fact !== undefined && reader !== undefined ? {
     obligationId: `disclosure:${fact.factId}@${fact.editorialRevision}:${request.atStoryEventId}`,
     atomRef: { kind: "FACT" as const, factId: fact.factId, revision: fact.editorialRevision },
@@ -1206,10 +1210,11 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
   mergeKnowledgeScopes(candidates, meter);
   const aggregatePass = boundedPlainDataCost([candidates]);
   chargeCanonicalWork(meter, aggregatePass.workUnits, "Task8 aggregation input", "MEASURE");
-  const aggregated = aggregateEffectiveProjectionsV0(candidates);
+  const aggregateUnitsBefore = authorityIndex.perimeterWork.aggregateUnits;
+  const aggregated = aggregateEffectiveProjectionsV0(candidates, authorityIndex.perimeterWork);
   const aggregateResultCost = boundedPlainDataCost([aggregated]);
   chargeCanonicalWork(meter, aggregateResultCost.workUnits, "Task8 aggregation result", "MEASURE");
-  chargeCanonicalWork(meter, aggregatePass.workUnits + aggregateResultCost.workUnits, "Task8 projection aggregation", "AGGREGATE");
+  chargeCanonicalWork(meter, authorityIndex.perimeterWork.aggregateUnits - aggregateUnitsBefore, "Task8 projection aggregation", "AGGREGATE");
   if (!aggregated.valid) fail(aggregated.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", aggregated.issues[0]?.message ?? "Projection aggregation failed");
   const projections = aggregated.projections as EffectiveSurfaceProjectionV0[];
   indexTick(authorityIndex, candidates.length + projections.length);
