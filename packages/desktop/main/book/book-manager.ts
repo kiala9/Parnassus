@@ -32,6 +32,7 @@ import {
   FileSystemAgentBundleStoreBackendV0,
   FileSystemContentCasBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
+  frozenResolvedRouteTokenV0,
   validationContextStoreCodecV0,
   validationPlanStoreCodecV0,
   verifyValidationContextEnvelopeV0,
@@ -44,18 +45,23 @@ import {
   type ExecuteAuthorCodexTransactionResult,
   type JsonValue,
   type PipelineChapterSpecRuntimeDependenciesV0,
+  type PipelineAcceptedChapterSpecAuthorityRecordV0,
   type PipelineWriterContextRuntimeFactoryV0,
   type FrozenWriterContextMaterializationInputV0,
+  type VerifiedReadyWriterContextV0,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import {
   SynopsisStateSchema,
+  ChapterSpecArtifactV2Schema,
   PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
   PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
   PlanningCatalogSurfaceTextV0Schema,
   PlanningCatalogStableIdV0Schema,
   PlanningCatalogNormalizationLimitV0Error,
+  ValidationContextEnvelopeV0Schema,
+  ValidationPlanEnvelopeSchema,
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
@@ -67,7 +73,6 @@ import {
   type CodexEntry,
   type RevisionRef,
   type RuntimeState,
-  type RoutePlan,
   type Sha256,
   type SynopsisPhase,
   type SynopsisState,
@@ -229,6 +234,24 @@ function createChapterSpecRuntimeDependencies(input: {
 }): PipelineChapterSpecRuntimeDependenciesV0 {
   const authorityPrefix = `book-manager:${input.bookId}:chapter-spec`
   const synopsisStore = new SynopsisStore(input.rootDir)
+  const acceptedAuthorityBackend = new FileSystemContentCasBackendV0(
+    path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0'),
+    'chapter-spec-authorities',
+  )
+  const loadAcceptedAuthorityRecords = (): PipelineAcceptedChapterSpecAuthorityRecordV0[] => {
+    const records: PipelineAcceptedChapterSpecAuthorityRecordV0[] = []
+    let cursor: string | undefined
+    for (;;) {
+      const keys = acceptedAuthorityBackend.listKeys(cursor, 1000) as Sha256[]
+      for (const key of keys) {
+        const result = acceptedAuthorityBackend.read(key) as { state: 'ABSENT' } | { state: 'PRESENT'; value: unknown }
+        if (result.state !== 'PRESENT') throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: accepted ChapterSpec authority disappeared during enumeration'), { code: 'CONTEXT_HASH_MISMATCH' })
+        records.push(result.value as PipelineAcceptedChapterSpecAuthorityRecordV0)
+      }
+      if (keys.length < 1000) return records
+      cursor = keys.at(-1)
+    }
+  }
   const issued = new Map<string, {
     readonly artifactId: string
     readonly authority: string
@@ -242,6 +265,35 @@ function createChapterSpecRuntimeDependencies(input: {
     readonly revisionNumber: number
     readonly expectedHeadRevision: RevisionRef | null
   }>()
+  for (const record of loadAcceptedAuthorityRecords()) {
+    const artifact = record !== null && typeof record === 'object'
+      ? (record as { readonly artifact?: unknown }).artifact
+      : undefined
+    if (artifact === null || typeof artifact !== 'object') {
+      throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: persisted ChapterSpec authority is malformed'), { code: 'CONTEXT_HASH_MISMATCH' })
+    }
+    const parsedArtifact = ChapterSpecArtifactV2Schema.safeParse(artifact)
+    if (!parsedArtifact.success) {
+      throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: persisted ChapterSpec artifact is invalid'), { code: 'CONTEXT_HASH_MISMATCH' })
+    }
+    const typedArtifact = parsedArtifact.data
+    const match = /^r([1-9][0-9]*)$/.exec(typedArtifact.revision?.revision ?? '')
+    if (match === null) throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: persisted ChapterSpec revision is invalid'), { code: 'CONTEXT_HASH_MISMATCH' })
+    const revisionNumber = Number.parseInt(match[1]!, 10)
+    const current = issued.get(typedArtifact.spec.chapterId)
+    if (current !== undefined && (
+      current.artifactId !== typedArtifact.artifactId
+      || current.authority !== typedArtifact.revision.authority
+    )) throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: persisted ChapterSpec revision chain crossed authority'), { code: 'CONTEXT_HASH_MISMATCH' })
+    if (current === undefined || revisionNumber > current.revisionNumber) {
+      issued.set(typedArtifact.spec.chapterId, {
+        artifactId: typedArtifact.artifactId,
+        authority: typedArtifact.revision.authority,
+        revisionNumber,
+        contentHash: typedArtifact.revision.contentHash,
+      })
+    }
+  }
   const executableRegistry = surfaceProjectionRegistrySnapshotV0()
   const supportRegistry = buildValidationSupportRegistryEnvelopeV0({
     registryVersion: executableRegistry.registryVersion,
@@ -446,6 +498,17 @@ function createChapterSpecRuntimeDependencies(input: {
       })
       prepared.delete(request.commitToken)
     },
+    loadAcceptedAuthorityRecords,
+    commitAcceptedAuthorityRecord: (record) => {
+      const outcome = acceptedAuthorityBackend.compareAndSetAbsent(record.operationKey, record) as {
+        status: string
+        current: unknown
+      }
+      if (
+        (outcome.status !== 'APPLIED' && outcome.status !== 'IDEMPOTENT')
+        || chapterSpecRuntimeHash(outcome.current) !== chapterSpecRuntimeHash(record)
+      ) throw Object.assign(new Error('CONTRACT_EDGE_MISMATCH: accepted ChapterSpec authority CAS conflicted'), { code: 'CONTRACT_EDGE_MISMATCH' })
+    },
   }
   return Object.freeze(dependencies)
 }
@@ -454,11 +517,12 @@ function createWriterContextRuntimeFactory(input: {
   readonly rootDir: string
   readonly bookId: string
   readonly router: Router
+  readonly bindFormalWriterVerifier: (
+    capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
+  ) => void
 }): PipelineWriterContextRuntimeFactoryV0 {
   const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
   return ({ loadAcceptedChapterSpec }) => {
-    let current: FrozenWriterContextMaterializationInputV0 | undefined
-    let postPlanRoute: RoutePlan | undefined
     const bundleStore = new AgentBundleStoreBoundaryV0(
       new FileSystemAgentBundleStoreBackendV0(runtimeRoot),
     )
@@ -467,24 +531,21 @@ function createWriterContextRuntimeFactory(input: {
     const contextStore = new ContentCasStoreBoundaryV0(
       contextBackend,
       validationContextStoreCodecV0((candidate) => {
-        if (current === undefined) throw new Error('STALE_CONTEXT: no active Writer materialization authority')
-        return verifyValidationContextEnvelopeV0(
-          candidate,
-          current.compileInput.validationSupportRegistry,
-          current.compileInput.expectedValidationSupportRegistryHash,
-          current.compileInput.eventOrder,
-          current.compileInput.eventOrder.revision,
-        )
+        const envelope = ValidationContextEnvelopeV0Schema.parse(candidate)
+        if (envelope.validationSubjectHash !== sha256CanonicalJson(envelope.payload as unknown as JsonValue)) {
+          throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: validation context content hash is stale'), { code: 'CONTEXT_HASH_MISMATCH' })
+        }
+        return envelope
       }),
     )
     const planStore = new ContentCasStoreBoundaryV0(
       planBackend,
       validationPlanStoreCodecV0((candidate) => {
-        const contextHash = (candidate as { readonly payload?: { readonly validationSubjectHash?: Sha256 } }).payload?.validationSubjectHash
-        if (contextHash === undefined) throw new Error('CONTEXT_HASH_MISMATCH: validation plan lacks context hash')
-        const contextResult = contextStore.read(contextHash)
-        if (contextResult.state !== 'PRESENT') throw new Error('CONTEXT_HASH_MISMATCH: validation context is missing')
-        return verifyValidationPlanEnvelopeV0(candidate, contextResult.value)
+        const envelope = ValidationPlanEnvelopeSchema.parse(candidate)
+        if (envelope.validationPlanHash !== sha256CanonicalJson(envelope.payload as unknown as JsonValue)) {
+          throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: validation plan content hash is stale'), { code: 'CONTEXT_HASH_MISMATCH' })
+        }
+        return envelope
       }),
     )
     const manifestStore = new ExecutionManifestStoreBoundaryV0(
@@ -492,7 +553,7 @@ function createWriterContextRuntimeFactory(input: {
     )
     const routeToken = (agent: 'planner' | 'writer' | 'reviser' | 'auditor', chapterNumber: number): string => {
       const route = input.router.resolve({ agent, chapterNumber })
-      return `${route.provider}/${route.model}`
+      return frozenResolvedRouteTokenV0(route)
     }
     const initialLedgerBase = (kind: 'disclosure-ledger' | 'character-knowledge'): RevisionRef => {
       const payload = { schemaVersion: `${kind}-base-v0`, bookId: input.bookId, entries: [] }
@@ -539,16 +600,7 @@ function createWriterContextRuntimeFactory(input: {
           ruleSetVersion: routingPolicyVersion,
           decisions: [{ agent: 'planner' as const, route: routeToken('planner', chapterNumber), reasons: ['runtime-owned-route'] }],
         }
-        postPlanRoute = {
-          stage: 'POST_PLAN' as const,
-          ruleSetVersion: routingPolicyVersion,
-          decisions: (['writer', 'reviser', 'auditor'] as const).map((agent) => ({
-            agent,
-            route: routeToken(agent, chapterNumber),
-            reasons: ['typed-compiler-signals'],
-          })),
-        }
-        current = Object.freeze({
+        return Object.freeze({
           runProtocolFence: fence,
           planningRoutePlan,
           repeatableReadBases,
@@ -560,7 +612,6 @@ function createWriterContextRuntimeFactory(input: {
           promptTemplateVersion: 'writer-template-v0',
           validators: [{ validatorId: 'length', validatorVersion: 'v0' }],
         })
-        return current
       },
       assertPinsCurrent: (snapshot) => {
         const accepted = loadAcceptedChapterSpec(snapshot.compileInput.chapterSpec.artifactId)
@@ -573,15 +624,23 @@ function createWriterContextRuntimeFactory(input: {
           })
         ) throw Object.assign(new Error('STALE_CONTEXT: Writer materialization pins changed'), { code: 'STALE_CONTEXT' })
       },
-      derivePostPlanRoutePlan: () => {
-        if (postPlanRoute === undefined) throw new Error('STALE_CONTEXT: post-plan route is unavailable')
-        return postPlanRoute
+      derivePostPlanRoutePlan: (signals, fence) => {
+        return {
+          stage: 'POST_PLAN' as const,
+          ruleSetVersion: fence.routingPolicyVersion,
+          decisions: (['writer', 'reviser', 'auditor'] as const).map((agent) => ({
+            agent,
+            route: routeToken(agent, signals.chapterNumber),
+            reasons: ['typed-compiler-signals'],
+          })),
+        }
       },
       bundleStore,
       validationContextStore: contextStore,
       validationPlanStore: planStore,
       executionManifestStore: manifestStore,
     })
+    input.bindFormalWriterVerifier(materializer.writerVerifierCapability())
     return materializer
   }
 }
@@ -751,7 +810,6 @@ const agentConstructors: readonly AgentConstructor[] = [
   SynopsisAgent,
   PlannerAgent,
   ComposerAgent,
-  WriterAgent,
   ExtractorAgent,
   ReconcilerAgent,
   AuditorAgent,
@@ -1270,7 +1328,8 @@ class DefaultBookManager implements BookManager {
         bookId: metadata.bookId,
       },
     )
-    const registry = buildRegistry()
+    const registryAssembly = buildRegistry()
+    const registry = registryAssembly.registry
 
     const continuityConfig = providerStore.getContinuityConfig()
     const latestSnapshot = snapshotStore.list().at(-1)
@@ -1351,7 +1410,12 @@ class DefaultBookManager implements BookManager {
           snapshotStore,
           initialState: effective,
         }),
-        writerContextRuntimeFactory: createWriterContextRuntimeFactory({ rootDir, bookId: metadata.bookId, router }),
+        writerContextRuntimeFactory: createWriterContextRuntimeFactory({
+          rootDir,
+          bookId: metadata.bookId,
+          router,
+          bindFormalWriterVerifier: registryAssembly.bindFormalWriterVerifier,
+        }),
         initialState: effective,
         initialChapter: chapter,
       })
@@ -2407,12 +2471,25 @@ function isJsonRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function buildRegistry(): AgentRegistry {
+function buildRegistry(): {
+  readonly registry: AgentRegistry
+  readonly bindFormalWriterVerifier: (
+    capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
+  ) => void
+} {
   const registry = new AgentRegistry()
   for (const AgentCtor of agentConstructors) {
     registry.register(new AgentCtor({}))
   }
-  return registry
+  let verifierInstalled = false
+  return {
+    registry,
+    bindFormalWriterVerifier(capability) {
+      if (verifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Writer verifier is already installed')
+      verifierInstalled = true
+      registry.register(new WriterAgent(capability))
+    },
+  }
 }
 
 function buildSummary(input: {

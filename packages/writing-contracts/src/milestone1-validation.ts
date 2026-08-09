@@ -113,6 +113,15 @@ export type ClaimValidationObligation = z.infer<
   typeof ClaimValidationObligationSchema
 >;
 
+export const BeatProofValidationObligationSchema = z.object({
+  obligationId: NonBlankStringSchema,
+  beatId: NonBlankStringSchema,
+  criterionId: NonBlankStringSchema,
+  expected: JsonValueSchema,
+  claimMatcherRef: ClaimMatcherRefSchema,
+}).strict();
+export type BeatProofValidationObligation = z.infer<typeof BeatProofValidationObligationSchema>;
+
 /** Minimal M1 completion for the design's otherwise undefined ExpectedStateDelta. */
 export const ExpectedStateDeltaV0Schema = z
   .object({
@@ -182,6 +191,7 @@ export const ValidationContextPayloadSchema = z
     ),
     safeHints: BoundedArray(SafeHintSchema),
     claimValidationObligations: BoundedArray(ClaimValidationObligationSchema),
+    beatProofValidationObligations: BoundedArray(BeatProofValidationObligationSchema),
     claimMatcherRegistry: BoundedArray(FrozenClaimMatcherSchema),
     surfaceEvidence: BoundedArray(SurfaceEvidenceBindingV0Schema),
     expectedStateDeltas: BoundedArray(ExpectedStateDeltaV0Schema),
@@ -191,7 +201,19 @@ export const ValidationContextPayloadSchema = z
     readerDisclosureStates: BoundedArray(ReaderDisclosureStateV0Schema),
     eventOrderSnapshotRevision: RevisionRefSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((context, ctx) => {
+    const criteria = context.beats.flatMap((beat) => beat.proofCriteria.map((criterion) =>
+      `${beat.beatId}:${criterion.criterionId}`)).sort();
+    const obligations = context.beatProofValidationObligations.map((item) =>
+      `${item.beatId}:${item.criterionId}`).sort();
+    if (JSON.stringify(criteria) !== JSON.stringify(obligations)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "beat proof criteria require an exact validation-obligation bijection", path: ["beatProofValidationObligations"] });
+    }
+    for (const index of duplicateIndexes(context.beatProofValidationObligations.map((item) => item.obligationId))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "beat proof obligationId values must be unique", path: ["beatProofValidationObligations", index, "obligationId"] });
+    }
+  });
 export type ValidationContextPayload = z.infer<
   typeof ValidationContextPayloadSchema
 >;
@@ -220,6 +242,7 @@ export const ValidationPlanPayloadSchema = z
   .object({
     validatorSetVersion: NonBlankStringSchema,
     validationSubjectHash: Sha256Schema,
+    beatProofValidationObligations: BoundedArray(BeatProofValidationObligationSchema),
     requiredValidators: BoundedArray(ValidationPlanItemSchema).min(1),
   })
   .strict()

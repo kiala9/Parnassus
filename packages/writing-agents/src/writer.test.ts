@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AgentContext, AgentRuntimeRequest, VerifiedReadyWriterContextV0 } from "@muses/writing-core";
-import { ContractViolationError, EventBus } from "@muses/writing-core";
+import {
+  ContractViolationError,
+  EventBus,
+  WriterContextMaterializerV0,
+} from "@muses/writing-core";
 import type { RouteSpec, WriterCodexContext } from "@muses/writing-contracts";
 import type { ComposerOutput } from "./composer.js";
 import type { PlannerOutput } from "./planner.js";
@@ -116,10 +120,30 @@ function formalReady(): VerifiedReadyWriterContextV0 {
     result,
     agentContextKey: Object.freeze({}),
     bundleEnvelope: Object.freeze({ bundleHash: "bundle-1" }),
-    validationContext: Object.freeze({ validationSubjectHash: "subject-1" }),
+    validationContext: Object.freeze({
+      validationSubjectHash: "subject-1",
+      payload: Object.freeze({
+        lengthContract: Object.freeze({
+          target: 100,
+          minAcceptable: 85,
+          metric: "CJK_CONTENT_CHARS",
+          includePunctuation: false,
+          countingPolicyVersion: "cjk-content-chars-v1",
+        }),
+      }),
+    }),
     validationPlan: Object.freeze({ validationPlanHash: "plan-1", payload: { validationSubjectHash: "subject-1" } }),
     invocation,
   }) as unknown as VerifiedReadyWriterContextV0;
+}
+
+function isolatedVerifierCapability() {
+  class IsolatedTestMaterializer extends WriterContextMaterializerV0 {
+    override async verifyReadyWriterContext(candidate: VerifiedReadyWriterContextV0) {
+      return candidate;
+    }
+  }
+  return new IsolatedTestMaterializer({} as never).writerVerifierCapability();
 }
 
 function cannedResponse(opts: {
@@ -146,7 +170,7 @@ describe("WriterAgent — output completeness gate", () => {
       return cannedResponse({ chapterText: "字".repeat(100), includeEnd: true });
     });
 
-    const agent = new WriterAgent();
+    const agent = new WriterAgent(isolatedVerifierCapability());
     const output = await agent.invoke(buildInput({
       formalWriterContext: formalReady(),
       memo: "LEGACY_MEMO_MUST_NOT_APPEAR",
@@ -168,6 +192,34 @@ describe("WriterAgent — output completeness gate", () => {
     expect(prompt).not.toContain("LEGACY_MEMO_MUST_NOT_APPEAR");
     expect(prompt).not.toContain("LEGACY_FACT_MUST_NOT_APPEAR");
     expect(prompt).not.toContain("READY_TO_WRITE");
+  });
+
+  it("rejects raw and shape-forged formal verifier capabilities before any provider call", async () => {
+    for (const agent of [
+      new WriterAgent(),
+      new WriterAgent(Object.freeze({ kind: "runtime-owned-writer-verifier-v0" }) as never),
+    ]) {
+      const { ctx, provider } = buildHarness();
+      let providerCalls = 0;
+      provider.whenAgent("你是一位专业的中文网文作家", () => {
+        providerCalls += 1;
+        return cannedResponse({ chapterText: "字".repeat(100), includeEnd: true });
+      });
+      await expect(agent.invoke(buildInput({ formalWriterContext: formalReady() }), ctx))
+        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
+      expect(providerCalls).toBe(0);
+    }
+  });
+
+  it("uses the reverified formal length floor even when the caller supplies targetWords=1", async () => {
+    const { ctx, provider } = buildHarness();
+    provider.whenAgent(
+      "你是一位专业的中文网文作家",
+      cannedResponse({ chapterText: "字".repeat(84), includeEnd: true }),
+    );
+    const agent = new WriterAgent(isolatedVerifierCapability());
+    await expect(agent.invoke(buildInput({ formalWriterContext: formalReady(), targetWords: 1, softMin: 1 }), ctx))
+      .rejects.toBeInstanceOf(ContractViolationError);
   });
 
   it("rejects CHAPTER_CONTENT that reaches EOF without CHAPTER_END", async () => {

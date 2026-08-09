@@ -77,6 +77,21 @@ describe("filesystem Writer context stores", () => {
     expect(store.read(value.hash)).toEqual({ state: "ABSENT" });
   });
 
+  it("converges two filesystem content-CAS instances and rejects a divergent value under the same key", async () => {
+    const runtimeRoot = root();
+    const value = blob("same-content");
+    const left = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, "shared-blobs"), codec);
+    const right = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, "shared-blobs"), codec);
+    const outcomes = await Promise.all([
+      Promise.resolve().then(() => left.compareAndSetAbsent(value)),
+      Promise.resolve().then(() => right.compareAndSetAbsent(value)),
+    ]);
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["APPLIED", "IDEMPOTENT"]);
+    expect(left.read(value.hash)).toEqual(right.read(value.hash));
+    expect(() => right.compareAndSetAbsent({ hash: value.hash, payload: { value: "divergent" } }))
+      .toThrow(/CONTEXT_HASH_MISMATCH/);
+  });
+
   it("converges two reopened manifest stores on one immutable READY CAS", async () => {
     const runtimeRoot = root();
     const executionContextId = sha256CanonicalJson({ execution: 2 });
@@ -100,5 +115,91 @@ describe("filesystem Writer context stores", () => {
       next: { ...next, bundleHash: sha256CanonicalJson({ divergent: true }) },
     });
     expect(divergent.status).toBe("CONFLICT");
+  });
+
+  it("keeps READY monotonic across state loss and atomic-replace crash boundaries", () => {
+    const runtimeRoot = root();
+    const hashes = Array.from({ length: 5 }, (_, index) => sha256CanonicalJson({ boundary: index }));
+    const ready = {
+      writerAgentContextId: hashes[0]!, writerInvocationIssuanceHash: hashes[1]!,
+      machineTokenAuthorityHash: hashes[2]!, bundleHash: hashes[3]!, validationPlanHash: hashes[4]!,
+    };
+    const beforeId = sha256CanonicalJson({ execution: "before" });
+    let crashBefore = true;
+    new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot))
+      .compareAndSet({ executionContextId: beforeId, expected: "ABSENT", next: "PENDING" });
+    const before = new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot, {
+      beforeReplace: () => { if (crashBefore) throw new Error("crash:before-state-replace"); },
+    }));
+    expect(() => before.compareAndSet({ executionContextId: beforeId, expected: "PENDING", next: ready }))
+      .toThrow("crash:before-state-replace");
+    expect(new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot)).read(beforeId))
+      .toEqual({ state: "PENDING", executionContextId: beforeId });
+    crashBefore = false;
+    expect(before.compareAndSet({ executionContextId: beforeId, expected: "PENDING", next: ready }).status).toBe("APPLIED");
+
+    const afterId = sha256CanonicalJson({ execution: "after" });
+    let crashAfter = true;
+    new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot))
+      .compareAndSet({ executionContextId: afterId, expected: "ABSENT", next: "PENDING" });
+    const after = new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot, {
+      afterReplace: () => { if (crashAfter) throw new Error("crash:after-state-replace"); },
+    }));
+    expect(() => after.compareAndSet({ executionContextId: afterId, expected: "PENDING", next: ready }))
+      .toThrow("crash:after-state-replace");
+    crashAfter = false;
+    expect(new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot)).read(afterId))
+      .toMatchObject({ state: "READY", executionContextId: afterId });
+
+    const statePath = join(runtimeRoot, "execution-manifests", `${afterId.slice(7)}.state.json`);
+    unlinkSync(statePath);
+    expect(() => after.read(afterId)).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+  });
+
+  it("retries a crash immediately before or after the durable PENDING state replace", () => {
+    const runtimeRoot = root();
+    for (const boundary of ["before", "after"] as const) {
+      const executionContextId = sha256CanonicalJson({ pendingBoundary: boundary });
+      let crash = true;
+      const hooks = boundary === "before"
+        ? { beforeReplace: () => { if (crash) throw new Error("crash:before-pending-state-replace"); } }
+        : { afterReplace: () => { if (crash) throw new Error("crash:after-pending-state-replace"); } };
+      const store = new ExecutionManifestStoreBoundaryV0(
+        new FileSystemExecutionManifestStoreBackendV0(runtimeRoot, hooks),
+      );
+      expect(() => store.compareAndSet({ executionContextId, expected: "ABSENT", next: "PENDING" }))
+        .toThrow(`crash:${boundary}-pending-state-replace`);
+      const reopened = new ExecutionManifestStoreBoundaryV0(
+        new FileSystemExecutionManifestStoreBackendV0(runtimeRoot),
+      );
+      expect(reopened.read(executionContextId)).toEqual({ state: "ABSENT", executionContextId });
+      crash = false;
+      expect(reopened.compareAndSet({ executionContextId, expected: "ABSENT", next: "PENDING" }).status)
+        .toBe("APPLIED");
+      expect(reopened.read(executionContextId)).toEqual({ state: "PENDING", executionContextId });
+    }
+    const staleLockId = sha256CanonicalJson({ pendingBoundary: "dead-lock-owner" });
+    writeFileSync(
+      join(runtimeRoot, "execution-manifests", `${staleLockId.slice(7)}.transition.lock`),
+      JSON.stringify({ pid: 2_147_483_647, token: "dead-owner" }),
+      "utf8",
+    );
+    const recovered = new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot));
+    expect(recovered.compareAndSet({ executionContextId: staleLockId, expected: "ABSENT", next: "PENDING" }).status)
+      .toBe("APPLIED");
+  });
+
+  it("bounds persisted bytes, page size, and directory enumeration", () => {
+    const runtimeRoot = root();
+    const namespace = "bounded-blobs";
+    const backend = new FileSystemContentCasBackendV0(runtimeRoot, namespace, { maxDirectoryEntries: 2 });
+    const key = sha256CanonicalJson({ oversized: true });
+    const directory = join(runtimeRoot, namespace);
+    writeFileSync(join(directory, `${key.slice(7)}.json`), "x".repeat(8 * 1024 * 1024 + 1), "utf8");
+    expect(() => backend.read(key)).toThrowError(expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }));
+    expect(() => backend.listKeys(undefined, 1001)).toThrowError(expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }));
+    writeFileSync(join(directory, `${"a".repeat(64)}.json`), "{}", "utf8");
+    writeFileSync(join(directory, `${"b".repeat(64)}.json`), "{}", "utf8");
+    expect(() => backend.listKeys(undefined, 10)).toThrowError(expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }));
   });
 });

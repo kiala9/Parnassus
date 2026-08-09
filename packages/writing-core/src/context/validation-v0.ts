@@ -443,6 +443,12 @@ function validateContextCompleteness(
       )
     ),
   );
+  const beatProofByCriterion = new Map(
+    context.beatProofValidationObligations.map((obligation) => [
+      JSON.stringify([obligation.beatId, obligation.criterionId]),
+      obligation,
+    ]),
+  );
   for (const beat of context.beats) {
     for (const dependencyId of beat.orderAfter) {
       if (!beatIds.has(dependencyId)) fail("UNRESOLVED_REF", "Beat order references an unknown beat");
@@ -453,10 +459,22 @@ function validateContextCompleteness(
         const parsed = JSON.parse(key) as [string, number, string];
         return parsed[0] === criterion.claimSchemaId && parsed[1] === criterion.claimSchemaVersion;
       });
+      const proofObligation = beatProofByCriterion.get(JSON.stringify([beat.beatId, criterion.criterionId]));
+      const proofMatcherKey = proofObligation === undefined ? undefined : JSON.stringify([
+        proofObligation.claimMatcherRef.claimSchemaId,
+        proofObligation.claimMatcherRef.claimSchemaVersion,
+        proofObligation.claimMatcherRef.matcherVersion,
+      ]);
       if (
         !supportedClaims.has(claimKey) ||
         executableMatcherKeys.length === 0 ||
-        !executableMatcherKeys.some((key) => obligationMatcherKeys.has(key))
+        !executableMatcherKeys.some((key) => obligationMatcherKeys.has(key)) ||
+        proofObligation === undefined ||
+        proofObligation.claimMatcherRef.claimSchemaId !== criterion.claimSchemaId ||
+        proofObligation.claimMatcherRef.claimSchemaVersion !== criterion.claimSchemaVersion ||
+        !sameCanonical(proofObligation.expected, criterion.expected) ||
+        proofMatcherKey === undefined ||
+        !executableMatcherKeys.includes(proofMatcherKey)
       ) {
         fail("UNSUPPORTED_CANON_CONSTRAINT", "Beat proof criterion lacks pinned executable matcher/obligation support");
       }
@@ -742,6 +760,22 @@ export function verifyValidationPlanEnvelopeV0(
   }
   if (envelope.payload.validationSubjectHash !== context.validationSubjectHash) {
     fail("STALE_CONTEXT", "Validation plan does not bind the supplied frozen context");
+  }
+  if (!sameCanonical(
+    envelope.payload.beatProofValidationObligations,
+    context.payload.beatProofValidationObligations,
+  )) {
+    fail("VALIDATION_PLAN_INCOMPLETE", "Validation plan must cover the exact beat-proof obligation set");
+  }
+  const beatProofValidator = envelope.payload.requiredValidators.filter((item) => item.validatorId === "beat-proof");
+  const expectedBeatProofHash = hashJson(context.payload.beatProofValidationObligations);
+  if (context.payload.beatProofValidationObligations.length === 0) {
+    if (beatProofValidator.length !== 0) fail("VALIDATION_PLAN_INCOMPLETE", "Empty beat-proof set cannot require a beat-proof validator");
+  } else if (
+    beatProofValidator.length !== 1
+    || beatProofValidator[0]!.immutableInputHash !== expectedBeatProofHash
+  ) {
+    fail("VALIDATION_PLAN_INCOMPLETE", "Beat-proof validator must bind the exact obligation set");
   }
   return deepFreeze(envelope);
 }

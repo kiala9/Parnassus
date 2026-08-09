@@ -23,6 +23,7 @@ import {
   verifyValidationAttestationForDraftV0,
   verifyValidationAttestationForDraftBytesV0,
   verifyValidationAttestationV0,
+  verifyValidationPlanEnvelopeV0,
   sha256CanonicalJson,
   sha256Utf8,
 } from "../index.js";
@@ -103,6 +104,7 @@ function validationContext(): ValidationContextPayload {
     effectiveProseConstraints: [],
     safeHints: [],
     claimValidationObligations: [],
+    beatProofValidationObligations: [],
     claimMatcherRegistry: [],
     surfaceEvidence: [],
     expectedStateDeltas: [],
@@ -135,6 +137,22 @@ function buildContext(
   );
 }
 
+function bindBeatProofObligations(payload: ValidationContextPayload): void {
+  payload.beatProofValidationObligations = payload.beats.flatMap((beat) =>
+    beat.proofCriteria.map((criterion) => ({
+      obligationId: `beat-proof:${beat.beatId}:${criterion.criterionId}`,
+      beatId: beat.beatId,
+      criterionId: criterion.criterionId,
+      expected: criterion.expected,
+      claimMatcherRef: {
+        claimSchemaId: criterion.claimSchemaId,
+        claimSchemaVersion: criterion.claimSchemaVersion,
+        matcherVersion: "matcher-v0",
+      },
+    })),
+  );
+}
+
 function validationFixture(blocking = false, contextPayload = validationContext()) {
   const registry = supportRegistry();
   const events = eventOrderAuthority();
@@ -142,6 +160,7 @@ function validationFixture(blocking = false, contextPayload = validationContext(
   const plan = buildValidationPlanEnvelopeV0({
     validatorSetVersion: "validators-v1",
     validationSubjectHash: context.validationSubjectHash,
+    beatProofValidationObligations: [],
     requiredValidators: [
       {
         validatorId: "canon",
@@ -251,6 +270,7 @@ describe("M1 frozen validation", () => {
         matcherVersion: "matcher-v0",
       }],
     }];
+    bindBeatProofObligations(context);
     expect(buildContext(context, registry).payload.beats).toHaveLength(1);
 
     const unknown = clone(context);
@@ -265,6 +285,69 @@ describe("M1 frozen validation", () => {
       () => buildContext(noObligation, registry),
       "UNSUPPORTED_CANON_CONSTRAINT",
     );
+  });
+
+  it("binds full beat-proof records bijectively into the context and executable plan", () => {
+    const registry = supportRegistry();
+    const payload = validationContext();
+    payload.beats = [{
+      beatId: "beat-1", required: true,
+      dependency: { kind: "BOUND", codexUseIds: ["use-1"] },
+      intent: "advance", orderAfter: [],
+      proofCriteria: [{
+        criterionId: "criterion-1", claimSchemaId: "claim.scalar",
+        claimSchemaVersion: 0, expected: { operator: "EQ", value: true },
+      }],
+      expectedStateDeltaIds: [],
+    }];
+    payload.claimMatcherRegistry = [{
+      claimSchemaId: "claim.scalar", claimSchemaVersion: 0,
+      matcherVersion: "matcher-v0", matcherKind: "TYPED_COMPARATOR", matcherPayload: {},
+    }];
+    payload.claimValidationObligations = [{
+      obligationId: "claim-support-1", usage: "MUST_CONSTRAIN", surface: "EXPLICIT_ALLOWED",
+      allowedHintIds: [], forbiddenClaims: [],
+      claimMatcherRefs: [{ claimSchemaId: "claim.scalar", claimSchemaVersion: 0, matcherVersion: "matcher-v0" }],
+    }];
+    bindBeatProofObligations(payload);
+    const context = buildContext(payload, registry);
+    const obligationHash = sha256CanonicalJson(payload.beatProofValidationObligations as unknown as import("./canonical-json.js").JsonValue);
+    const plan = buildValidationPlanEnvelopeV0({
+      validatorSetVersion: "validators-v1",
+      validationSubjectHash: context.validationSubjectHash,
+      beatProofValidationObligations: payload.beatProofValidationObligations,
+      requiredValidators: [
+        { validatorId: "canon", validatorVersion: "canon-v1", policyVersion: "policy-v1", immutableInputHash: HASH_B },
+        { validatorId: "beat-proof", validatorVersion: "beat-proof-v0", policyVersion: "policy-v1", immutableInputHash: obligationHash },
+      ],
+    }, context);
+    expect(verifyValidationPlanEnvelopeV0(plan, context)).toEqual(plan);
+
+    const missingPayload = { ...clone(plan.payload), beatProofValidationObligations: [] };
+    expectCode(() => verifyValidationPlanEnvelopeV0({
+      payload: missingPayload,
+      validationPlanHash: sha256CanonicalJson(missingPayload as unknown as import("./canonical-json.js").JsonValue),
+    }, context), "VALIDATION_PLAN_INCOMPLETE");
+    const wrongHashPayload = clone(plan.payload) as unknown as {
+      beatProofValidationObligations: typeof plan.payload.beatProofValidationObligations;
+      validatorSetVersion: string;
+      validationSubjectHash: Sha256;
+      requiredValidators: Array<{
+        validatorId: string; validatorVersion: string; policyVersion: string; immutableInputHash: Sha256;
+      }>;
+    };
+    wrongHashPayload.requiredValidators[1]!.immutableInputHash = HASH_C;
+    expectCode(() => verifyValidationPlanEnvelopeV0({
+      payload: wrongHashPayload,
+      validationPlanHash: sha256CanonicalJson(wrongHashPayload as unknown as import("./canonical-json.js").JsonValue),
+    }, context), "VALIDATION_PLAN_INCOMPLETE");
+
+    const tamperedContext = clone(payload);
+    tamperedContext.beatProofValidationObligations[0]!.expected = false;
+    expectCode(() => buildContext(tamperedContext, registry), "UNSUPPORTED_CANON_CONSTRAINT");
+    const wrongMatcher = clone(payload);
+    wrongMatcher.beatProofValidationObligations[0]!.claimMatcherRef.matcherVersion = "wrong";
+    expectCode(() => buildContext(wrongMatcher, registry), "UNSUPPORTED_CANON_CONSTRAINT");
   });
 
   it("resolves canonical, rule, beat, knowledge, hint, obligation, and surface references", () => {
@@ -324,6 +407,7 @@ describe("M1 frozen validation", () => {
       atStoryEventId: "event-2", eventOrderSnapshotRevision: context.eventOrderSnapshotRevision,
       roleBindings: { hero: "entity-1" }, bindingSchemaVersion: "binding-v1",
     }];
+    bindBeatProofObligations(context);
     context.characterKnowledgeInputs = [{
       focalizerId: "entity-1", factId: "fact-1", beatIds: ["beat-1"], state: "KNOWS",
       authorityRevision: revision("knowledge-1"),
@@ -512,6 +596,14 @@ describe("M1 frozen validation", () => {
       schemaVersion: 0,
       payload: {},
     }];
+    unknownDelta.claimMatcherRegistry = [{
+      claimSchemaId: "claim.scalar",
+      claimSchemaVersion: 0,
+      matcherVersion: "matcher-v0",
+      matcherKind: "TYPED_COMPARATOR",
+      matcherPayload: {},
+    }];
+    bindBeatProofObligations(unknownDelta);
     expectCode(
       () => buildContext(unknownDelta, registry),
       "UNSUPPORTED_CANON_CONSTRAINT",

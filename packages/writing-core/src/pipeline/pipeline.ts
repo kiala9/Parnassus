@@ -63,9 +63,10 @@ import type {
   ValidationSupportRegistryEnvelopeV0,
   WriterContextErrorCode,
 } from "@muses/writing-contracts";
-import type {
-  VerifiedReadyWriterContextV0,
-  WriterContextRuntimeV0,
+import {
+  resolvedRouteFromFrozenTokenV0,
+  type VerifiedReadyWriterContextV0,
+  type WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
 import {
   candidateTokensMatch,
@@ -435,8 +436,6 @@ export interface PipelineOptions {
    */
   readonly generationReadinessGuard?: () => void;
   readonly chapterSpecRuntimeDependencies?: PipelineChapterSpecRuntimeDependenciesV0;
-  /** Installed means the formal M1 path is authoritative and fail-closed. */
-  readonly writerContextRuntime?: WriterContextRuntimeV0;
   /** Production composition factory bound once to this Pipeline's private accepted-artifact repository. */
   readonly writerContextRuntimeFactory?: PipelineWriterContextRuntimeFactoryV0;
 }
@@ -445,6 +444,7 @@ export interface PipelineAcceptedChapterSpecV0 {
   readonly artifact: ChapterSpecArtifactV2;
   readonly unboundMentionReport: UnboundMentionReportV0;
   readonly validationSupportRegistry: ValidationSupportRegistryEnvelopeV0;
+  readonly planningCatalog: PlanningCatalogSnapshotV0;
 }
 
 export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
@@ -734,7 +734,7 @@ export class Pipeline {
     this.#chapterSpecRuntimeOwner = options.chapterSpecRuntimeDependencies === undefined
       ? undefined
       : createPipelineChapterSpecRuntimeOwner(this.bookId, options.chapterSpecRuntimeDependencies);
-    this.#writerContextRuntime = options.writerContextRuntime ?? options.writerContextRuntimeFactory?.(Object.freeze({
+    this.#writerContextRuntime = options.writerContextRuntimeFactory?.(Object.freeze({
       loadAcceptedChapterSpec: (artifactId: string) => {
         if (this.#chapterSpecRuntimeOwner === undefined) {
           return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer runtime requires the Pipeline ChapterSpec owner");
@@ -2047,6 +2047,13 @@ export class Pipeline {
     this.userEditedThisChapter = false;
     this.clearPendingContinuityGate();
     this.bumpChapterCycleNonce();
+    const retained = this.#chapterSpecRuntimeOwner?.acceptedReceiptForChapter(chapter);
+    if (retained !== undefined) {
+      this.pendingChapterSpecReceipt = pipelineChapterSpecCloneFrozen(
+        retained,
+        "recovered pending ChapterSpec receipt",
+      );
+    }
     this.sm.transitionTo("awaiting_compose", "user-invoke");
   }
 
@@ -2659,6 +2666,7 @@ export class Pipeline {
   async write(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.assertNoFrozenTransaction("write");
     let writerInput: unknown;
+    let frozenWriterRoute: ResolvedRoute | undefined;
     if (this.#writerContextRuntime !== undefined) {
       if (this.#readyWriterContext === undefined) {
         throw new Error("CONTEXT_HASH_MISMATCH: formal Writer runtime has no verified READY context");
@@ -2668,7 +2676,19 @@ export class Pipeline {
       if (!isRecord(input)) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: Writer input must be an object");
       }
-      writerInput = { ...input, formalWriterContext: verified };
+      const frozenLength = verified.validationContext.payload.lengthContract;
+      const callerTarget = readWriterTargetWords(input);
+      if (callerTarget !== undefined && callerTarget !== frozenLength.target) {
+        throw new Error("CONTRACT_EDGE_MISMATCH: caller Writer target conflicts with frozen ChapterSpec length");
+      }
+      writerInput = {
+        ...input,
+        targetWords: frozenLength.target,
+        softMin: frozenLength.minAcceptable,
+        formalWriterContext: verified,
+      };
+      frozenWriterRoute = resolvedRouteFromFrozenTokenV0(verified.invocation.payload.payload.modelRoute);
+      this.pinLengthContract(frozenLength);
     } else if (isRecord(input)) {
       const { formalWriterContext: _callerCraftedFormalContext, ...legacyInput } = input;
       writerInput = legacyInput;
@@ -2676,7 +2696,7 @@ export class Pipeline {
       writerInput = input;
     }
     const writerTargetWords = readWriterTargetWords(writerInput);
-    if (writerTargetWords !== undefined) {
+    if (writerTargetWords !== undefined && this.#writerContextRuntime === undefined) {
       this.pinLengthContract(createDefaultLengthContract(writerTargetWords));
     }
     const phase = this.sm.phase();
@@ -2729,6 +2749,7 @@ export class Pipeline {
         signal,
         this.#writerContextRuntime === undefined ? this.writerCodexReadToolHost() : undefined,
         {
+          ...(frozenWriterRoute === undefined ? {} : { forcedRoute: frozenWriterRoute }),
           onResolvedRoute: (route) => {
             selectedRoute = route;
             if (this.phase1Guardrail !== undefined) {
@@ -5714,6 +5735,7 @@ export class Pipeline {
     options?: {
       readonly skipHostGenerationReadiness?: boolean;
       readonly onResolvedRoute?: (route: ResolvedRoute) => void;
+      readonly forcedRoute?: ResolvedRoute;
     },
   ): Promise<unknown> {
     // Host readiness unless nested under an entry that already ran it
@@ -5727,14 +5749,16 @@ export class Pipeline {
     const handler = this.registry.require(name);
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
-    const route = this.resolveRoute(queryArgs);
+    const route = options?.forcedRoute ?? this.resolveRoute(queryArgs);
     options?.onResolvedRoute?.(route);
     // Ship4 B2: reroute candidates for content-filter rejections. Skipped
     // while a per-run route override pins the model (the override IS the
     // user's explicit choice — silently touring other providers would
     // violate it).
     const alternateRoutes =
-      this.routeOverride === undefined ? this.router.alternates(queryArgs) : [];
+      options?.forcedRoute === undefined && this.routeOverride === undefined
+        ? this.router.alternates(queryArgs)
+        : [];
     const continuationFrom = this.resumeContinuation;
     this.resumeContinuation = undefined;
     const ctx: AgentContext = {
@@ -7496,6 +7520,16 @@ export interface PipelineChapterSpecRuntimeCommitRequestV0 {
   readonly committedRevision: RevisionRef;
 }
 
+export interface PipelineAcceptedChapterSpecAuthorityRecordV0 {
+  readonly operationKey: Sha256;
+  readonly candidateHash: Sha256;
+  readonly memoUtf8Hash: Sha256;
+  readonly artifact: ChapterSpecArtifactV2;
+  readonly unboundMentionReport: UnboundMentionReportV0;
+  readonly validationSupportRegistry: ValidationSupportRegistryEnvelopeV0;
+  readonly planningCatalog: PlanningCatalogSnapshotV0;
+}
+
 /** Trusted host-owned sources; no per-plan authority root is accepted. */
 export interface PipelineChapterSpecRuntimeDependenciesV0 {
   readonly detectorId: string;
@@ -7521,6 +7555,8 @@ export interface PipelineChapterSpecRuntimeDependenciesV0 {
   readonly commitRevision: (
     request: PipelineChapterSpecRuntimeCommitRequestV0,
   ) => void;
+  readonly loadAcceptedAuthorityRecords?: () => readonly PipelineAcceptedChapterSpecAuthorityRecordV0[];
+  readonly commitAcceptedAuthorityRecord?: (record: PipelineAcceptedChapterSpecAuthorityRecordV0) => void;
 }
 
 interface PipelineChapterSpecRuntimeOwnerV0 {
@@ -7529,6 +7565,7 @@ interface PipelineChapterSpecRuntimeOwnerV0 {
   }): PipelineChapterSpecRuntimeAttemptV0;
   assertAcceptedArtifact(artifactId: string): void;
   loadAcceptedArtifact(artifactId: string): PipelineAcceptedChapterSpecV0;
+  acceptedReceiptForChapter(chapterNumber: number): PipelineChapterSpecReceiptV0 | undefined;
 }
 
 interface PipelineChapterSpecRuntimeAttemptV0 {
@@ -7548,9 +7585,13 @@ export interface PipelineChapterSpecReceiptV0 {
 
 const pipelineChapterSpecBrand = Symbol("PipelineChapterSpecRuntimeArtifactV0");
 type PipelineOwnedChapterSpecArtifactV0 = {
+  readonly operationKey: Sha256;
+  readonly candidateHash: Sha256;
+  readonly memoUtf8Hash: Sha256;
   readonly artifact: ChapterSpecArtifactV2;
   readonly unboundMentionReport: UnboundMentionReportV0;
   readonly validationSupportRegistry: ValidationSupportRegistryEnvelopeV0;
+  readonly planningCatalog: PlanningCatalogSnapshotV0;
   readonly [pipelineChapterSpecBrand]: true;
 };
 
@@ -7832,7 +7873,78 @@ function createPipelineChapterSpecRuntimeOwner(
 ): PipelineChapterSpecRuntimeOwnerV0 {
   const records = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
   const operationKeys = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
+  for (const raw of dependencies.loadAcceptedAuthorityRecords?.() ?? []) {
+    const artifact = pipelineChapterSpecParse(raw.artifact, ChapterSpecArtifactV2Schema, "persisted ChapterSpec artifact");
+    const report = pipelineChapterSpecParse(raw.unboundMentionReport, UnboundMentionReportV0Schema, "persisted unbound mention report");
+    const registry = pipelineChapterSpecParse(raw.validationSupportRegistry, ValidationSupportRegistryEnvelopeV0Schema, "persisted validation registry");
+    const catalog = pipelineChapterSpecParse(raw.planningCatalog, PlanningCatalogSnapshotV0Schema, "persisted planning catalog");
+    const artifactBase = {
+      artifactId: artifact.artifactId,
+      spec: artifact.spec,
+      planningInputSnapshot: artifact.planningInputSnapshot,
+      runtimeStampedAt: artifact.runtimeStampedAt,
+    };
+    const { resultHash: _persistedReportHash, ...reportPayload } = report;
+    const expectedOperationKey = pipelineChapterSpecHash({
+      candidateHash: raw.candidateHash,
+      memoUtf8Hash: raw.memoUtf8Hash,
+      catalogRevision: catalog.revision,
+      planningInputSnapshot: artifact.planningInputSnapshot,
+      registryHash: registry.registryHash,
+      reportHash: report.resultHash,
+    });
+    if (
+      artifact.revision.contentHash !== pipelineChapterSpecHash(artifactBase)
+      || report.resultHash !== pipelineChapterSpecHash(reportPayload)
+      || report.candidateHash !== raw.candidateHash
+      || report.memoUtf8Hash !== raw.memoUtf8Hash
+      || artifact.spec.planningCatalogSnapshotId !== catalog.planningCatalogSnapshotId
+      || raw.operationKey !== expectedOperationKey
+      || operationKeys.has(raw.operationKey)
+    ) {
+      pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Persisted accepted ChapterSpec authority is inconsistent");
+    }
+    const owned = Object.freeze({
+      operationKey: raw.operationKey,
+      candidateHash: raw.candidateHash,
+      memoUtf8Hash: raw.memoUtf8Hash,
+      artifact: pipelineChapterSpecCloneFrozen(artifact, "persisted accepted artifact"),
+      unboundMentionReport: pipelineChapterSpecCloneFrozen(report, "persisted unbound report"),
+      validationSupportRegistry: pipelineChapterSpecCloneFrozen(registry, "persisted support registry"),
+      planningCatalog: pipelineChapterSpecCloneFrozen(catalog, "persisted planning catalog"),
+      [pipelineChapterSpecBrand]: true as const,
+    });
+    const retained = records.get(artifact.spec.chapterId);
+    if (retained !== undefined) {
+      if (
+        retained.artifact.artifactId !== artifact.artifactId
+        || retained.artifact.revision.authority !== artifact.revision.authority
+        || retained.artifact.revision.revision === artifact.revision.revision
+      ) {
+        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Persisted ChapterSpec revision chain is inconsistent");
+      }
+      const retainedRevision = /^r(\d+)$/.exec(retained.artifact.revision.revision);
+      const candidateRevision = /^r(\d+)$/.exec(artifact.revision.revision);
+      if (retainedRevision === null || candidateRevision === null) {
+        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Persisted ChapterSpec revision is not orderable");
+      }
+      if (Number(candidateRevision[1]) > Number(retainedRevision[1])) {
+        records.set(artifact.spec.chapterId, owned);
+      }
+    } else {
+      records.set(artifact.spec.chapterId, owned);
+    }
+    operationKeys.set(raw.operationKey, owned);
+  }
   return Object.freeze({
+    acceptedReceiptForChapter(chapterNumber: number): PipelineChapterSpecReceiptV0 | undefined {
+      const accepted = [...records.values()].find((record) => record.artifact.spec.chapterNumber === chapterNumber);
+      return accepted === undefined ? undefined : pipelineChapterSpecCloneFrozen({
+        status: "IDEMPOTENT" as const,
+        artifactId: accepted.artifact.artifactId,
+        revision: accepted.artifact.revision,
+      }, "recovered accepted ChapterSpec receipt");
+    },
     loadAcceptedArtifact(artifactId: string): PipelineAcceptedChapterSpecV0 {
       const accepted = [...records.values()].find((record) => record.artifact.artifactId === artifactId);
       if (accepted === undefined || accepted[pipelineChapterSpecBrand] !== true) {
@@ -7842,6 +7954,7 @@ function createPipelineChapterSpecRuntimeOwner(
         artifact: accepted.artifact,
         unboundMentionReport: accepted.unboundMentionReport,
         validationSupportRegistry: accepted.validationSupportRegistry,
+        planningCatalog: accepted.planningCatalog,
       }, "accepted ChapterSpec materialization authority");
     },
     assertAcceptedArtifact(artifactId: string): void {
@@ -8027,9 +8140,13 @@ function createPipelineChapterSpecRuntimeOwner(
             revision: { authority: issuance.authority, artifactId: authority.runtimeArtifactId, revision: issuance.revision, contentHash: pipelineChapterSpecHash(artifactBase) },
           }, ChapterSpecArtifactV2Schema, "runtime ChapterSpec artifact");
           const owned = Object.freeze({
+            operationKey,
+            candidateHash,
+            memoUtf8Hash: memo.memoUtf8Hash,
             artifact: pipelineChapterSpecCloneFrozen(artifact, "owned ChapterSpec artifact"),
             unboundMentionReport: pipelineChapterSpecCloneFrozen(report, "owned unbound mention report"),
             validationSupportRegistry: pipelineChapterSpecCloneFrozen(registry, "owned validation support registry"),
+            planningCatalog: pipelineChapterSpecCloneFrozen(catalog, "owned planning catalog"),
             [pipelineChapterSpecBrand]: true as const,
           });
           const acceptedResult = Object.freeze({ status: "APPLIED" as const, artifact: pipelineChapterSpecCloneFrozen(artifact, "accepted ChapterSpec artifact") });
@@ -8038,6 +8155,15 @@ function createPipelineChapterSpecRuntimeOwner(
             expectedHeadRevision,
             committedRevision: pipelineChapterSpecCloneFrozen(artifact.revision, "committed ChapterSpec revision"),
           }));
+          dependencies.commitAcceptedAuthorityRecord?.(pipelineChapterSpecCloneFrozen({
+            operationKey,
+            candidateHash,
+            memoUtf8Hash: memo.memoUtf8Hash,
+            artifact,
+            unboundMentionReport: report,
+            validationSupportRegistry: registry,
+            planningCatalog: catalog,
+          }, "accepted ChapterSpec durable authority"));
           records.set(candidate.chapterId, owned);
           operationKeys.set(operationKey, owned);
           return acceptedResult;

@@ -18,6 +18,7 @@ import type {
   FinalizedEmergencyPrompt,
   FrozenRequiredProjection,
   Phase1RequiredContext,
+  RuntimeOwnedWriterVerifierCapabilityV0,
   Tool,
   VerifiedReadyWriterContextV0,
 } from "@muses/writing-core";
@@ -31,6 +32,7 @@ import {
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
   verifyEmergencyContextReceipt,
   verifyPhase1RequiredContext,
+  verifyRuntimeOwnedWriterContextV0,
 } from "@muses/writing-core";
 import {
   BaseAgent,
@@ -74,6 +76,14 @@ export class EmergencyReceiptMismatchError extends Error {
 
 export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   override readonly name: AgentName = "writer";
+  private readonly formalVerifierCapability: RuntimeOwnedWriterVerifierCapabilityV0 | undefined;
+
+  constructor(options?: RuntimeOwnedWriterVerifierCapabilityV0 | Record<string, never>) {
+    super();
+    this.formalVerifierCapability = options !== undefined && "kind" in options
+      ? options as RuntimeOwnedWriterVerifierCapabilityV0
+      : undefined;
+  }
 
   protected override get streamsText(): boolean {
     return true;
@@ -127,8 +137,12 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   private async invokeFormal(
     input: WriterInput,
     ctx: AgentContext,
-    ready: VerifiedReadyWriterContextV0,
+    candidate: VerifiedReadyWriterContextV0,
   ): Promise<WriterOutput> {
+    if (this.formalVerifierCapability === undefined) {
+      throw new Error("CONTEXT_HASH_MISMATCH: formal Writer is not bound to a runtime-owned verifier");
+    }
+    const ready = await verifyRuntimeOwnedWriterContextV0(this.formalVerifierCapability, candidate);
     const invocation = ready.invocation;
     if (
       ready.result.status !== "READY" ||
@@ -144,6 +158,13 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
     ) {
       throw new Error("CONTEXT_HASH_MISMATCH: formal Writer context is not one exact verified READY issuance");
     }
+    const verifiedInput: WriterInput = Object.freeze({
+      ...input,
+      formalWriterContext: ready,
+      targetWords: ready.validationContext.payload.lengthContract.target,
+      softMin: ready.validationContext.payload.lengthContract.minAcceptable,
+      softMax: ready.validationContext.payload.lengthContract.target,
+    });
     const prompt = this.loadOwnPrompt();
     const formalPrompt = [
       "请严格依据下列冻结 WRITER bundle 写作。不得检索、补载或改写上下文权限。",
@@ -161,9 +182,9 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
       : [
           ...baseMessages,
           { role: "assistant" as const, content: continuationFrom },
-          { role: "user" as const, content: this.buildContinuationMessage(input) },
+          { role: "user" as const, content: this.buildContinuationMessage(verifiedInput) },
         ];
-    return this.executeAndParseMessages(input, ctx, messages);
+    return this.executeAndParseMessages(verifiedInput, ctx, messages);
   }
 
   protected buildEmergencyPrompt(
@@ -396,8 +417,12 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
     // (live-run 2026-07-04, run 082754ed), so a 70% floor re-enabled the
     // blocking rewrite for every draft; true truncation is already caught
     // by the missing-CHAPTER_END structural check before word counting.
-    const hardMin = Math.floor(input.targetWords * 0.50);
-    const wordCount = countLength(chapterText, createDefaultLengthContract(input.targetWords));
+    const formalLength = input.formalWriterContext?.validationContext.payload.lengthContract;
+    const hardMin = formalLength?.minAcceptable ?? Math.floor(input.targetWords * 0.50);
+    const wordCount = countLength(
+      chapterText,
+      formalLength ?? createDefaultLengthContract(input.targetWords),
+    );
     if (wordCount < hardMin) {
       throw new ContractViolationError(
         `WriterAgent: chapterText below hardMin (${wordCount} < ${hardMin})`,

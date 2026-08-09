@@ -10,7 +10,11 @@ import {
   type Sha256,
 } from "@muses/writing-contracts";
 import { buildValidationSupportRegistryEnvelopeV0 } from "../context/validation-v0.js";
-import type { VerifiedReadyWriterContextV0, WriterContextRuntimeV0 } from "../context/materialize-writer-context-v0.js";
+import {
+  frozenResolvedRouteTokenV0,
+  type VerifiedReadyWriterContextV0,
+  type WriterContextRuntimeV0,
+} from "../context/materialize-writer-context-v0.js";
 import { chapterSpecCandidateHashV0, ChapterSpecV0Error } from "../context/chapter-spec-v0.js";
 import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "../context/canonical-json.js";
 import { EventBus } from "../events/event-bus.js";
@@ -201,7 +205,7 @@ function makePipeline(
     bookId: "book-1",
     codexStore: store.store,
     ...(runtimeDependencies === null ? {} : { chapterSpecRuntimeDependencies: runtimeDependencies }),
-    ...(writerContext === undefined ? {} : { writerContextRuntime: writerContext.runtime }),
+    ...(writerContext === undefined ? {} : { writerContextRuntimeFactory: () => writerContext.runtime }),
   });
   pipeline.beginChapter(1);
   return pipeline;
@@ -262,9 +266,28 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       result: Object.freeze({ status: "READY", executionContextId: HASH_A }),
       agentContextKey: Object.freeze({}),
       bundleEnvelope: Object.freeze({}),
-      validationContext: Object.freeze({}),
+      validationContext: Object.freeze({
+        payload: Object.freeze({
+          lengthContract: Object.freeze({
+            target: 2500,
+            minAcceptable: 1700,
+            metric: "CJK_CONTENT_CHARS",
+            includePunctuation: false,
+            countingPolicyVersion: "cjk-content-chars-v1",
+          }),
+        }),
+      }),
       validationPlan: Object.freeze({}),
-      invocation: Object.freeze({}),
+      invocation: Object.freeze({
+        payload: Object.freeze({ payload: Object.freeze({
+          modelRoute: frozenResolvedRouteTokenV0({
+            matched: true,
+            provider: "mock",
+            model: "formal-model",
+            temperature: 0,
+          }),
+        }) }),
+      }),
     }) as unknown as VerifiedReadyWriterContextV0;
     const materialized = Object.freeze({ status: "READY" as const, ...issued });
     const materializeWriterContext = vi.fn(async () => materialized);

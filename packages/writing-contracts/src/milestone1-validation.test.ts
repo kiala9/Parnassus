@@ -79,6 +79,7 @@ describe("Milestone 1 validation contracts", () => {
       effectiveProseConstraints: [],
       safeHints: [],
       claimValidationObligations: [],
+      beatProofValidationObligations: [],
       claimMatcherRegistry: [],
       surfaceEvidence: [],
       expectedStateDeltas: [],

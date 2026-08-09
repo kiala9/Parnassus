@@ -5,6 +5,7 @@ import { EventBus } from "../events/event-bus.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { Router } from "../routing/router.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
+import { frozenResolvedRouteTokenV0 } from "../context/materialize-writer-context-v0.js";
 import type {
   MaterializedWriterContextV0,
   VerifiedReadyWriterContextV0,
@@ -14,13 +15,33 @@ import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline } from "./pipeline.js";
 
 function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
+  const route = frozenResolvedRouteTokenV0({
+    matched: true,
+    provider: "mock",
+    model: "formal-model",
+    temperature: 0,
+  });
   return Object.freeze({
     result: Object.freeze({ status: "READY", marker }),
     agentContextKey: Object.freeze({ marker }),
     bundleEnvelope: Object.freeze({ marker }),
-    validationContext: Object.freeze({ marker }),
+    validationContext: Object.freeze({
+      marker,
+      payload: Object.freeze({
+        lengthContract: Object.freeze({
+          target: 2500,
+          minAcceptable: 1700,
+          metric: "CJK_CONTENT_CHARS",
+          includePunctuation: false,
+          countingPolicyVersion: "cjk-content-chars-v1",
+        }),
+      }),
+    }),
     validationPlan: Object.freeze({ marker }),
-    invocation: Object.freeze({ marker }),
+    invocation: Object.freeze({
+      marker,
+      payload: Object.freeze({ payload: Object.freeze({ modelRoute: route }) }),
+    }),
   }) as unknown as VerifiedReadyWriterContextV0;
 }
 
@@ -59,7 +80,7 @@ function harness(runtime: WriterContextRuntimeV0) {
     runtime: new MockAgentRuntime(),
     codexStore: codex.store,
     bookId: "formal-book",
-    writerContextRuntime: runtime,
+    writerContextRuntimeFactory: () => runtime,
   });
   pipeline.setActiveRunId("run-formal");
   pipeline.skipPlanning(1);
@@ -103,6 +124,15 @@ describe("Pipeline formal Writer context runtime", () => {
       expect(h.composer).not.toHaveBeenCalled();
       expect(composed).toEqual({ formalWriterContextBuild: issued.result });
 
+      h.pipeline.setRouteOverrideForRun({ provider: "override", model: "override-model", temperature: 1 });
+      Object.assign(h.pipeline, {
+        router: new Router({
+          schemaVersion: 2,
+          agents: {},
+          defaults: { provider: "hot", model: "hot-model", temperature: 1 },
+          allowStyleClassMixing: false,
+        } satisfies RouterConfig),
+      });
       await h.pipeline.write({
         formalWriterContext: frozenReady("caller-crafted"),
         memo: "legacy memo",
@@ -114,6 +144,29 @@ describe("Pipeline formal Writer context runtime", () => {
       const [input, ctx] = h.writer.mock.calls[0]!;
       expect((input as { formalWriterContext: unknown }).formalWriterContext).toBe(reverified);
       expect(ctx.toolHost).toBeUndefined();
+      expect(ctx.route).toEqual({
+        matched: true,
+        provider: "mock",
+        model: "formal-model",
+        temperature: 0,
+      });
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("rejects a conflicting caller target before Writer and cannot lower the frozen minimum", async () => {
+    const issued = frozenReady("issued");
+    const runtime: WriterContextRuntimeV0 = {
+      materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
+      verifyReadyWriterContext: vi.fn(async () => issued),
+    };
+    const h = harness(runtime);
+    try {
+      const composed = await h.pipeline.compose({ runId: "run-formal" });
+      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 1 }))
+        .rejects.toThrow("CONTRACT_EDGE_MISMATCH");
+      expect(h.writer).not.toHaveBeenCalled();
     } finally {
       h.dispose();
     }

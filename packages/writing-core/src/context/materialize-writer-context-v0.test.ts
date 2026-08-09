@@ -284,6 +284,7 @@ function harness(options: {
   readonly boundaryCrash?: string;
   readonly pins?: () => void;
   readonly missingReadyBlob?: "bundle" | "validation-context" | "validation-plan";
+  readonly onBoundary?: (boundary: string) => Promise<void> | void;
 } = {}) {
   const { snapshot, registry, eventRevision } = fixture();
   compilerState.result = readyResult(snapshot);
@@ -371,6 +372,7 @@ function harness(options: {
         crashed = true;
         throw new Error(`crash:${boundary}`);
       }
+      return options.onBoundary?.(boundary);
     },
   };
   return { materializer: new WriterContextMaterializerV0(deps), manifests, manifestStates, boundaries, bundleBackendValues, contextBackend, planBackend, snapshot };
@@ -389,6 +391,35 @@ describe("WriterContextMaterializerV0", () => {
     expect(result.validationPlan.payload.validationSubjectHash).toBe(result.validationContext.validationSubjectHash);
     expect(h.manifests.read(result.result.executionContextId).state).toBe("READY");
     expect(Object.isFrozen(result.result)).toBe(true);
+  });
+
+  it("keeps overlapping materializations isolated by execution snapshot", async () => {
+    let releaseFirst!: () => void;
+    const firstPaused = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let firstReached!: () => void;
+    const reached = new Promise<void>((resolve) => { firstReached = resolve; });
+    let pause = true;
+    const h = harness({
+      onBoundary: async (boundary) => {
+        if (boundary === "AFTER_BUNDLE_BLOB" && pause) {
+          pause = false;
+          firstReached();
+          await firstPaused;
+        }
+      },
+    });
+    const firstPromise = h.materializer.materializeWriterContext({ runId: "run-overlap-a", chapterSpecId: "chapter-spec-v0" });
+    await reached;
+    const second = await h.materializer.materializeWriterContext({ runId: "run-overlap-b", chapterSpecId: "chapter-spec-v0" });
+    releaseFirst();
+    const first = await firstPromise;
+    expect(first.status).toBe("READY");
+    expect(second.status).toBe("READY");
+    if (first.status === "READY" && second.status === "READY") {
+      expect(first.result.executionContextId).not.toBe(second.result.executionContextId);
+      await expect(h.materializer.verifyReadyWriterContext(first)).resolves.toBeDefined();
+      await expect(h.materializer.verifyReadyWriterContext(second)).resolves.toBeDefined();
+    }
   });
 
   it.each([
@@ -430,7 +461,7 @@ describe("WriterContextMaterializerV0", () => {
     expect(h.manifestStates).toContain("READY");
   });
 
-  it("changes execution identity for run, fence, and candidate-set perturbations", async () => {
+  it("changes compilation/execution identity for run, candidates, and actual chapter-field projector authority", async () => {
     const firstHarness = harness();
     const first = await firstHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
     const runHarness = harness();
@@ -438,13 +469,31 @@ describe("WriterContextMaterializerV0", () => {
     const candidateHarness = harness();
     (candidateHarness.snapshot.frozenCandidateSet as { contentHash: Sha256 }).contentHash = sha256Utf8("candidate-set-v1");
     const changedCandidate = await candidateHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    const projectorHarness = harness();
+    const projectorHandles = Object.freeze([Object.freeze({
+      stableId: "chapter-field-projector",
+      authority: "runtime-registry",
+      revision: "actual-handle-v2",
+      contentHash: sha256Utf8("chapter-field-projector-actual-v2"),
+    })]);
+    (compilerState.result as ReadyUnboundCompileResultV0).evidence.entries.push({
+      category: "CHAPTER_FIELD_PROJECTOR",
+      handles: projectorHandles,
+      dependencySetHash: stableReadDependencySetHashV0(projectorHandles),
+    });
+    const changedProjector = await projectorHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
     expect(first.status).toBe("READY");
     expect(changedRun.status).toBe("READY");
     expect(changedCandidate.status).toBe("READY");
-    if (first.status === "READY" && changedRun.status === "READY" && changedCandidate.status === "READY") {
+    expect(changedProjector.status).toBe("READY");
+    if (first.status === "READY" && changedRun.status === "READY" && changedCandidate.status === "READY" && changedProjector.status === "READY") {
       expect(changedRun.result.executionContextId).not.toBe(first.result.executionContextId);
       expect(changedCandidate.result.compilationKeyHash).not.toBe(first.result.compilationKeyHash);
       expect(changedCandidate.result.executionContextId).not.toBe(first.result.executionContextId);
+      expect(projectorHarness.snapshot.compileInput.policyPins.chapterFieldProjectorVersion)
+        .toBe(firstHarness.snapshot.compileInput.policyPins.chapterFieldProjectorVersion);
+      expect(changedProjector.result.compilationKeyHash).not.toBe(first.result.compilationKeyHash);
+      expect(changedProjector.result.executionContextId).not.toBe(first.result.executionContextId);
     }
   });
 

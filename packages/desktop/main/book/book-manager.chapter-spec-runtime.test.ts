@@ -180,7 +180,7 @@ describe('BookManager ChapterSpec production composition', () => {
   it('runs an accepted empty-universe ChapterSpec through the durable formal Writer runtime', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-context-'))
     roots.push(parent)
-    await bookManager.create({
+    const created = await bookManager.create({
       path: parent,
       bookTitle: 'Formal Writer Context Runtime',
       genre: 'fantasy',
@@ -205,7 +205,7 @@ describe('BookManager ChapterSpec production composition', () => {
           narrativeFunctions: ['SETUP'],
           riskFlags: [], beats: [], codexUses: [],
           focalization: { mode: 'OMNISCIENT', scopeIds: ['narrator'] },
-          length: { target: 2000, minAcceptable: 1700, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'count-v0' },
+          length: { target: 2000, minAcceptable: 1700, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'cjk-content-chars-v1' },
           expectedStateDeltas: [],
         }
         const memoText = 'formal empty universe'
@@ -237,11 +237,45 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(bases.characterKnowledgeBaseRevision!.artifactId).toBe(`character-knowledge:${current.summary.bookId}`)
     expect(bases.manuscriptSnapshotRevision!.artifactId).toBe(`planning-input:${current.summary.bookId}`)
     expect(new Set(Object.values(bases).map((revision) => revision.artifactId)).size).toBe(3)
-    await current.pipeline.write({ context: composed, memo: 'legacy must be ignored', targetWords: 2000 })
-    expect(writer).toHaveBeenCalledTimes(1)
-    expect(writer.mock.calls[0]![0]).toHaveProperty('formalWriterContext.invocation.payload.payload.frozenToolCatalog', [])
-    expect(writer.mock.calls[0]![1]).not.toHaveProperty('toolHost')
-    expect(current.pipeline.pendingChapterSpecReceiptView()?.artifactId).not.toBe('chapter-empty')
+    const acceptedBeforeRestart = current.pipeline.pendingChapterSpecReceiptView()!
+    bookManager.close()
+    await bookManager.open(created.path)
+    const reopened = bookManager.getCurrent()!
+    const reopenedRegistry = (reopened.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const reopenedHandlers = (reopenedRegistry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    const productionWriter = reopenedHandlers.get('writer')!
+    let dispatchedInput: unknown
+    let dispatchedContext: unknown
+    const formalDispatch = vi.fn(async (input: unknown, context: unknown) => {
+      dispatchedInput = input
+      dispatchedContext = context
+      return { chapterTitle: 'Formal', chapterText: '字'.repeat(2000), rawResponse: 'formal' }
+    })
+    const replanner = vi.fn(async () => { throw new Error('Planner must not run during accepted-authority recovery') })
+    reopenedHandlers.set('planner', { name: 'planner', invoke: replanner })
+    reopenedHandlers.set('writer', { name: 'writer', invoke: formalDispatch })
+    reopened.pipeline.setActiveRunId('run-production-formal')
+    reopened.pipeline.skipPlanning(1)
+    expect(reopened.pipeline.pendingChapterSpecReceiptView()).toEqual({
+      ...acceptedBeforeRestart,
+      status: 'IDEMPOTENT',
+    })
+    const recoveredComposed = await reopened.pipeline.compose({})
+    expect(recoveredComposed).toHaveProperty('formalWriterContextBuild.executionContextId',
+      (composed as { formalWriterContextBuild: { executionContextId: string } }).formalWriterContextBuild.executionContextId)
+    await reopened.pipeline.write({ context: recoveredComposed, memo: 'legacy must be ignored', targetWords: 2000 })
+    expect(replanner).not.toHaveBeenCalled()
+    expect(formalDispatch).toHaveBeenCalledTimes(1)
+    expect(formalDispatch.mock.calls[0]![0]).toHaveProperty('formalWriterContext.invocation.payload.payload.frozenToolCatalog', [])
+    expect(formalDispatch.mock.calls[0]![1]).not.toHaveProperty('toolHost')
+    const forgedInput = structuredClone(dispatchedInput) as {
+      formalWriterContext: { bundleEnvelope: { payload: { targetAgent: string } } }
+    }
+    forgedInput.formalWriterContext.bundleEnvelope.payload.targetAgent = 'AUDITOR'
+    host.runtime.execute.mockClear()
+    await expect(productionWriter.invoke(forgedInput, dispatchedContext as never)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/)
+    expect(host.runtime.execute).not.toHaveBeenCalled()
+    expect(reopened.pipeline.pendingChapterSpecReceiptView()?.artifactId).not.toBe('chapter-empty')
 
   })
 

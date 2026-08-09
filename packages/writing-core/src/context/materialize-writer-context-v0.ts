@@ -1,6 +1,7 @@
 import {
   CompilationKeySchema,
   FrozenCandidateSetV0Schema,
+  ResolvedRouteSchema,
   RepeatableReadBasesSchema,
   RoutePlanSchema,
   RunProtocolFenceSchema,
@@ -13,6 +14,7 @@ import {
   type FrozenCandidateSetV0,
   type ReadyUnboundCompileResultV0,
   type RepeatableReadBases,
+  type ResolvedRoute,
   type RoutePlan,
   type RunProtocolFence,
   type Sha256,
@@ -22,6 +24,7 @@ import {
   type WriterContextBuildResultV0,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
+import { Buffer } from "node:buffer";
 
 import {
   agentContextIdV0,
@@ -122,6 +125,28 @@ function canonicalEqual(left: unknown, right: unknown): boolean {
   }
 }
 
+export function frozenResolvedRouteTokenV0(candidate: ResolvedRoute): string {
+  const canonical = canonicalJsonStringify(ResolvedRouteSchema.parse(candidate) as unknown as JsonValue);
+  const token = `route-v0:${Buffer.from(canonical, "utf8").toString("base64url")}`;
+  if (token.length > 256) fail("CONTEXT_WORK_LIMIT", "Frozen Writer route token exceeds the machine-token bound");
+  return token;
+}
+
+export function resolvedRouteFromFrozenTokenV0(token: string): Immutable<ResolvedRoute> {
+  try {
+    if (!token.startsWith("route-v0:")) fail("CONTRACT_EDGE_MISMATCH", "Frozen Writer route token has the wrong version");
+    const canonical = Buffer.from(token.slice("route-v0:".length), "base64url").toString("utf8");
+    const parsed = ResolvedRouteSchema.parse(JSON.parse(canonical) as unknown);
+    if (frozenResolvedRouteTokenV0(parsed) !== token) {
+      fail("CONTRACT_EDGE_MISMATCH", "Frozen Writer route token is not canonical");
+    }
+    return deepFreeze(parsed);
+  } catch (error) {
+    if (error instanceof WriterContextMaterializerV0Error) throw error;
+    return fail("CONTRACT_EDGE_MISMATCH", "Frozen Writer route token is invalid");
+  }
+}
+
 export interface WriterContextValidatorDescriptorV0 {
   readonly validatorId: string;
   readonly validatorVersion: string;
@@ -186,6 +211,27 @@ export interface WriterContextRuntimeV0 {
   ): Promise<VerifiedReadyWriterContextV0>;
 }
 
+/** Opaque authority whose identity, rather than its public shape, binds a Writer to one materializer. */
+export interface RuntimeOwnedWriterVerifierCapabilityV0 {
+  readonly kind: "runtime-owned-writer-verifier-v0";
+}
+
+const runtimeOwnedWriterVerifiers = new WeakMap<
+  RuntimeOwnedWriterVerifierCapabilityV0,
+  (candidate: VerifiedReadyWriterContextV0) => Promise<VerifiedReadyWriterContextV0>
+>();
+
+export async function verifyRuntimeOwnedWriterContextV0(
+  capability: RuntimeOwnedWriterVerifierCapabilityV0,
+  candidate: VerifiedReadyWriterContextV0,
+): Promise<VerifiedReadyWriterContextV0> {
+  const verifier = runtimeOwnedWriterVerifiers.get(capability);
+  if (verifier === undefined) {
+    fail("CONTEXT_HASH_MISMATCH", "formal Writer verifier capability is not runtime-owned");
+  }
+  return verifier(candidate);
+}
+
 export type MaterializedWriterContextV0 =
   | { readonly status: "BLOCKED"; readonly result: Immutable<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>> }
   | ({ readonly status: "READY" } & VerifiedReadyWriterContextV0);
@@ -202,6 +248,22 @@ function evidenceHash(
     fail("CONTEXT_HASH_MISMATCH", `Compiler evidence hash is invalid for ${category}`);
   }
   return recomputed;
+}
+
+function mergedEvidenceHash(
+  ready: ReadyUnboundCompileResultV0,
+  categories: readonly string[],
+): Sha256 {
+  const handles = categories.flatMap((category) => {
+    const entry = ready.evidence.entries.find((candidate) => candidate.category === category);
+    if (entry === undefined) return [];
+    const recomputed = stableReadDependencySetHashV0(entry.handles);
+    if (recomputed !== entry.dependencySetHash) {
+      fail("CONTEXT_HASH_MISMATCH", `Compiler evidence hash is invalid for ${category}`);
+    }
+    return [...entry.handles];
+  });
+  return stableReadDependencySetHashV0(deepFreeze(handles));
 }
 
 function buildCompilationKey(
@@ -235,7 +297,10 @@ function buildCompilationKey(
     ruleStackDependencySetHash: hash("RULE_STACK"),
     styleDependencySetHash: hash("STYLE"),
     predicateRuleRegistryDependencySetHash: validationRegistryHash,
-    projectionRegistryDependencySetHash: hash("PROJECTION_REGISTRY"),
+    projectionRegistryDependencySetHash: mergedEvidenceHash(
+      ready,
+      ["PROJECTION_REGISTRY", "CHAPTER_FIELD_PROJECTOR"],
+    ),
     claimMatcherRegistryDependencySetHash: hash("CLAIM_MATCHER_REGISTRY"),
     beatVerifierRegistryDependencySetHash: profileClosureHash,
     beatDependencyGraphDependencySetHash: profileClosureHash,
@@ -305,6 +370,7 @@ function validationContextPayload(
       allowedHintIds: item.allowedHintIds,
       claimMatcherRefs: item.claimMatcherRefs,
     })),
+    beatProofValidationObligations: ready.validation.beatProofValidationObligations,
     claimMatcherRegistry: ready.validation.claimMatchers,
     surfaceEvidence: ready.validation.surfaceEvidence.map((item) => ({
       requirementId: item.requirementId,
@@ -343,8 +409,21 @@ function expectManifestExact(
 
 export class WriterContextMaterializerV0 {
   readonly #readyAuthorities = new Map<Sha256, Parameters<WriterContextMaterializerV0["verifyReadyArtifacts"]>[0]>();
+  readonly #writerVerifierCapability: RuntimeOwnedWriterVerifierCapabilityV0;
 
-  constructor(private readonly dependencies: WriterContextMaterializerDependenciesV0) {}
+  constructor(private readonly dependencies: WriterContextMaterializerDependenciesV0) {
+    this.#writerVerifierCapability = Object.freeze({
+      kind: "runtime-owned-writer-verifier-v0",
+    });
+    runtimeOwnedWriterVerifiers.set(
+      this.#writerVerifierCapability,
+      (candidate) => this.verifyReadyWriterContext(candidate),
+    );
+  }
+
+  writerVerifierCapability(): RuntimeOwnedWriterVerifierCapabilityV0 {
+    return this.#writerVerifierCapability;
+  }
 
   async materializeWriterContext(input: {
     readonly runId: string;
@@ -479,12 +558,20 @@ export class WriterContextMaterializerV0 {
     const validationPlan = buildValidationPlanEnvelopeV0({
       validatorSetVersion: snapshot.compileInput.validationSupportRegistry.payload.registryVersion,
       validationSubjectHash: validationContext.validationSubjectHash,
+      beatProofValidationObligations: compiled.validation.beatProofValidationObligations,
       requiredValidators: snapshot.validators.map((validator) => ({
         validatorId: validator.validatorId,
         validatorVersion: validator.validatorVersion,
         policyVersion: fence.validationPolicyVersion,
         immutableInputHash: validationContext.validationSubjectHash,
-      })),
+      })).concat(compiled.validation.beatProofValidationObligations.length === 0 ? [] : [{
+        validatorId: "beat-proof",
+        validatorVersion: "beat-proof-v0",
+        policyVersion: fence.validationPolicyVersion,
+        immutableInputHash: sha256CanonicalJson(
+          compiled.validation.beatProofValidationObligations as unknown as JsonValue,
+        ),
+      }]),
     }, validationContext as unknown as ValidationContextEnvelopeV0);
 
     expectBlobWrite(this.dependencies.bundleStore.compareAndSetAbsent(bundleBlob), "Writer bundle");
@@ -578,9 +665,19 @@ export class WriterContextMaterializerV0 {
     candidate: VerifiedReadyWriterContextV0,
   ): Promise<VerifiedReadyWriterContextV0> {
     const executionContextId = candidate.result.executionContextId;
-    const authority = this.#readyAuthorities.get(executionContextId);
+    let authority = this.#readyAuthorities.get(executionContextId);
     if (authority === undefined) {
-      return fail("CONTRACT_EDGE_MISMATCH", "READY Writer context was not issued by this materializer runtime");
+      const reconstructed = await this.materializeWriterContext({
+        runId: candidate.result.executionRootKey.runId,
+        chapterSpecId: candidate.result.compilationKey.chapterSpecRevision.artifactId,
+      });
+      if (reconstructed.status !== "READY" || reconstructed.result.executionContextId !== executionContextId) {
+        return fail("CONTRACT_EDGE_MISMATCH", "READY Writer context cannot be reconstructed from durable authority");
+      }
+      authority = this.#readyAuthorities.get(executionContextId);
+      if (authority === undefined) {
+        return fail("CONTRACT_EDGE_MISMATCH", "Reconstructed READY Writer authority is unavailable");
+      }
     }
     const verified = await this.verifyReadyArtifacts(authority);
     const candidateRecord = candidate as unknown as Record<string, unknown>;
