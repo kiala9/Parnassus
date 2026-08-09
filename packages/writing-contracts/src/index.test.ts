@@ -50,6 +50,7 @@ import {
   validateProjectionRegistryCoverageV0,
   auditModelVisibleLeavesV0,
   validateAgentConstraintProjectionV0,
+  UnboundCompileResultV0Schema,
 } from "./index.js";
 import {
   ProposalLifecycleEventSchema,
@@ -59,6 +60,12 @@ import {
 describe("MUSES_CONTRACTS_VERSION", () => {
   it("is exported", () => {
     expect(MUSES_CONTRACTS_VERSION).toBe("0.0.1");
+  });
+});
+
+describe("compiler contract barrel", () => {
+  it("exports the unbound compiler result schema", () => {
+    expect(UnboundCompileResultV0Schema).toBeDefined();
   });
 });
 
