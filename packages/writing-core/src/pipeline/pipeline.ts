@@ -69,6 +69,10 @@ import {
   type WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
 import {
+  createPipelineOwnedChapterSpecPersistenceV0,
+  type ChapterSpecHeadRecordV0,
+} from "../context/filesystem-content-cas-v0.js";
+import {
   candidateTokensMatch,
   computeRiskBrief,
   CONTINUITY_AUDIT_SCHEDULE_BOUNDS,
@@ -7597,6 +7601,14 @@ export interface PipelineChapterSpecRuntimeDependenciesV0 {
   readonly commitAcceptedAuthorityRecord?: (record: PipelineAcceptedChapterSpecAuthorityRecordV0) => void;
   /** Production atomic authority publication: durable record, then cross-process head CAS. */
   readonly commitAcceptedRevision?: (request: PipelineChapterSpecRuntimeAcceptedCommitRequestV0) => void;
+  /** Production root consumed only by the private Pipeline ChapterSpec owner. */
+  readonly persistenceRoot?: string;
+  readonly prepareAcceptedRevisionCommit?: (
+    request: PipelineChapterSpecRuntimeAcceptedCommitRequestV0,
+  ) => ChapterSpecHeadRecordV0;
+  readonly completeAcceptedRevisionCommit?: (
+    request: PipelineChapterSpecRuntimeAcceptedCommitRequestV0,
+  ) => void;
 }
 
 interface PipelineChapterSpecRuntimeOwnerV0 {
@@ -7911,9 +7923,19 @@ function createPipelineChapterSpecRuntimeOwner(
   bookId: string,
   dependencies: PipelineChapterSpecRuntimeDependenciesV0,
 ): PipelineChapterSpecRuntimeOwnerV0 {
+  const persistence = dependencies.persistenceRoot === undefined
+    ? undefined
+    : createPipelineOwnedChapterSpecPersistenceV0(dependencies.persistenceRoot);
   const records = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
   const operationKeys = new Map<string, PipelineOwnedChapterSpecArtifactV0>();
-  for (const raw of dependencies.loadAcceptedAuthorityRecords?.() ?? []) {
+  const persistedRecords = persistence === undefined
+    ? dependencies.loadAcceptedAuthorityRecords?.() ?? []
+    : persistence.listHeads(bookId).map((head) => {
+      const result = persistence.readAcceptedAuthority(head.operationKey) as { state?: unknown; value?: unknown };
+      if (result.state !== "PRESENT") pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "accepted ChapterSpec head record is missing");
+      return result.value as PipelineAcceptedChapterSpecAuthorityRecordV0;
+    });
+  for (const raw of persistedRecords) {
     const artifact = pipelineChapterSpecParse(raw.artifact, ChapterSpecArtifactV2Schema, "persisted ChapterSpec artifact");
     const report = pipelineChapterSpecParse(raw.unboundMentionReport, UnboundMentionReportV0Schema, "persisted unbound mention report");
     const registry = pipelineChapterSpecParse(raw.validationSupportRegistry, ValidationSupportRegistryEnvelopeV0Schema, "persisted validation registry");
@@ -8204,8 +8226,15 @@ function createPipelineChapterSpecRuntimeOwner(
             validationSupportRegistry: registry,
             planningCatalog: catalog,
           }, "accepted ChapterSpec durable authority");
-          if (dependencies.commitAcceptedRevision !== undefined) {
-            dependencies.commitAcceptedRevision(Object.freeze({ ...commitRequest, authorityRecord }));
+          const acceptedCommitRequest = Object.freeze({ ...commitRequest, authorityRecord });
+          if (persistence !== undefined) {
+            const head = dependencies.prepareAcceptedRevisionCommit?.(acceptedCommitRequest);
+            if (head === undefined) pipelineChapterSpecFail("CONTRACT_EDGE_MISMATCH", "production ChapterSpec persistence requires a host precommit authority");
+            const status = persistence.publish(authorityRecord as unknown as JsonValue, head);
+            if (status === "CONFLICT") pipelineChapterSpecFail("STALE_CONTEXT", "accepted ChapterSpec head CAS conflicted");
+            dependencies.completeAcceptedRevisionCommit?.(acceptedCommitRequest);
+          } else if (dependencies.commitAcceptedRevision !== undefined) {
+            dependencies.commitAcceptedRevision(acceptedCommitRequest);
           } else {
             dependencies.commitAcceptedAuthorityRecord?.(authorityRecord);
             dependencies.commitRevision(commitRequest);

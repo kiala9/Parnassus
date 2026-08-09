@@ -32,7 +32,7 @@ import {
   FileSystemAgentBundleStoreBackendV0,
   FileSystemContentCasBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
-  FileSystemChapterSpecHeadStoreV0,
+  FileSystemChapterSpecAuthorityReaderV0,
   frozenResolvedRouteTokenV0,
   validationContextStoreCodecV0,
   validationPlanStoreCodecV0,
@@ -236,15 +236,11 @@ function createChapterSpecRuntimeDependencies(input: {
   const authorityPrefix = `book-manager:${input.bookId}:chapter-spec`
   const synopsisStore = new SynopsisStore(input.rootDir)
   const writerRuntimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
-  const headStore = new FileSystemChapterSpecHeadStoreV0(writerRuntimeRoot)
-  const acceptedAuthorityBackend = new FileSystemContentCasBackendV0(
-    writerRuntimeRoot,
-    'chapter-spec-authorities',
-  )
+  const authorityReader = new FileSystemChapterSpecAuthorityReaderV0(writerRuntimeRoot)
   const loadAcceptedAuthorityRecords = (): PipelineAcceptedChapterSpecAuthorityRecordV0[] => {
     const records: PipelineAcceptedChapterSpecAuthorityRecordV0[] = []
-    for (const head of headStore.list(input.bookId)) {
-      const result = acceptedAuthorityBackend.read(head.operationKey) as { state: 'ABSENT' } | { state: 'PRESENT'; value: unknown }
+    for (const head of authorityReader.listHeads(input.bookId)) {
+      const result = authorityReader.readAcceptedAuthority(head.operationKey) as { state: 'ABSENT' } | { state: 'PRESENT'; value: unknown }
       if (result.state !== 'PRESENT') throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: accepted ChapterSpec head record is missing'), { code: 'CONTEXT_HASH_MISMATCH' })
       const rawRecord = result.value !== null && typeof result.value === 'object'
         ? result.value as Partial<PipelineAcceptedChapterSpecAuthorityRecordV0>
@@ -473,7 +469,8 @@ function createChapterSpecRuntimeDependencies(input: {
       throw Object.assign(new Error('CONTRACT_EDGE_MISMATCH: production ChapterSpec commits require atomic accepted authority publication'), { code: 'CONTRACT_EDGE_MISMATCH' })
     },
     loadAcceptedAuthorityRecords,
-    commitAcceptedRevision: (request) => {
+    persistenceRoot: writerRuntimeRoot,
+    prepareAcceptedRevisionCommit: (request) => {
       const pending = prepared.get(request.commitToken)
       if (pending === undefined) {
         throw new Error('BookManager ChapterSpec commit token is missing or already consumed')
@@ -486,20 +483,6 @@ function createChapterSpecRuntimeDependencies(input: {
         operationKey: record.operationKey,
         expectedHeadRevision: pending.expectedHeadRevision,
         committedRevision: request.committedRevision,
-      }
-      const alreadyDurable = headStore.read(input.bookId, pending.chapterId, pending.revisionNumber)
-      if (alreadyDurable !== undefined) {
-        if (chapterSpecRuntimeHash(alreadyDurable) !== chapterSpecRuntimeHash(intendedHead)) {
-          throw Object.assign(new Error('STALE_CONTEXT: accepted ChapterSpec head CAS conflicted'), { code: 'STALE_CONTEXT' })
-        }
-        issued.set(pending.chapterId, {
-          artifactId: pending.artifactId,
-          authority: pending.authority,
-          revisionNumber: pending.revisionNumber,
-          contentHash: request.committedRevision.contentHash,
-        })
-        prepared.delete(request.commitToken)
-        return
       }
       hydrateIssued()
       const current = issued.get(pending.chapterId)
@@ -531,23 +514,11 @@ function createChapterSpecRuntimeDependencies(input: {
       ) {
         throw new Error(`BookManager ChapterSpec commit conflict for ${pending.chapterId}`)
       }
-      const outcome = acceptedAuthorityBackend.compareAndSetAbsent(record.operationKey, record) as {
-        status: string
-        current: unknown
-      }
-      if (
-        (outcome.status !== 'APPLIED' && outcome.status !== 'IDEMPOTENT')
-        || chapterSpecRuntimeHash(outcome.current) !== chapterSpecRuntimeHash(record)
-      ) throw Object.assign(new Error('CONTRACT_EDGE_MISMATCH: accepted ChapterSpec authority CAS conflicted'), { code: 'CONTRACT_EDGE_MISMATCH' })
-      let headStatus: 'APPLIED' | 'IDEMPOTENT' | 'CONFLICT'
-      try {
-        headStatus = headStore.compareAndSetAbsent(intendedHead)
-      } catch (cause) {
-        const reconciled = headStore.read(input.bookId, pending.chapterId, pending.revisionNumber)
-        if (chapterSpecRuntimeHash(reconciled) !== chapterSpecRuntimeHash(intendedHead)) throw cause
-        headStatus = 'IDEMPOTENT'
-      }
-      if (headStatus === 'CONFLICT') throw Object.assign(new Error('STALE_CONTEXT: accepted ChapterSpec head CAS conflicted'), { code: 'STALE_CONTEXT' })
+      return intendedHead
+    },
+    completeAcceptedRevisionCommit: (request) => {
+      const pending = prepared.get(request.commitToken)
+      if (pending === undefined) throw new Error('BookManager ChapterSpec commit token is missing or already consumed')
       issued.set(pending.chapterId, {
         artifactId: pending.artifactId,
         authority: pending.authority,

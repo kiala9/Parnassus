@@ -16,7 +16,14 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { RevisionRef, Sha256 } from "@muses/writing-contracts";
+import {
+  ChapterSpecArtifactV2Schema,
+  PlanningCatalogSnapshotV0Schema,
+  UnboundMentionReportV0Schema,
+  ValidationSupportRegistryEnvelopeV0Schema,
+  type RevisionRef,
+  type Sha256,
+} from "@muses/writing-contracts";
 import type { AgentBundleBlob, AgentBundleStoreBackendV0, ExecutionManifestCasRequest } from "./execution-context-v0.js";
 import type { ContentCasBackendV0, ExecutionManifestStoreBackendV0 } from "./content-cas-v0.js";
 import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
@@ -226,23 +233,43 @@ function processIsAlive(pid: number): boolean { try { process.kill(pid, 0); retu
 function moveOwnedLock(path: string, token: string): boolean {
   const quarantine = `${path}.${process.pid}.${randomUUID()}.released`;
   try { renameSync(path, quarantine); } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false; throw mappedFsError("journal lock claim failed", cause); }
-  const moved = parseLockOwner(readJsonIfPresent(quarantine));
-  if (moved.token !== token) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner changed during claim");
+  const movedValue = readJsonIfPresent(quarantine);
+  if (movedValue === undefined) return false;
+  const moved = parseLockOwner(movedValue);
+  if (moved.token !== token) {
+    const replacement = readJsonIfPresent(path);
+    if (replacement === undefined) {
+      try { renameSync(quarantine, path); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal lock restore failed", cause); }
+    } else {
+      fsCall("superseded journal lock quarantine cleanup failed", () => unlinkSync(quarantine));
+    }
+    return false;
+  }
   fsCall("journal lock cleanup failed", () => unlinkSync(quarantine));
   return true;
 }
-function acquireLock(path: string): () => void {
+type LockGuard = { readonly assertOwned: () => void; readonly release: () => void };
+function acquireLock(path: string, hooks?: FileSystemWriterContextFaultHooksV0): LockGuard {
   fsCall("journal lock directory create failed", () => mkdirSync(dirname(path), { recursive: true }));
   const owner = { pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}` };
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (publishImmutable(path, owner) === "APPLIED") return () => {
-      const current = readJsonIfPresent(path);
-      if (current === undefined || parseLockOwner(current).token !== owner.token || !moveOwnedLock(path, owner.token)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock release lost ownership");
-    };
+    if (publishImmutable(path, owner) === "APPLIED") {
+      const assertOwned = (): void => {
+        const current = readJsonIfPresent(path);
+        if (current === undefined || parseLockOwner(current).token !== owner.token) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock ownership fence was lost");
+      };
+      return {
+        assertOwned,
+        release: () => {
+          assertOwned();
+          if (!moveOwnedLock(path, owner.token)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock release lost ownership");
+        },
+      };
+    }
     const current = readJsonIfPresent(path);
     if (current === undefined) continue;
     const held = parseLockOwner(current);
-    if (!processIsAlive(held.pid)) { moveOwnedLock(path, held.token); continue; }
+    if (!processIsAlive(held.pid)) { hooks?.beforeStaleLockReclaim?.(); moveOwnedLock(path, held.token); continue; }
     Atomics.wait(LOCK_WAIT, 0, 0, 5);
   }
   throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
@@ -312,7 +339,12 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
 
 export interface FileSystemWriterContextFaultHooksV0 {
   readonly afterFrameWriteBeforeFsync?: () => void;
+  readonly afterFirstCheckpointSlotFsync?: () => void;
   readonly afterCheckpointFsync?: () => void;
+  readonly afterJournalProvision?: () => void;
+  readonly afterCheckpointTruncate?: () => void;
+  readonly afterFirstGenesisSlotWrite?: () => void;
+  readonly beforeStaleLockReclaim?: () => void;
   readonly maxWriteChunkBytes?: number;
 }
 
@@ -326,16 +358,21 @@ class WriterContextAuthorityJournal {
     this.#journalPath = join(directory, "writer-context.authority.journal");
     this.#checkpointPath = join(directory, "writer-context.authority.checkpoint");
     this.#lockPath = join(directory, "writer-context.authority.lock");
-    this.#provision(directory);
+    const guard = acquireLock(this.#lockPath, this.hooks);
+    try { this.#provision(directory, guard); }
+    finally { guard.release(); }
   }
-  #provision(directory: string): void {
+  #provision(directory: string, guard: LockGuard): void {
     let createdJournal = false;
     let journalSize = 0;
     let journal: number | undefined;
     try {
       try { journal = openSync(this.#journalPath, "wx+", 0o600); createdJournal = true; }
       catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal create failed", cause); journal = openExistingRegular(this.#journalPath, "r+"); }
+      if (createdJournal) this.hooks?.afterJournalProvision?.();
+      guard.assertOwned();
       fsCall("journal provision fsync failed", () => fsyncSync(journal!));
+      guard.assertOwned();
       journalSize = fsCall("journal provision fstat failed", () => fstatSync(journal!)).size;
     } finally { if (journal !== undefined) fsCall("journal provision close failed", () => closeSync(journal!)); }
     let createdCheckpoint = false;
@@ -345,14 +382,31 @@ class WriterContextAuthorityJournal {
         checkpoint = openSync(this.#checkpointPath, "wx+", 0o600);
         createdCheckpoint = true;
         if (journalSize !== 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint disappeared after journal authority was committed");
-        fsCall("checkpoint size provision failed", () => ftruncateSync(checkpoint!, CHECKPOINT_BYTES));
-        writeAll(checkpoint, this.#encodeCheckpoint({ sequence: 0, committedOffset: 0, frameHash: ZERO_HASH, prevFrameHash: ZERO_HASH }), 0, this.hooks?.maxWriteChunkBytes);
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("checkpoint create failed", cause);
         checkpoint = openExistingRegular(this.#checkpointPath, "r+");
       }
+      const checkpointSize = fsCall("checkpoint provision fstat failed", () => fstatSync(checkpoint!)).size;
+      let blankCheckpoint = false;
+      if (journalSize === 0 && checkpointSize === CHECKPOINT_BYTES) {
+        blankCheckpoint = this.#readCheckpointSlots(checkpoint!).every((slot) => slot === undefined);
+      }
+      if (journalSize === 0 && (createdCheckpoint || checkpointSize !== CHECKPOINT_BYTES || blankCheckpoint)) {
+        guard.assertOwned();
+        fsCall("checkpoint size provision failed", () => ftruncateSync(checkpoint!, CHECKPOINT_BYTES));
+        this.hooks?.afterCheckpointTruncate?.();
+        const genesis = this.#encodeCheckpoint({ sequence: 0, committedOffset: 0, frameHash: ZERO_HASH, prevFrameHash: ZERO_HASH });
+        writeAll(checkpoint!, genesis, 0, this.hooks?.maxWriteChunkBytes);
+        this.hooks?.afterFirstGenesisSlotWrite?.();
+        guard.assertOwned();
+        writeAll(checkpoint!, genesis, CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
+        fsCall("checkpoint genesis fsync failed", () => fsyncSync(checkpoint!));
+        guard.assertOwned();
+      } else if (checkpointSize !== CHECKPOINT_BYTES) {
+        throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint fixed size is invalid");
+      }
       fsCall("checkpoint provision fsync failed", () => fsyncSync(checkpoint!));
-      if (fsCall("checkpoint provision fstat failed", () => fstatSync(checkpoint!)).size !== CHECKPOINT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint fixed size is invalid");
+      guard.assertOwned();
     } finally { if (checkpoint !== undefined) fsCall("checkpoint provision close failed", () => closeSync(checkpoint!)); }
     if (createdJournal || createdCheckpoint) fsyncParentPosix(directory);
   }
@@ -376,14 +430,40 @@ class WriterContextAuthorityJournal {
       return cp.checksum === sha256Hex(canonicalJsonStringify(base as unknown as JsonValue)) ? cp : undefined;
     } catch { return undefined; }
   }
-  #readCheckpoint(handle: number): Checkpoint {
+  #readCheckpointSlots(handle: number): readonly [Checkpoint | undefined, Checkpoint | undefined] {
     if (fsCall("checkpoint fstat failed", () => fstatSync(handle)).size !== CHECKPOINT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint was truncated or extended");
     const bytes = Buffer.alloc(CHECKPOINT_BYTES);
     let offset = 0;
     while (offset < bytes.length) { const count = fsCall("checkpoint read failed", () => readSync(handle, bytes, offset, bytes.length - offset, offset)); if (count <= 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint read made no progress"); offset += count; }
-    const valid = [this.#decodeCheckpoint(bytes.subarray(0, CHECKPOINT_SLOT_BYTES)), this.#decodeCheckpoint(bytes.subarray(CHECKPOINT_SLOT_BYTES))].filter((value): value is Checkpoint => value !== undefined);
+    return [this.#decodeCheckpoint(bytes.subarray(0, CHECKPOINT_SLOT_BYTES)), this.#decodeCheckpoint(bytes.subarray(CHECKPOINT_SLOT_BYTES))];
+  }
+  #checkpointEqual(left: Checkpoint, right: Checkpoint): boolean {
+    return canonicalJsonStringify(left as unknown as JsonValue) === canonicalJsonStringify(right as unknown as JsonValue);
+  }
+  #writeCheckpointSlots(handle: number, base: CheckpointBase, guard: LockGuard, invokeHooks: boolean): void {
+    const normalized: CheckpointBase = { sequence: base.sequence, committedOffset: base.committedOffset, frameHash: base.frameHash, prevFrameHash: base.prevFrameHash };
+    const encoded = this.#encodeCheckpoint(normalized);
+    guard.assertOwned();
+    writeAll(handle, encoded, 0, this.hooks?.maxWriteChunkBytes);
+    fsCall("checkpoint first-slot fsync failed", () => fsyncSync(handle));
+    if (invokeHooks) this.hooks?.afterFirstCheckpointSlotFsync?.();
+    guard.assertOwned();
+    writeAll(handle, encoded, CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
+    fsCall("checkpoint second-slot fsync failed", () => fsyncSync(handle));
+    if (invokeHooks) this.hooks?.afterCheckpointFsync?.();
+    guard.assertOwned();
+  }
+  #readCheckpoint(journal: number, handle: number, guard: LockGuard): Checkpoint {
+    const slots = this.#readCheckpointSlots(handle);
+    const valid = slots.filter((value): value is Checkpoint => value !== undefined);
     if (valid.length === 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "no valid checkpoint slot");
-    return valid.sort((a, b) => b.sequence - a.sequence)[0]!;
+    if (valid.length === 2 && this.#checkpointEqual(valid[0]!, valid[1]!)) return valid[0]!;
+    const candidate = [...valid].sort((a, b) => b.sequence - a.sequence)[0]!;
+    const journalSize = fsCall("journal recovery fstat failed", () => fstatSync(journal)).size;
+    if (candidate.committedOffset !== journalSize) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint slot loss is ambiguous with an uncommitted journal suffix");
+    this.#parseCommitted(journal, candidate);
+    this.#writeCheckpointSlots(handle, candidate, guard, false);
+    return candidate;
   }
   #parseCommitted(journal: number, checkpoint: Checkpoint): { records: AuthorityRecord[]; hashes: string[] } {
     const size = fsCall("journal fstat failed", () => fstatSync(journal)).size;
@@ -425,8 +505,8 @@ class WriterContextAuthorityJournal {
     if (cursor !== checkpoint.committedOffset || records.length !== checkpoint.sequence || previous !== checkpoint.frameHash || checkpointPrevious !== checkpoint.prevFrameHash) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint does not commit the exact journal chain");
     return { records, hashes };
   }
-  #withLockedHandles<T>(action: (journal: number, checkpoint: number) => T): T {
-    const release = acquireLock(this.#lockPath);
+  #withLockedHandles<T>(action: (journal: number, checkpoint: number, guard: LockGuard) => T): T {
+    const guard = acquireLock(this.#lockPath, this.hooks);
     let journal: number | undefined;
     let checkpoint: number | undefined;
     let result: T | undefined;
@@ -434,12 +514,14 @@ class WriterContextAuthorityJournal {
     try {
       journal = openExistingRegular(this.#journalPath, "r+");
       checkpoint = openExistingRegular(this.#checkpointPath, "r+");
-      result = action(journal, checkpoint);
+      guard.assertOwned();
+      result = action(journal, checkpoint, guard);
+      guard.assertOwned();
     } catch (cause) { failure = cause; }
     for (const cleanup of [
       () => { if (checkpoint !== undefined) fsCall("checkpoint close failed", () => closeSync(checkpoint!)); },
       () => { if (journal !== undefined) fsCall("journal close failed", () => closeSync(journal!)); },
-      release,
+      guard.release,
     ]) {
       try { cleanup(); } catch (cause) { failure ??= cause; }
     }
@@ -447,15 +529,16 @@ class WriterContextAuthorityJournal {
     return result!;
   }
   records(): readonly AuthorityRecord[] {
-    return this.#withLockedHandles((journal, checkpointHandle) => this.#parseCommitted(journal, this.#readCheckpoint(checkpointHandle)).records);
+    return this.#withLockedHandles((journal, checkpointHandle, guard) => this.#parseCommitted(journal, this.#readCheckpoint(journal, checkpointHandle, guard)).records);
   }
-  appendUnique(record: AuthorityRecord, identity: (candidate: AuthorityRecord) => boolean): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
-    return this.#withLockedHandles((journal, checkpointHandle) => {
-      const checkpoint = this.#readCheckpoint(checkpointHandle);
+  appendUnique(record: AuthorityRecord, identity: (candidate: AuthorityRecord) => boolean, precondition?: (records: readonly AuthorityRecord[]) => void): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    return this.#withLockedHandles((journal, checkpointHandle, guard) => {
+      const checkpoint = this.#readCheckpoint(journal, checkpointHandle, guard);
       const parsed = this.#parseCommitted(journal, checkpoint);
       const matches = parsed.records.filter(identity);
       if (matches.length > 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal contains duplicate authority identities");
       if (matches.length === 1) return canonicalJsonStringify(matches[0] as unknown as JsonValue) === canonicalJsonStringify(record as unknown as JsonValue) ? "IDEMPOTENT" : "CONFLICT";
+      precondition?.(parsed.records);
       if (checkpoint.sequence >= MAX_JOURNAL_FRAMES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "prospective journal frame count exceeds limit");
       const envelope: FrameEnvelope = { sequence: checkpoint.sequence + 1, prevFrameHash: checkpoint.frameHash, record };
       const payload = Buffer.from(canonicalJsonStringify(envelope as unknown as JsonValue), "utf8");
@@ -467,13 +550,11 @@ class WriterContextAuthorityJournal {
       if (actualSize !== checkpoint.committedOffset) { fsCall("uncommitted journal suffix truncate failed", () => ftruncateSync(journal, checkpoint.committedOffset)); fsCall("journal suffix truncate fsync failed", () => fsyncSync(journal)); }
       writeAll(journal, frame, checkpoint.committedOffset, this.hooks?.maxWriteChunkBytes);
       this.hooks?.afterFrameWriteBeforeFsync?.();
+      guard.assertOwned();
       fsCall("journal append fsync failed", () => fsyncSync(journal));
       const nextBase: CheckpointBase = { sequence: envelope.sequence, committedOffset: checkpoint.committedOffset + frame.length, frameHash: digest, prevFrameHash: checkpoint.frameHash };
-      const slot = envelope.sequence % 2;
-      writeAll(checkpointHandle, this.#encodeCheckpoint(nextBase), slot * CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
-      fsCall("checkpoint commit fsync failed", () => fsyncSync(checkpointHandle));
-      this.hooks?.afterCheckpointFsync?.();
-      const verifiedCheckpoint = this.#readCheckpoint(checkpointHandle);
+      this.#writeCheckpointSlots(checkpointHandle, nextBase, guard, true);
+      const verifiedCheckpoint = this.#readCheckpoint(journal, checkpointHandle, guard);
       const verified = this.#parseCommitted(journal, verifiedCheckpoint);
       if (verifiedCheckpoint.sequence !== envelope.sequence || canonicalJsonStringify(verified.records.at(-1) as unknown as JsonValue) !== canonicalJsonStringify(record as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal append reread verification failed");
       return "APPLIED";
@@ -572,9 +653,10 @@ export class FileSystemExecutionManifestStoreBackendV0 implements ExecutionManif
 }
 
 /** Typed ChapterSpec head authority; the raw journal is deliberately module-private. */
+/** Internal concrete publisher; deliberately excluded from the package barrel. */
 export class FileSystemChapterSpecHeadStoreV0 {
   readonly #journal: WriterContextAuthorityJournal;
-  constructor(rootDir: string, hooks?: FileSystemWriterContextFaultHooksV0) { this.#journal = new WriterContextAuthorityJournal(rootDir, hooks); }
+  constructor(rootDir: string, hooks?: FileSystemWriterContextFaultHooksV0, private readonly requireAcceptedAuthority = false) { this.#journal = new WriterContextAuthorityJournal(rootDir, hooks); }
   list(bookId: string): readonly ChapterSpecHeadRecordV0[] {
     const heads = this.#journal.records().filter((record): record is HeadRecord => record.kind === "chapter-spec-head-v0" && record.value.bookId === bookId).map((record) => record.value);
     const last = new Map<string, ChapterSpecHeadRecordV0>();
@@ -590,11 +672,71 @@ export class FileSystemChapterSpecHeadStoreV0 {
   read(bookId: string, chapterId: string, revisionNumber: number): ChapterSpecHeadRecordV0 | undefined { return this.list(bookId).find((head) => head.chapterId === chapterId && head.revisionNumber === revisionNumber); }
   compareAndSetAbsent(value: ChapterSpecHeadRecordV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const record = validateAuthorityRecord({ kind: "chapter-spec-head-v0", key: `${value.bookId}:${value.chapterId}:r${value.revisionNumber}`, value } as unknown) as HeadRecord;
-    const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "chapter-spec-head-v0" && candidate.key === record.key);
+    const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "chapter-spec-head-v0" && candidate.key === record.key, (records) => {
+      const priorHeads = records.filter((candidate): candidate is HeadRecord => candidate.kind === "chapter-spec-head-v0" && candidate.value.bookId === value.bookId && candidate.value.chapterId === value.chapterId);
+      let previous: ChapterSpecHeadRecordV0 | undefined;
+      for (const prior of priorHeads) {
+        if (prior.value.revisionNumber !== (previous?.revisionNumber ?? 0) + 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "ChapterSpec predecessor chain is non-contiguous before append");
+        if (canonicalJsonStringify(prior.value.expectedHeadRevision as unknown as JsonValue) !== canonicalJsonStringify((previous?.committedRevision ?? null) as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec predecessor chain is stale before append");
+        previous = prior.value;
+      }
+      if (value.revisionNumber !== (previous?.revisionNumber ?? 0) + 1 || canonicalJsonStringify(value.expectedHeadRevision as unknown as JsonValue) !== canonicalJsonStringify((previous?.committedRevision ?? null) as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec proposed predecessor is stale");
+      if (!this.requireAcceptedAuthority) return;
+      const accepted = records.filter((candidate): candidate is ContentRecord => candidate.kind === "content-cas-v0" && candidate.namespace === "chapter-spec-authorities" && candidate.key === value.operationKey);
+      if (accepted.length !== 1) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec accepted authority record is missing or duplicated");
+      const raw = accepted[0]!.value;
+      if (raw === null || typeof raw !== "object") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec accepted authority record is invalid");
+      exactKeys(raw, ["operationKey", "candidateHash", "memoUtf8Hash", "artifact", "unboundMentionReport", "validationSupportRegistry", "planningCatalog"], "accepted ChapterSpec authority");
+      const acceptedValue = raw as Record<string, unknown>;
+      if (acceptedValue.operationKey !== value.operationKey) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "accepted ChapterSpec operation identity is stale");
+      hashHex(acceptedValue.candidateHash as Sha256);
+      hashHex(acceptedValue.memoUtf8Hash as Sha256);
+      const artifact = ChapterSpecArtifactV2Schema.safeParse(acceptedValue.artifact);
+      if (!artifact.success || !UnboundMentionReportV0Schema.safeParse(acceptedValue.unboundMentionReport).success || !ValidationSupportRegistryEnvelopeV0Schema.safeParse(acceptedValue.validationSupportRegistry).success || !PlanningCatalogSnapshotV0Schema.safeParse(acceptedValue.planningCatalog).success) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "accepted ChapterSpec authority payload is invalid");
+      if (artifact.data.spec.chapterId !== value.chapterId || artifact.data.revision.revision !== `r${value.revisionNumber}` || canonicalJsonStringify(artifact.data.revision as unknown as JsonValue) !== canonicalJsonStringify(value.committedRevision as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "accepted ChapterSpec authority does not bind the proposed head");
+    });
     if (status !== "CONFLICT") {
       const reread = this.read(value.bookId, value.chapterId, value.revisionNumber);
       if (reread === undefined || canonicalJsonStringify(reread as unknown as JsonValue) !== canonicalJsonStringify(value as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "ChapterSpec head reread failed");
     }
     return status;
   }
+}
+
+export class FileSystemChapterSpecAuthorityReaderV0 {
+  readonly #heads: FileSystemChapterSpecHeadStoreV0;
+  readonly #accepted: FileSystemContentCasBackendV0;
+  constructor(rootDir: string) {
+    this.#heads = new FileSystemChapterSpecHeadStoreV0(rootDir);
+    this.#accepted = new FileSystemContentCasBackendV0(rootDir, "chapter-spec-authorities");
+  }
+  listHeads(bookId: string): readonly ChapterSpecHeadRecordV0[] { return this.#heads.list(bookId); }
+  readAcceptedAuthority(operationKey: Sha256): unknown { return this.#accepted.read(operationKey); }
+}
+
+export function createPipelineOwnedChapterSpecPersistenceV0(rootDir: string, testHooks?: { readonly beforeHeadCommit?: () => void }): {
+  readonly listHeads: (bookId: string) => readonly ChapterSpecHeadRecordV0[];
+  readonly readAcceptedAuthority: (operationKey: Sha256) => unknown;
+  readonly publish: (record: JsonValue, head: ChapterSpecHeadRecordV0) => "APPLIED" | "IDEMPOTENT" | "CONFLICT";
+} {
+  const heads = new FileSystemChapterSpecHeadStoreV0(rootDir, undefined, true);
+  const accepted = new FileSystemContentCasBackendV0(rootDir, "chapter-spec-authorities");
+  return Object.freeze({
+    listHeads: (bookId: string) => heads.list(bookId),
+    readAcceptedAuthority: (operationKey: Sha256) => accepted.read(operationKey),
+    publish: (record: JsonValue, head: ChapterSpecHeadRecordV0) => {
+      const outcome = accepted.compareAndSetAbsent(head.operationKey, record) as { status: string; current: unknown };
+      if ((outcome.status !== "APPLIED" && outcome.status !== "IDEMPOTENT") || canonicalJsonStringify(outcome.current as JsonValue) !== canonicalJsonStringify(record)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "accepted ChapterSpec authority CAS conflicted");
+      try {
+        testHooks?.beforeHeadCommit?.();
+        return heads.compareAndSetAbsent(head);
+      }
+      catch (cause) {
+        const reconciled = heads.read(head.bookId, head.chapterId, head.revisionNumber);
+        if (reconciled === undefined) throw cause;
+        if (canonicalJsonStringify(reconciled as unknown as JsonValue) !== canonicalJsonStringify(head as unknown as JsonValue)) throw cause;
+        return "IDEMPOTENT";
+      }
+    },
+  });
 }

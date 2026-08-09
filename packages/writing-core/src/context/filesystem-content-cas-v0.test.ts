@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Sha256 } from "@muses/writing-contracts";
 import { canonicalJsonStringify, sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { ContentCasStoreBoundaryV0, ExecutionManifestStoreBoundaryV0, type ContentCasCodecV0 } from "./content-cas-v0.js";
-import { FileSystemChapterSpecHeadStoreV0, FileSystemContentCasBackendV0, FileSystemExecutionManifestStoreBackendV0 } from "./filesystem-content-cas-v0.js";
+import { createPipelineOwnedChapterSpecPersistenceV0, FileSystemChapterSpecHeadStoreV0, FileSystemContentCasBackendV0, FileSystemExecutionManifestStoreBackendV0 } from "./filesystem-content-cas-v0.js";
 import * as fileStores from "./filesystem-content-cas-v0.js";
+import * as publicCore from "../index.js";
 
 type Blob = { readonly hash: Sha256; readonly payload: { readonly value: string } };
 const roots: string[] = [];
@@ -63,11 +64,7 @@ function writeAuthorityFixture(runtimeRoot: string, records: readonly JsonValue[
   const checkpoint = { ...base, checksum: fixtureHash(canonicalJsonStringify(base as JsonValue)) };
   const slot = Buffer.from(canonicalJsonStringify(checkpoint as JsonValue), "utf8");
   const padded = Buffer.concat([slot, Buffer.alloc(512 - slot.length, 0x20)]);
-  const genesisBase = { sequence: 0, committedOffset: 0, frameHash: ZERO_HASH, prevFrameHash: ZERO_HASH };
-  const genesisValue = { ...genesisBase, checksum: fixtureHash(canonicalJsonStringify(genesisBase as JsonValue)) };
-  const genesis = Buffer.from(canonicalJsonStringify(genesisValue as JsonValue), "utf8");
-  const paddedGenesis = Buffer.concat([genesis, Buffer.alloc(512 - genesis.length, 0x20)]);
-  writeFileSync(join(runtimeRoot, "writer-context.authority.checkpoint"), records.length % 2 === 0 ? Buffer.concat([padded, paddedGenesis]) : Buffer.concat([paddedGenesis, padded]));
+  writeFileSync(join(runtimeRoot, "writer-context.authority.checkpoint"), Buffer.concat([padded, padded]));
 }
 
 describe("filesystem Writer context stores", () => {
@@ -228,6 +225,74 @@ describe("filesystem Writer context stores", () => {
       .toBe("APPLIED");
   });
 
+  it("replicates, heals, and never rolls back PENDING, READY, or ChapterSpec heads after single-slot loss", () => {
+    const runtimeRoot = root();
+    const manifests = new ExecutionManifestStoreBoundaryV0(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot));
+    const executionContextId = sha256CanonicalJson({ checkpoint: "dual-slot" });
+    manifests.compareAndSet({ executionContextId, expected: "ABSENT", next: "PENDING" });
+    const checkpointPath = join(runtimeRoot, "writer-context.authority.checkpoint");
+    const corruptSlot = (slot: number): void => {
+      const bytes = readFileSync(checkpointPath);
+      bytes.fill(0x00, slot * 512, (slot + 1) * 512);
+      writeFileSync(checkpointPath, bytes);
+    };
+    const expectHealed = (): void => {
+      const bytes = readFileSync(checkpointPath);
+      expect(bytes.subarray(0, 512).equals(bytes.subarray(512))).toBe(true);
+    };
+    corruptSlot(0);
+    expect(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot).read(executionContextId)).toMatchObject({ state: "PENDING" });
+    expectHealed();
+
+    const hashes = Array.from({ length: 5 }, (_, index) => sha256CanonicalJson({ dualSlotHash: index }));
+    manifests.compareAndSet({ executionContextId, expected: "PENDING", next: { writerAgentContextId: hashes[0]!, writerInvocationIssuanceHash: hashes[1]!, machineTokenAuthorityHash: hashes[2]!, bundleHash: hashes[3]!, validationPlanHash: hashes[4]! } });
+    corruptSlot(1);
+    expect(new FileSystemExecutionManifestStoreBackendV0(runtimeRoot).read(executionContextId)).toMatchObject({ state: "READY" });
+    expectHealed();
+
+    const revision = { authority: "test", artifactId: "artifact", revision: "r1", contentHash: sha256CanonicalJson({ checkpoint: "head" }) };
+    const head = { bookId: "book", chapterId: "checkpoint-head", revisionNumber: 1, operationKey: sha256CanonicalJson({ checkpoint: "head-op" }), expectedHeadRevision: null, committedRevision: revision };
+    new FileSystemChapterSpecHeadStoreV0(runtimeRoot).compareAndSetAbsent(head);
+    corruptSlot(0);
+    expect(new FileSystemChapterSpecHeadStoreV0(runtimeRoot).read("book", "checkpoint-head", 1)).toEqual(head);
+    expectHealed();
+  });
+
+  it("accepts and heals a first-slot committed checkpoint but fails closed on an ambiguous older slot plus suffix", () => {
+    const committedRoot = root();
+    const value = blob("first-slot-committed");
+    const interrupted = new FileSystemContentCasBackendV0(committedRoot, "checkpoint-first", { faultHooks: { afterFirstCheckpointSlotFsync: () => { throw new Error("crash:first-slot-fsynced"); } } });
+    expect(() => interrupted.compareAndSetAbsent(value.hash, value)).toThrow("crash:first-slot-fsynced");
+    expect(new FileSystemContentCasBackendV0(committedRoot, "checkpoint-first").read(value.hash)).toMatchObject({ state: "PRESENT", value });
+    const healed = readFileSync(join(committedRoot, "writer-context.authority.checkpoint"));
+    expect(healed.subarray(0, 512).equals(healed.subarray(512))).toBe(true);
+
+    const ambiguousRoot = root();
+    const ambiguous = blob("ambiguous-torn-first");
+    const beforeCheckpoint = new FileSystemContentCasBackendV0(ambiguousRoot, "checkpoint-ambiguous", { faultHooks: { afterFrameWriteBeforeFsync: () => { throw new Error("crash:before-checkpoint"); } } });
+    expect(() => beforeCheckpoint.compareAndSetAbsent(ambiguous.hash, ambiguous)).toThrow("crash:before-checkpoint");
+    const checkpointPath = join(ambiguousRoot, "writer-context.authority.checkpoint");
+    const bytes = readFileSync(checkpointPath);
+    bytes.fill(0x00, 0, 512);
+    writeFileSync(checkpointPath, bytes);
+    expect(() => new FileSystemContentCasBackendV0(ambiguousRoot, "checkpoint-ambiguous").read(ambiguous.hash)).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+  });
+
+  it("repairs genesis after locked create, truncate, and partial-write provisioning crashes", () => {
+    for (const [label, faultHooks] of [
+      ["create", { afterJournalProvision: () => { throw new Error("crash:journal-created"); } }],
+      ["truncate", { afterCheckpointTruncate: () => { throw new Error("crash:checkpoint-truncated"); } }],
+      ["partial", { afterFirstGenesisSlotWrite: () => { throw new Error("crash:checkpoint-partial"); } }],
+    ] as const) {
+      const runtimeRoot = root();
+      expect(() => new FileSystemContentCasBackendV0(runtimeRoot, `provision-${label}`, { faultHooks })).toThrow(/^crash:/);
+      const reopened = new FileSystemContentCasBackendV0(runtimeRoot, `provision-${label}`);
+      const value = blob(`provision-${label}`);
+      expect(reopened.compareAndSetAbsent(value.hash, value)).toMatchObject({ status: "APPLIED" });
+      expect(reopened.read(value.hash)).toMatchObject({ state: "PRESENT", value });
+    }
+  });
+
   it("bounds pages and authoritative journal enumeration while repairing oversized caches", () => {
     const runtimeRoot = root();
     const namespace = "bounded-blobs";
@@ -293,6 +358,13 @@ describe("filesystem Writer context stores", () => {
     } as unknown as JsonValue]);
     expect(() => new FileSystemChapterSpecHeadStoreV0(headRoot).list("book")).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
 
+    const appendRoot = root();
+    const appendStore = new FileSystemChapterSpecHeadStoreV0(appendRoot);
+    expect(() => appendStore.compareAndSetAbsent({ bookId: "book", chapterId: "chapter", revisionNumber: 2, operationKey: sha256CanonicalJson({ forged: 2 }), expectedHeadRevision: r1, committedRevision: r2 }))
+      .toThrowError(expect.objectContaining({ code: "CONTRACT_EDGE_MISMATCH" }));
+    expect(appendStore.list("book")).toEqual([]);
+    expect(appendStore.compareAndSetAbsent({ bookId: "book", chapterId: "chapter", revisionNumber: 1, operationKey: sha256CanonicalJson({ forged: 1 }), expectedHeadRevision: null, committedRevision: r1 })).toBe("APPLIED");
+
     const nullRoot = root();
     const nullKey = sha256CanonicalJson({ null: true });
     writeAuthorityFixture(nullRoot, [{ kind: "content-cas-v0", namespace: "null-test", key: nullKey, value: null } as unknown as JsonValue]);
@@ -320,7 +392,7 @@ describe("filesystem Writer context stores", () => {
 
   it("serializes divergent typed ChapterSpec heads across actual processes", async () => {
     const runtimeRoot = root();
-    const moduleUrl = new URL("../../dist/index.js", import.meta.url).href;
+    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
     const runChild = (record: unknown): Promise<string> => new Promise((resolveChild, rejectChild) => {
       const script = `const m=await import(${JSON.stringify(moduleUrl)});const s=new m.FileSystemChapterSpecHeadStoreV0(${JSON.stringify(runtimeRoot)});process.stdout.write(s.compareAndSetAbsent(${JSON.stringify(record)}));`;
       const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
@@ -386,6 +458,46 @@ describe("filesystem Writer context stores", () => {
     expect(store.compareAndSetAbsent({ bookId: "book", chapterId: "after-kill", revisionNumber: 1, operationKey: sha256CanonicalJson({ op: "kill" }), expectedHeadRevision: null, committedRevision: revision })).toBe("APPLIED");
   });
 
+  it("fences two delayed stale reclaimers, a paused new owner, and a third entrant", async () => {
+    const runtimeRoot = root();
+    new FileSystemContentCasBackendV0(runtimeRoot, "reclaim-race");
+    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
+    writeFileSync(lockPath, canonicalJsonStringify({ pid: 2_147_483_647, token: "stale-owner-token" }), "utf8");
+    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
+    const resumeReclaim = join(runtimeRoot, "resume-reclaim");
+    const resumeOwner = join(runtimeRoot, "resume-owner");
+    const ownerPaused = join(runtimeRoot, "owner-paused");
+    const key = sha256CanonicalJson({ reclaim: "shared-key" });
+    const children: Array<{ child: ReturnType<typeof spawn>; output: string; error: string; exited: boolean; code?: number | null }> = [];
+    const launch = (id: string, delayedReclaimer: boolean): { child: ReturnType<typeof spawn>; output: string; error: string; exited: boolean; code?: number | null } => {
+      const signal = join(runtimeRoot, `reclaimer-${id}`);
+      const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const hooks={${delayedReclaimer ? `beforeStaleLockReclaim:()=>{fs.writeFileSync(${JSON.stringify(signal)},'1');while(!fs.existsSync(${JSON.stringify(resumeReclaim)}))Atomics.wait(wait,0,0,5)},` : ""}afterFrameWriteBeforeFsync:()=>{if(!fs.existsSync(${JSON.stringify(ownerPaused)})){fs.writeFileSync(${JSON.stringify(ownerPaused)},${JSON.stringify(id)});while(!fs.existsSync(${JSON.stringify(resumeOwner)}))Atomics.wait(wait,0,0,5)}}};const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'reclaim-race',{faultHooks:hooks});const r=s.compareAndSetAbsent(${JSON.stringify(key)},{contender:${JSON.stringify(id)}});process.stdout.write(String(r.status));`;
+      const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
+      const state = { child, output: "", error: "", exited: false };
+      child.stdout.on("data", (chunk: Buffer) => { state.output += chunk.toString("utf8"); });
+      child.stderr.on("data", (chunk: Buffer) => { state.error += chunk.toString("utf8"); });
+      child.once("exit", (code) => { state.exited = true; state.code = code; });
+      children.push(state);
+      return state;
+    };
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+      expect(predicate()).toBe(true);
+    };
+    const left = launch("left", true);
+    const right = launch("right", true);
+    await waitFor(() => existsSync(join(runtimeRoot, "reclaimer-left")) && existsSync(join(runtimeRoot, "reclaimer-right")));
+    writeFileSync(resumeReclaim, "1", "utf8");
+    await waitFor(() => existsSync(ownerPaused));
+    const third = launch("third", false);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+    expect(third.exited).toBe(false);
+    writeFileSync(resumeOwner, "1", "utf8");
+    await waitFor(() => children.every((state) => state.exited));
+    expect(children.map((state) => ({ code: state.code, error: state.error }))).toEqual([{ code: 0, error: "" }, { code: 0, error: "" }, { code: 0, error: "" }]);
+    expect([left.output, right.output, third.output].sort()).toEqual(["APPLIED", "CONFLICT", "CONFLICT"]);
+  }, 20_000);
+
   it("reconciles an exact durable ChapterSpec head after an ambiguous post-fsync failure", () => {
     const runtimeRoot = root();
     let failAfterCommit = true;
@@ -401,6 +513,16 @@ describe("filesystem Writer context stores", () => {
     expect(new FileSystemChapterSpecHeadStoreV0(runtimeRoot).read("book", "ambiguous", 1)).toEqual(value);
     failAfterCommit = false;
     expect(store.compareAndSetAbsent(value)).toBe("IDEMPOTENT");
+  });
+
+  it("preserves the original standardized precommit failure when no durable head exists", () => {
+    const runtimeRoot = root();
+    const original = Object.assign(new Error("CONTEXT_HASH_MISMATCH: injected before head commit"), { code: "CONTEXT_HASH_MISMATCH" });
+    const persistence = createPipelineOwnedChapterSpecPersistenceV0(runtimeRoot, { beforeHeadCommit: () => { throw original; } });
+    const operationKey = sha256CanonicalJson({ precommit: "original-cause" });
+    const revision = { authority: "test", artifactId: "artifact", revision: "r1", contentHash: sha256CanonicalJson({ precommit: 1 }) };
+    expect(() => persistence.publish({ operationKey } as unknown as JsonValue, { bookId: "book", chapterId: "chapter", revisionNumber: 1, operationKey, expectedHeadRevision: null, committedRevision: revision })).toThrow(original);
+    expect(persistence.listHeads("book")).toEqual([]);
   });
 
   it("standardizes early filesystem failures and refuses symlink-backed reads", () => {
@@ -434,5 +556,7 @@ describe("filesystem Writer context stores", () => {
     expect(backend.read(value.hash)).toMatchObject({ state: "PRESENT", value });
     expect(Object.prototype.hasOwnProperty.call(fileStores, "FileSystemWriterContextJournalV0")).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(fileStores, "WriterContextAuthorityJournal")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(publicCore, "FileSystemChapterSpecHeadStoreV0")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(publicCore, "createPipelineOwnedChapterSpecPersistenceV0")).toBe(false);
   });
 });
