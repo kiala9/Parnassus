@@ -177,6 +177,7 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(Object.prototype.hasOwnProperty.call(bookManagerModule, 'createWriterContextRuntimeFactory')).toBe(false)
     expect(Object.prototype.hasOwnProperty.call(await import('@muses/writing-core'), 'commitArtifactV0')).toBe(false)
     expect(Object.prototype.hasOwnProperty.call(await import('@muses/writing-core'), 'FileSystemArtifactCommitStoreV0')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(await import('@muses/writing-core'), 'createFileSystemArtifactCommitPersistenceV0')).toBe(false)
   })
 
   it('runs an accepted empty-universe ChapterSpec through the durable formal Writer runtime', async () => {
@@ -285,6 +286,21 @@ describe('BookManager ChapterSpec production composition', () => {
     await expect(productionWriter.invoke(forgedInput, dispatchedContext as never)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/)
     expect(host.runtime.execute).not.toHaveBeenCalled()
     expect(reopened.pipeline.pendingChapterSpecReceiptView()?.artifactId).not.toBe('chapter-empty')
+
+    bookManager.close()
+    await bookManager.open(created.path)
+    const reroll = bookManager.getCurrent()!
+    const rerollRegistry = (reroll.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const rerollHandlers = (rerollRegistry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    rerollHandlers.set('planner', { name: 'planner', invoke: async () => { throw new Error('Planner must not run for chapter reroll') } })
+    rerollHandlers.set('writer', { name: 'writer', invoke: async () => ({ chapterTitle: 'Formal reroll', chapterText: '文'.repeat(2000), rawResponse: 'formal reroll' }) })
+    reroll.pipeline.setActiveRunId('run-production-formal-reroll')
+    reroll.pipeline.skipPlanning(1)
+    const rerollContext = await reroll.pipeline.compose({})
+    const rerolled = await reroll.pipeline.write({ context: rerollContext, memo: 'reroll', targetWords: 2000 })
+    const rerollReceipt = (rerolled as { formalArtifactCommit: { artifactId: string; status: string } }).formalArtifactCommit
+    expect(rerollReceipt).toMatchObject({ status: 'COMMITTED' })
+    expect(rerollReceipt.artifactId).not.toBe(formalReceipt.artifactId)
 
     bookManager.close()
     await bookManager.open(created.path)

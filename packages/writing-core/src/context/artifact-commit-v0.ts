@@ -25,6 +25,7 @@ import {
   type DisclosureDeltaAttestationAuthorityV0,
   type ValidationAttestationAuthorityV0,
 } from "./validation-v0.js";
+import { isPipelineWriterCommitAuthorizedV0 } from "../pipeline/pipeline.js";
 
 const MAX_SAFE_NODES = 50_000;
 const MAX_CONTAINER_WIDTH = 10_000;
@@ -137,6 +138,18 @@ export interface ArtifactCommitAtomicRequestV0 {
   readonly pending: ArtifactPendingRecordV0;
   readonly envelope: ArtifactCommitEnvelopeV0;
   readonly transitions: readonly ReaderDisclosureStateTransitionV0[];
+  readonly expectedChapterHeadHash: Sha256 | null;
+  readonly chapterHead: ArtifactChapterHeadV0;
+}
+
+export interface ArtifactChapterHeadV0 {
+  readonly schemaVersion: "artifact-chapter-head-v0";
+  readonly chapterNumber: number;
+  readonly revision: number;
+  readonly artifactId: string;
+  readonly artifactCommitHash: Sha256;
+  readonly predecessorHeadHash: Sha256 | null;
+  readonly headHash: Sha256;
 }
 
 export interface ArtifactCommitStoreV0 {
@@ -155,6 +168,28 @@ export interface ArtifactCommitStoreV0 {
     | { readonly state: "ABSENT" }
     | { readonly state: "PENDING"; readonly pending: ArtifactPendingRecordV0 }
     | { readonly state: "COMMITTED"; readonly commit: ArtifactCommitEnvelopeV0 };
+  readChapterHead(chapterNumber: number): { readonly state: "ABSENT" } | { readonly state: "PRESENT"; readonly head: ArtifactChapterHeadV0 };
+}
+
+export function buildArtifactChapterHeadV0(input: Omit<ArtifactChapterHeadV0, "schemaVersion" | "headHash">): Readonly<ArtifactChapterHeadV0> {
+  const payload = cloneFreeze({ schemaVersion: "artifact-chapter-head-v0" as const, ...input });
+  if (!Number.isSafeInteger(payload.chapterNumber) || payload.chapterNumber <= 0 || !Number.isSafeInteger(payload.revision) || payload.revision <= 0 || payload.artifactId.trim().length === 0) {
+    return fail("INCOMPLETE_CONTEXT_CONTRACT", "Artifact chapter head identity is invalid");
+  }
+  return cloneFreeze({ ...payload, headHash: sha256CanonicalJson(payload as unknown as JsonValue) });
+}
+
+export function verifyArtifactChapterHeadV0(candidate: unknown): Readonly<ArtifactChapterHeadV0> {
+  const parsed = cloneFreeze(candidate) as ArtifactChapterHeadV0;
+  const rebuilt = buildArtifactChapterHeadV0({
+    chapterNumber: parsed.chapterNumber,
+    revision: parsed.revision,
+    artifactId: parsed.artifactId,
+    artifactCommitHash: parsed.artifactCommitHash,
+    predecessorHeadHash: parsed.predecessorHeadHash,
+  });
+  if (!same(parsed, rebuilt)) return fail("CONTEXT_HASH_MISMATCH", "Artifact chapter head is stale");
+  return rebuilt;
 }
 
 /** Publicly shapable, but only capabilities registered in the private WeakMap carry authority. */
@@ -162,19 +197,41 @@ export interface RuntimeOwnedArtifactCommitPersistenceV0 {
   readonly kind: "runtime-owned-artifact-commit-persistence-v0";
 }
 
-const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitPersistenceV0, ArtifactCommitStoreV0>();
+const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitPersistenceV0, {
+  readonly store: ArtifactCommitStoreV0;
+  owner?: object;
+}>();
 
 /** Internal composition seam. It is deliberately omitted from the package root barrel. */
 export function createArtifactCommitPersistenceCapabilityV0(store: ArtifactCommitStoreV0): RuntimeOwnedArtifactCommitPersistenceV0 {
   const capability = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0" as const });
-  runtimeOwnedArtifactCommitStores.set(capability, store);
+  runtimeOwnedArtifactCommitStores.set(capability, { store });
   return capability;
 }
 
-export function artifactCommitStoreForRuntimeV0(capability: RuntimeOwnedArtifactCommitPersistenceV0): ArtifactCommitStoreV0 {
-  const store = runtimeOwnedArtifactCommitStores.get(capability);
-  if (store === undefined) fail("CONTEXT_HASH_MISMATCH", "artifact commit persistence capability is not runtime-owned");
-  return store;
+export function bindArtifactCommitPersistenceOwnerV0(capability: RuntimeOwnedArtifactCommitPersistenceV0, owner: object): void {
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || (entry.owner !== undefined && entry.owner !== owner)) fail("CONTEXT_HASH_MISMATCH", "artifact persistence cannot be rebound");
+  entry.owner = owner;
+}
+
+export function artifactCommitStoreForRuntimeV0(capability: RuntimeOwnedArtifactCommitPersistenceV0, owner: object): ArtifactCommitStoreV0 {
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || entry.owner !== owner) fail("CONTEXT_HASH_MISMATCH", "artifact commit persistence capability is not owned by this runtime");
+  const requirePublication = (): void => {
+    if (!isPipelineWriterCommitAuthorizedV0(owner as never)) fail("CONTEXT_HASH_MISMATCH", "artifact mutation is outside Pipeline Writer publication authority");
+  };
+  const guarded: ArtifactCommitStoreV0 = {
+    compareAndSetAuthorityBlob: (key, value) => { requirePublication(); return entry.store.compareAndSetAuthorityBlob(key, value); },
+    readAuthorityBlob: entry.store.readAuthorityBlob.bind(entry.store),
+    compareAndSetPending: (record) => { requirePublication(); return entry.store.compareAndSetPending(record); },
+    atomicCommit: (request) => { requirePublication(); return entry.store.atomicCommit(request); },
+    readArtifact: entry.store.readArtifact.bind(entry.store),
+    readReaderState: entry.store.readReaderState.bind(entry.store),
+    readChapterArtifact: entry.store.readChapterArtifact.bind(entry.store),
+    readChapterHead: entry.store.readChapterHead.bind(entry.store),
+  };
+  return Object.freeze(guarded);
 }
 
 export function buildArtifactPendingRecordV0(input: {
@@ -384,6 +441,16 @@ export function commitArtifactV0(
   store: ArtifactCommitStoreV0,
 ): Readonly<CommittedArtifactReceiptV0> {
   const envelope = buildArtifactCommitEnvelopeV0(authority);
+  const currentHead = store.readChapterHead(envelope.payload.chapterNumber);
+  const chapterHead = currentHead.state === "PRESENT" && currentHead.head.artifactId === envelope.payload.artifactId
+    ? currentHead.head
+    : buildArtifactChapterHeadV0({
+      chapterNumber: envelope.payload.chapterNumber,
+      revision: currentHead.state === "PRESENT" ? currentHead.head.revision + 1 : 1,
+      artifactId: envelope.payload.artifactId,
+      artifactCommitHash: envelope.artifactCommitHash,
+      predecessorHeadHash: currentHead.state === "PRESENT" ? currentHead.head.headHash : null,
+    });
   const pending = buildArtifactPendingRecordV0({
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
@@ -406,7 +473,13 @@ export function commitArtifactV0(
       fail("CONTEXT_HASH_MISMATCH", "Artifact attestation authority blob is missing after write");
     }
   }
-  const status = store.atomicCommit({ pending, envelope, transitions: envelope.payload.readerStateTransitions });
+  const status = store.atomicCommit({
+    pending,
+    envelope,
+    transitions: envelope.payload.readerStateTransitions,
+    expectedChapterHeadHash: currentHead.state === "PRESENT" ? currentHead.head.headHash : null,
+    chapterHead,
+  });
   if (status === "CONFLICT") fail("DELTA_ATTESTATION_STALE", "Artifact or reader-state CAS base is stale");
   const reread = store.readArtifact(envelope.payload.artifactId);
   if (reread.state !== "COMMITTED" || !same(reread.commit, envelope)) {
@@ -427,6 +500,7 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
   readonly #artifacts = new Map<string, ArtifactPendingRecordV0 | ArtifactCommitEnvelopeV0>();
   readonly #authorityBlobs = new Map<Sha256, JsonValue>();
   readonly #readerStates = new Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }>();
+  readonly #chapterHeads = new Map<number, ArtifactChapterHeadV0>();
   constructor(initialReaderStates: readonly { readonly revision: RevisionRef; readonly value: ReaderDisclosureStateTransitionV0["nextState"] }[] = []) {
     for (const entry of initialReaderStates) {
       if (this.#readerStates.has(entry.value.factId) || entry.revision.contentHash !== sha256CanonicalJson(entry.value as JsonValue)) {
@@ -456,18 +530,30 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     const envelope = verifyArtifactCommitEnvelopeV0(request.envelope);
     if (request.pending.intendedArtifactCommitHash !== envelope.artifactCommitHash) return "CONFLICT";
     const current = this.#artifacts.get(request.pending.artifactId);
-    if (current !== undefined && "artifactCommitHash" in current) return same(current, envelope) ? "IDEMPOTENT" : "CONFLICT";
+    if (current !== undefined && "artifactCommitHash" in current) {
+      const head = this.#chapterHeads.get(envelope.payload.chapterNumber);
+      return same(current, envelope) && head !== undefined && same(head, request.chapterHead) ? "IDEMPOTENT" : "CONFLICT";
+    }
     if (current === undefined || !same(current, request.pending) || !same(request.transitions, envelope.payload.readerStateTransitions)) return "CONFLICT";
     const validationBlob = this.#authorityBlobs.get(envelope.payload.validationAuthorityHash);
     const disclosureBlob = this.#authorityBlobs.get(envelope.payload.disclosureAuthorityHash);
     if (validationBlob === undefined || disclosureBlob === undefined) return "CONFLICT";
     verifyArtifactCommitAuthorityBlobsV0(envelope, validationBlob, disclosureBlob);
+    const proposedHead = verifyArtifactChapterHeadV0(request.chapterHead);
+    const currentHead = this.#chapterHeads.get(envelope.payload.chapterNumber);
+    const currentHeadHash = currentHead?.headHash ?? null;
+    if (
+      request.expectedChapterHeadHash !== currentHeadHash || proposedHead.predecessorHeadHash !== currentHeadHash ||
+      proposedHead.revision !== (currentHead?.revision ?? 0) + 1 || proposedHead.artifactId !== envelope.payload.artifactId ||
+      proposedHead.artifactCommitHash !== envelope.artifactCommitHash
+    ) return "CONFLICT";
     for (const transition of request.transitions) {
       const state = this.#readerStates.get(transition.factId);
       if (state === undefined || !same(state.revision, transition.baseRevision) || !same(state.value, transition.baseState)) return "CONFLICT";
     }
     for (const transition of request.transitions) this.#readerStates.set(transition.factId, cloneFreeze({ revision: transition.nextRevision, value: transition.nextState }));
     this.#artifacts.set(request.pending.artifactId, envelope);
+    this.#chapterHeads.set(envelope.payload.chapterNumber, proposedHead);
     return "APPLIED";
   }
   readArtifact(artifactId: string): ReturnType<ArtifactCommitStoreV0["readArtifact"]> {
@@ -489,12 +575,17 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
   }
   readChapterArtifact(chapterNumber: number): ReturnType<ArtifactCommitStoreV0["readChapterArtifact"]> {
     if (!Number.isSafeInteger(chapterNumber) || chapterNumber <= 0) fail("INCOMPLETE_CONTEXT_CONTRACT", "chapter number must be a positive safe integer");
-    const matches = [...this.#artifacts.values()].filter((value) => ("artifactCommitHash" in value ? value.payload.chapterNumber : value.chapterNumber) === chapterNumber);
-    if (matches.length === 0) return Object.freeze({ state: "ABSENT" });
-    if (matches.length !== 1) fail("CONTEXT_HASH_MISMATCH", "chapter has ambiguous artifact authority");
-    const value = matches[0]!;
-    return "artifactCommitHash" in value
-      ? this.readArtifact(value.payload.artifactId) as Extract<ReturnType<ArtifactCommitStoreV0["readChapterArtifact"]>, { state: "COMMITTED" }>
-      : Object.freeze({ state: "PENDING", pending: cloneFreeze(value) });
+    const head = this.#chapterHeads.get(chapterNumber);
+    if (head !== undefined) {
+      const committed = this.readArtifact(head.artifactId);
+      if (committed.state !== "COMMITTED" || committed.commit.artifactCommitHash !== head.artifactCommitHash) fail("CONTEXT_HASH_MISMATCH", "chapter head does not reference exact COMMITTED authority");
+      return committed;
+    }
+    const pending = [...this.#artifacts.values()].find((value): value is ArtifactPendingRecordV0 => !("artifactCommitHash" in value) && value.chapterNumber === chapterNumber);
+    return pending === undefined ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PENDING", pending: cloneFreeze(pending) });
+  }
+  readChapterHead(chapterNumber: number): ReturnType<ArtifactCommitStoreV0["readChapterHead"]> {
+    const head = this.#chapterHeads.get(chapterNumber);
+    return head === undefined ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PRESENT", head: cloneFreeze(head) });
   }
 }

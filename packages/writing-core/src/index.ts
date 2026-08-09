@@ -21,7 +21,6 @@ export {
   FileSystemContentCasBackendV0,
   FileSystemAgentBundleStoreBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
-  createFileSystemArtifactCommitPersistenceV0,
   FileSystemChapterSpecAuthorityReaderV0,
   type FileSystemContentCasOptionsV0,
   type FileSystemWriterContextFaultHooksV0,

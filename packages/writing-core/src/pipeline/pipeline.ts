@@ -1,16 +1,4 @@
-/**
- * Pipeline — the orchestrator that wires StateMachine + Router +
- * EventBus + AgentRegistry + AgentRuntime + SnapshotStore.
- *
- * Each user-facing method (plan / compose / write / extract / reconcile
- * / audit) drives the state machine through the allowed transitions for
- * its phase and calls the corresponding agent handler. The agent
- * handler is responsible for prompt loading, runtime invocation, and parsing.
- *
- * The Pipeline emits ProposalLifecycleEvent / AuditLifecycleEvent for
- * the reconciler/auditor outputs, then waits for `approve()` / `reject()`
- * before applying. This is the human-in-loop gate.
- */
+import { AsyncLocalStorage } from "node:async_hooks";
 
 import type {
   AgentName,
@@ -70,9 +58,24 @@ import {
   type WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
 import {
+  createFileSystemArtifactCommitPersistenceV0,
   createPipelineOwnedChapterSpecPersistenceV0,
   type ChapterSpecHeadRecordV0,
 } from "../context/filesystem-content-cas-v0.js";
+
+const pipelineWriterCommitAuthorityV0 = new AsyncLocalStorage<{
+  readonly runtime: WriterContextRuntimeV0;
+  readonly executionContextId: Sha256;
+}>();
+
+/** Query-only physical seam: publication authority can only be entered by Pipeline.write(). */
+export function isPipelineWriterCommitAuthorizedV0(
+  runtime: WriterContextRuntimeV0,
+  executionContextId?: Sha256,
+): boolean {
+  const current = pipelineWriterCommitAuthorityV0.getStore();
+  return current?.runtime === runtime && (executionContextId === undefined || current.executionContextId === executionContextId);
+}
 import {
   candidateTokensMatch,
   computeRiskBrief,
@@ -443,6 +446,8 @@ export interface PipelineOptions {
   readonly chapterSpecRuntimeDependencies?: PipelineChapterSpecRuntimeDependenciesV0;
   /** Production composition factory bound once to this Pipeline's private accepted-artifact repository. */
   readonly writerContextRuntimeFactory?: PipelineWriterContextRuntimeFactoryV0;
+  /** Durable root is consumed only inside Pipeline composition; it is never exposed through the package barrel. */
+  readonly writerContextRuntimeRootDir?: string;
 }
 
 export interface PipelineAcceptedChapterSpecV0 {
@@ -459,29 +464,13 @@ export interface PipelineWriterRouteAuthoritySnapshotV0 {
 
 export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
   readonly loadAcceptedChapterSpec: (artifactId: string) => PipelineAcceptedChapterSpecV0;
-  /** One synchronous snapshot of the live Router plus run override. */
   readonly snapshotWriterRoutes: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
+  readonly artifactCommitPersistence?: import("../context/artifact-commit-v0.js").RuntimeOwnedArtifactCommitPersistenceV0;
 }) => WriterContextRuntimeV0;
-
 export type PipelineRouteOverride = Pick<
   ResolvedRoute,
   "provider" | "model" | "temperature"
 >;
-
-/**
- * Merge a run-level route override (the Composer's current model, piped in via
- * setRouteOverrideForRun) with a per-agent router decision.
- *
- * Option-2 semantics (decided 2026-06-01): a per-agent route ALWAYS wins. The
- * override only fills in for agents that matched no route — it sets the run's
- * default/fallback model, it does NOT clobber routing policy. This fixes the
- * bug where the Composer's (default) model hard-overrode every agent and the
- * per-agent routing config was effectively dead. To force a single model
- * everywhere, clear the per-agent routes instead.
- *
- * Returns the router's own result untouched when there's no override or the
- * route matched a per-agent rule.
- */
 export function applyRouteOverride(
   route: ResolvedRoute,
   override: PipelineRouteOverride | undefined,
@@ -781,6 +770,9 @@ export class Pipeline {
         router.emitCaptured(captured);
         return authority;
       },
+      ...(options.writerContextRuntimeRootDir === undefined ? {} : {
+        artifactCommitPersistence: createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir),
+      }),
     }));
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
@@ -2846,10 +2838,15 @@ export class Pipeline {
       this.#readyWriterContext !== undefined &&
       typeof result === "object" && result !== null && "chapterText" in result
     ) {
-      const formalCommit = await this.#writerContextRuntime.finalizeWriterDraft({
-        ready: this.#readyWriterContext,
-        draft: String((result as { chapterText: unknown }).chapterText),
-      });
+      const runtime = this.#writerContextRuntime;
+      const ready = this.#readyWriterContext;
+      const formalCommit = await pipelineWriterCommitAuthorityV0.run(
+        { runtime, executionContextId: ready.result.executionContextId },
+        () => runtime.finalizeWriterDraft({
+          ready,
+          draft: String((result as { chapterText: unknown }).chapterText),
+        }),
+      );
       if (formalCommit.status === "BLOCKED") {
         this.sm.transitionTo("awaiting_write", "auto");
         throw Object.assign(new Error(`${formalCommit.code}: formal Writer artifact finalization blocked`), {

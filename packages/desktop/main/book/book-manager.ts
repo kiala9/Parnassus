@@ -32,7 +32,6 @@ import {
   FileSystemAgentBundleStoreBackendV0,
   FileSystemContentCasBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
-  createFileSystemArtifactCommitPersistenceV0,
   FileSystemChapterSpecAuthorityReaderV0,
   frozenResolvedRouteTokenV0,
   validationContextStoreCodecV0,
@@ -540,7 +539,10 @@ function createWriterContextRuntimeFactory(input: {
   ) => void
 }): PipelineWriterContextRuntimeFactoryV0 {
   const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
-  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes }) => {
+  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes, artifactCommitPersistence }) => {
+    if (artifactCommitPersistence === undefined) {
+      throw new Error('INCOMPLETE_CONTEXT_CONTRACT: Pipeline-owned artifact persistence is unavailable')
+    }
     const bundleStore = new AgentBundleStoreBoundaryV0(
       new FileSystemAgentBundleStoreBackendV0(runtimeRoot),
     )
@@ -654,7 +656,7 @@ function createWriterContextRuntimeFactory(input: {
       validationContextStore: contextStore,
       validationPlanStore: planStore,
       executionManifestStore: manifestStore,
-      artifactCommitPersistence: createFileSystemArtifactCommitPersistenceV0(runtimeRoot),
+      artifactCommitPersistence,
     })
     input.bindFormalWriterVerifier(materializer.writerVerifierCapability())
     return materializer
@@ -1431,6 +1433,7 @@ class DefaultBookManager implements BookManager {
           bookId: metadata.bookId,
           bindFormalWriterVerifier: registryAssembly.bindFormalWriterVerifier,
         }),
+        writerContextRuntimeRootDir: path.join(rootDir, '.muses', 'runtime', 'writer-context-v0'),
         initialState: effective,
         initialChapter: chapter,
       })

@@ -556,41 +556,27 @@ describe("WriterContextMaterializerV0", () => {
     expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
   });
 
-  it("executes the exact code-owned beat-proof validator and commits only matching prose", async () => {
+  it("fails an apparently exact beat proof before READY because V0 has no beat-scoped prose evidence", async () => {
     const store = new InMemoryArtifactCommitStoreV0();
     const h = harness({ beatProof: true, artifactStore: store });
-    const ready = await h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
-    expect(ready.status).toBe("READY");
-    if (ready.status !== "READY") return;
-    const committed = await h.materializer.finalizeWriterDraft({ ready, draft: `${"字".repeat(3000)}1` });
-    expect(committed.status).toBe("COMMITTED");
-    expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED" });
-
-    const missingStore = new InMemoryArtifactCommitStoreV0();
-    const missingHarness = harness({ beatProof: true, artifactStore: missingStore });
-    const missingReady = await missingHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
-    expect(missingReady.status).toBe("READY");
-    if (missingReady.status !== "READY") return;
-    await expect(missingHarness.materializer.finalizeWriterDraft({ ready: missingReady, draft: "字".repeat(3000) }))
-      .resolves.toMatchObject({ status: "BLOCKED", code: "VALIDATOR_COMPLETION_MISMATCH" });
-    expect(missingStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+    await expect(h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }))
+      .rejects.toMatchObject({ code: "UNSUPPORTED_CANON_CONSTRAINT" });
+    expect(h.bundleBackendValues.size).toBe(0);
+    expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
+    expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
+    expect(store.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
   });
 
-  it("blocks missing, extra, tampered, and wrong-matcher beat-proof authority with no commit", async () => {
-    for (const beatMutation of ["MISSING_OBLIGATION", "EXTRA_OBLIGATION", "TAMPER_EXPECTED"] as const) {
+  it("blocks missing, extra, tampered, wrong matcher, and unrelated-token beat authority before READY", async () => {
+    for (const beatMutation of ["MISSING_OBLIGATION", "EXTRA_OBLIGATION", "TAMPER_EXPECTED", "WRONG_MATCHER"] as const) {
       const store = new InMemoryArtifactCommitStoreV0();
       const h = harness({ beatProof: true, beatMutation, artifactStore: store });
       await expect(h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" })).rejects.toThrow();
+      expect(h.bundleBackendValues.size).toBe(0);
+      expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
+      expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
       expect(store.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
     }
-    const wrongStore = new InMemoryArtifactCommitStoreV0();
-    const wrong = harness({ beatProof: true, beatMutation: "WRONG_MATCHER", artifactStore: wrongStore });
-    const ready = await wrong.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
-    expect(ready.status).toBe("READY");
-    if (ready.status !== "READY") return;
-    await expect(wrong.materializer.finalizeWriterDraft({ ready, draft: `${"字".repeat(3000)}1` }))
-      .resolves.toMatchObject({ status: "BLOCKED", code: "UNVALIDATED_HARD_CLAIM" });
-    expect(wrongStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
   });
 
   it("returns BLOCKED for unknown validators and permits an exact store-failure retry", async () => {
@@ -601,7 +587,7 @@ describe("WriterContextMaterializerV0", () => {
     expect(unknownReady.status).toBe("READY");
     if (unknownReady.status !== "READY") return;
     await expect(unknown.materializer.finalizeWriterDraft({ ready: unknownReady, draft: "字".repeat(3000) }))
-      .resolves.toMatchObject({ status: "BLOCKED", code: "VALIDATION_PLAN_INCOMPLETE" });
+      .resolves.toMatchObject({ status: "BLOCKED", code: "CONTEXT_HASH_MISMATCH" });
     expect(unknownStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
 
     const retryStore = new InMemoryArtifactCommitStoreV0();
@@ -617,8 +603,28 @@ describe("WriterContextMaterializerV0", () => {
     if (retryReady.status !== "READY") return;
     const draft = "字".repeat(3000);
     await expect(retry.materializer.finalizeWriterDraft({ ready: retryReady, draft }))
-      .resolves.toMatchObject({ status: "BLOCKED", code: "DELTA_ATTESTATION_STALE" });
-    await expect(retry.materializer.finalizeWriterDraft({ ready: retryReady, draft }))
-      .resolves.toMatchObject({ status: "COMMITTED" });
+      .resolves.toMatchObject({ status: "BLOCKED", code: "CONTEXT_HASH_MISMATCH" });
+    expect(failOnce).toBe(true);
+  });
+
+  it("normalizes hostile public finalization descriptors into fresh deep-frozen standard BLOCKED results", async () => {
+    const h = harness();
+    const cycle: { self?: unknown } = {};
+    cycle.self = cycle;
+    const sparse = new Array(3);
+    sparse[1] = "hole";
+    const getter = Object.defineProperty({}, "ready", { enumerable: true, get: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } });
+    const proxy = new Proxy({}, { ownKeys: () => { throw Object.assign(new Error("forged"), { code: "ARBITRARY_CODE" }); } });
+    for (const candidate of [getter, proxy, cycle, sparse]) {
+      const first = await h.materializer.finalizeWriterDraft(candidate);
+      const second = await h.materializer.finalizeWriterDraft(candidate);
+      expect(first).toMatchObject({ status: "BLOCKED", code: "CONTEXT_HASH_MISMATCH" });
+      expect(second).toEqual(first);
+      expect(second).not.toBe(first);
+      expect(Object.isFrozen(first)).toBe(true);
+    }
+    const oversized = await h.materializer.finalizeWriterDraft({ ready: {}, draft: "字".repeat(5 * 1024 * 1024) });
+    expect(oversized).toMatchObject({ status: "BLOCKED", code: "CONTEXT_WORK_LIMIT" });
+    expect(Object.isFrozen(oversized)).toBe(true);
   });
 });

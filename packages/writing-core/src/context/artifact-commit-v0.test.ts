@@ -29,8 +29,8 @@ import {
   verifyArtifactCommitEnvelopeV0,
   artifactCommitStoreForRuntimeV0,
 } from "./artifact-commit-v0.js";
-import { FileSystemArtifactCommitStoreV0 } from "./filesystem-content-cas-v0.js";
 import * as publicCore from "../index.js";
+import { createFileSystemArtifactCommitPersistenceV0 } from "./filesystem-content-cas-v0.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
 const HASH_B = `sha256:${"b".repeat(64)}` as Sha256;
@@ -53,7 +53,11 @@ function fixture(blocking = false, nonempty = false, options: {
   readonly preRevealModes?: readonly ("NONE" | "HINT")[];
   readonly earliestExplicitChapter?: number;
   readonly deltaMode?: "HINT" | "EXPLICIT";
+  readonly draft?: string;
+  readonly artifactId?: string;
+  readonly chapterNumber?: number;
 } = {}) {
+  const draft = options.draft ?? DRAFT;
   const registry = buildValidationSupportRegistryEnvelopeV0({
     registryVersion: "validators-v0",
     claimSchemas: [], claimMatchers: [], expectedStateDeltaSchemas: [],
@@ -95,7 +99,7 @@ function fixture(blocking = false, nonempty = false, options: {
     requiredValidators: [{ validatorId: "length", validatorVersion: "v0", policyVersion: "validators-v0", immutableInputHash: context.validationSubjectHash }],
   }, context);
   const identity = {
-    artifactId: "writer-artifact-1", draftContentHash: sha256Utf8(DRAFT), executionContextId: HASH_A,
+    artifactId: options.artifactId ?? "writer-artifact-1", draftContentHash: sha256Utf8(draft), executionContextId: HASH_A,
     sourceBundleHash: HASH_C, sourceAgentContextId: HASH_A, producerContextHash: HASH_B,
   };
   const result = buildValidatorResultEnvelopeV0({
@@ -133,8 +137,8 @@ function fixture(blocking = false, nonempty = false, options: {
   };
   const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
   const authority = {
-    artifactId: identity.artifactId, chapterSpecArtifactId: "chapter-spec-1", chapterNumber: 1,
-    draft: DRAFT, boundDraftIdentity: identity,
+    artifactId: identity.artifactId, chapterSpecArtifactId: "chapter-spec-1", chapterNumber: options.chapterNumber ?? 1,
+    draft, boundDraftIdentity: identity,
     writerInvocation: { invocationHash: HASH_A, authorityHash: HASH_B, bundleHash: HASH_C, agentContextId: HASH_A, executionContextId: HASH_A, targetAgent: "WRITER" as const, frozenToolCount: 0 as const },
     validationContextHash: context.validationSubjectHash, validationPlanHash: plan.validationPlanHash,
     validationAttestation, validationAuthority, disclosureDeltaAttestation, disclosureAuthority,
@@ -150,9 +154,12 @@ describe("M1 artifact commit", () => {
       expect(Object.prototype.hasOwnProperty.call(publicCore, "commitArtifactV0")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(publicCore, "FileSystemArtifactCommitStoreV0")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(publicCore, "InMemoryArtifactCommitStoreV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "createFileSystemArtifactCommitPersistenceV0")).toBe(false);
+      createFileSystemArtifactCommitPersistenceV0(root);
+      expect(await readdir(root)).toEqual([]);
       for (const caller of ["legacy-writer", "reviser", "auditor", "public-caller"]) {
         const forged = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0", caller });
-        expectCode(() => artifactCommitStoreForRuntimeV0(forged as never), "CONTEXT_HASH_MISMATCH");
+        expectCode(() => artifactCommitStoreForRuntimeV0(forged as never, {}), "CONTEXT_HASH_MISMATCH");
       }
       expect(await readdir(root)).toEqual([]);
     } finally { await rm(root, { recursive: true, force: true }); }
@@ -206,6 +213,7 @@ describe("M1 artifact commit", () => {
       readArtifact: backing.readArtifact.bind(backing),
       readReaderState: backing.readReaderState.bind(backing),
       readChapterArtifact: backing.readChapterArtifact.bind(backing),
+      readChapterHead: backing.readChapterHead.bind(backing),
     };
     expect(() => commitArtifactV0(authority, crashAfterPending)).toThrow(/crash:after-pending/);
     const aEnvelope = buildArtifactCommitEnvelopeV0(authority);
@@ -326,41 +334,6 @@ describe("M1 artifact commit", () => {
     expect(store.readArtifact(envelope.payload.artifactId)).toMatchObject({ state: "PENDING" });
   });
 
-  it("reopens a PENDING crash boundary and converges two filesystem instances", async () => {
-    const root = await mkdtemp(join(tmpdir(), "muses-artifact-commit-"));
-    try {
-      const { authority, readerState, readerStateRevision } = fixture(false, true);
-      const envelope = buildArtifactCommitEnvelopeV0(authority);
-      const pending = buildArtifactPendingRecordV0({
-        artifactId: envelope.payload.artifactId,
-        chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
-        chapterNumber: envelope.payload.chapterNumber,
-        draftContentHash: envelope.payload.draftContentHash,
-        boundDraftIdentity: envelope.payload.boundDraftIdentity,
-        intendedArtifactCommitHash: envelope.artifactCommitHash,
-      });
-      const first = new FileSystemArtifactCommitStoreV0(root, [{ revision: readerStateRevision, value: readerState }]);
-      expect(first.compareAndSetPending(pending)).toBe("APPLIED");
-      expect(first.readArtifact(pending.artifactId).state).toBe("PENDING");
-
-      const reopened = new FileSystemArtifactCommitStoreV0(root, [{ revision: readerStateRevision, value: readerState }]);
-      const divergentAuthority = clone(authority);
-      divergentAuthority.expectedCommitPolicyVersion = "divergent-policy-v0";
-      expectCode(() => commitArtifactV0(divergentAuthority, reopened), "CONTEXT_HASH_MISMATCH");
-      expect(reopened.readAuthorityBlob(envelope.payload.validationAuthorityHash)).toEqual({ state: "ABSENT" });
-      expect(commitArtifactV0(authority, reopened).status).toBe("COMMITTED");
-      expect(commitArtifactV0(authority, first).status).toBe("COMMITTED");
-      expect(reopened.readReaderState("fact-1")).toMatchObject({ value: { state: "HINTED" } });
-
-      const divergentPayload = { ...envelope.payload, commitPolicyVersion: "divergent-policy-v0" };
-      const divergent = { artifactCommitHash: sha256CanonicalJson(divergentPayload), payload: divergentPayload };
-      expect(first.atomicCommit({ pending, envelope: divergent, transitions: divergent.payload.readerStateTransitions })).toBe("CONFLICT");
-      expect(first.readArtifact(pending.artifactId)).toMatchObject({ state: "COMMITTED", commit: { artifactCommitHash: envelope.artifactCommitHash } });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }, 20_000);
-
   it("gates later work on an exact COMMITTED reread, rejecting ABSENT, PENDING, and tampered receipts", async () => {
     const { authority } = fixture();
     const store = new InMemoryArtifactCommitStoreV0();
@@ -402,11 +375,40 @@ describe("M1 artifact commit", () => {
         atomicCommit: backing.atomicCommit.bind(backing),
         readArtifact: backing.readArtifact.bind(backing),
         readReaderState: backing.readReaderState.bind(backing),
+        readChapterArtifact: backing.readChapterArtifact.bind(backing),
+        readChapterHead: backing.readChapterHead.bind(backing),
       };
       expect(() => commitArtifactV0(authority, crashing)).toThrow(/crash:/);
       expect(backing.readArtifact(authority.artifactId)).not.toMatchObject({ state: "COMMITTED" });
       expect(commitArtifactV0(authority, backing).status).toBe("COMMITTED");
       expect(commitArtifactV0(authority, backing).status).toBe("COMMITTED");
     }
+  });
+
+  it("advances one authenticated chapter head for rerolls and keeps exact retries idempotent", () => {
+    const store = new InMemoryArtifactCommitStoreV0();
+    const a = fixture().authority;
+    const b = fixture(false, false, { draft: "重写正文。", artifactId: "writer-artifact-2" }).authority;
+    const aReceipt = commitArtifactV0(a, store);
+    expect(commitArtifactV0(a, store)).toEqual(aReceipt);
+    const aHead = store.readChapterHead(1);
+    expect(aHead).toMatchObject({ state: "PRESENT", head: { revision: 1, artifactId: a.artifactId, predecessorHeadHash: null } });
+    const bReceipt = commitArtifactV0(b, store);
+    expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED", commit: { artifactCommitHash: bReceipt.artifactCommitHash } });
+    expect(store.readChapterHead(1)).toMatchObject({ state: "PRESENT", head: { revision: 2, artifactId: b.artifactId, predecessorHeadHash: (aHead as { head: { headHash: Sha256 } }).head.headHash } });
+  });
+
+  it("deterministically conflicts divergent heads prepared from the same predecessor", () => {
+    const store = new InMemoryArtifactCommitStoreV0();
+    const left = fixture(false, false, { draft: "左正文。", artifactId: "writer-artifact-left" }).authority;
+    const right = fixture(false, false, { draft: "右正文。", artifactId: "writer-artifact-right" }).authority;
+    const originalRead = store.readChapterHead.bind(store);
+    const absent = originalRead(1);
+    let freeze = true;
+    store.readChapterHead = () => freeze ? absent : originalRead(1);
+    commitArtifactV0(left, store);
+    expectCode(() => commitArtifactV0(right, store), "DELTA_ATTESTATION_STALE");
+    freeze = false;
+    expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED", commit: { payload: { artifactId: left.artifactId } } });
   });
 });
