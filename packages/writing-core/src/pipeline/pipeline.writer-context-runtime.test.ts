@@ -221,4 +221,31 @@ describe("Pipeline formal Writer context runtime", () => {
       expect(Object.isFrozen(after.routes)).toBe(true);
     } finally { h.dispose(); }
   });
+
+  it("finishes one immutable route authority before decision listeners mutate config, Router, or override", () => {
+    const runtime: WriterContextRuntimeV0 = { materializeWriterContext: vi.fn(async () => blocked()), verifyReadyWriterContext: vi.fn(async (candidate) => candidate) };
+    let snapshot!: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
+    const h = harness(runtime, (authority) => { snapshot = authority; });
+    try {
+      const mutableConfig: RouterConfig = {
+        schemaVersion: 2, agents: {},
+        defaults: { provider: "stable", model: "stable-model", temperature: 0 },
+        allowStyleClassMixing: false,
+      };
+      h.pipeline.setRouter(new Router(mutableConfig, { bus: h.pipeline.eventBus, bookId: "formal-book" }));
+      let mutated = false;
+      h.pipeline.eventBus.on("router.decision", () => {
+        if (mutated) return;
+        mutated = true;
+        mutableConfig.defaults.model = "listener-mutated-original";
+        h.pipeline.setRouter(new Router({ ...mutableConfig, defaults: { provider: "listener", model: "listener-model", temperature: 1 } }));
+        h.pipeline.setRouteOverrideForRun({ provider: "listener-override", model: "listener-override-model", temperature: 1 });
+      });
+      const captured = snapshot(1);
+      expect(Object.values(captured.routes).every((route) => route.model === "stable-model")).toBe(true);
+      const afterListener = snapshot(1);
+      expect(Object.values(afterListener.routes).every((route) => route.model === "listener-override-model")).toBe(true);
+      expect(afterListener.routingPolicyVersion).not.toBe(captured.routingPolicyVersion);
+    } finally { h.dispose(); }
+  });
 });

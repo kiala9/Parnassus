@@ -59,6 +59,16 @@ function makeBus(): { bus: EventBus; events: MusesEvent[] } {
 }
 
 describe("Router", () => {
+  it("deep-clones and freezes constructor config before any caller or listener can mutate it", () => {
+    const config = makeSelectionConfig();
+    const router = new Router(config);
+    config.defaults.model = "mutated-default";
+    config.agents!.writer!.models[0]!.model = "mutated-writer";
+    expect(router.resolve({ agent: "writer" }).model).toBe("A");
+    expect(Object.isFrozen(router.configSnapshot())).toBe(true);
+    expect(Object.isFrozen(router.configSnapshot().defaults)).toBe(true);
+    expect(Object.isFrozen(router.configSnapshot().agents!.writer!.models)).toBe(true);
+  });
   it("ignores a legacy chapter tag and selects the configured primary model", () => {
     const router = new Router(makeSelectionConfig());
     const resolved = router.resolve({ agent: "writer", chapterTag: "climax" });

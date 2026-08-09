@@ -32,7 +32,7 @@ import {
   FileSystemAgentBundleStoreBackendV0,
   FileSystemContentCasBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
-  FileSystemWriterContextJournalV0,
+  FileSystemChapterSpecHeadStoreV0,
   frozenResolvedRouteTokenV0,
   validationContextStoreCodecV0,
   validationPlanStoreCodecV0,
@@ -236,26 +236,15 @@ function createChapterSpecRuntimeDependencies(input: {
   const authorityPrefix = `book-manager:${input.bookId}:chapter-spec`
   const synopsisStore = new SynopsisStore(input.rootDir)
   const writerRuntimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
-  const authorityJournal = new FileSystemWriterContextJournalV0(writerRuntimeRoot)
+  const headStore = new FileSystemChapterSpecHeadStoreV0(writerRuntimeRoot)
   const acceptedAuthorityBackend = new FileSystemContentCasBackendV0(
     writerRuntimeRoot,
     'chapter-spec-authorities',
   )
   const loadAcceptedAuthorityRecords = (): PipelineAcceptedChapterSpecAuthorityRecordV0[] => {
     const records: PipelineAcceptedChapterSpecAuthorityRecordV0[] = []
-    const heads = authorityJournal.records('chapter-spec-head-v0')
-      .map((entry) => entry.value as { bookId?: unknown; chapterId?: unknown; revisionNumber?: unknown; operationKey?: unknown })
-      .filter((head) => head.bookId === input.bookId)
-      .sort((left, right) => String(left.chapterId).localeCompare(String(right.chapterId)) || Number(left.revisionNumber) - Number(right.revisionNumber))
-    const expectedByChapter = new Map<string, number>()
-    for (const head of heads) {
-      if (typeof head.chapterId !== 'string' || !Number.isInteger(head.revisionNumber) || Number(head.revisionNumber) < 1 || typeof head.operationKey !== 'string') {
-        throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: persisted ChapterSpec head is malformed'), { code: 'CONTEXT_HASH_MISMATCH' })
-      }
-      const expected = (expectedByChapter.get(head.chapterId) ?? 0) + 1
-      if (head.revisionNumber !== expected) throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: persisted ChapterSpec head chain is not contiguous'), { code: 'CONTEXT_HASH_MISMATCH' })
-      expectedByChapter.set(head.chapterId, expected)
-      const result = acceptedAuthorityBackend.read(head.operationKey as Sha256) as { state: 'ABSENT' } | { state: 'PRESENT'; value: unknown }
+    for (const head of headStore.list(input.bookId)) {
+      const result = acceptedAuthorityBackend.read(head.operationKey) as { state: 'ABSENT' } | { state: 'PRESENT'; value: unknown }
       if (result.state !== 'PRESENT') throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: accepted ChapterSpec head record is missing'), { code: 'CONTEXT_HASH_MISMATCH' })
       const rawRecord = result.value !== null && typeof result.value === 'object'
         ? result.value as Partial<PipelineAcceptedChapterSpecAuthorityRecordV0>
@@ -489,6 +478,29 @@ function createChapterSpecRuntimeDependencies(input: {
       if (pending === undefined) {
         throw new Error('BookManager ChapterSpec commit token is missing or already consumed')
       }
+      const record = request.authorityRecord
+      const intendedHead = {
+        bookId: input.bookId,
+        chapterId: pending.chapterId,
+        revisionNumber: pending.revisionNumber,
+        operationKey: record.operationKey,
+        expectedHeadRevision: pending.expectedHeadRevision,
+        committedRevision: request.committedRevision,
+      }
+      const alreadyDurable = headStore.read(input.bookId, pending.chapterId, pending.revisionNumber)
+      if (alreadyDurable !== undefined) {
+        if (chapterSpecRuntimeHash(alreadyDurable) !== chapterSpecRuntimeHash(intendedHead)) {
+          throw Object.assign(new Error('STALE_CONTEXT: accepted ChapterSpec head CAS conflicted'), { code: 'STALE_CONTEXT' })
+        }
+        issued.set(pending.chapterId, {
+          artifactId: pending.artifactId,
+          authority: pending.authority,
+          revisionNumber: pending.revisionNumber,
+          contentHash: request.committedRevision.contentHash,
+        })
+        prepared.delete(request.commitToken)
+        return
+      }
       hydrateIssued()
       const current = issued.get(pending.chapterId)
       const currentRevision = current === undefined
@@ -519,7 +531,6 @@ function createChapterSpecRuntimeDependencies(input: {
       ) {
         throw new Error(`BookManager ChapterSpec commit conflict for ${pending.chapterId}`)
       }
-      const record = request.authorityRecord
       const outcome = acceptedAuthorityBackend.compareAndSetAbsent(record.operationKey, record) as {
         status: string
         current: unknown
@@ -528,18 +539,14 @@ function createChapterSpecRuntimeDependencies(input: {
         (outcome.status !== 'APPLIED' && outcome.status !== 'IDEMPOTENT')
         || chapterSpecRuntimeHash(outcome.current) !== chapterSpecRuntimeHash(record)
       ) throw Object.assign(new Error('CONTRACT_EDGE_MISMATCH: accepted ChapterSpec authority CAS conflicted'), { code: 'CONTRACT_EDGE_MISMATCH' })
-      const headStatus = authorityJournal.appendUnique({
-        kind: 'chapter-spec-head-v0',
-        key: `${input.bookId}:${pending.chapterId}:r${pending.revisionNumber}`,
-        value: {
-          bookId: input.bookId,
-          chapterId: pending.chapterId,
-          revisionNumber: pending.revisionNumber,
-          operationKey: record.operationKey,
-          expectedHeadRevision: expected,
-          committedRevision: request.committedRevision,
-        } as unknown as JsonValue,
-      })
+      let headStatus: 'APPLIED' | 'IDEMPOTENT' | 'CONFLICT'
+      try {
+        headStatus = headStore.compareAndSetAbsent(intendedHead)
+      } catch (cause) {
+        const reconciled = headStore.read(input.bookId, pending.chapterId, pending.revisionNumber)
+        if (chapterSpecRuntimeHash(reconciled) !== chapterSpecRuntimeHash(intendedHead)) throw cause
+        headStatus = 'IDEMPOTENT'
+      }
       if (headStatus === 'CONFLICT') throw Object.assign(new Error('STALE_CONTEXT: accepted ChapterSpec head CAS conflicted'), { code: 'STALE_CONTEXT' })
       issued.set(pending.chapterId, {
         artifactId: pending.artifactId,

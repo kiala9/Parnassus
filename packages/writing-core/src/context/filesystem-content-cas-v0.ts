@@ -2,21 +2,21 @@ import {
   closeSync,
   constants,
   fstatSync,
-  ftruncateSync,
   fsyncSync,
+  ftruncateSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
-  opendirSync,
   readSync,
   renameSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { Sha256 } from "@muses/writing-contracts";
+import type { RevisionRef, Sha256 } from "@muses/writing-contracts";
 import type { AgentBundleBlob, AgentBundleStoreBackendV0, ExecutionManifestCasRequest } from "./execution-context-v0.js";
 import type { ContentCasBackendV0, ExecutionManifestStoreBackendV0 } from "./content-cas-v0.js";
 import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
@@ -24,9 +24,11 @@ import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
 const HASH = /^sha256:([a-f0-9]{64})$/;
 const NAMESPACE = /^[a-z][a-z0-9-]{0,63}$/;
 const MAX_PERSISTED_JSON_BYTES = 8 * 1024 * 1024;
-const MAX_JOURNAL_BYTES = 64 * 1024 * 1024;
+const MAX_JOURNAL_BYTES = 512 * 1024 * 1024;
 const MAX_JOURNAL_FRAMES = 100_000;
-const MAX_DIRECTORY_ENTRIES = 100_000;
+const CHECKPOINT_SLOT_BYTES = 512;
+const CHECKPOINT_BYTES = CHECKPOINT_SLOT_BYTES * 2;
+const ZERO_HASH = "0".repeat(64);
 const PROCESS_OWNER_TOKEN = `${process.pid}:${Math.floor(Date.now() - process.uptime() * 1000)}:${randomUUID()}`;
 
 class FileSystemWriterContextStoreError extends Error {
@@ -40,10 +42,11 @@ class FileSystemWriterContextStoreError extends Error {
 
 function mappedFsError(message: string, cause: unknown): FileSystemWriterContextStoreError {
   const errno = (cause as NodeJS.ErrnoException | undefined)?.code;
-  const code = errno === "ENOSPC" || errno === "EDQUOT" || errno === "EFBIG"
-    ? "CONTEXT_WORK_LIMIT"
-    : "CONTEXT_HASH_MISMATCH";
-  return new FileSystemWriterContextStoreError(code, `${message}${errno === undefined ? "" : ` (${errno})`}`, { cause });
+  return new FileSystemWriterContextStoreError(
+    errno === "ENOSPC" || errno === "EDQUOT" || errno === "EFBIG" ? "CONTEXT_WORK_LIMIT" : "CONTEXT_HASH_MISMATCH",
+    `${message}${errno === undefined ? "" : ` (${errno})`}`,
+    { cause },
+  );
 }
 
 function fsCall<T>(message: string, action: () => T): T {
@@ -55,316 +58,464 @@ function fsCall<T>(message: string, action: () => T): T {
 
 function hashHex(hash: Sha256): string {
   const match = HASH.exec(hash);
-  if (match === null) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "invalid content hash key");
+  if (match === null) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "invalid SHA-256 identity");
   return match[1]!;
 }
 
-function openForBoundedRead(path: string): number | undefined {
+function sha256Hex(bytes: Buffer | string): string { return createHash("sha256").update(bytes).digest("hex"); }
+
+function exactKeys(value: object, expected: readonly string[], label: string): void {
+  const actual = Object.keys(value).sort();
+  const wanted = [...expected].sort();
+  if (actual.length !== wanted.length || actual.some((key, index) => key !== wanted[index])) {
+    throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", `${label} has unknown or missing fields`);
+  }
+}
+
+function writeAll(handle: number, bytes: Buffer, position: number, maxChunkBytes?: number): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const requested = Math.min(bytes.length - offset, maxChunkBytes ?? bytes.length);
+    const count = fsCall("persisted write failed", () => writeSync(handle, bytes, offset, requested, position + offset));
+    if (count <= 0 || count > requested) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "persisted write made invalid progress");
+    offset += count;
+  }
+}
+
+function fsyncParentPosix(path: string): void {
+  if (platform() === "win32") return;
+  let handle: number | undefined;
   try {
-    const before = lstatSync(path);
-    if (before.isSymbolicLink()) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path is a symbolic link: ${path}`);
-    return openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw mappedFsError(`persisted file cannot be opened safely: ${path}`, cause);
+    handle = fsCall(`parent directory open failed: ${path}`, () => openSync(path, "r"));
+    fsCall(`parent directory fsync failed: ${path}`, () => fsyncSync(handle!));
+  } finally {
+    if (handle !== undefined) fsCall(`parent directory close failed: ${path}`, () => closeSync(handle!));
   }
 }
 
 function openExistingRegular(path: string, flags: number | "r+"): number {
   let handle: number | undefined;
   try {
-    const before = fsCall(`persisted path cannot be inspected: ${path}`, () => lstatSync(path));
+    const before = fsCall(`persisted path inspect failed: ${path}`, () => lstatSync(path));
     if (before.isSymbolicLink() || !before.isFile()) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path is not a direct regular file: ${path}`);
     handle = fsCall(`persisted file open failed: ${path}`, () => openSync(path, flags));
     const opened = fsCall(`persisted file fstat failed: ${path}`, () => fstatSync(handle!));
-    const after = fsCall(`persisted path cannot be re-inspected: ${path}`, () => lstatSync(path));
-    if (after.isSymbolicLink() || !opened.isFile() || after.dev !== opened.dev || after.ino !== opened.ino) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path identity changed during safe open: ${path}`);
+    const after = fsCall(`persisted path re-inspect failed: ${path}`, () => lstatSync(path));
+    if (!opened.isFile() || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino) {
+      throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path identity changed during safe open: ${path}`);
+    }
     return handle;
   } catch (cause) {
-    if (handle !== undefined) try { closeSync(handle); } catch { /* preserve the verification failure */ }
+    if (handle !== undefined) try { closeSync(handle); } catch { /* preserve verification error */ }
     throw cause;
   }
 }
 
 function readBoundedFile(path: string, maxBytes = MAX_PERSISTED_JSON_BYTES): Buffer | undefined {
-  const handle = openForBoundedRead(path);
-  if (handle === undefined) return undefined;
+  let handle: number;
+  try { handle = openExistingRegular(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); }
+  catch (cause) {
+    if ((cause as Error & { cause?: NodeJS.ErrnoException }).cause?.code === "ENOENT" || (cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw cause;
+  }
   try {
-    const stat = fsCall(`persisted file cannot be inspected: ${path}`, () => fstatSync(handle));
-    const after = fsCall(`persisted path cannot be re-inspected: ${path}`, () => lstatSync(path));
-    if (!stat.isFile()) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path is not a regular file: ${path}`);
-    if (after.isSymbolicLink() || !after.isFile() || after.dev !== stat.dev || after.ino !== stat.ino) {
-      throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path identity changed during safe open: ${path}`);
-    }
-    if (stat.size > maxBytes) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", `persisted file exceeds ${maxBytes} bytes`);
-    const buffer = Buffer.alloc(stat.size + 1);
+    const size = fsCall(`persisted file fstat failed: ${path}`, () => fstatSync(handle)).size;
+    if (size > maxBytes) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", `persisted file exceeds ${maxBytes} bytes`);
+    const bytes = Buffer.alloc(size + 1);
     let offset = 0;
-    while (offset < buffer.length) {
-      const count = fsCall(`persisted file read failed: ${path}`, () => readSync(handle, buffer, offset, buffer.length - offset, offset));
+    while (offset < bytes.length) {
+      const count = fsCall(`persisted file read failed: ${path}`, () => readSync(handle, bytes, offset, bytes.length - offset, offset));
       if (count === 0) break;
       offset += count;
     }
-    if (offset !== stat.size) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted file changed during bounded read: ${path}`);
-    return buffer.subarray(0, offset);
-  } finally {
-    fsCall(`persisted file close failed: ${path}`, () => closeSync(handle));
-  }
+    if (offset !== size) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted file changed during bounded read: ${path}`);
+    return bytes.subarray(0, offset);
+  } finally { fsCall(`persisted file close failed: ${path}`, () => closeSync(handle)); }
 }
 
 function readJsonIfPresent(path: string): unknown | undefined {
   const bytes = readBoundedFile(path);
   if (bytes === undefined) return undefined;
-  try { return JSON.parse(bytes.toString("utf8")) as unknown; } catch (cause) {
+  try {
+    const parsed = JSON.parse(bytes.toString("utf8")) as unknown;
+    if (canonicalJsonStringify(parsed as JsonValue) !== bytes.toString("utf8")) throw new Error("non-canonical JSON");
+    return parsed;
+  } catch (cause) {
     throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted JSON cannot be verified: ${path}`, { cause });
   }
 }
 
-function writeAndFsyncNew(path: string, bytes: string): void {
+function writeAndFsyncNew(path: string, bytes: Buffer, maxWriteChunkBytes?: number): void {
   let handle: number | undefined;
   try {
     handle = fsCall(`persisted file create failed: ${path}`, () => openSync(path, "wx", 0o600));
-    fsCall(`persisted file write failed: ${path}`, () => { writeSync(handle!, bytes, undefined, "utf8"); });
+    writeAll(handle, bytes, 0, maxWriteChunkBytes);
     fsCall(`persisted file fsync failed: ${path}`, () => fsyncSync(handle!));
-  } finally {
-    if (handle !== undefined) fsCall(`persisted file close failed: ${path}`, () => closeSync(handle!));
-  }
+  } finally { if (handle !== undefined) fsCall(`persisted file close failed: ${path}`, () => closeSync(handle!)); }
 }
 
-function publishImmutable(path: string, value: unknown): "APPLIED" | "EXISTS" {
-  fsCall(`persisted directory create failed: ${dirname(path)}`, () => mkdirSync(dirname(path), { recursive: true }));
+function publishImmutable(path: string, value: JsonValue, maxWriteChunkBytes?: number): "APPLIED" | "EXISTS" {
+  const directory = dirname(path);
+  fsCall(`persisted directory create failed: ${directory}`, () => mkdirSync(directory, { recursive: true }));
   const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeAndFsyncNew(temp, canonicalJsonStringify(value as JsonValue));
+  writeAndFsyncNew(temp, Buffer.from(canonicalJsonStringify(value), "utf8"), maxWriteChunkBytes);
   try {
     try { linkSync(temp, path); } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code === "EEXIST") return "EXISTS";
       throw mappedFsError(`immutable publication failed: ${path}`, cause);
     }
+    const target = openExistingRegular(path, "r+");
+    try { fsCall(`published file fsync failed: ${path}`, () => fsyncSync(target)); }
+    finally { fsCall(`published file close failed: ${path}`, () => closeSync(target)); }
+    fsyncParentPosix(directory);
     return "APPLIED";
   } finally {
     try { unlinkSync(temp); } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError(`temporary publication cleanup failed: ${temp}`, cause);
     }
+    fsyncParentPosix(directory);
   }
 }
 
-function replaceCacheAtomically(path: string, value: unknown): void {
-  fsCall(`cache directory create failed: ${dirname(path)}`, () => mkdirSync(dirname(path), { recursive: true }));
+function replaceCache(path: string, value: JsonValue, maxWriteChunkBytes?: number): void {
+  const directory = dirname(path);
+  fsCall(`cache directory create failed: ${directory}`, () => mkdirSync(directory, { recursive: true }));
   const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeAndFsyncNew(temp, canonicalJsonStringify(value as JsonValue));
-  try { fsCall(`cache replace failed: ${path}`, () => renameSync(temp, path)); }
-  finally {
-    try { unlinkSync(temp); } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError(`temporary cache cleanup failed: ${temp}`, cause);
-    }
+  writeAndFsyncNew(temp, Buffer.from(canonicalJsonStringify(value), "utf8"), maxWriteChunkBytes);
+  try {
+    fsCall(`cache replace failed: ${path}`, () => renameSync(temp, path));
+    const target = openExistingRegular(path, "r+");
+    try { fsCall(`cache target fsync failed: ${path}`, () => fsyncSync(target)); }
+    finally { fsCall(`cache target close failed: ${path}`, () => closeSync(target)); }
+    fsyncParentPosix(directory);
   }
+  finally {
+    try { unlinkSync(temp); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError(`cache cleanup failed: ${temp}`, cause); }
+  }
+}
+
+function verifyOrRepairCache(path: string, value: JsonValue, maxWriteChunkBytes?: number): void {
+  let cache: unknown | undefined;
+  try { cache = readJsonIfPresent(path); }
+  catch (cause) {
+    let stat;
+    try { stat = lstatSync(path); } catch (statCause) {
+      if ((statCause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    }
+    if (stat !== undefined && (!stat.isFile() || stat.isSymbolicLink())) throw cause;
+    replaceCache(path, value, maxWriteChunkBytes);
+    return;
+  }
+  if (cache === undefined) {
+    publishImmutable(path, value, maxWriteChunkBytes);
+    const reread = readJsonIfPresent(path);
+    if (reread === undefined || canonicalJsonStringify(reread as JsonValue) !== canonicalJsonStringify(value)) replaceCache(path, value, maxWriteChunkBytes);
+  } else if (canonicalJsonStringify(cache as JsonValue) !== canonicalJsonStringify(value)) replaceCache(path, value, maxWriteChunkBytes);
 }
 
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
-
-function processIsAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code !== "ESRCH"; }
-}
-
 type LockOwner = { readonly pid: number; readonly token: string };
-
 function parseLockOwner(value: unknown): LockOwner {
+  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner is null");
+  exactKeys(value, ["pid", "token"], "journal lock owner");
   const owner = value as Partial<LockOwner>;
-  if (!Number.isInteger(owner.pid) || Number(owner.pid) <= 0 || typeof owner.token !== "string" || owner.token.length < 8) {
-    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "transition lock owner is invalid");
-  }
+  if (!Number.isInteger(owner.pid) || Number(owner.pid) <= 0 || typeof owner.token !== "string" || owner.token.length < 8) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner is invalid");
   return { pid: owner.pid!, token: owner.token };
 }
-
-function moveOwnedLock(path: string, expectedToken: string): boolean {
+function processIsAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code !== "ESRCH"; } }
+function moveOwnedLock(path: string, token: string): boolean {
   const quarantine = `${path}.${process.pid}.${randomUUID()}.released`;
-  try { renameSync(path, quarantine); } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw mappedFsError(`transition lock claim failed: ${path}`, cause);
-  }
+  try { renameSync(path, quarantine); } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false; throw mappedFsError("journal lock claim failed", cause); }
   const moved = parseLockOwner(readJsonIfPresent(quarantine));
-  if (moved.token !== expectedToken) {
-    try { linkSync(quarantine, path); } catch { /* a current owner already occupies the lock path */ }
-    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "transition lock owner changed during atomic claim");
-  }
-  fsCall(`transition lock cleanup failed: ${quarantine}`, () => unlinkSync(quarantine));
+  if (moved.token !== token) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner changed during claim");
+  fsCall("journal lock cleanup failed", () => unlinkSync(quarantine));
   return true;
 }
-
-function acquireTransitionLock(path: string): () => void {
-  fsCall(`transition lock directory create failed: ${dirname(path)}`, () => mkdirSync(dirname(path), { recursive: true }));
-  const owner = Object.freeze({ pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}` });
+function acquireLock(path: string): () => void {
+  fsCall("journal lock directory create failed", () => mkdirSync(dirname(path), { recursive: true }));
+  const owner = { pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}` };
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const published = publishImmutable(path, owner);
-    if (published === "APPLIED") {
-      return () => {
-        const current = readJsonIfPresent(path);
-        if (current === undefined || parseLockOwner(current).token !== owner.token || !moveOwnedLock(path, owner.token)) {
-          throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "transition lock release lost ownership");
-        }
-      };
-    }
+    if (publishImmutable(path, owner) === "APPLIED") return () => {
+      const current = readJsonIfPresent(path);
+      if (current === undefined || parseLockOwner(current).token !== owner.token || !moveOwnedLock(path, owner.token)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock release lost ownership");
+    };
     const current = readJsonIfPresent(path);
     if (current === undefined) continue;
     const held = parseLockOwner(current);
-    if (!processIsAlive(held.pid)) {
-      moveOwnedLock(path, held.token);
-      continue;
-    }
+    if (!processIsAlive(held.pid)) { moveOwnedLock(path, held.token); continue; }
     Atomics.wait(LOCK_WAIT, 0, 0, 5);
   }
-  throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "transition lock wait exceeded its bounded limit");
+  throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
 }
 
-export interface WriterContextJournalRecordV0 {
-  readonly kind: string;
-  readonly key: string;
-  readonly value: JsonValue;
+type ContentRecord = { readonly kind: "content-cas-v0"; readonly namespace: string; readonly key: Sha256; readonly value: JsonValue };
+type ManifestRecord = { readonly kind: "manifest-transition-v0"; readonly key: Sha256; readonly value: JsonValue };
+export interface ChapterSpecHeadRecordV0 {
+  readonly bookId: string; readonly chapterId: string; readonly revisionNumber: number; readonly operationKey: Sha256;
+  readonly expectedHeadRevision: RevisionRef | null; readonly committedRevision: RevisionRef;
+}
+type HeadRecord = { readonly kind: "chapter-spec-head-v0"; readonly key: string; readonly value: ChapterSpecHeadRecordV0 };
+type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord;
+type FrameEnvelope = { readonly sequence: number; readonly prevFrameHash: string; readonly record: AuthorityRecord };
+type CheckpointBase = { readonly sequence: number; readonly committedOffset: number; readonly frameHash: string; readonly prevFrameHash: string };
+type Checkpoint = CheckpointBase & { readonly checksum: string };
+
+function validateRevision(value: unknown, nullable: boolean): RevisionRef | null {
+  if (value === null && nullable) return null;
+  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "revision ref is null or invalid");
+  exactKeys(value, ["authority", "artifactId", "revision", "contentHash"], "revision ref");
+  const ref = value as Partial<RevisionRef>;
+  if (typeof ref.authority !== "string" || typeof ref.artifactId !== "string" || typeof ref.revision !== "string" || typeof ref.contentHash !== "string") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "revision ref fields are invalid");
+  hashHex(ref.contentHash as Sha256);
+  return ref as RevisionRef;
 }
 
-/**
- * One pre-created append-only regular-file journal. Each successful append is
- * protected by a cross-process owner-token lock and fsynced before returning.
- * The initial creation of the journal's directory entry cannot be proven durable
- * through node:fs on Windows; all later transactional commits use the already
- * existing regular-file handle and therefore reach FlushFileBuffers.
- */
-export class FileSystemWriterContextJournalV0 {
-  readonly #path: string;
-  readonly #lockPath: string;
-
-  constructor(rootDir: string) {
-    const directory = resolve(rootDir);
-    fsCall(`journal directory create failed: ${directory}`, () => mkdirSync(directory, { recursive: true }));
-    this.#path = join(directory, "writer-context.authority.journal");
-    this.#lockPath = join(directory, "writer-context.authority.lock");
-    let handle: number | undefined;
-    try {
-      try { handle = openSync(this.#path, "wx+", 0o600); }
-      catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError(`journal create failed: ${this.#path}`, cause);
-        handle = openExistingRegular(this.#path, "r+");
-      }
-      fsCall(`journal initial fsync failed: ${this.#path}`, () => fsyncSync(handle!));
-    } finally {
-      if (handle !== undefined) fsCall(`journal close failed: ${this.#path}`, () => closeSync(handle!));
-    }
+function validateAuthorityRecord(value: unknown): AuthorityRecord {
+  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "journal record is null");
+  const kind = (value as { kind?: unknown }).kind;
+  if (kind === "content-cas-v0") {
+    exactKeys(value, ["kind", "namespace", "key", "value"], "content journal record");
+    const record = value as ContentRecord;
+    if (!NAMESPACE.test(record.namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "content journal namespace is invalid");
+    hashHex(record.key);
+    if (record.value === null) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "content journal value is null");
+    return record;
   }
+  if (kind === "manifest-transition-v0") {
+    exactKeys(value, ["kind", "key", "value"], "manifest journal record");
+    const record = value as ManifestRecord;
+    hashHex(record.key);
+    if (record.value === null || typeof record.value !== "object") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "manifest journal value is null");
+    const state = (record.value as { state?: unknown }).state;
+    if (state === "PENDING") exactKeys(record.value, ["state", "executionContextId"], "PENDING manifest");
+    else if (state === "READY") {
+      exactKeys(record.value, ["state", "executionContextId", "writerAgentContextId", "writerInvocationIssuanceHash", "machineTokenAuthorityHash", "bundleHash", "validationPlanHash"], "READY manifest");
+      for (const field of ["writerAgentContextId", "writerInvocationIssuanceHash", "machineTokenAuthorityHash", "bundleHash", "validationPlanHash"] as const) hashHex((record.value as Record<typeof field, Sha256>)[field]);
+    } else throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "manifest journal state is invalid");
+    if ((record.value as { executionContextId?: unknown }).executionContextId !== record.key) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "manifest journal identity is stale");
+    return record;
+  }
+  if (kind === "chapter-spec-head-v0") {
+    exactKeys(value, ["kind", "key", "value"], "ChapterSpec head journal record");
+    const record = value as HeadRecord;
+    if (record.value === null || typeof record.value !== "object") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec head is null");
+    exactKeys(record.value, ["bookId", "chapterId", "revisionNumber", "operationKey", "expectedHeadRevision", "committedRevision"], "ChapterSpec head");
+    if (typeof record.value.bookId !== "string" || typeof record.value.chapterId !== "string" || !Number.isInteger(record.value.revisionNumber) || record.value.revisionNumber < 1) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec head identity is invalid");
+    hashHex(record.value.operationKey);
+    validateRevision(record.value.expectedHeadRevision, true);
+    validateRevision(record.value.committedRevision, false);
+    if (record.key !== `${record.value.bookId}:${record.value.chapterId}:r${record.value.revisionNumber}`) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec head key is stale");
+    return record;
+  }
+  throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "unknown journal record kind");
+}
 
-  #readFromHandle(handle: number): { readonly records: WriterContextJournalRecordV0[]; readonly committedBytes: number; readonly fileBytes: number } {
-    const stat = fsCall("journal fstat failed", () => fstatSync(handle));
-    if (!stat.isFile()) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal is not a regular file");
-    if (stat.size > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal byte limit exceeded");
-    const bytes = Buffer.alloc(stat.size);
+export interface FileSystemWriterContextFaultHooksV0 {
+  readonly afterFrameWriteBeforeFsync?: () => void;
+  readonly afterCheckpointFsync?: () => void;
+  readonly maxWriteChunkBytes?: number;
+}
+
+class WriterContextAuthorityJournal {
+  readonly #journalPath: string;
+  readonly #checkpointPath: string;
+  readonly #lockPath: string;
+  constructor(rootDir: string, private readonly hooks?: FileSystemWriterContextFaultHooksV0) {
+    const directory = resolve(rootDir);
+    fsCall("journal directory create failed", () => mkdirSync(directory, { recursive: true }));
+    this.#journalPath = join(directory, "writer-context.authority.journal");
+    this.#checkpointPath = join(directory, "writer-context.authority.checkpoint");
+    this.#lockPath = join(directory, "writer-context.authority.lock");
+    this.#provision(directory);
+  }
+  #provision(directory: string): void {
+    let createdJournal = false;
+    let journalSize = 0;
+    let journal: number | undefined;
+    try {
+      try { journal = openSync(this.#journalPath, "wx+", 0o600); createdJournal = true; }
+      catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal create failed", cause); journal = openExistingRegular(this.#journalPath, "r+"); }
+      fsCall("journal provision fsync failed", () => fsyncSync(journal!));
+      journalSize = fsCall("journal provision fstat failed", () => fstatSync(journal!)).size;
+    } finally { if (journal !== undefined) fsCall("journal provision close failed", () => closeSync(journal!)); }
+    let createdCheckpoint = false;
+    let checkpoint: number | undefined;
+    try {
+      try {
+        checkpoint = openSync(this.#checkpointPath, "wx+", 0o600);
+        createdCheckpoint = true;
+        if (journalSize !== 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint disappeared after journal authority was committed");
+        fsCall("checkpoint size provision failed", () => ftruncateSync(checkpoint!, CHECKPOINT_BYTES));
+        writeAll(checkpoint, this.#encodeCheckpoint({ sequence: 0, committedOffset: 0, frameHash: ZERO_HASH, prevFrameHash: ZERO_HASH }), 0, this.hooks?.maxWriteChunkBytes);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("checkpoint create failed", cause);
+        checkpoint = openExistingRegular(this.#checkpointPath, "r+");
+      }
+      fsCall("checkpoint provision fsync failed", () => fsyncSync(checkpoint!));
+      if (fsCall("checkpoint provision fstat failed", () => fstatSync(checkpoint!)).size !== CHECKPOINT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint fixed size is invalid");
+    } finally { if (checkpoint !== undefined) fsCall("checkpoint provision close failed", () => closeSync(checkpoint!)); }
+    if (createdJournal || createdCheckpoint) fsyncParentPosix(directory);
+  }
+  #encodeCheckpoint(base: CheckpointBase): Buffer {
+    const checkpoint: Checkpoint = { ...base, checksum: sha256Hex(canonicalJsonStringify(base as unknown as JsonValue)) };
+    const bytes = Buffer.from(canonicalJsonStringify(checkpoint as unknown as JsonValue), "utf8");
+    if (bytes.length > CHECKPOINT_SLOT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "checkpoint slot overflow");
+    return Buffer.concat([bytes, Buffer.alloc(CHECKPOINT_SLOT_BYTES - bytes.length, 0x20)]);
+  }
+  #decodeCheckpoint(bytes: Buffer): Checkpoint | undefined {
+    const text = bytes.toString("utf8").trim();
+    if (text.length === 0) return undefined;
+    try {
+      const value = JSON.parse(text) as unknown;
+      if (value === null || typeof value !== "object") return undefined;
+      exactKeys(value, ["sequence", "committedOffset", "frameHash", "prevFrameHash", "checksum"], "checkpoint");
+      const cp = value as Checkpoint;
+      if (canonicalJsonStringify(cp as unknown as JsonValue) !== text) return undefined;
+      if (!Number.isInteger(cp.sequence) || cp.sequence < 0 || !Number.isInteger(cp.committedOffset) || cp.committedOffset < 0 || !/^[a-f0-9]{64}$/.test(cp.frameHash) || !/^[a-f0-9]{64}$/.test(cp.prevFrameHash) || !/^[a-f0-9]{64}$/.test(cp.checksum)) return undefined;
+      const base: CheckpointBase = { sequence: cp.sequence, committedOffset: cp.committedOffset, frameHash: cp.frameHash, prevFrameHash: cp.prevFrameHash };
+      return cp.checksum === sha256Hex(canonicalJsonStringify(base as unknown as JsonValue)) ? cp : undefined;
+    } catch { return undefined; }
+  }
+  #readCheckpoint(handle: number): Checkpoint {
+    if (fsCall("checkpoint fstat failed", () => fstatSync(handle)).size !== CHECKPOINT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint was truncated or extended");
+    const bytes = Buffer.alloc(CHECKPOINT_BYTES);
     let offset = 0;
-    while (offset < bytes.length) {
-      const count = fsCall("journal read failed", () => readSync(handle, bytes, offset, bytes.length - offset, offset));
-      if (count === 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal truncated during read");
-      offset += count;
-    }
-    const out: WriterContextJournalRecordV0[] = [];
+    while (offset < bytes.length) { const count = fsCall("checkpoint read failed", () => readSync(handle, bytes, offset, bytes.length - offset, offset)); if (count <= 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint read made no progress"); offset += count; }
+    const valid = [this.#decodeCheckpoint(bytes.subarray(0, CHECKPOINT_SLOT_BYTES)), this.#decodeCheckpoint(bytes.subarray(CHECKPOINT_SLOT_BYTES))].filter((value): value is Checkpoint => value !== undefined);
+    if (valid.length === 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "no valid checkpoint slot");
+    return valid.sort((a, b) => b.sequence - a.sequence)[0]!;
+  }
+  #parseCommitted(journal: number, checkpoint: Checkpoint): { records: AuthorityRecord[]; hashes: string[] } {
+    const size = fsCall("journal fstat failed", () => fstatSync(journal)).size;
+    if (size > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal byte limit exceeded");
+    if (checkpoint.committedOffset > size) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint points beyond journal suffix");
+    const bytes = Buffer.alloc(checkpoint.committedOffset);
+    let offset = 0;
+    while (offset < bytes.length) { const count = fsCall("journal read failed", () => readSync(journal, bytes, offset, bytes.length - offset, offset)); if (count <= 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal read made no progress"); offset += count; }
+    const records: AuthorityRecord[] = [];
+    const hashes: string[] = [];
     let cursor = 0;
+    let previous = ZERO_HASH;
     while (cursor < bytes.length) {
-      if (bytes.length - cursor < 74) break; // crash-truncated final frame header
+      if (bytes.length - cursor < 74) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed journal header was truncated");
       const lengthHex = bytes.toString("ascii", cursor, cursor + 8);
       const digest = bytes.toString("ascii", cursor + 9, cursor + 73);
-      if (!/^[a-f0-9]{8}$/.test(lengthHex) || bytes[cursor + 8] !== 0x20 || !/^[a-f0-9]{64}$/.test(digest) || bytes[cursor + 73] !== 0x20) {
-        throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal frame header is corrupt");
-      }
+      if (!/^[a-f0-9]{8}$/.test(lengthHex) || bytes[cursor + 8] !== 0x20 || !/^[a-f0-9]{64}$/.test(digest) || bytes[cursor + 73] !== 0x20) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed journal header is corrupt");
       const length = Number.parseInt(lengthHex, 16);
       const end = cursor + 74 + length;
-      if (length > MAX_PERSISTED_JSON_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal frame exceeds byte limit");
-      if (end >= bytes.length) break; // incomplete final payload/newline is an uncommitted crash tail
-      if (bytes[end] !== 0x0a) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal frame terminator is corrupt");
+      if (length > MAX_PERSISTED_JSON_BYTES || end >= bytes.length || bytes[end] !== 0x0a) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed journal frame is truncated");
       const payload = bytes.subarray(cursor + 74, end);
-      if (createHash("sha256").update(payload).digest("hex") !== digest) {
-        throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal frame payload hash is corrupt");
-      }
-      try { out.push(JSON.parse(payload.toString("utf8")) as WriterContextJournalRecordV0); }
-      catch (cause) { throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal frame JSON is corrupt", { cause }); }
-      if (out.length > MAX_JOURNAL_FRAMES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal frame count limit exceeded");
-      cursor = end + 1;
-    }
-    return { records: out, committedBytes: cursor, fileBytes: bytes.length };
-  }
-
-  records(kind?: string): readonly WriterContextJournalRecordV0[] {
-    const handle = openExistingRegular(this.#path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    try { return this.#readFromHandle(handle).records.filter((record) => kind === undefined || record.kind === kind); }
-    finally { fsCall(`journal close failed: ${this.#path}`, () => closeSync(handle)); }
-  }
-
-  appendUnique(record: WriterContextJournalRecordV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
-    const release = acquireTransitionLock(this.#lockPath);
-    try {
-      const handle = openExistingRegular(this.#path, "r+");
+      if (sha256Hex(payload) !== digest) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed journal payload hash is corrupt");
+      let envelope: FrameEnvelope;
       try {
-        const parsed = this.#readFromHandle(handle);
-        const records = parsed.records;
-        const previous = records.find((candidate) => candidate.kind === record.kind && candidate.key === record.key);
-        if (previous !== undefined) {
-          return canonicalJsonStringify(previous.value) === canonicalJsonStringify(record.value) ? "IDEMPOTENT" : "CONFLICT";
-        }
-        if (parsed.committedBytes !== parsed.fileBytes) {
-          fsCall("journal crash-tail truncate failed", () => ftruncateSync(handle, parsed.committedBytes));
-          fsCall("journal crash-tail truncate fsync failed", () => fsyncSync(handle));
-        }
-        const payload = Buffer.from(canonicalJsonStringify(record as unknown as JsonValue), "utf8");
-        const frame = Buffer.concat([
-          Buffer.from(`${payload.length.toString(16).padStart(8, "0")} ${createHash("sha256").update(payload).digest("hex")} `, "ascii"),
-          payload,
-          Buffer.from("\n", "ascii"),
-        ]);
-        if (fsCall("journal append fstat failed", () => fstatSync(handle)).size + frame.length > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal byte limit exceeded");
-        fsCall("journal append failed", () => { writeSync(handle, frame, 0, frame.length, parsed.committedBytes); });
-        fsCall("journal append fsync failed", () => fsyncSync(handle));
-        return "APPLIED";
-      } finally { fsCall(`journal close failed: ${this.#path}`, () => closeSync(handle)); }
-    } finally { release(); }
+        const text = payload.toString("utf8");
+        const parsed = JSON.parse(text) as unknown;
+        if (canonicalJsonStringify(parsed as JsonValue) !== text || parsed === null || typeof parsed !== "object") throw new Error("noncanonical envelope");
+        exactKeys(parsed, ["sequence", "prevFrameHash", "record"], "journal envelope");
+        envelope = parsed as FrameEnvelope;
+      } catch (cause) { throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal envelope cannot be verified", { cause }); }
+      if (envelope.sequence !== records.length + 1 || envelope.prevFrameHash !== previous) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal hash chain is non-contiguous");
+      records.push(validateAuthorityRecord(envelope.record));
+      hashes.push(digest);
+      previous = digest;
+      cursor = end + 1;
+      if (records.length > MAX_JOURNAL_FRAMES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal frame count limit exceeded");
+    }
+    const checkpointPrevious = hashes.length < 2 ? ZERO_HASH : hashes.at(-2)!;
+    if (cursor !== checkpoint.committedOffset || records.length !== checkpoint.sequence || previous !== checkpoint.frameHash || checkpointPrevious !== checkpoint.prevFrameHash) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint does not commit the exact journal chain");
+    return { records, hashes };
+  }
+  #withLockedHandles<T>(action: (journal: number, checkpoint: number) => T): T {
+    const release = acquireLock(this.#lockPath);
+    let journal: number | undefined;
+    let checkpoint: number | undefined;
+    let result: T | undefined;
+    let failure: unknown;
+    try {
+      journal = openExistingRegular(this.#journalPath, "r+");
+      checkpoint = openExistingRegular(this.#checkpointPath, "r+");
+      result = action(journal, checkpoint);
+    } catch (cause) { failure = cause; }
+    for (const cleanup of [
+      () => { if (checkpoint !== undefined) fsCall("checkpoint close failed", () => closeSync(checkpoint!)); },
+      () => { if (journal !== undefined) fsCall("journal close failed", () => closeSync(journal!)); },
+      release,
+    ]) {
+      try { cleanup(); } catch (cause) { failure ??= cause; }
+    }
+    if (failure !== undefined) throw failure;
+    return result!;
+  }
+  records(): readonly AuthorityRecord[] {
+    return this.#withLockedHandles((journal, checkpointHandle) => this.#parseCommitted(journal, this.#readCheckpoint(checkpointHandle)).records);
+  }
+  appendUnique(record: AuthorityRecord, identity: (candidate: AuthorityRecord) => boolean): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    return this.#withLockedHandles((journal, checkpointHandle) => {
+      const checkpoint = this.#readCheckpoint(checkpointHandle);
+      const parsed = this.#parseCommitted(journal, checkpoint);
+      const matches = parsed.records.filter(identity);
+      if (matches.length > 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal contains duplicate authority identities");
+      if (matches.length === 1) return canonicalJsonStringify(matches[0] as unknown as JsonValue) === canonicalJsonStringify(record as unknown as JsonValue) ? "IDEMPOTENT" : "CONFLICT";
+      if (checkpoint.sequence >= MAX_JOURNAL_FRAMES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "prospective journal frame count exceeds limit");
+      const envelope: FrameEnvelope = { sequence: checkpoint.sequence + 1, prevFrameHash: checkpoint.frameHash, record };
+      const payload = Buffer.from(canonicalJsonStringify(envelope as unknown as JsonValue), "utf8");
+      if (payload.length > MAX_PERSISTED_JSON_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal frame exceeds byte limit");
+      const digest = sha256Hex(payload);
+      const frame = Buffer.concat([Buffer.from(`${payload.length.toString(16).padStart(8, "0")} ${digest} `, "ascii"), payload, Buffer.from("\n")]);
+      if (checkpoint.committedOffset + frame.length > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "prospective journal bytes exceed limit");
+      const actualSize = fsCall("journal append fstat failed", () => fstatSync(journal)).size;
+      if (actualSize !== checkpoint.committedOffset) { fsCall("uncommitted journal suffix truncate failed", () => ftruncateSync(journal, checkpoint.committedOffset)); fsCall("journal suffix truncate fsync failed", () => fsyncSync(journal)); }
+      writeAll(journal, frame, checkpoint.committedOffset, this.hooks?.maxWriteChunkBytes);
+      this.hooks?.afterFrameWriteBeforeFsync?.();
+      fsCall("journal append fsync failed", () => fsyncSync(journal));
+      const nextBase: CheckpointBase = { sequence: envelope.sequence, committedOffset: checkpoint.committedOffset + frame.length, frameHash: digest, prevFrameHash: checkpoint.frameHash };
+      const slot = envelope.sequence % 2;
+      writeAll(checkpointHandle, this.#encodeCheckpoint(nextBase), slot * CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
+      fsCall("checkpoint commit fsync failed", () => fsyncSync(checkpointHandle));
+      this.hooks?.afterCheckpointFsync?.();
+      const verifiedCheckpoint = this.#readCheckpoint(checkpointHandle);
+      const verified = this.#parseCommitted(journal, verifiedCheckpoint);
+      if (verifiedCheckpoint.sequence !== envelope.sequence || canonicalJsonStringify(verified.records.at(-1) as unknown as JsonValue) !== canonicalJsonStringify(record as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal append reread verification failed");
+      return "APPLIED";
+    });
   }
 }
 
-/** Durable immutable JSON backend. Strict hash/schema verification stays in ContentCasStoreBoundaryV0. */
+export interface FileSystemContentCasOptionsV0 { readonly maxDirectoryEntries?: number; readonly faultHooks?: FileSystemWriterContextFaultHooksV0 }
 export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
-  readonly #directory: string;
-  readonly #maxDirectoryEntries: number;
-
-  constructor(rootDir: string, namespace: string, options?: { readonly maxDirectoryEntries?: number }) {
+  readonly #directory: string; readonly #journal: WriterContextAuthorityJournal;
+  constructor(rootDir: string, private readonly namespace: string, private readonly options?: FileSystemContentCasOptionsV0) {
     if (rootDir.trim().length === 0 || !NAMESPACE.test(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "invalid content CAS root/namespace");
+    if (options?.maxDirectoryEntries !== undefined && (!Number.isInteger(options.maxDirectoryEntries) || options.maxDirectoryEntries < 1 || options.maxDirectoryEntries > MAX_JOURNAL_FRAMES)) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "invalid content CAS scan cap");
     this.#directory = resolve(rootDir, namespace);
-    this.#maxDirectoryEntries = options?.maxDirectoryEntries ?? MAX_DIRECTORY_ENTRIES;
-    if (!Number.isInteger(this.#maxDirectoryEntries) || this.#maxDirectoryEntries < 1 || this.#maxDirectoryEntries > MAX_DIRECTORY_ENTRIES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "invalid content CAS directory scan cap");
-    fsCall(`content CAS directory create failed: ${this.#directory}`, () => mkdirSync(this.#directory, { recursive: true }));
+    fsCall("content cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
+    this.#journal = new WriterContextAuthorityJournal(rootDir, options?.faultHooks);
   }
-
+  #records(): ContentRecord[] { return this.#journal.records().filter((record): record is ContentRecord => record.kind === "content-cas-v0" && record.namespace === this.namespace); }
   #path(key: Sha256): string { return join(this.#directory, `${hashHex(key)}.json`); }
-
   read(key: Sha256): unknown {
-    const value = readJsonIfPresent(this.#path(key));
-    return value === undefined ? { state: "ABSENT" } : { state: "PRESENT", value };
+    const records = this.#records().filter((record) => record.key === key);
+    if (records.length === 0) return { state: "ABSENT" };
+    if (records.length !== 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "content journal contains duplicate hash identity");
+    const value = records[0]!.value;
+    verifyOrRepairCache(this.#path(key), value, this.options?.faultHooks?.maxWriteChunkBytes);
+    return { state: "PRESENT", value };
   }
-
   compareAndSetAbsent(key: Sha256, value: unknown): unknown {
-    const path = this.#path(key);
-    const published = publishImmutable(path, value);
-    const current = readJsonIfPresent(path);
-    if (current === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "immutable publication disappeared before verification");
-    return { status: published === "APPLIED" ? "APPLIED" : "IDEMPOTENT", current };
+    hashHex(key);
+    const parsed = JSON.parse(canonicalJsonStringify(value as JsonValue)) as JsonValue;
+    const record: ContentRecord = { kind: "content-cas-v0", namespace: this.namespace, key, value: parsed };
+    const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "content-cas-v0" && candidate.namespace === this.namespace && candidate.key === key);
+    if (status === "CONFLICT") return { status, current: (this.read(key) as { value: unknown }).value };
+    const reread = this.read(key) as { state: string; value?: unknown };
+    if (reread.state !== "PRESENT" || canonicalJsonStringify(reread.value as JsonValue) !== canonicalJsonStringify(parsed)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "content CAS journal reread failed");
+    return { status, current: reread.value };
   }
-
   listKeys(cursor: string | undefined, limit: number): unknown {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1_000) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "content CAS page limit must be 1..1000");
-    const directory = fsCall(`content CAS directory open failed: ${this.#directory}`, () => opendirSync(this.#directory));
-    const keys: string[] = [];
-    let scanned = 0;
-    try {
-      for (;;) {
-        const entry = fsCall(`content CAS directory read failed: ${this.#directory}`, () => directory.readSync());
-        if (entry === null) break;
-        scanned += 1;
-        if (scanned > this.#maxDirectoryEntries) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", `content CAS directory exceeds ${this.#maxDirectoryEntries} entries`);
-        if (entry.isFile() && /^[a-f0-9]{64}\.json$/.test(entry.name)) keys.push(`sha256:${entry.name.slice(0, 64)}`);
-      }
-    } finally { fsCall(`content CAS directory close failed: ${this.#directory}`, () => directory.closeSync()); }
+    const cap = this.options?.maxDirectoryEntries ?? MAX_JOURNAL_FRAMES;
+    const keys = this.#records().map((record) => record.key);
+    if (keys.length > cap) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", `content CAS enumeration exceeds ${cap}`);
     return keys.sort().filter((key) => cursor === undefined || key > cursor).slice(0, limit);
   }
 }
@@ -372,60 +523,78 @@ export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
 export class FileSystemAgentBundleStoreBackendV0 implements AgentBundleStoreBackendV0 {
   readonly #backend: FileSystemContentCasBackendV0;
   constructor(rootDir: string) { this.#backend = new FileSystemContentCasBackendV0(rootDir, "bundles"); }
-  read(bundleHash: Sha256): unknown {
-    const result = this.#backend.read(bundleHash) as { state: string; value?: unknown };
-    return result.state === "PRESENT" ? { state: "PRESENT", blob: result.value } : { state: "ABSENT" };
-  }
+  read(bundleHash: Sha256): unknown { const result = this.#backend.read(bundleHash) as { state: string; value?: unknown }; return result.state === "PRESENT" ? { state: "PRESENT", blob: result.value } : { state: "ABSENT" }; }
   compareAndSetAbsent(blob: AgentBundleBlob): unknown { return this.#backend.compareAndSetAbsent(blob.bundleHash, blob); }
 }
 
-/** Journal-authoritative monotonic manifest; state JSON is a reconstructable cache. */
 export class FileSystemExecutionManifestStoreBackendV0 implements ExecutionManifestStoreBackendV0 {
-  readonly #directory: string;
-  readonly #journal: FileSystemWriterContextJournalV0;
-
-  constructor(rootDir: string, private readonly hooks?: { readonly beforeReplace?: () => void; readonly afterReplace?: () => void }) {
+  readonly #directory: string; readonly #journal: WriterContextAuthorityJournal;
+  constructor(rootDir: string, private readonly hooks?: { readonly beforeReplace?: () => void; readonly afterReplace?: () => void; readonly faultHooks?: FileSystemWriterContextFaultHooksV0 }) {
     this.#directory = resolve(rootDir, "execution-manifests");
-    fsCall(`manifest directory create failed: ${this.#directory}`, () => mkdirSync(this.#directory, { recursive: true }));
-    this.#journal = new FileSystemWriterContextJournalV0(rootDir);
+    fsCall("manifest cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
+    this.#journal = new WriterContextAuthorityJournal(rootDir, hooks?.faultHooks);
   }
-
-  #statePath(id: Sha256): string { return join(this.#directory, `${hashHex(id)}.state.json`); }
-
-  #authority(id: Sha256): unknown | undefined {
-    const records = this.#journal.records().filter((record) => record.key === id && (record.kind === "manifest-pending-v0" || record.kind === "manifest-ready-v0"));
-    const pending = records.find((record) => record.kind === "manifest-pending-v0");
-    const ready = records.find((record) => record.kind === "manifest-ready-v0");
-    if (ready !== undefined && pending === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "READY manifest has no PENDING predecessor");
-    return ready?.value ?? pending?.value;
+  #path(id: Sha256): string { return join(this.#directory, `${hashHex(id)}.state.json`); }
+  #authority(id: Sha256): JsonValue | undefined {
+    let state: "ABSENT" | "PENDING" | "READY" = "ABSENT";
+    let latest: JsonValue | undefined;
+    for (const record of this.#journal.records()) {
+      if (record.kind !== "manifest-transition-v0" || record.key !== id) continue;
+      const next = (record.value as { state?: unknown }).state;
+      if ((state === "ABSENT" && next !== "PENDING") || (state === "PENDING" && next !== "READY") || state === "READY") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "manifest journal transition order is invalid");
+      if ((record.value as { executionContextId?: unknown }).executionContextId !== id) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "manifest journal transition targets a different identity");
+      state = next as "PENDING" | "READY";
+      latest = record.value;
+    }
+    return latest;
   }
-
   read(executionContextId: Sha256): unknown {
     hashHex(executionContextId);
     const authority = this.#authority(executionContextId);
     if (authority === undefined) return { state: "ABSENT", executionContextId };
-    const cachePath = this.#statePath(executionContextId);
-    const cache = readJsonIfPresent(cachePath);
-    if (cache === undefined || canonicalJsonStringify(cache as JsonValue) !== canonicalJsonStringify(authority as JsonValue)) replaceCacheAtomically(cachePath, authority);
+    verifyOrRepairCache(this.#path(executionContextId), authority, this.hooks?.faultHooks?.maxWriteChunkBytes);
     return authority;
   }
-
   compareAndSet(request: ExecutionManifestCasRequest): unknown {
     const current = this.read(request.executionContextId) as { state: string };
-    const next = request.next === "PENDING"
-      ? { state: "PENDING", executionContextId: request.executionContextId }
-      : { state: "READY", executionContextId: request.executionContextId, ...request.next };
+    const next = request.next === "PENDING" ? { state: "PENDING", executionContextId: request.executionContextId } : { state: "READY", executionContextId: request.executionContextId, ...request.next };
     if (canonicalJsonStringify(current as JsonValue) === canonicalJsonStringify(next as JsonValue)) return { status: "IDEMPOTENT", current };
     if (current.state !== request.expected) return { status: "CONFLICT", current };
     this.hooks?.beforeReplace?.();
-    const status = this.#journal.appendUnique({
-      kind: request.next === "PENDING" ? "manifest-pending-v0" : "manifest-ready-v0",
-      key: request.executionContextId,
-      value: next as JsonValue,
-    });
-    if (status === "CONFLICT") return { status: "CONFLICT", current: this.read(request.executionContextId) };
+    const record: ManifestRecord = { kind: "manifest-transition-v0", key: request.executionContextId, value: next as JsonValue };
+    const expectedKind = request.next === "PENDING" ? "PENDING" : "READY";
+    const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "manifest-transition-v0" && candidate.key === request.executionContextId && (candidate.value as { state?: unknown }).state === expectedKind);
+    if (status === "CONFLICT") return { status, current: this.read(request.executionContextId) };
     this.hooks?.afterReplace?.();
     const reread = this.read(request.executionContextId);
-    return { status: canonicalJsonStringify(reread as JsonValue) === canonicalJsonStringify(next as JsonValue) ? (status === "APPLIED" ? "APPLIED" : "IDEMPOTENT") : "CONFLICT", current: reread };
+    return { status, current: reread };
+  }
+}
+
+/** Typed ChapterSpec head authority; the raw journal is deliberately module-private. */
+export class FileSystemChapterSpecHeadStoreV0 {
+  readonly #journal: WriterContextAuthorityJournal;
+  constructor(rootDir: string, hooks?: FileSystemWriterContextFaultHooksV0) { this.#journal = new WriterContextAuthorityJournal(rootDir, hooks); }
+  list(bookId: string): readonly ChapterSpecHeadRecordV0[] {
+    const heads = this.#journal.records().filter((record): record is HeadRecord => record.kind === "chapter-spec-head-v0" && record.value.bookId === bookId).map((record) => record.value);
+    const last = new Map<string, ChapterSpecHeadRecordV0>();
+    for (const head of heads) {
+      const previous = last.get(head.chapterId);
+      if (head.revisionNumber !== (previous?.revisionNumber ?? 0) + 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "ChapterSpec head chain is non-contiguous");
+      const expected = previous?.committedRevision ?? null;
+      if (canonicalJsonStringify(head.expectedHeadRevision as unknown as JsonValue) !== canonicalJsonStringify(expected as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec head previous revision is stale");
+      last.set(head.chapterId, head);
+    }
+    return Object.freeze([...heads].sort((a, b) => a.chapterId.localeCompare(b.chapterId) || a.revisionNumber - b.revisionNumber));
+  }
+  read(bookId: string, chapterId: string, revisionNumber: number): ChapterSpecHeadRecordV0 | undefined { return this.list(bookId).find((head) => head.chapterId === chapterId && head.revisionNumber === revisionNumber); }
+  compareAndSetAbsent(value: ChapterSpecHeadRecordV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const record = validateAuthorityRecord({ kind: "chapter-spec-head-v0", key: `${value.bookId}:${value.chapterId}:r${value.revisionNumber}`, value } as unknown) as HeadRecord;
+    const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "chapter-spec-head-v0" && candidate.key === record.key);
+    if (status !== "CONFLICT") {
+      const reread = this.read(value.bookId, value.chapterId, value.revisionNumber);
+      if (reread === undefined || canonicalJsonStringify(reread as unknown as JsonValue) !== canonicalJsonStringify(value as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "ChapterSpec head reread failed");
+    }
+    return status;
   }
 }

@@ -37,15 +37,45 @@ export interface RouterOptions {
   bookId?: string;
 }
 
+export interface RouterCapturedRoutes {
+  readonly config: RouterConfig;
+  readonly decisions: readonly Readonly<{ query: RouteQuery; resolved: ResolvedRoute }>[];
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export class Router {
+  private readonly config: RouterConfig;
   constructor(
-    private readonly config: RouterConfig,
+    config: RouterConfig,
     private readonly opts: RouterOptions = {},
-  ) {}
+  ) { this.config = deepFreeze(structuredClone(config)); }
 
   /** Immutable routing authority snapshot used to bind formal executions. */
   configSnapshot(): RouterConfig {
-    return Object.freeze(structuredClone(this.config));
+    return this.config;
+  }
+
+  /** Resolve a complete immutable authority without emitting listener callbacks. */
+  captureRoutes(queries: readonly RouteQuery[]): RouterCapturedRoutes {
+    const decisions = queries.map((query) => {
+      const frozenQuery = deepFreeze(structuredClone(query));
+      const resolved = this.resolveInternal(frozenQuery);
+      this.enforceClassLock(frozenQuery, resolved);
+      return deepFreeze({ query: frozenQuery, resolved: { ...resolved } });
+    });
+    return deepFreeze({ config: this.config, decisions });
+  }
+
+  /** Emit telemetry only after the caller has finished constructing authority. */
+  emitCaptured(capture: RouterCapturedRoutes): void {
+    for (const decision of capture.decisions) this.emit(decision.query, decision.resolved);
   }
 
   resolve(query: RouteQuery): ResolvedRoute {

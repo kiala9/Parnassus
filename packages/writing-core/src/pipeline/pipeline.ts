@@ -751,23 +751,29 @@ export class Pipeline {
       snapshotWriterRoutes: (chapterNumber: number) => {
         const router = this.router;
         const override = this.routeOverride === undefined ? undefined : Object.freeze({ ...this.routeOverride });
-        const resolve = (agent: "planner" | "writer" | "reviser" | "auditor"): ResolvedRoute =>
-          Object.freeze({ ...applyRouteOverride(router.resolve({ agent, chapterNumber }), override) });
+        const agents = ["planner", "writer", "reviser", "auditor"] as const;
+        const captured = router.captureRoutes(agents.map((agent) => ({ agent, chapterNumber })));
+        const resolved = Object.fromEntries(captured.decisions.map((decision) => [
+          decision.query.agent,
+          Object.freeze({ ...applyRouteOverride(decision.resolved, override) }),
+        ])) as Record<(typeof agents)[number], ResolvedRoute>;
         const routes = Object.freeze({
-          planner: resolve("planner"),
-          writer: resolve("writer"),
-          reviser: resolve("reviser"),
-          auditor: resolve("auditor"),
+          planner: resolved.planner,
+          writer: resolved.writer,
+          reviser: resolved.reviser,
+          auditor: resolved.auditor,
         });
-        return Object.freeze({
+        const authority = Object.freeze({
           routingPolicyVersion: sha256CanonicalJson({
             schemaVersion: "pipeline-writer-route-authority-v0",
-            routerConfig: router.configSnapshot(),
+            routerConfig: captured.config,
             routeOverride: override ?? null,
             routes,
           } as unknown as JsonValue),
           routes,
         });
+        router.emitCaptured(captured);
+        return authority;
       },
     }));
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
