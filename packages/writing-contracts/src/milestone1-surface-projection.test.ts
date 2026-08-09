@@ -4,6 +4,7 @@ import {
   AbilityLimitValueV0Schema,
   DurationValueV0Schema,
   OwnershipValueV0Schema,
+  ProfileClosureProofV0Schema,
   SurfaceProjectionAuthorityV0Schema,
   SurfaceProjectionRegistrySnapshotV0Schema,
   SurfaceProjectionRequestSetV0Schema,
@@ -40,12 +41,14 @@ describe("Milestone 1 surface-projection contracts", () => {
       predicateSchemaVersion: 0,
       semanticRole: "SCALAR_MEASURE",
       supportedProfiles: ["OPERATE"],
+      supportedClosureComponents: ["COST"],
       supportedOperators: ["EQ"],
       rendererId: "renderer.scalar.v0",
       parserVersion: "parser.scalar.v0",
       rendererVersion: "renderer.scalar.v0",
       forbiddenVersion: "forbidden.scalar.v0",
       comparatorVersion: "comparator.scalar.v0",
+      behaviorManifestHash: HASH,
       derivationId: "derivation.scalar.v0",
       claimSchemaId: "claim.scalar",
       claimSchemaVersion: 0,
@@ -70,6 +73,24 @@ describe("Milestone 1 surface-projection contracts", () => {
     expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse(snapshot).success).toBe(true);
     expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse({ ...snapshot, entries: [entry, entry] }).success).toBe(false);
     expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse({ ...snapshot, extra: true }).success).toBe(false);
+  });
+
+  it("requires hashed profile closure coverage to reference real canonical atoms", () => {
+    const coverage = {
+      closureHash: HASH,
+      payload: {
+        targetAtomRef: { kind: "FACT", factId: "fact-1", revision: 1 },
+        profile: "CONSTRAIN",
+        closureVersion: "profile-closure-v0",
+        coverage: [{
+          component: "CANON_RULE",
+          atomRefs: [{ kind: "FACT", factId: "fact-1", revision: 1 }],
+        }],
+      },
+    };
+    expect(ProfileClosureProofV0Schema.safeParse(coverage).success).toBe(true);
+    expect(ProfileClosureProofV0Schema.safeParse({ ...coverage, payload: { ...coverage.payload, coverage: [{ component: "CANON_RULE", atomRefs: [] }] } }).success).toBe(false);
+    expect(ProfileClosureProofV0Schema.safeParse({ ...coverage, payload: { ...coverage.payload, coverage: [...coverage.payload.coverage, ...coverage.payload.coverage] } }).success).toBe(false);
   });
 
   it("rejects repaired requests and incomplete pinned authorities", () => {
@@ -109,10 +130,14 @@ describe("Milestone 1 surface-projection contracts", () => {
       obligationId: "disclosure-1",
       atomRef: { kind: "FACT", factId: "fact-1", revision: 1 },
       factId: "fact-1",
-      atStoryEventId: "event-1",
+      effectiveAtStoryEventId: "event-1",
+      eligibleScopes: [{ beatId: "beat-1", atStoryEventId: "event-1" }],
       mode: "EXPLICIT",
       nextState: "EXPLICIT",
       baseReaderStateRevision: { authority: "test", artifactId: "reader", revision: "r1", contentHash: HASH },
+      manuscriptSnapshotRevision: { authority: "test", artifactId: "manuscript", revision: "r1", contentHash: HASH },
+      disclosurePolicyAuthorityRevision: { authority: "test", artifactId: "policy", revision: "r1", contentHash: HASH },
+      timingBasis: { kind: "EVENT", eventId: "event-1" },
       deltaSchemaId: "delta.m1.enum.status",
       deltaSchemaVersion: 0,
     }).success).toBe(true);
@@ -120,10 +145,14 @@ describe("Milestone 1 surface-projection contracts", () => {
       obligationId: "disclosure-1",
       atomRef: { kind: "FACT", factId: "other", revision: 1 },
       factId: "fact-1",
-      atStoryEventId: "event-1",
+      effectiveAtStoryEventId: "event-1",
+      eligibleScopes: [{ beatId: "beat-1", atStoryEventId: "event-1" }],
       mode: "EXPLICIT",
       nextState: "EXPLICIT",
       baseReaderStateRevision: { authority: "test", artifactId: "reader", revision: "r1", contentHash: HASH },
+      manuscriptSnapshotRevision: { authority: "test", artifactId: "manuscript", revision: "r1", contentHash: HASH },
+      disclosurePolicyAuthorityRevision: { authority: "test", artifactId: "policy", revision: "r1", contentHash: HASH },
+      timingBasis: { kind: "EVENT", eventId: "event-1" },
       deltaSchemaId: "delta.m1.enum.status",
       deltaSchemaVersion: 0,
     }).success).toBe(false);

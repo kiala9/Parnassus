@@ -4,6 +4,7 @@ import {
   AuthorAccessPrincipalV0Schema,
   AuthorAccessV0Schema,
   CharacterKnowledgeV0Schema,
+  CanonicalAtomRefSchema,
   CodexUseProfileSchema,
   DisclosurePolicyV0Schema,
   FactAtomSchema,
@@ -95,15 +96,26 @@ export const ProfileClosureComponentV0Schema = z.enum([
 ]);
 export type ProfileClosureComponentV0 = z.infer<typeof ProfileClosureComponentV0Schema>;
 
+export const ProfileClosureComponentCoverageV0Schema = z.object({
+  component: ProfileClosureComponentV0Schema,
+  atomRefs: BoundedArray(CanonicalAtomRefSchema).min(1),
+}).strict().superRefine((coverage, ctx) => uniqueBy(
+  coverage.atomRefs,
+  (ref) => ref.kind === "FACT" ? `FACT:${ref.factId}@${ref.revision}` : `RULE:${ref.ruleId}@${ref.revision}`,
+  ctx,
+  "atomRefs",
+));
+export type ProfileClosureComponentCoverageV0 = z.infer<typeof ProfileClosureComponentCoverageV0Schema>;
+
 export const ProfileClosureProofV0Schema = z.object({
-  atomRef: z.union([
-    z.object({ kind: z.literal("FACT"), factId: NonBlankStringSchema, revision: z.number().int().nonnegative() }).strict(),
-    z.object({ kind: z.literal("RULE"), ruleId: NonBlankStringSchema, revision: z.number().int().nonnegative() }).strict(),
-  ]),
-  profile: CodexUseProfileSchema,
-  closureVersion: z.literal("profile-closure-v0"),
-  coveredComponents: BoundedArray(ProfileClosureComponentV0Schema),
-}).strict().superRefine((proof, ctx) => uniqueBy(proof.coveredComponents, (value) => value, ctx, "coveredComponents"));
+  closureHash: Sha256Schema,
+  payload: z.object({
+    targetAtomRef: CanonicalAtomRefSchema,
+    profile: CodexUseProfileSchema,
+    closureVersion: z.literal("profile-closure-v0"),
+    coverage: BoundedArray(ProfileClosureComponentCoverageV0Schema),
+  }).strict().superRefine((payload, ctx) => uniqueBy(payload.coverage, (value) => value.component, ctx, "coverage.component")),
+}).strict();
 export type ProfileClosureProofV0 = z.infer<typeof ProfileClosureProofV0Schema>;
 
 export const PredicateRegistryEntryMetadataV0Schema = z.object({
@@ -111,12 +123,14 @@ export const PredicateRegistryEntryMetadataV0Schema = z.object({
   predicateSchemaVersion: z.literal(0),
   semanticRole: PredicateSemanticRoleV0Schema,
   supportedProfiles: BoundedArray(CodexUseProfileSchema),
+  supportedClosureComponents: BoundedArray(ProfileClosureComponentV0Schema),
   supportedOperators: BoundedArray(z.enum(["EQ", "NE", "IN", "RANGE", "EXISTS"])).min(1),
   rendererId: NonBlankStringSchema,
   parserVersion: NonBlankStringSchema,
   rendererVersion: NonBlankStringSchema,
   forbiddenVersion: NonBlankStringSchema,
   comparatorVersion: NonBlankStringSchema,
+  behaviorManifestHash: Sha256Schema,
   derivationId: NonBlankStringSchema,
   claimSchemaId: NonBlankStringSchema,
   claimSchemaVersion: z.literal(0),
@@ -247,7 +261,7 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
   uniqueBy(authority.readerDisclosureStates, (item) => item.payload.factId, ctx, "readerDisclosureStates.factId");
   uniqueBy(authority.safeHints, (item) => item.payload.hintId, ctx, "safeHints.hintId");
   uniqueBy(authority.ruleBindings, (item) => `${item.ruleRef.ruleId}\u0000${item.ruleRef.revision}\u0000${item.beatId}\u0000${item.atStoryEventId}`, ctx, "ruleBindings scope");
-  uniqueBy(authority.profileClosures, (item) => `${JSON.stringify(item.atomRef)}\u0000${item.profile}`, ctx, "profileClosures atom/profile");
+  uniqueBy(authority.profileClosures, (item) => `${JSON.stringify(item.payload.targetAtomRef)}\u0000${item.payload.profile}`, ctx, "profileClosures atom/profile");
 });
 export type SurfaceProjectionAuthorityV0 = z.infer<typeof SurfaceProjectionAuthorityV0Schema>;
 
@@ -280,16 +294,29 @@ export const UnboundDisclosureObligationV0Schema = z.object({
     revision: z.number().int().nonnegative(),
   }).strict(),
   factId: NonBlankStringSchema,
-  atStoryEventId: NonBlankStringSchema,
+  effectiveAtStoryEventId: NonBlankStringSchema,
+  eligibleScopes: BoundedArray(z.object({
+    beatId: NonBlankStringSchema,
+    atStoryEventId: NonBlankStringSchema,
+    chapterNumber: z.number().int().positive().optional(),
+  }).strict()).min(1),
   mode: z.literal("EXPLICIT"),
   nextState: z.literal("EXPLICIT"),
   baseReaderStateRevision: RevisionRefSchema,
+  manuscriptSnapshotRevision: RevisionRefSchema,
+  disclosurePolicyAuthorityRevision: RevisionRefSchema,
+  timingBasis: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("IMMEDIATE") }).strict(),
+    z.object({ kind: z.literal("EVENT"), eventId: NonBlankStringSchema }).strict(),
+    z.object({ kind: z.literal("CHAPTER"), chapterNumber: z.number().int().positive() }).strict(),
+  ]),
   deltaSchemaId: NonBlankStringSchema,
   deltaSchemaVersion: z.literal(0),
 }).strict().superRefine((obligation, ctx) => {
   if (obligation.atomRef.factId !== obligation.factId) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "atomRef factId must match obligation factId", path: ["atomRef", "factId"] });
   }
+  uniqueBy(obligation.eligibleScopes, (scope) => `${scope.beatId}\u0000${scope.atStoryEventId}\u0000${scope.chapterNumber ?? ""}`, ctx, "eligibleScopes");
 });
 export type UnboundDisclosureObligationV0 = z.infer<typeof UnboundDisclosureObligationV0Schema>;
 
