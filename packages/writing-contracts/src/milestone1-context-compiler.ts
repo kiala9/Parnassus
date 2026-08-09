@@ -728,9 +728,6 @@ export const PackTraceActionV0Schema = z.enum([
 
 const PackCandidateAccountingV0InnerSchema = z.object({
   candidateId: MachineTokenSchema,
-  provenance: CandidateProvenanceV0Schema,
-  sourceCategory: CompileDependencyCategoryV0Schema,
-  sourceHandle: StableReadHandleV0Schema,
   fullTokens: NonnegativeIntegerSchema,
   registeredShortTokens: NonnegativeIntegerSchema.optional(),
 }).strict().superRefine((candidate, ctx) => {
@@ -773,26 +770,18 @@ const PackTraceEntryV0InnerSchema = z.object({
 export const PackTraceEntryV0Schema = guardedSchema(PackTraceEntryV0InnerSchema);
 const DeterministicPackTraceV0InnerSchema = z.object({
   policy: CompilePolicySnapshotV0Schema,
-  candidateSetId: MachineTokenSchema,
-  candidateSetRevision: MachineTokenSchema,
-  candidateSetContentHash: Sha256Schema,
-  candidates: BoundedArray(PackCandidateAccountingV0Schema),
+  candidateSet: FrozenCandidateSetV0Schema,
+  candidateTokens: BoundedArray(PackCandidateAccountingV0Schema),
   entries: BoundedArray(PackTraceEntryV0Schema),
 }).strict().superRefine((trace, ctx) => {
-  addCanonicalUniqueIssues(trace.candidates, (candidate) => candidate.candidateId, ctx, "pack candidates");
-  const hashesBySourceIdentity = new Map<string, string>();
-  trace.candidates.forEach((candidate, index) => {
-    const identity = stableReadIdentityKeyV0(candidate.sourceCategory, candidate.sourceHandle);
-    const priorHash = hashesBySourceIdentity.get(identity);
-    if (priorHash !== undefined && priorHash !== candidate.sourceHandle.contentHash) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "One pack candidate source identity cannot resolve to divergent content hashes",
-        path: ["candidates", index, "sourceHandle", "contentHash"],
-        params: { contractCode: "CONTEXT_HASH_MISMATCH" },
-      });
+  addCanonicalUniqueIssues(trace.candidateTokens, (candidate) => candidate.candidateId, ctx, "candidate token records");
+  if (trace.candidateTokens.length !== trace.candidateSet.candidates.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Candidate token records must cover the full frozen candidate set exactly", path: ["candidateTokens"] });
+  }
+  trace.candidateSet.candidates.forEach((candidate, index) => {
+    if (trace.candidateTokens[index]?.candidateId !== candidate.candidateId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Candidate token records must match frozen candidate order and identity exactly", path: ["candidateTokens", index, "candidateId"] });
     }
-    hashesBySourceIdentity.set(identity, candidate.sourceHandle.contentHash);
   });
   trace.entries.forEach((entry, index) => {
     if (entry.sequence !== index) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace sequence must be contiguous", path: ["entries", index, "sequence"] });
@@ -872,14 +861,19 @@ type PackCandidateStateV0 = {
 };
 
 function samePackSourceV0(
-  left: z.infer<typeof PackCandidateAccountingV0InnerSchema>,
-  right: z.infer<typeof PackCandidateAccountingV0InnerSchema>,
+  left: z.infer<typeof FrozenCandidateV0InnerSchema>,
+  right: z.infer<typeof FrozenCandidateV0InnerSchema>,
 ): boolean {
-  return left.sourceCategory === right.sourceCategory
-    && stableReadIdentityKeyV0(left.sourceCategory, left.sourceHandle)
-      === stableReadIdentityKeyV0(right.sourceCategory, right.sourceHandle)
+  return left.kind === right.kind
+    && stableReadIdentityKeyV0(left.kind, left.sourceHandle)
+      === stableReadIdentityKeyV0(right.kind, right.sourceHandle)
     && left.sourceHandle.contentHash === right.sourceHandle.contentHash;
 }
+
+type PackReplayCandidateV0 = {
+  candidate: DeepReadonlyV0<z.infer<typeof FrozenCandidateV0InnerSchema>>;
+  token: DeepReadonlyV0<z.infer<typeof PackCandidateAccountingV0InnerSchema>>;
+};
 
 function derivePackAccountingV0(
   trace: DeepReadonlyV0<z.infer<typeof DeterministicPackTraceV0InnerSchema>>,
@@ -893,21 +887,28 @@ function derivePackAccountingV0(
   droppedOptionalCount: number;
   requiredShortRenderingCount: number;
 } {
-  const candidates = new Map(trace.candidates.map((candidate) => [candidate.candidateId, candidate]));
+  const candidates = new Map<string, PackReplayCandidateV0>();
+  trace.candidateSet.candidates.forEach((candidate, index) => {
+    const token = trace.candidateTokens[index];
+    if (token !== undefined && token.candidateId === candidate.candidateId) {
+      candidates.set(candidate.candidateId, { candidate, token });
+    }
+  });
   const states = new Map<string, PackCandidateStateV0>(
-    trace.candidates.map((candidate) => [candidate.candidateId, { status: "UNSEEN", tokens: 0 }]),
+    trace.candidateSet.candidates.map((candidate) => [candidate.candidateId, { status: "UNSEEN", tokens: 0 }]),
   );
   let runningTokens = 0;
   let droppedOptionalCount = 0;
   let requiredShortRenderingCount = 0;
 
   trace.entries.forEach((entry, index) => {
-    const candidate = candidates.get(entry.candidateId);
+    const replayCandidate = candidates.get(entry.candidateId);
     const state = states.get(entry.candidateId);
-    if (candidate === undefined || state === undefined) {
+    if (replayCandidate === undefined || state === undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace references an unknown candidateId", path: ["packTrace", "entries", index, "candidateId"] });
       return;
     }
+    const { candidate, token } = replayCandidate;
     if (entry.beforeTokens !== runningTokens) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Pack trace beforeTokens must equal mechanically derived running total", path: ["packTrace", "entries", index, "beforeTokens"] });
     }
@@ -921,8 +922,8 @@ function derivePackAccountingV0(
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Candidate may be admitted only once from UNSEEN", path: ["packTrace", "entries", index, "candidateId"] });
       } else {
         state.status = "ADMITTED_FULL";
-        state.tokens = candidate.fullTokens;
-        delta = candidate.fullTokens;
+        state.tokens = token.fullTokens;
+        delta = token.fullTokens;
       }
     } else if (entry.action === "DROP_OPTIONAL_CONFLICT" || entry.action === "DROP_OPTIONAL_BUDGET") {
       if (candidate.provenance !== "OPTIONAL" || state.status !== "UNSEEN") {
@@ -938,11 +939,10 @@ function derivePackAccountingV0(
         candidate.provenance !== "OPTIONAL"
         || state.status !== "UNSEEN"
         || related === undefined
-        || related.provenance !== "REQUIRED"
         || (relatedState?.status !== "ADMITTED_FULL" && relatedState?.status !== "ADMITTED_SHORT")
-        || !samePackSourceV0(candidate, related)
+        || !samePackSourceV0(candidate, related.candidate)
       ) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional provenance may merge only into an admitted required candidate with the same stable source", path: ["packTrace", "entries", index] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Optional provenance may merge only into an admitted candidate with the same stable source", path: ["packTrace", "entries", index] });
       } else {
         state.status = "MERGED";
       }
@@ -950,12 +950,12 @@ function derivePackAccountingV0(
       if (
         candidate.provenance !== "REQUIRED"
         || state.status !== "ADMITTED_FULL"
-        || candidate.registeredShortTokens === undefined
+        || token.registeredShortTokens === undefined
       ) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Only an admitted required candidate with a registered shorter rendering may be compressed", path: ["packTrace", "entries", index] });
       } else {
-        delta = candidate.registeredShortTokens - state.tokens;
-        state.tokens = candidate.registeredShortTokens;
+        delta = token.registeredShortTokens - state.tokens;
+        state.tokens = token.registeredShortTokens;
         state.status = "ADMITTED_SHORT";
         requiredShortRenderingCount += 1;
       }
@@ -967,9 +967,10 @@ function derivePackAccountingV0(
         || related === undefined
         || entry.relatedCandidateId === entry.candidateId
         || (relatedState?.status !== "ADMITTED_FULL" && relatedState?.status !== "ADMITTED_SHORT")
-        || !samePackSourceV0(candidate, related)
+        || !samePackSourceV0(candidate, related.candidate)
+        || (candidate.provenance === "REQUIRED" && related.candidate.provenance !== "REQUIRED")
       ) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Dedupe requires two admitted candidates with the same stable source", path: ["packTrace", "entries", index] });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Dedupe requires the same stable source and a representative that preserves required provenance", path: ["packTrace", "entries", index] });
       } else {
         delta = -state.tokens;
         state.tokens = 0;
@@ -984,13 +985,13 @@ function derivePackAccountingV0(
 
   for (const [candidateId, state] of states) {
     if (state.status === "UNSEEN") {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every known pack candidate needs exactly one terminal accounting path", path: ["packTrace", "candidates", candidateId] });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Every frozen candidate needs exactly one terminal accounting path", path: ["packTrace", "candidateSet", "candidates", candidateId] });
     }
   }
   let requiredCoreTokens = 0;
   let admittedOptionalTokens = 0;
   let admittedOptionalCount = 0;
-  for (const candidate of trace.candidates) {
+  for (const candidate of trace.candidateSet.candidates) {
     const state = states.get(candidate.candidateId)!;
     if (state.status !== "ADMITTED_FULL" && state.status !== "ADMITTED_SHORT") continue;
     if (candidate.provenance === "REQUIRED") requiredCoreTokens += state.tokens;
@@ -1001,9 +1002,9 @@ function derivePackAccountingV0(
   }
   return {
     requiredCoreTokens,
-    optionalCandidateTokens: trace.candidates
+    optionalCandidateTokens: trace.candidateSet.candidates
       .filter((candidate) => candidate.provenance === "OPTIONAL")
-      .reduce((sum, candidate) => sum + candidate.fullTokens, 0),
+      .reduce((sum, candidate) => sum + (candidates.get(candidate.candidateId)?.token.fullTokens ?? 0), 0),
     admittedOptionalTokens,
     admittedOptionalCount,
     totalPackedTokens: requiredCoreTokens + admittedOptionalTokens,
