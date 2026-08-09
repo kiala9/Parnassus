@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgentContext, AgentRuntimeRequest } from "@muses/writing-core";
+import type { AgentContext, AgentRuntimeRequest, VerifiedReadyWriterContextV0 } from "@muses/writing-core";
 import { ContractViolationError, EventBus } from "@muses/writing-core";
 import type { RouteSpec, WriterCodexContext } from "@muses/writing-contracts";
 import type { ComposerOutput } from "./composer.js";
@@ -89,6 +89,39 @@ function buildInput(overrides: Partial<WriterInput> = {}): WriterInput {
   };
 }
 
+function formalReady(): VerifiedReadyWriterContextV0 {
+  const result = Object.freeze({
+    status: "READY",
+    executionContextId: "execution-1",
+    agentContextId: "agent-context-1",
+    bundleHash: "bundle-1",
+    validationPlanHash: "plan-1",
+  });
+  const invocation = Object.freeze({
+    executionContextId: "execution-1",
+    agentContextId: "agent-context-1",
+    bundleHash: "bundle-1",
+    payload: {
+      targetAgent: "WRITER",
+      payload: {
+        frozenToolCatalog: [],
+        bundlePayload: {
+          chapterSpec: { objective: "FORMAL_ONLY_OBJECTIVE" },
+          canonicalConstraints: ["FORMAL_ONLY_CONSTRAINT"],
+        },
+      },
+    },
+  });
+  return Object.freeze({
+    result,
+    agentContextKey: Object.freeze({}),
+    bundleEnvelope: Object.freeze({ bundleHash: "bundle-1" }),
+    validationContext: Object.freeze({ validationSubjectHash: "subject-1" }),
+    validationPlan: Object.freeze({ validationPlanHash: "plan-1", payload: { validationSubjectHash: "subject-1" } }),
+    invocation,
+  }) as unknown as VerifiedReadyWriterContextV0;
+}
+
 function cannedResponse(opts: {
   title?: string;
   chapterText: string;
@@ -105,6 +138,38 @@ function cannedResponse(opts: {
 }
 
 describe("WriterAgent — output completeness gate", () => {
+  it("uses only the verified formal bundle and invokes the provider with no tools", async () => {
+    const { ctx, provider } = buildHarness();
+    let request: AgentRuntimeRequest | undefined;
+    provider.whenAgent("你是一位专业的中文网文作家", (candidate) => {
+      request = candidate;
+      return cannedResponse({ chapterText: "字".repeat(100), includeEnd: true });
+    });
+
+    const agent = new WriterAgent();
+    const output = await agent.invoke(buildInput({
+      formalWriterContext: formalReady(),
+      memo: "LEGACY_MEMO_MUST_NOT_APPEAR",
+      context: {
+        ...buildComposerOutput(),
+        contextPackage: {
+          ...buildComposerOutput().contextPackage,
+          relevantFacts: [{ name: "LEGACY_FACT_MUST_NOT_APPEAR", content: "legacy" }],
+        },
+      },
+    }), ctx);
+
+    expect(output.emergencyContextReceipt).toBeUndefined();
+    expect(request?.tools ?? []).toEqual([]);
+    expect(request?.toolChoice ?? "none").toBe("none");
+    const prompt = request?.messages.map((message) => message.content).join("\n") ?? "";
+    expect(prompt).toContain("FORMAL_ONLY_OBJECTIVE");
+    expect(prompt).toContain("FORMAL_ONLY_CONSTRAINT");
+    expect(prompt).not.toContain("LEGACY_MEMO_MUST_NOT_APPEAR");
+    expect(prompt).not.toContain("LEGACY_FACT_MUST_NOT_APPEAR");
+    expect(prompt).not.toContain("READY_TO_WRITE");
+  });
+
   it("rejects CHAPTER_CONTENT that reaches EOF without CHAPTER_END", async () => {
     const { ctx, provider } = buildHarness();
     provider.whenAgent(

@@ -16,6 +16,10 @@ export * from "./context/execution-context-v0.js";
 export * from "./context/validation-v0.js";
 export * from "./context/surface-projector-v0.js";
 export * from "./context/compile-context-v0.js";
+export * from "./context/content-cas-v0.js";
+export * from "./context/filesystem-content-cas-v0.js";
+export * from "./context/materialize-writer-context-v0.js";
+export * from "./context/minimal-writer-context-input-v0.js";
 export {
   ChapterSpecV0Error,
   chapterSpecCandidateHashV0,

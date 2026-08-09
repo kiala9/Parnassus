@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
+  AgentBundleStoreBoundaryV0,
   BookTransactionCoordinator,
   BookTransactionManifestStore,
   ChapterSpecV0Error,
@@ -25,6 +26,17 @@ import {
   Pipeline,
   Router,
   buildValidationSupportRegistryEnvelopeV0,
+  buildMinimalWriterContextInputV0,
+  ContentCasStoreBoundaryV0,
+  ExecutionManifestStoreBoundaryV0,
+  FileSystemAgentBundleStoreBackendV0,
+  FileSystemContentCasBackendV0,
+  FileSystemExecutionManifestStoreBackendV0,
+  validationContextStoreCodecV0,
+  validationPlanStoreCodecV0,
+  verifyValidationContextEnvelopeV0,
+  verifyValidationPlanEnvelopeV0,
+  WriterContextMaterializerV0,
   sha256CanonicalJson,
   surfaceProjectionRegistrySnapshotV0,
   type AgentHandler,
@@ -32,6 +44,8 @@ import {
   type ExecuteAuthorCodexTransactionResult,
   type JsonValue,
   type PipelineChapterSpecRuntimeDependenciesV0,
+  type PipelineWriterContextRuntimeFactoryV0,
+  type FrozenWriterContextMaterializationInputV0,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import {
@@ -53,6 +67,7 @@ import {
   type CodexEntry,
   type RevisionRef,
   type RuntimeState,
+  type RoutePlan,
   type Sha256,
   type SynopsisPhase,
   type SynopsisState,
@@ -433,6 +448,142 @@ function createChapterSpecRuntimeDependencies(input: {
     },
   }
   return Object.freeze(dependencies)
+}
+
+function createWriterContextRuntimeFactory(input: {
+  readonly rootDir: string
+  readonly bookId: string
+  readonly router: Router
+}): PipelineWriterContextRuntimeFactoryV0 {
+  const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
+  return ({ loadAcceptedChapterSpec }) => {
+    let current: FrozenWriterContextMaterializationInputV0 | undefined
+    let postPlanRoute: RoutePlan | undefined
+    const bundleStore = new AgentBundleStoreBoundaryV0(
+      new FileSystemAgentBundleStoreBackendV0(runtimeRoot),
+    )
+    const contextBackend = new FileSystemContentCasBackendV0(runtimeRoot, 'validation-contexts')
+    const planBackend = new FileSystemContentCasBackendV0(runtimeRoot, 'validation-plans')
+    const contextStore = new ContentCasStoreBoundaryV0(
+      contextBackend,
+      validationContextStoreCodecV0((candidate) => {
+        if (current === undefined) throw new Error('STALE_CONTEXT: no active Writer materialization authority')
+        return verifyValidationContextEnvelopeV0(
+          candidate,
+          current.compileInput.validationSupportRegistry,
+          current.compileInput.expectedValidationSupportRegistryHash,
+          current.compileInput.eventOrder,
+          current.compileInput.eventOrder.revision,
+        )
+      }),
+    )
+    const planStore = new ContentCasStoreBoundaryV0(
+      planBackend,
+      validationPlanStoreCodecV0((candidate) => {
+        const contextHash = (candidate as { readonly payload?: { readonly validationSubjectHash?: Sha256 } }).payload?.validationSubjectHash
+        if (contextHash === undefined) throw new Error('CONTEXT_HASH_MISMATCH: validation plan lacks context hash')
+        const contextResult = contextStore.read(contextHash)
+        if (contextResult.state !== 'PRESENT') throw new Error('CONTEXT_HASH_MISMATCH: validation context is missing')
+        return verifyValidationPlanEnvelopeV0(candidate, contextResult.value)
+      }),
+    )
+    const manifestStore = new ExecutionManifestStoreBoundaryV0(
+      new FileSystemExecutionManifestStoreBackendV0(runtimeRoot),
+    )
+    const routeToken = (agent: 'planner' | 'writer' | 'reviser' | 'auditor', chapterNumber: number): string => {
+      const route = input.router.resolve({ agent, chapterNumber })
+      return `${route.provider}/${route.model}`
+    }
+    const initialLedgerBase = (kind: 'disclosure-ledger' | 'character-knowledge'): RevisionRef => {
+      const payload = { schemaVersion: `${kind}-base-v0`, bookId: input.bookId, entries: [] }
+      return {
+        authority: `book-manager:${input.bookId}:writer-context`,
+        artifactId: `${kind}:${input.bookId}`,
+        revision: '0',
+        contentHash: chapterSpecRuntimeHash(payload),
+      }
+    }
+    const initialLedgerBases = Object.freeze({
+      disclosureLedgerBaseRevision: initialLedgerBase('disclosure-ledger'),
+      characterKnowledgeBaseRevision: initialLedgerBase('character-knowledge'),
+    })
+    const materializer = new WriterContextMaterializerV0({
+      loadFrozenInput: ({ runId, chapterSpecId }) => {
+        const accepted = loadAcceptedChapterSpec(chapterSpecId)
+        const chapterNumber = accepted.artifact.spec.chapterNumber
+        if (chapterNumber !== 1) {
+          throw Object.assign(new Error('UNSUPPORTED_CANON_CONSTRAINT: nonempty manuscript authority is unavailable'), {
+            code: 'UNSUPPORTED_CANON_CONSTRAINT',
+          })
+        }
+        const routingPolicyVersion = chapterSpecRuntimeHash(providerStore.getRoutingConfig())
+        const writerRoute = routeToken('writer', chapterNumber)
+        const built = buildMinimalWriterContextInputV0({
+          ...accepted,
+          bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
+          promptTemplateVersion: 'writer-template-v0',
+          modelRoute: writerRoute,
+        })
+        const repeatableReadBases = Object.freeze({
+          ...initialLedgerBases,
+          manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
+        })
+        const fence = {
+          contextContractVersion: 'writer-context-v0',
+          routingPolicyVersion,
+          validationPolicyVersion: accepted.validationSupportRegistry.payload.registryVersion,
+          persistenceProtocolVersion: 'writer-context-cas-v0',
+        }
+        const planningRoutePlan = {
+          stage: 'PLANNING' as const,
+          ruleSetVersion: routingPolicyVersion,
+          decisions: [{ agent: 'planner' as const, route: routeToken('planner', chapterNumber), reasons: ['runtime-owned-route'] }],
+        }
+        postPlanRoute = {
+          stage: 'POST_PLAN' as const,
+          ruleSetVersion: routingPolicyVersion,
+          decisions: (['writer', 'reviser', 'auditor'] as const).map((agent) => ({
+            agent,
+            route: routeToken(agent, chapterNumber),
+            reasons: ['typed-compiler-signals'],
+          })),
+        }
+        current = Object.freeze({
+          runProtocolFence: fence,
+          planningRoutePlan,
+          repeatableReadBases,
+          compileInput: built.compileInput,
+          frozenCandidateSet: built.frozenCandidateSet,
+          writerBundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
+          projectionAuditSnapshot: built.projectionAuditSnapshot,
+          machineTokenAuthorityHash: built.machineTokenAuthorityHash,
+          promptTemplateVersion: 'writer-template-v0',
+          validators: [{ validatorId: 'length', validatorVersion: 'v0' }],
+        })
+        return current
+      },
+      assertPinsCurrent: (snapshot) => {
+        const accepted = loadAcceptedChapterSpec(snapshot.compileInput.chapterSpec.artifactId)
+        if (
+          accepted.artifact.revision.contentHash !== snapshot.compileInput.expectedChapterSpecRevision.contentHash
+          || chapterSpecRuntimeHash(providerStore.getRoutingConfig()) !== snapshot.runProtocolFence.routingPolicyVersion
+          || chapterSpecRuntimeHash(snapshot.repeatableReadBases) !== chapterSpecRuntimeHash({
+            ...initialLedgerBases,
+            manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
+          })
+        ) throw Object.assign(new Error('STALE_CONTEXT: Writer materialization pins changed'), { code: 'STALE_CONTEXT' })
+      },
+      derivePostPlanRoutePlan: () => {
+        if (postPlanRoute === undefined) throw new Error('STALE_CONTEXT: post-plan route is unavailable')
+        return postPlanRoute
+      },
+      bundleStore,
+      validationContextStore: contextStore,
+      validationPlanStore: planStore,
+      executionManifestStore: manifestStore,
+    })
+    return materializer
+  }
 }
 
 export type BookCreateInput = IpcRequest['book:create']
@@ -1200,6 +1351,7 @@ class DefaultBookManager implements BookManager {
           snapshotStore,
           initialState: effective,
         }),
+        writerContextRuntimeFactory: createWriterContextRuntimeFactory({ rootDir, bookId: metadata.bookId, router }),
         initialState: effective,
         initialChapter: chapter,
       })

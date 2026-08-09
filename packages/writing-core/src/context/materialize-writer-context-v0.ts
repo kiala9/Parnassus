@@ -1,0 +1,692 @@
+import {
+  CompilationKeySchema,
+  FrozenCandidateSetV0Schema,
+  RepeatableReadBasesSchema,
+  RoutePlanSchema,
+  RunProtocolFenceSchema,
+  WriterContextBuildResultV0Schema,
+  type AgentBundleEnvelope,
+  type AgentBundleProjectionAuditSnapshotV0,
+  type AgentContextKey,
+  type CompilationKey,
+  type CompileContextInputV0,
+  type FrozenCandidateSetV0,
+  type ReadyUnboundCompileResultV0,
+  type RepeatableReadBases,
+  type RoutePlan,
+  type RunProtocolFence,
+  type Sha256,
+  type TypedRouteSignalsV0,
+  type ValidationContextEnvelopeV0,
+  type ValidationPlanEnvelope,
+  type WriterContextBuildResultV0,
+  type WriterContextErrorCode,
+} from "@muses/writing-contracts";
+
+import {
+  agentContextIdV0,
+  buildAgentBundleEnvelopeV0,
+  buildAgentInvocationV0,
+  verifyAgentBundleEnvelopeV0,
+  verifyAgentInvocationV0,
+  type BuiltAgentInvocationV0,
+} from "./agent-bundle-v0.js";
+import {
+  buildAgentBundleBlobV0,
+  buildChapterExecutionContextV0,
+  stableReadDependencySetHashV0,
+  type AgentBundleStore,
+  type ExecutionManifestReady,
+  type ExecutionManifestStore,
+  type Immutable,
+} from "./execution-context-v0.js";
+import {
+  compileContextV0,
+  deriveRequiredPlan,
+  verifyCompileContextV0,
+} from "./compile-context-v0.js";
+import {
+  canonicalJsonStringify,
+  measureCanonicalJsonUtf8V0,
+  sha256CanonicalJson,
+  type JsonValue,
+} from "./canonical-json.js";
+import type { ContentCasStoreV0 } from "./content-cas-v0.js";
+import {
+  buildValidationContextEnvelopeV0,
+  buildValidationPlanEnvelopeV0,
+  verifyValidationContextEnvelopeV0,
+  verifyValidationPlanEnvelopeV0,
+} from "./validation-v0.js";
+
+const MAX_MATERIALIZER_BYTES = 32 * 1024 * 1024;
+const MAX_MATERIALIZER_NODES = 200_000;
+const MAX_MATERIALIZER_WIDTH = 10_000;
+const MAX_MATERIALIZER_STRING_BYTES = 4 * 1024 * 1024;
+
+export class WriterContextMaterializerV0Error extends TypeError {
+  readonly code: WriterContextErrorCode;
+
+  constructor(code: WriterContextErrorCode, message: string) {
+    super(`${code}: ${message}`);
+    this.name = "WriterContextMaterializerV0Error";
+    this.code = code;
+  }
+}
+
+function fail(code: WriterContextErrorCode, message: string): never {
+  throw new WriterContextMaterializerV0Error(code, message);
+}
+
+function deepFreeze<T>(value: T): Immutable<T> {
+  const pending: object[] = [];
+  const seen = new Set<object>();
+  if (value !== null && typeof value === "object") pending.push(value);
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(current))) {
+      if ("value" in descriptor && descriptor.value !== null && typeof descriptor.value === "object") {
+        pending.push(descriptor.value);
+      }
+    }
+    Object.freeze(current);
+  }
+  return value as Immutable<T>;
+}
+
+function canonicalClone<T>(candidate: unknown, label: string): Immutable<T> {
+  try {
+    measureCanonicalJsonUtf8V0(candidate, {
+      maxBytes: MAX_MATERIALIZER_BYTES,
+      maxNodes: MAX_MATERIALIZER_NODES,
+      maxWidth: MAX_MATERIALIZER_WIDTH,
+      maxStringBytes: MAX_MATERIALIZER_STRING_BYTES,
+    });
+    return deepFreeze(JSON.parse(canonicalJsonStringify(candidate as JsonValue)) as T);
+  } catch {
+    return fail("CONTEXT_HASH_MISMATCH", `${label} is not bounded canonical plain data`);
+  }
+}
+
+function mutableTypedClone<T>(candidate: unknown, label: string): T {
+  return canonicalClone<T>(candidate, label) as unknown as T;
+}
+
+function canonicalEqual(left: unknown, right: unknown): boolean {
+  try {
+    return canonicalJsonStringify(left as JsonValue) === canonicalJsonStringify(right as JsonValue);
+  } catch {
+    return false;
+  }
+}
+
+export interface WriterContextValidatorDescriptorV0 {
+  readonly validatorId: string;
+  readonly validatorVersion: string;
+}
+
+export interface FrozenWriterContextMaterializationInputV0 {
+  readonly runProtocolFence: RunProtocolFence;
+  readonly planningRoutePlan: RoutePlan;
+  readonly repeatableReadBases: RepeatableReadBases;
+  readonly compileInput: CompileContextInputV0;
+  readonly frozenCandidateSet: FrozenCandidateSetV0;
+  readonly writerBundleId: string;
+  readonly projectionAuditSnapshot: AgentBundleProjectionAuditSnapshotV0;
+  readonly machineTokenAuthorityHash: Sha256;
+  readonly promptTemplateVersion: string;
+  readonly validators: readonly WriterContextValidatorDescriptorV0[];
+}
+
+export type WriterContextMaterializationBoundaryV0 =
+  | "AFTER_BUNDLE_BLOB"
+  | "AFTER_VALIDATION_CONTEXT_BLOB"
+  | "AFTER_VALIDATION_PLAN_BLOB"
+  | "AFTER_PENDING_MANIFEST";
+
+export interface WriterContextMaterializerDependenciesV0 {
+  readonly loadFrozenInput: (input: {
+    readonly runId: string;
+    readonly chapterSpecId: string;
+  }) => FrozenWriterContextMaterializationInputV0 | Promise<FrozenWriterContextMaterializationInputV0>;
+  readonly assertPinsCurrent: (
+    snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
+    stage: "AFTER_LOAD" | "BEFORE_PUBLICATION" | "AFTER_READY_REREAD",
+  ) => void | Promise<void>;
+  readonly derivePostPlanRoutePlan: (
+    signals: Immutable<TypedRouteSignalsV0>,
+    fence: Immutable<RunProtocolFence>,
+  ) => RoutePlan;
+  readonly bundleStore: AgentBundleStore;
+  readonly validationContextStore: ContentCasStoreV0<ValidationContextEnvelopeV0>;
+  readonly validationPlanStore: ContentCasStoreV0<ValidationPlanEnvelope>;
+  readonly executionManifestStore: ExecutionManifestStore;
+  readonly recordBlocked?: (result: Immutable<WriterContextBuildResultV0>) => void | Promise<void>;
+  readonly afterBoundary?: (boundary: WriterContextMaterializationBoundaryV0) => void | Promise<void>;
+}
+
+export interface VerifiedReadyWriterContextV0 {
+  readonly result: Immutable<Extract<WriterContextBuildResultV0, { status: "READY" }>>;
+  readonly agentContextKey: Immutable<AgentContextKey>;
+  readonly bundleEnvelope: Immutable<AgentBundleEnvelope>;
+  readonly validationContext: Immutable<ValidationContextEnvelopeV0>;
+  readonly validationPlan: Immutable<ValidationPlanEnvelope>;
+  readonly invocation: Readonly<BuiltAgentInvocationV0>;
+}
+
+export interface WriterContextRuntimeV0 {
+  materializeWriterContext(input: {
+    readonly runId: string;
+    readonly chapterSpecId: string;
+  }): Promise<MaterializedWriterContextV0>;
+  verifyReadyWriterContext(
+    candidate: VerifiedReadyWriterContextV0,
+  ): Promise<VerifiedReadyWriterContextV0>;
+}
+
+export type MaterializedWriterContextV0 =
+  | { readonly status: "BLOCKED"; readonly result: Immutable<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>> }
+  | ({ readonly status: "READY" } & VerifiedReadyWriterContextV0);
+
+function evidenceHash(
+  ready: ReadyUnboundCompileResultV0,
+  category: string,
+  emptyHash: Sha256,
+): Sha256 {
+  const entry = ready.evidence.entries.find((candidate) => candidate.category === category);
+  if (entry === undefined) return emptyHash;
+  const recomputed = stableReadDependencySetHashV0(entry.handles);
+  if (recomputed !== entry.dependencySetHash) {
+    fail("CONTEXT_HASH_MISMATCH", `Compiler evidence hash is invalid for ${category}`);
+  }
+  return recomputed;
+}
+
+function buildCompilationKey(
+  snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
+  ready: ReadyUnboundCompileResultV0,
+): Immutable<CompilationKey> {
+  const emptyHash = stableReadDependencySetHashV0(deepFreeze([]));
+  const hash = (category: string) => evidenceHash(ready, category, emptyHash);
+  const validationRegistryHash = hash("VALIDATION_REGISTRY");
+  const profileClosureHash = hash("PROFILE_CLOSURE_REGISTRY");
+  const policyVersion = snapshot.compileInput.proseProjectionAuthority.projectionPolicy.payload.policyVersion;
+  if (
+    snapshot.compileInput.auditorProjectionAuthority.projectionPolicy.payload.policyVersion !== policyVersion
+  ) fail("CONTRACT_EDGE_MISMATCH", "Writer and Auditor projection policy versions differ");
+  return canonicalClone(CompilationKeySchema.parse({
+    chapterSpecRevision: snapshot.compileInput.expectedChapterSpecRevision,
+    entityCatalogDependencySetHash: hash("ENTITY_CATALOG"),
+    aliasCatalogDependencySetHash: hash("ALIAS_CATALOG"),
+    outlineDependencySetHash: hash("OUTLINE"),
+    codexFactDependencySetHash: hash("CANONICAL_ATOM"),
+    storyEventDependencySetHash: hash("STORY_EVENT"),
+    storyEventOrderDependencySetHash: hash("STORY_EVENT_ORDER"),
+    disclosurePolicyDependencySetHash: hash("DISCLOSURE_POLICY"),
+    safeHintDependencySetHash: hash("SAFE_HINT"),
+    readerDisclosureDependencySetHash: hash("READER_DISCLOSURE"),
+    characterKnowledgeDependencySetHash: hash("CHARACTER_KNOWLEDGE"),
+    authorAccessDependencySetHash: hash("AUTHOR_ACCESS"),
+    manuscriptAnchorDependencySetHash: hash("MANUSCRIPT_ANCHOR"),
+    referenceTextDependencySetHash: hash("REFERENCE_TEXT"),
+    openingContractDependencySetHash: hash("OPENING_CONTRACT"),
+    ruleStackDependencySetHash: hash("RULE_STACK"),
+    styleDependencySetHash: hash("STYLE"),
+    predicateRuleRegistryDependencySetHash: validationRegistryHash,
+    projectionRegistryDependencySetHash: hash("PROJECTION_REGISTRY"),
+    claimMatcherRegistryDependencySetHash: hash("CLAIM_MATCHER_REGISTRY"),
+    beatVerifierRegistryDependencySetHash: profileClosureHash,
+    beatDependencyGraphDependencySetHash: profileClosureHash,
+    validationCoverageDependencySetHash: validationRegistryHash,
+    validatorSetVersion: snapshot.compileInput.validationSupportRegistry.payload.registryVersion,
+    canonicalSerializationVersion: snapshot.compileInput.policyPins.canonicalSerializationVersion,
+    compilerVersion: snapshot.compileInput.policyPins.compilerVersion,
+    projectionPolicyVersion: policyVersion,
+    packerVersion: snapshot.compileInput.policyPins.packerVersion,
+    rendererVersion: snapshot.compileInput.policyPins.chapterFieldProjectorVersion,
+    tokenizerId: `${snapshot.compileInput.policyPins.tokenizerId}@${snapshot.compileInput.policyPins.tokenizerVersion}`,
+    countingPolicyVersion: ready.validation.lengthContract.countingPolicyVersion,
+    frozenCandidateSetHash: sha256CanonicalJson(snapshot.frozenCandidateSet as unknown as JsonValue),
+  }), "compilation key");
+}
+
+function atomRefKey(atom: { factId: string; editorialRevision: number } | { ruleId: string; editorialRevision: number }): string {
+  return "factId" in atom
+    ? JSON.stringify(["FACT", atom.factId, atom.editorialRevision])
+    : JSON.stringify(["RULE", atom.ruleId, atom.editorialRevision]);
+}
+
+function revisionHandleKey(handle: { stableId: string; authority: string; revision: string; contentHash: string }): string {
+  return JSON.stringify([handle.authority, handle.stableId, handle.revision, handle.contentHash]);
+}
+
+function validationContextPayload(
+  snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
+  ready: ReadyUnboundCompileResultV0,
+  executionContextId: Sha256,
+): JsonValue {
+  const canonicalEvidence = ready.evidence.entries.find((entry) => entry.category === "CANONICAL_ATOM");
+  const usedHandles = new Set((canonicalEvidence?.handles ?? []).map(revisionHandleKey));
+  const canonicalAtoms = snapshot.compileInput.canonicalAtomSources
+    .filter((source) => usedHandles.has(revisionHandleKey(source.sourceHandle)))
+    .map((source) => source.atom.atom);
+  const atomKeys = new Set(canonicalAtoms.map(atomRefKey));
+  const beatIds = new Set(ready.validation.beats.map((beat) => beat.beatId));
+  const requiredHintIds = new Set(ready.validation.claimValidationObligations.flatMap((item) => item.allowedHintIds));
+  const safeHints = [
+    ...snapshot.compileInput.proseProjectionAuthority.safeHints,
+    ...snapshot.compileInput.auditorProjectionAuthority.safeHints,
+  ].filter((hint, index, all) =>
+    requiredHintIds.has(hint.payload.hintId) &&
+    all.findIndex((candidate) => candidate.payload.hintId === hint.payload.hintId) === index
+  ).map((hint) => hint.payload);
+  const effectiveProseConstraints = [
+    ...ready.contexts.proseContext.canonicalConstraints,
+    ...ready.contexts.proseContext.allowedToState,
+    ...ready.contexts.proseContext.hintOnly,
+  ];
+  return {
+    schemaVersion: "validation-context-v0",
+    executionContextId,
+    beats: ready.validation.beats,
+    canonicalAtoms,
+    ruleEvaluationBindings: snapshot.compileInput.ruleBindings.filter(
+      (binding) => atomKeys.has(JSON.stringify(["RULE", binding.ruleRef.ruleId, binding.ruleRef.revision])) && beatIds.has(binding.beatId),
+    ),
+    effectiveProseConstraints,
+    safeHints,
+    claimValidationObligations: ready.validation.claimValidationObligations.map((item) => ({
+      obligationId: item.obligationId,
+      ...(item.atomRef === undefined ? {} : { atomRef: item.atomRef }),
+      usage: item.usage,
+      surface: item.surface,
+      allowedHintIds: item.allowedHintIds,
+      claimMatcherRefs: item.claimMatcherRefs,
+    })),
+    claimMatcherRegistry: ready.validation.claimMatchers,
+    surfaceEvidence: ready.validation.surfaceEvidence.map((item) => ({
+      requirementId: item.requirementId,
+      atomRef: item.atomRef,
+      requirement: item.requirement,
+    })),
+    expectedStateDeltas: ready.validation.expectedStateDeltas,
+    lengthContract: ready.validation.lengthContract,
+    characterKnowledgeInputs: ready.validation.characterKnowledge,
+    disclosurePolicies: ready.validation.disclosurePolicies,
+    readerDisclosureStates: ready.validation.readerDisclosureStates,
+    eventOrderSnapshotRevision: snapshot.compileInput.eventOrder.revision,
+  } as JsonValue;
+}
+
+function assertWriterRoute(postPlanRoute: Immutable<RoutePlan>): string {
+  const writers = postPlanRoute.decisions.filter((decision) => decision.agent === "writer");
+  if (writers.length !== 1) fail("CONTRACT_EDGE_MISMATCH", "Post-plan route requires exactly one Writer decision");
+  return writers[0]!.route;
+}
+
+function expectBlobWrite<T>(outcome: { status: string; current: T }, label: string): void {
+  if (outcome.status !== "APPLIED" && outcome.status !== "IDEMPOTENT") {
+    fail("CONTEXT_HASH_MISMATCH", `${label} content CAS conflicted`);
+  }
+}
+
+function expectManifestExact(
+  manifest: ExecutionManifestReady,
+  expected: ExecutionManifestReady,
+): void {
+  if (!canonicalEqual(manifest, expected)) {
+    fail("CONTRACT_EDGE_MISMATCH", "READY execution manifest conflicts with the canonical publication");
+  }
+}
+
+export class WriterContextMaterializerV0 {
+  readonly #readyAuthorities = new Map<Sha256, Parameters<WriterContextMaterializerV0["verifyReadyArtifacts"]>[0]>();
+
+  constructor(private readonly dependencies: WriterContextMaterializerDependenciesV0) {}
+
+  async materializeWriterContext(input: {
+    readonly runId: string;
+    readonly chapterSpecId: string;
+  }): Promise<MaterializedWriterContextV0> {
+    if (input.runId.trim().length === 0 || input.chapterSpecId.trim().length === 0) {
+      return fail("INCOMPLETE_CONTEXT_CONTRACT", "runId and chapterSpecId must be nonblank");
+    }
+    let loaded: FrozenWriterContextMaterializationInputV0;
+    try {
+      loaded = await this.dependencies.loadFrozenInput(input);
+    } catch (error) {
+      if (
+        error === null || typeof error !== "object" ||
+        (error as { readonly code?: unknown }).code !== "UNSUPPORTED_CANON_CONSTRAINT"
+      ) throw error;
+      const result = canonicalClone<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>>(WriterContextBuildResultV0Schema.parse({
+        status: "BLOCKED",
+        targetAgent: "WRITER",
+        requirements: [],
+        blockers: [{
+          errorId: "materializer-preflight-0000",
+          code: "UNSUPPORTED_CANON_CONSTRAINT",
+          path: [],
+          detailKey: "typed-canonical-atom-authority-unavailable",
+        }],
+        stats: {
+          token: {
+            hardTokenCap: 14_000, proseTargetTokens: 0, auditorTargetTokens: 0,
+            requiredCoreTokens: 0, optionalCandidateTokens: 0, admittedOptionalTokens: 0,
+            admittedOptionalCount: 0, totalPackedTokens: 0, droppedOptionalCount: 0,
+            requiredShortRenderingCount: 0,
+          },
+          work: {
+            nodesVisited: 0, edgesVisited: 0, maxDepthObserved: 0, maxFanOutObserved: 0,
+            candidatesVisited: 0, candidateBytesVisited: 0, workUnits: 0,
+          },
+        },
+      }), "blocked materializer preflight result");
+      await this.dependencies.recordBlocked?.(result);
+      return deepFreeze({ status: "BLOCKED", result });
+    }
+    const snapshot = canonicalClone<FrozenWriterContextMaterializationInputV0>(loaded, "materializer frozen input");
+    const fence = RunProtocolFenceSchema.parse(snapshot.runProtocolFence);
+    const planningRoute = RoutePlanSchema.parse(snapshot.planningRoutePlan);
+    RepeatableReadBasesSchema.parse(snapshot.repeatableReadBases);
+    const repeatableBaseIdentities = [
+      snapshot.repeatableReadBases.disclosureLedgerBaseRevision,
+      snapshot.repeatableReadBases.characterKnowledgeBaseRevision,
+      snapshot.repeatableReadBases.manuscriptSnapshotRevision,
+    ].map((revision) => canonicalJsonStringify(revision as unknown as JsonValue));
+    if (new Set(repeatableBaseIdentities).size !== repeatableBaseIdentities.length) {
+      fail("CONTRACT_EDGE_MISMATCH", "Repeatable read bases must identify distinct authorities");
+    }
+    FrozenCandidateSetV0Schema.parse(snapshot.frozenCandidateSet);
+    if (
+      planningRoute.stage !== "PLANNING" || planningRoute.ruleSetVersion !== fence.routingPolicyVersion ||
+      snapshot.compileInput.chapterSpec.artifactId !== input.chapterSpecId
+    ) fail("CONTRACT_EDGE_MISMATCH", "Loaded planning/fence/ChapterSpec authority does not match the request");
+    await this.dependencies.assertPinsCurrent(snapshot, "AFTER_LOAD");
+
+    deriveRequiredPlan(snapshot.compileInput);
+    const compiled = verifyCompileContextV0(
+      compileContextV0(snapshot.compileInput, snapshot.frozenCandidateSet),
+      snapshot.compileInput,
+      snapshot.frozenCandidateSet,
+    );
+    if (compiled.status === "BLOCKED") {
+      const result = canonicalClone<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>>(WriterContextBuildResultV0Schema.parse({
+        status: "BLOCKED",
+        targetAgent: "WRITER",
+        requirements: compiled.requirements,
+        blockers: compiled.blockers,
+        stats: compiled.stats,
+      }), "blocked writer context result");
+      await this.dependencies.recordBlocked?.(result);
+      return deepFreeze({ status: "BLOCKED", result });
+    }
+
+    const compilationKey = buildCompilationKey(snapshot, compiled);
+    const postPlanRoute = canonicalClone<RoutePlan>(
+      RoutePlanSchema.parse(this.dependencies.derivePostPlanRoutePlan(compiled.routeSignals, fence)),
+      "post-plan route",
+    );
+    if (postPlanRoute.stage !== "POST_PLAN" || postPlanRoute.ruleSetVersion !== fence.routingPolicyVersion) {
+      return fail("CONTRACT_EDGE_MISMATCH", "Post-plan route violates the frozen protocol fence");
+    }
+    const writerRoute = assertWriterRoute(postPlanRoute);
+    const execution = buildChapterExecutionContextV0({
+      runId: input.runId,
+      chapterId: compiled.routeSignals.chapterId,
+      chapterNumber: compiled.routeSignals.chapterNumber,
+      compilationKey,
+      protocolFence: fence,
+      narrativeFunctions: compiled.routeSignals.narrativeFunctions,
+      riskFlags: compiled.routeSignals.riskFlags,
+      ...(compiled.routeSignals.openingContractRef === undefined ? {} : { openingContractRef: compiled.routeSignals.openingContractRef }),
+      codexUseProfiles: compiled.routeSignals.codexUseProfiles,
+      requiredBeatCount: compiled.routeSignals.requiredBeatCount,
+      disclosureOperationCount: compiled.routeSignals.disclosureOperationCount,
+      expectedStateDeltaCount: compiled.routeSignals.expectedStateDeltaCount,
+      planningRoutePlan: planningRoute,
+      postPlanRoutePlan: postPlanRoute,
+    });
+    const executionContextId = execution.chapterExecutionContext.executionContextId;
+    const agentContextKey = canonicalClone<AgentContextKey>({ targetAgent: "WRITER", executionContextId }, "Writer AgentContextKey");
+    const bundleEnvelope = buildAgentBundleEnvelopeV0(
+      snapshot.writerBundleId,
+      agentContextKey,
+      { targetAgent: "WRITER", payload: compiled.contexts.proseContext },
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(snapshot.projectionAuditSnapshot, "projection audit snapshot"),
+      { targetAgent: "WRITER" },
+      snapshot.machineTokenAuthorityHash,
+    );
+    const bundleBlob = buildAgentBundleBlobV0(
+      bundleEnvelope,
+      agentContextKey,
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(snapshot.projectionAuditSnapshot, "projection audit snapshot"),
+      { targetAgent: "WRITER" },
+      snapshot.machineTokenAuthorityHash,
+    );
+    const validationContext = buildValidationContextEnvelopeV0(
+      validationContextPayload(snapshot, compiled, executionContextId),
+      snapshot.compileInput.validationSupportRegistry,
+      snapshot.compileInput.expectedValidationSupportRegistryHash,
+      snapshot.compileInput.eventOrder,
+      snapshot.compileInput.eventOrder.revision,
+    );
+    if (snapshot.validators.length === 0) {
+      return fail("VALIDATION_PLAN_INCOMPLETE", "Writer validation plan requires at least one validator");
+    }
+    const validationPlan = buildValidationPlanEnvelopeV0({
+      validatorSetVersion: snapshot.compileInput.validationSupportRegistry.payload.registryVersion,
+      validationSubjectHash: validationContext.validationSubjectHash,
+      requiredValidators: snapshot.validators.map((validator) => ({
+        validatorId: validator.validatorId,
+        validatorVersion: validator.validatorVersion,
+        policyVersion: fence.validationPolicyVersion,
+        immutableInputHash: validationContext.validationSubjectHash,
+      })),
+    }, validationContext as unknown as ValidationContextEnvelopeV0);
+
+    expectBlobWrite(this.dependencies.bundleStore.compareAndSetAbsent(bundleBlob), "Writer bundle");
+    await this.dependencies.afterBoundary?.("AFTER_BUNDLE_BLOB");
+    expectBlobWrite(this.dependencies.validationContextStore.compareAndSetAbsent(validationContext), "Validation context");
+    await this.dependencies.afterBoundary?.("AFTER_VALIDATION_CONTEXT_BLOB");
+    expectBlobWrite(this.dependencies.validationPlanStore.compareAndSetAbsent(validationPlan), "Validation plan");
+    await this.dependencies.afterBoundary?.("AFTER_VALIDATION_PLAN_BLOB");
+
+    await this.dependencies.assertPinsCurrent(snapshot, "BEFORE_PUBLICATION");
+    const prePublicationInvocation = buildAgentInvocationV0(
+      bundleEnvelope,
+      agentContextKey,
+      snapshot.promptTemplateVersion,
+      writerRoute,
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(snapshot.projectionAuditSnapshot, "projection audit snapshot"),
+      { targetAgent: "WRITER" },
+      snapshot.machineTokenAuthorityHash,
+    );
+    const expectedReady: ExecutionManifestReady = {
+      state: "READY",
+      executionContextId,
+      writerAgentContextId: agentContextIdV0(agentContextKey),
+      writerInvocationIssuanceHash: prePublicationInvocation.authorityHash,
+      machineTokenAuthorityHash: snapshot.machineTokenAuthorityHash,
+      bundleHash: bundleEnvelope.bundleHash,
+      validationPlanHash: validationPlan.validationPlanHash,
+    };
+    let manifest = this.dependencies.executionManifestStore.read(executionContextId);
+    if (manifest.state === "ABSENT") {
+      const pending = this.dependencies.executionManifestStore.compareAndSet({
+        executionContextId,
+        expected: "ABSENT",
+        next: "PENDING",
+      });
+      if (pending.status === "CONFLICT") {
+        manifest = pending.current;
+      } else {
+        manifest = pending.current;
+        await this.dependencies.afterBoundary?.("AFTER_PENDING_MANIFEST");
+      }
+    }
+    if (manifest.state === "PENDING") {
+      const ready = this.dependencies.executionManifestStore.compareAndSet({
+        executionContextId,
+        expected: "PENDING",
+        next: {
+          writerAgentContextId: expectedReady.writerAgentContextId,
+          writerInvocationIssuanceHash: expectedReady.writerInvocationIssuanceHash,
+          machineTokenAuthorityHash: expectedReady.machineTokenAuthorityHash,
+          bundleHash: expectedReady.bundleHash,
+          validationPlanHash: expectedReady.validationPlanHash,
+        },
+      });
+      if (ready.status === "CONFLICT") {
+        if (ready.current.state !== "READY") {
+          return fail("CONTRACT_EDGE_MISMATCH", "Execution publication lost the PENDING CAS");
+        }
+        manifest = ready.current;
+      } else manifest = ready.current;
+    }
+    if (manifest.state !== "READY") {
+      return fail("CONTEXT_HASH_MISMATCH", "Execution manifest did not reach READY");
+    }
+    expectManifestExact(manifest, expectedReady);
+
+    const readyAuthority = {
+      snapshot,
+      compilationKey,
+      execution,
+      compiled,
+      bundleEnvelope,
+      agentContextKey,
+      validationContext,
+      validationPlan,
+      writerRoute,
+      expectedReady,
+    };
+    this.#readyAuthorities.set(executionContextId, readyAuthority);
+    let verified: VerifiedReadyWriterContextV0;
+    try {
+      verified = await this.verifyReadyArtifacts(readyAuthority);
+    } catch (error) {
+      this.#readyAuthorities.delete(executionContextId);
+      throw error;
+    }
+    return Object.freeze({ status: "READY", ...verified });
+  }
+
+  async verifyReadyWriterContext(
+    candidate: VerifiedReadyWriterContextV0,
+  ): Promise<VerifiedReadyWriterContextV0> {
+    const executionContextId = candidate.result.executionContextId;
+    const authority = this.#readyAuthorities.get(executionContextId);
+    if (authority === undefined) {
+      return fail("CONTRACT_EDGE_MISMATCH", "READY Writer context was not issued by this materializer runtime");
+    }
+    const verified = await this.verifyReadyArtifacts(authority);
+    const candidateRecord = candidate as unknown as Record<string, unknown>;
+    const keys = Object.keys(candidateRecord).sort().join("|");
+    const expectedKeys = "agentContextKey|bundleEnvelope|invocation|result|validationContext|validationPlan";
+    const issuedKeys = `${expectedKeys}|status`.split("|").sort().join("|");
+    if (keys !== expectedKeys && keys !== issuedKeys) {
+      return fail("CONTEXT_HASH_MISMATCH", "READY Writer context candidate has an invalid exact shape");
+    }
+    const { status, ...candidateIssuance } = candidateRecord;
+    if ((status !== undefined && status !== "READY") || !canonicalEqual(candidateIssuance, verified)) {
+      return fail("CONTEXT_HASH_MISMATCH", "READY Writer context candidate differs from the reverified issuance");
+    }
+    return verified;
+  }
+
+  private async verifyReadyArtifacts(input: {
+    readonly snapshot: Immutable<FrozenWriterContextMaterializationInputV0>;
+    readonly compilationKey: Immutable<CompilationKey>;
+    readonly execution: ReturnType<typeof buildChapterExecutionContextV0>;
+    readonly compiled: ReadyUnboundCompileResultV0;
+    readonly bundleEnvelope: Readonly<AgentBundleEnvelope>;
+    readonly agentContextKey: Immutable<AgentContextKey>;
+    readonly validationContext: Immutable<ValidationContextEnvelopeV0>;
+    readonly validationPlan: Immutable<ValidationPlanEnvelope>;
+    readonly writerRoute: string;
+    readonly expectedReady: ExecutionManifestReady;
+  }): Promise<VerifiedReadyWriterContextV0> {
+    const manifest = this.dependencies.executionManifestStore.read(input.expectedReady.executionContextId);
+    if (manifest.state !== "READY") fail("CONTEXT_HASH_MISMATCH", "Writer invocation requires a reread READY manifest");
+    expectManifestExact(manifest, input.expectedReady);
+    const bundleRead = this.dependencies.bundleStore.read(manifest.bundleHash);
+    if (bundleRead.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "READY Writer bundle blob is missing");
+    if (!canonicalEqual(bundleRead.blob.payload, input.bundleEnvelope.payload)) {
+      fail("CONTEXT_HASH_MISMATCH", "READY Writer bundle blob differs from its verified envelope");
+    }
+    const contextRead = this.dependencies.validationContextStore.read(input.validationContext.validationSubjectHash);
+    if (contextRead.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "READY validation-context blob is missing");
+    const planRead = this.dependencies.validationPlanStore.read(manifest.validationPlanHash);
+    if (planRead.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "READY validation-plan blob is missing");
+    const verifiedContext = verifyValidationContextEnvelopeV0(
+      contextRead.value,
+      input.snapshot.compileInput.validationSupportRegistry,
+      input.snapshot.compileInput.expectedValidationSupportRegistryHash,
+      input.snapshot.compileInput.eventOrder,
+      input.snapshot.compileInput.eventOrder.revision,
+    );
+    const verifiedPlan = verifyValidationPlanEnvelopeV0(planRead.value, verifiedContext);
+    if (
+      verifiedPlan.validationPlanHash !== manifest.validationPlanHash ||
+      verifiedPlan.payload.validationSubjectHash !== verifiedContext.validationSubjectHash
+    ) fail("CONTRACT_EDGE_MISMATCH", "READY validation plan does not identify the exact validation-context blob");
+    const envelope = verifyAgentBundleEnvelopeV0(
+      input.bundleEnvelope,
+      input.agentContextKey,
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(input.snapshot.projectionAuditSnapshot, "projection audit snapshot"),
+      { targetAgent: "WRITER" },
+      manifest.machineTokenAuthorityHash,
+    );
+    const invocation = buildAgentInvocationV0(
+      envelope,
+      input.agentContextKey,
+      input.snapshot.promptTemplateVersion,
+      input.writerRoute,
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(input.snapshot.projectionAuditSnapshot, "projection audit snapshot"),
+      { targetAgent: "WRITER" },
+      manifest.machineTokenAuthorityHash,
+    );
+    verifyAgentInvocationV0(
+      invocation,
+      envelope,
+      input.agentContextKey,
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(input.snapshot.projectionAuditSnapshot, "projection audit snapshot"),
+      { targetAgent: "WRITER" },
+      manifest.writerInvocationIssuanceHash,
+      manifest.machineTokenAuthorityHash,
+    );
+    if (invocation.payload.payload.frozenToolCatalog.length !== 0) {
+      fail("CONTRACT_EDGE_MISMATCH", "Formal Writer invocation tool catalog must be empty");
+    }
+    await this.dependencies.assertPinsCurrent(input.snapshot, "AFTER_READY_REREAD");
+    const result = canonicalClone(WriterContextBuildResultV0Schema.parse({
+      status: "READY",
+      targetAgent: "WRITER",
+      executionContextId: input.execution.chapterExecutionContext.executionContextId,
+      agentContextId: envelope.agentContextId,
+      executionRootKey: input.execution.executionRootKey,
+      compilationKey: input.compilationKey,
+      compilationKeyHash: input.execution.compilationKeyHash,
+      repeatableReadBases: input.snapshot.repeatableReadBases,
+      requirements: input.compiled.requirements,
+      blockers: [],
+      stats: input.compiled.stats,
+      coreHash: input.compiled.requiredCoreHash,
+      bundleId: envelope.bundleId,
+      bundleHash: envelope.bundleHash,
+      validationSubjectHash: verifiedContext.validationSubjectHash,
+      validationPlanHash: verifiedPlan.validationPlanHash,
+    }), "READY writer context result") as Immutable<Extract<WriterContextBuildResultV0, { status: "READY" }>>;
+    return Object.freeze({
+      result,
+      agentContextKey: input.agentContextKey,
+      bundleEnvelope: envelope,
+      validationContext: verifiedContext,
+      validationPlan: verifiedPlan,
+      invocation,
+    });
+  }
+}

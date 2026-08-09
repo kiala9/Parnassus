@@ -1,0 +1,492 @@
+import { describe, expect, it, vi } from "vitest";
+import type {
+  AgentBundleProjectionAuditSnapshotV0,
+  AgentMachineTokenRegistryV0,
+  CompileContextInputV0,
+  FrozenCandidateSetV0,
+  ProseGeneratorContextPayload,
+  Sha256,
+  UnboundCompileResultV0,
+} from "@muses/writing-contracts";
+
+const compilerState = vi.hoisted(() => ({ result: undefined as unknown }));
+vi.mock("./compile-context-v0.js", () => ({
+  deriveRequiredPlan: vi.fn(() => ({ requirements: [], blockers: [] })),
+  compileContextV0: vi.fn(() => compilerState.result),
+  verifyCompileContextV0: vi.fn((candidate) => candidate),
+}));
+
+import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
+import {
+  AgentBundleStoreBoundaryV0,
+  stableReadDependencySetHashV0,
+  type AgentBundleStoreBackendV0,
+} from "./execution-context-v0.js";
+import {
+  ContentCasStoreBoundaryV0,
+  InMemoryContentCasBackendV0,
+  InMemoryExecutionManifestStoreV0,
+  validationContextStoreCodecV0,
+  validationPlanStoreCodecV0,
+} from "./content-cas-v0.js";
+import {
+  WriterContextMaterializerV0,
+  type FrozenWriterContextMaterializationInputV0,
+  type WriterContextMaterializerDependenciesV0,
+} from "./materialize-writer-context-v0.js";
+import {
+  buildValidationSupportRegistryEnvelopeV0,
+  verifyValidationContextEnvelopeV0,
+  verifyValidationPlanEnvelopeV0,
+} from "./validation-v0.js";
+
+const POLICY = sha256Utf8("policy");
+const SPAN = "span-v0";
+const DERIVATION = "renderer-v0";
+
+function projected(text: string) {
+  return {
+    text,
+    sourceSpanIds: [SPAN] as [string],
+    projectionPolicyHash: POLICY,
+    targetAudience: "PROSE_GENERATOR" as const,
+    derivationId: DERIVATION,
+  };
+}
+
+function proseContext(): ProseGeneratorContextPayload {
+  return {
+    schemaVersion: "m1-v0",
+    projectionPolicyHash: POLICY,
+    chapter: {
+      writerObjective: projected("完成场景"),
+      writerBeats: [],
+      narrativeFunctions: [],
+      focalization: {
+        mode: "OMNISCIENT",
+        scopeIds: [],
+        instruction: projected("全知视角"),
+      },
+      length: {
+        target: 2_000,
+        minAcceptable: 1_700,
+        metric: "CJK_CONTENT_CHARS",
+        includePunctuation: false,
+        countingPolicyVersion: "count-v0",
+      },
+    },
+    canonicalConstraints: [],
+    allowedToState: [],
+    hintOnly: [],
+    forbiddenSurfaceClaims: [],
+    continuity: { stateAtoms: [] },
+    proseAnchors: [],
+    styleRules: [],
+    optionalEnrichment: [],
+    finalChecklist: [],
+  };
+}
+
+function auditSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
+  const tokensByField: AgentMachineTokenRegistryV0 = {
+    schemaVersion: ["m1-v0"],
+    issueId: [],
+    entityId: [],
+    beatId: [],
+    artifactId: [],
+    taskId: [],
+    evidenceSpanId: [],
+    sourceSpanId: [SPAN],
+    derivationId: [DERIVATION],
+    scopeId: [],
+    stateAtomId: [],
+    anchorId: [],
+    referenceId: [],
+    requirementId: [],
+    atomId: [],
+    claimSchemaId: [],
+    hintId: [],
+    storyEventId: [],
+    countingPolicyVersion: ["count-v0"],
+    taskProjectorVersion: [],
+    bundleId: ["writer-bundle-v0"],
+    promptTemplateVersion: ["writer-template-v0"],
+    modelRoute: ["writer-route-v0"],
+  };
+  return {
+    projectionPolicyHash: POLICY,
+    machineTokenAuthority: {
+      authorityHash: sha256CanonicalJson(tokensByField as unknown as JsonValue),
+      tokensByField,
+    },
+    registeredDerivationIds: [DERIVATION],
+    registeredSourceSpanIds: [SPAN],
+  };
+}
+
+function fixture() {
+  const registry = buildValidationSupportRegistryEnvelopeV0({
+    registryVersion: "validators-v0",
+    claimSchemas: [],
+    claimMatchers: [],
+    expectedStateDeltaSchemas: [],
+  });
+  const orderedEvents: [] = [];
+  const eventRevision = {
+    authority: "event-order",
+    artifactId: "events-v0",
+    revision: "0",
+    contentHash: sha256CanonicalJson(orderedEvents),
+  };
+  const projectionPolicy = {
+    payload: { policyVersion: "projection-v0", audience: "PROSE_GENERATOR" },
+  };
+  const auditorProjectionPolicy = {
+    payload: { policyVersion: "projection-v0", audience: "AUDITOR" },
+  };
+  const compileInput = {
+    chapterSpec: {
+      artifactId: "chapter-spec-v0",
+      revision: {
+        authority: "chapter-spec",
+        artifactId: "chapter-spec-v0",
+        revision: "0",
+        contentHash: sha256Utf8("chapter-spec"),
+      },
+    },
+    expectedChapterSpecRevision: {
+      authority: "chapter-spec",
+      artifactId: "chapter-spec-v0",
+      revision: "0",
+      contentHash: sha256Utf8("chapter-spec"),
+    },
+    proseProjectionAuthority: { projectionPolicy, safeHints: [] },
+    auditorProjectionAuthority: { projectionPolicy: auditorProjectionPolicy, safeHints: [] },
+    canonicalAtomSources: [],
+    ruleBindings: [],
+    validationSupportRegistry: registry,
+    expectedValidationSupportRegistryHash: registry.registryHash,
+    eventOrder: { revision: eventRevision, orderedEvents },
+    policyPins: {
+      compilerVersion: "muses-context-compiler-v0",
+      canonicalSerializationVersion: "muses-canonical-json-v0",
+      tokenizerId: "muses-context-tokenizer-v0",
+      tokenizerVersion: "0",
+      packerVersion: "muses-context-packer-v0",
+      workPolicyVersion: "muses-context-work-v0",
+      chapterFieldProjectorVersion: "muses-chapter-field-projector-v0",
+    },
+  } as unknown as CompileContextInputV0;
+  const candidates = {
+    schemaVersion: "frozen-candidate-set-v0",
+    candidateSetId: "candidate-set-v0",
+    revision: "0",
+    contentHash: sha256CanonicalJson([]),
+    candidates: [],
+  } satisfies FrozenCandidateSetV0;
+  const snapshot: FrozenWriterContextMaterializationInputV0 = {
+    runProtocolFence: {
+      contextContractVersion: "v2",
+      routingPolicyVersion: "routes-v0",
+      validationPolicyVersion: "validation-v0",
+      persistenceProtocolVersion: "persistence-v0",
+    },
+    planningRoutePlan: {
+      stage: "PLANNING",
+      ruleSetVersion: "routes-v0",
+      decisions: [{ agent: "planner", route: "planner-route-v0", reasons: ["planning"] }],
+    },
+    repeatableReadBases: {
+      disclosureLedgerBaseRevision: eventRevision,
+      characterKnowledgeBaseRevision: { ...eventRevision, artifactId: "knowledge-v0" },
+      manuscriptSnapshotRevision: { ...eventRevision, artifactId: "manuscript-v0" },
+    },
+    compileInput,
+    frozenCandidateSet: candidates,
+    writerBundleId: "writer-bundle-v0",
+    projectionAuditSnapshot: auditSnapshot(),
+    machineTokenAuthorityHash: auditSnapshot().machineTokenAuthority.authorityHash,
+    promptTemplateVersion: "writer-template-v0",
+    validators: [{ validatorId: "length", validatorVersion: "0" }],
+  };
+  return { snapshot, registry, eventRevision };
+}
+
+function readyResult(snapshot: FrozenWriterContextMaterializationInputV0): UnboundCompileResultV0 {
+  const handles = Object.freeze([Object.freeze({
+    stableId: "chapter-spec-v0",
+    authority: "chapter-spec",
+    revision: "0",
+    contentHash: snapshot.compileInput.expectedChapterSpecRevision.contentHash,
+  })]);
+  return {
+    status: "READY",
+    requirements: [],
+    blockers: [],
+    contexts: { proseContext: proseContext(), auditorOnlyProjections: [] },
+    validation: {
+      beats: [],
+      claimValidationObligations: [],
+      beatProofValidationObligations: [],
+      claimMatchers: [],
+      surfaceEvidence: [],
+      expectedStateDeltas: [],
+      disclosurePolicies: [],
+      readerDisclosureStates: [],
+      characterKnowledge: [],
+      lengthContract: proseContext().chapter.length,
+    },
+    routeSignals: {
+      chapterId: "chapter-v0",
+      chapterNumber: 1,
+      narrativeFunctions: [],
+      riskFlags: [],
+      codexUseProfiles: [],
+      requiredBeatCount: 0,
+      disclosureOperationCount: 0,
+      expectedStateDeltaCount: 0,
+      forbiddenProjectionCount: 0,
+      hintOnlyProjectionCount: 0,
+    },
+    evidence: {
+      entries: [{ category: "CHAPTER_SPEC", handles, dependencySetHash: stableReadDependencySetHashV0(handles) }],
+    },
+    stats: {
+      token: {
+        hardTokenCap: 14_000,
+        proseTargetTokens: 0,
+        auditorTargetTokens: 0,
+        requiredCoreTokens: 0,
+        optionalCandidateTokens: 0,
+        admittedOptionalTokens: 0,
+        admittedOptionalCount: 0,
+        totalPackedTokens: 0,
+        droppedOptionalCount: 0,
+        requiredShortRenderingCount: 0,
+      },
+      work: {
+        nodesVisited: 0,
+        edgesVisited: 0,
+        maxDepthObserved: 0,
+        maxFanOutObserved: 0,
+        candidatesVisited: 0,
+        candidateBytesVisited: 0,
+        workUnits: 0,
+      },
+    },
+    packTrace: {} as never,
+    requiredCoreHash: sha256CanonicalJson([]),
+    projectionReceipts: {} as never,
+  };
+}
+
+function harness(options: {
+  readonly boundaryCrash?: string;
+  readonly pins?: () => void;
+  readonly missingReadyBlob?: "bundle" | "validation-context" | "validation-plan";
+} = {}) {
+  const { snapshot, registry, eventRevision } = fixture();
+  compilerState.result = readyResult(snapshot);
+  const bundleBackendValues = new Map<string, unknown>();
+  const bundleBackend: AgentBundleStoreBackendV0 = {
+    read: (key) => {
+      const blob = bundleBackendValues.get(key);
+      return blob === undefined ? { state: "ABSENT" } : { state: "PRESENT", blob };
+    },
+    compareAndSetAbsent: (blob) => {
+      const current = bundleBackendValues.get(blob.bundleHash);
+      if (current === undefined) {
+        bundleBackendValues.set(blob.bundleHash, blob);
+        return { status: "APPLIED", current: blob };
+      }
+      return { status: "IDEMPOTENT", current };
+    },
+  };
+  const contextBackend = new InMemoryContentCasBackendV0();
+  const planBackend = new InMemoryContentCasBackendV0();
+  const contextStore = new ContentCasStoreBoundaryV0(contextBackend, validationContextStoreCodecV0(
+    (candidate) => verifyValidationContextEnvelopeV0(
+      candidate,
+      registry,
+      registry.registryHash,
+      snapshot.compileInput.eventOrder,
+      eventRevision,
+    ),
+  ));
+  const planStore = new ContentCasStoreBoundaryV0(planBackend, validationPlanStoreCodecV0(
+    (candidate) => {
+      const contextHash = (candidate as { payload: { validationSubjectHash: Sha256 } }).payload.validationSubjectHash;
+      const context = contextStore.read(contextHash);
+      if (context.state !== "PRESENT") throw new TypeError("CONTEXT_HASH_MISMATCH: missing context");
+      return verifyValidationPlanEnvelopeV0(candidate, context.value as never);
+    },
+  ));
+  const manifests = new InMemoryExecutionManifestStoreV0();
+  const boundaries: string[] = [];
+  const manifestStates: string[] = [];
+  let crashed = false;
+  let hideReadyBlobs = false;
+  const deps: WriterContextMaterializerDependenciesV0 = {
+    loadFrozenInput: () => snapshot,
+    assertPinsCurrent: () => options.pins?.(),
+    derivePostPlanRoutePlan: (_signals, fence) => ({
+      stage: "POST_PLAN",
+      ruleSetVersion: fence.routingPolicyVersion,
+      decisions: [
+        { agent: "writer", route: "writer-route-v0", reasons: ["typed-signal"] },
+        { agent: "reviser", route: "reviser-route-v0", reasons: ["typed-signal"] },
+        { agent: "auditor", route: "auditor-route-v0", reasons: ["typed-signal"] },
+      ],
+    }),
+    bundleStore: new AgentBundleStoreBoundaryV0(bundleBackend),
+    validationContextStore: {
+      read: (key) => hideReadyBlobs && options.missingReadyBlob === "validation-context"
+        ? { state: "ABSENT" }
+        : contextStore.read(key),
+      compareAndSetAbsent: (value) => contextStore.compareAndSetAbsent(value),
+      listKeys: (cursor, limit) => contextStore.listKeys(cursor, limit),
+    },
+    validationPlanStore: {
+      read: (key) => hideReadyBlobs && options.missingReadyBlob === "validation-plan"
+        ? { state: "ABSENT" }
+        : planStore.read(key),
+      compareAndSetAbsent: (value) => planStore.compareAndSetAbsent(value),
+      listKeys: (cursor, limit) => planStore.listKeys(cursor, limit),
+    },
+    executionManifestStore: {
+      read: (key) => manifests.read(key),
+      compareAndSet: (request) => {
+        const outcome = manifests.compareAndSet(request);
+        manifestStates.push(outcome.current.state);
+        return outcome;
+      },
+    },
+    afterBoundary: (boundary) => {
+      boundaries.push(boundary);
+      if (boundary === "AFTER_PENDING_MANIFEST" && options.missingReadyBlob !== undefined) {
+        hideReadyBlobs = true;
+        if (options.missingReadyBlob === "bundle") bundleBackendValues.clear();
+      }
+      if (boundary === options.boundaryCrash && !crashed) {
+        crashed = true;
+        throw new Error(`crash:${boundary}`);
+      }
+    },
+  };
+  return { materializer: new WriterContextMaterializerV0(deps), manifests, manifestStates, boundaries, bundleBackendValues, contextBackend, planBackend, snapshot };
+}
+
+describe("WriterContextMaterializerV0", () => {
+  it("publishes blobs first, then PENDING/READY, rereads everything, and returns an empty-tool invocation", async () => {
+    const h = harness();
+    const result = await h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(result.status).toBe("READY");
+    if (result.status !== "READY") return;
+    expect(h.boundaries).toEqual([
+      "AFTER_BUNDLE_BLOB", "AFTER_VALIDATION_CONTEXT_BLOB", "AFTER_VALIDATION_PLAN_BLOB", "AFTER_PENDING_MANIFEST",
+    ]);
+    expect(result.invocation.payload.payload.frozenToolCatalog).toEqual([]);
+    expect(result.validationPlan.payload.validationSubjectHash).toBe(result.validationContext.validationSubjectHash);
+    expect(h.manifests.read(result.result.executionContextId).state).toBe("READY");
+    expect(Object.isFrozen(result.result)).toBe(true);
+  });
+
+  it.each([
+    "AFTER_BUNDLE_BLOB",
+    "AFTER_VALIDATION_CONTEXT_BLOB",
+    "AFTER_VALIDATION_PLAN_BLOB",
+    "AFTER_PENDING_MANIFEST",
+  ])("leaves no READY after crash boundary %s and retries idempotently", async (boundaryCrash) => {
+    const crashed = harness({ boundaryCrash });
+    await expect(crashed.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }))
+      .rejects.toThrow(`crash:${boundaryCrash}`);
+    expect(crashed.manifestStates).not.toContain("READY");
+    const first = await crashed.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    const second = await crashed.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(first).toEqual(second);
+    expect(crashed.bundleBackendValues.size).toBe(1);
+    expect(crashed.contextBackend.listKeys(undefined, 10)).toHaveLength(1);
+    expect(crashed.planBackend.listKeys(undefined, 10)).toHaveLength(1);
+  });
+
+  it("concurrent same-root materializers converge on one exact READY result", async () => {
+    const h = harness();
+    const [left, right] = await Promise.all([
+      h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }),
+      h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }),
+    ]);
+    expect(left).toEqual(right);
+    expect(h.bundleBackendValues.size).toBe(1);
+  });
+
+  it.each([
+    ["bundle", /CONTEXT_HASH_MISMATCH.*bundle blob is missing/],
+    ["validation-context", /CONTEXT_HASH_MISMATCH.*validation-context blob is missing/],
+    ["validation-plan", /CONTEXT_HASH_MISMATCH.*validation-plan blob is missing/],
+  ] as const)("fails closed when a READY-referenced %s blob disappears before verified reread", async (missingReadyBlob, expected) => {
+    const h = harness({ missingReadyBlob });
+    await expect(h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }))
+      .rejects.toThrow(expected);
+    expect(h.manifestStates).toContain("READY");
+  });
+
+  it("changes execution identity for run, fence, and candidate-set perturbations", async () => {
+    const firstHarness = harness();
+    const first = await firstHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    const runHarness = harness();
+    const changedRun = await runHarness.materializer.materializeWriterContext({ runId: "run-v1", chapterSpecId: "chapter-spec-v0" });
+    const candidateHarness = harness();
+    (candidateHarness.snapshot.frozenCandidateSet as { contentHash: Sha256 }).contentHash = sha256Utf8("candidate-set-v1");
+    const changedCandidate = await candidateHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(first.status).toBe("READY");
+    expect(changedRun.status).toBe("READY");
+    expect(changedCandidate.status).toBe("READY");
+    if (first.status === "READY" && changedRun.status === "READY" && changedCandidate.status === "READY") {
+      expect(changedRun.result.executionContextId).not.toBe(first.result.executionContextId);
+      expect(changedCandidate.result.compilationKeyHash).not.toBe(first.result.compilationKeyHash);
+      expect(changedCandidate.result.executionContextId).not.toBe(first.result.executionContextId);
+    }
+  });
+
+  it("returns BLOCKED without execution, bundle, validation, or manifest identity", async () => {
+    const h = harness();
+    compilerState.result = {
+      status: "BLOCKED",
+      requirements: [],
+      blockers: [{ errorId: "error-v0", code: "UNRESOLVED_REF", path: [], detailKey: "missing" }],
+      evidence: { entries: [] },
+      stats: readyResult(h.snapshot).stats,
+    };
+    const result = await h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(result.status).toBe("BLOCKED");
+    expect(result.result).not.toHaveProperty("executionContextId");
+    expect(result.result).not.toHaveProperty("bundleHash");
+    expect(h.bundleBackendValues.size).toBe(0);
+    expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
+    expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
+  });
+
+  it("fails stale pin checks before publishing READY", async () => {
+    let checks = 0;
+    const h = harness({
+      pins: () => {
+        checks += 1;
+        if (checks === 2) throw Object.assign(new TypeError("STALE_CONTEXT"), { code: "STALE_CONTEXT" });
+      },
+    });
+    await expect(h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }))
+      .rejects.toMatchObject({ code: "STALE_CONTEXT" });
+    expect(h.boundaries).not.toContain("AFTER_PENDING_MANIFEST");
+  });
+
+  it("rejects a planning/manuscript ref reused as an empty ledger base before writing blobs", async () => {
+    const h = harness();
+    h.snapshot.repeatableReadBases.characterKnowledgeBaseRevision =
+      h.snapshot.repeatableReadBases.manuscriptSnapshotRevision;
+    await expect(h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }))
+      .rejects.toThrow(/CONTRACT_EDGE_MISMATCH.*Repeatable read bases/);
+    expect(h.bundleBackendValues.size).toBe(0);
+    expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
+    expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
+  });
+});

@@ -10,6 +10,7 @@ import {
   type Sha256,
 } from "@muses/writing-contracts";
 import { buildValidationSupportRegistryEnvelopeV0 } from "../context/validation-v0.js";
+import type { VerifiedReadyWriterContextV0, WriterContextRuntimeV0 } from "../context/materialize-writer-context-v0.js";
 import { chapterSpecCandidateHashV0, ChapterSpecV0Error } from "../context/chapter-spec-v0.js";
 import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "../context/canonical-json.js";
 import { EventBus } from "../events/event-bus.js";
@@ -166,6 +167,7 @@ function makePipeline(
   source: ChapterSpecCandidateV0,
   plannerMemo: PlannerMemoArtifactV0,
   runtimeDependencies: PipelineChapterSpecRuntimeDependenciesV0 | null = dependencies(),
+  writerContext?: { readonly runtime: WriterContextRuntimeV0; readonly onWriter: ReturnType<typeof vi.fn> },
 ): Pipeline {
   const store = emptyCodexStore();
   disposals.push(() => store.dispose());
@@ -180,6 +182,16 @@ function makePipeline(
       plannerMemoArtifact: plannerMemo,
     }),
   });
+  if (writerContext !== undefined) {
+    registry.register({ name: "composer", invoke: async () => { throw new Error("legacy Composer must be unreachable"); } });
+    registry.register({
+      name: "writer",
+      invoke: async (input, ctx) => {
+        writerContext.onWriter(input, ctx);
+        return { chapterTitle: "formal", chapterText: "字".repeat(2500), rawResponse: "formal" };
+      },
+    });
+  }
   const pipeline = new Pipeline({
     bus: new EventBus(),
     router: new Router({ defaults: { provider: "mock", model: "mock", temperature: 0.7 }, routes: [] }),
@@ -189,6 +201,7 @@ function makePipeline(
     bookId: "book-1",
     codexStore: store.store,
     ...(runtimeDependencies === null ? {} : { chapterSpecRuntimeDependencies: runtimeDependencies }),
+    ...(writerContext === undefined ? {} : { writerContextRuntime: writerContext.runtime }),
   });
   pipeline.beginChapter(1);
   return pipeline;
@@ -244,6 +257,44 @@ async function expectCode(action: () => Promise<unknown>, code: string): Promise
 }
 
 describe("Pipeline-owned ChapterSpec runtime integration", () => {
+  it("binds a real accepted ChapterSpec to formal materialization before Writer", async () => {
+    const issued = Object.freeze({
+      result: Object.freeze({ status: "READY", executionContextId: HASH_A }),
+      agentContextKey: Object.freeze({}),
+      bundleEnvelope: Object.freeze({}),
+      validationContext: Object.freeze({}),
+      validationPlan: Object.freeze({}),
+      invocation: Object.freeze({}),
+    }) as unknown as VerifiedReadyWriterContextV0;
+    const materialized = Object.freeze({ status: "READY" as const, ...issued });
+    const materializeWriterContext = vi.fn(async () => materialized);
+    const verifyReadyWriterContext = vi.fn(async (value: VerifiedReadyWriterContextV0) => value);
+    const onWriter = vi.fn();
+    const emptyCandidate = candidate();
+    emptyCandidate.beats = [];
+    emptyCandidate.codexUses = [];
+    emptyCandidate.expectedStateDeltas = [];
+    const pipeline = makePipeline(emptyCandidate, memo(emptyCandidate), dependencies(), {
+      runtime: { materializeWriterContext, verifyReadyWriterContext },
+      onWriter,
+    });
+
+    pipeline.setActiveRunId("run-production-seam");
+    await pipeline.plan({ chapterNumber: 1 });
+    const receipt = pipeline.pendingChapterSpecReceiptView()!;
+    pipeline.approvePlanMemo();
+    const composed = await pipeline.compose({});
+    expect(materializeWriterContext).toHaveBeenCalledWith({
+      runId: expect.any(String),
+      chapterSpecId: receipt.artifactId,
+    });
+    await pipeline.write({ context: composed, memo: "legacy", targetWords: 2500 });
+    expect(verifyReadyWriterContext).toHaveBeenCalledTimes(1);
+    expect(onWriter).toHaveBeenCalledTimes(1);
+    expect((onWriter.mock.calls[0]![0] as { formalWriterContext: unknown }).formalWriterContext)
+      .toBe(materialized);
+  });
+
   it("materializes on the production plan seam, derives required uses, resolves refs, and returns immutable clones", async () => {
     const pipeline = makePipeline(candidate(), memo());
     await pipeline.plan({ chapterNumber: 1 });

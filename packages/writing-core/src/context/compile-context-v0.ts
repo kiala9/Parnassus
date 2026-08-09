@@ -167,10 +167,6 @@ function validateInputPins(input: CompileContextInputV0): CompileFailure[] {
   if (input.chapterSpec.revision.contentHash !== sha256CanonicalJson(asJson(chapterBase))) {
     failures.push(failure("CONTEXT_HASH_MISMATCH", "chapter-spec-content-hash"));
   }
-  if (input.chapterSpec.artifactId !== input.chapterSpec.spec.chapterId) {
-    failures.push(failure("CONTRACT_EDGE_MISMATCH", "chapter-spec-artifact-id"));
-  }
-
   const reportHash = sha256CanonicalJson(unboundReportPayload(input.unboundMentionReport));
   if (reportHash !== input.unboundMentionReport.resultHash || reportHash !== input.expectedUnboundMentionReportHash) {
     failures.push(failure("CONTEXT_HASH_MISMATCH", "unbound-mention-hash"));

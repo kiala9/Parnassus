@@ -36,6 +36,7 @@ import type {
   RuntimeState,
   StyleBaseline,
   WriterCodexContext,
+  WriterContextBuildResultV0,
 } from "@muses/writing-contracts";
 import { openingPromiseStatusAtLeast } from "@muses/writing-contracts";
 import {
@@ -107,6 +108,9 @@ export interface ComposerInput {
 }
 
 export interface ComposerOutput {
+  /** Runtime-attached publication metadata. The Writer never consumes this
+   * compatibility field; Pipeline supplies the reverified issuance directly. */
+  readonly formalWriterContextBuild?: WriterContextBuildResultV0;
   readonly contextPackage: {
     readonly plan: PlannerOutput;
     readonly recentSummaries: ReadonlyArray<ChapterSummary>;

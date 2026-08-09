@@ -349,12 +349,22 @@ function expectCode(action: () => unknown, code: string): void {
 }
 
 describe("surfaceProjectorV0", () => {
+  it("projects and verifies the exact empty request universe", () => {
+    const requestSet = { schemaVersion: "surface-projector-v0" as const, requests: [] };
+    const authority = authorityFor([]);
+    const authorityHash = asHash(authority);
+    const result = surfaceProjectorV0(requestSet, authority, authorityHash);
+    expect(result.payload.projections).toEqual([]);
+    expect(result.payload.disclosureObligations).toEqual([]);
+    expect(verifySurfaceProjectionResultV0(result, requestSet, authority, authorityHash)).toEqual(result);
+  });
+
   it("derives one immutable registry truth with executable, unit-exact comparators", () => {
     const first = surfaceProjectionRegistrySnapshotV0();
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:357f3a74286ec9195787be7d4ffcd0d9ca949d177f6144f059e2aeb4d40e1034");
+    expect(first.registryHash).toBe("sha256:6e9c37ce347a9108472a86118ad213bb37ddec346ab9543f1010f36be8be16d7");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);

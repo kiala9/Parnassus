@@ -8,6 +8,7 @@ import {
   RoutePlanSchema,
   RunProtocolFenceSchema,
   Sha256Schema,
+  StableReadHandleV0Schema,
   type AgentBundleEnvelope,
   type AgentBundlePayload,
   type AgentBundleProjectionAuditSnapshotV0,
@@ -19,6 +20,7 @@ import {
   type RoutePlan,
   type RunProtocolFence,
   type Sha256,
+  type StableReadHandleV0,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
 import type { z } from "zod";
@@ -258,7 +260,39 @@ export function dependencySetHashV0(candidate: unknown): Sha256 {
   return hashJson(keyed.map((item) => item.ref));
 }
 
+/** Task 14 emits actual read evidence as StableReadHandleV0 rather than the
+ * older RevisionRef spelling. This is the same canonical sorted set identity,
+ * with the exact compiler-owned handle shape preserved. */
+export function stableReadDependencySetHashV0(candidate: unknown): Sha256 {
+  const handles = parseCanonical(
+    candidate,
+    zArrayOfStableReadHandles,
+    "stable-read dependency set",
+    true,
+  );
+  const keyed = handles.map((handle) => ({
+    handle,
+    canonical: JSON.stringify([handle.authority, handle.stableId, handle.revision]),
+  }));
+  keyed.sort((left, right) =>
+    Buffer.compare(Buffer.from(left.canonical, "utf8"), Buffer.from(right.canonical, "utf8"))
+  );
+  for (let index = 1; index < keyed.length; index += 1) {
+    if (keyed[index - 1]!.canonical === keyed[index]!.canonical) {
+      if (keyed[index - 1]!.handle.contentHash !== keyed[index]!.handle.contentHash) {
+        fail("CONTEXT_HASH_MISMATCH", "Stable-read identity maps to divergent content hashes");
+      }
+      fail("INCOMPLETE_CONTEXT_CONTRACT", "Stable-read dependency set must be duplicate-free");
+    }
+  }
+  return hashJson(keyed.map((item) => item.handle));
+}
+
 const zArrayOfRevisionRefs = RevisionRefSchema.array();
+const zArrayOfStableReadHandles = StableReadHandleV0Schema.array();
+
+const _stableReadHandleTypeCheck: StableReadHandleV0 | undefined = undefined;
+void _stableReadHandleTypeCheck;
 
 function assertRoutePlanAgreement(
   planning: RoutePlan,

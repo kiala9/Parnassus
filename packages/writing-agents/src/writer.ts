@@ -19,8 +19,10 @@ import type {
   FrozenRequiredProjection,
   Phase1RequiredContext,
   Tool,
+  VerifiedReadyWriterContextV0,
 } from "@muses/writing-core";
 import {
+  canonicalJsonStringify,
   ContractViolationError,
   countLength,
   createDefaultLengthContract,
@@ -39,6 +41,8 @@ import type { ComposerOutput } from "./composer.js";
 
 export interface WriterInput {
   readonly context: ComposerOutput;
+  /** Pipeline-injected only after a final materializer READY/blob reread. */
+  readonly formalWriterContext?: VerifiedReadyWriterContextV0;
   readonly memo: string;
   readonly targetWords: number;
   readonly softMin?: number;
@@ -49,7 +53,7 @@ export interface WriterOutput {
   readonly chapterTitle: string;
   readonly chapterText: string;
   readonly rawResponse: string;
-  readonly emergencyContextReceipt: EmergencyContextReceipt;
+  readonly emergencyContextReceipt?: EmergencyContextReceipt;
 }
 
 type WriterParsedOutput = Omit<WriterOutput, "emergencyContextReceipt">;
@@ -97,6 +101,9 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   }
 
   override async invoke(input: WriterInput, ctx: AgentContext): Promise<WriterOutput> {
+    if (input.formalWriterContext !== undefined) {
+      return this.invokeFormal(input, ctx, input.formalWriterContext);
+    }
     const finalized = this.buildVerifiedEmergencyPrompt(input);
     const prompt = this.loadOwnPrompt();
     const baseMessages: AgentMessage[] = [
@@ -115,6 +122,48 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
         ];
     const parsed = await this.executeAndParseMessages(input, ctx, messages);
     return { ...parsed, emergencyContextReceipt: finalized.receipt };
+  }
+
+  private async invokeFormal(
+    input: WriterInput,
+    ctx: AgentContext,
+    ready: VerifiedReadyWriterContextV0,
+  ): Promise<WriterOutput> {
+    const invocation = ready.invocation;
+    if (
+      ready.result.status !== "READY" ||
+      invocation.payload.targetAgent !== "WRITER" ||
+      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
+      invocation.executionContextId !== ready.result.executionContextId ||
+      invocation.agentContextId !== ready.result.agentContextId ||
+      invocation.bundleHash !== ready.result.bundleHash ||
+      ready.bundleEnvelope.bundleHash !== ready.result.bundleHash ||
+      ready.validationPlan.validationPlanHash !== ready.result.validationPlanHash ||
+      ready.validationPlan.payload.validationSubjectHash !== ready.validationContext.validationSubjectHash ||
+      !Object.isFrozen(ready.result) || !Object.isFrozen(invocation)
+    ) {
+      throw new Error("CONTEXT_HASH_MISMATCH: formal Writer context is not one exact verified READY issuance");
+    }
+    const prompt = this.loadOwnPrompt();
+    const formalPrompt = [
+      "请严格依据下列冻结 WRITER bundle 写作。不得检索、补载或改写上下文权限。",
+      canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as import("@muses/writing-core").JsonValue),
+    ].join("\n\n");
+    const baseMessages: AgentMessage[] = [
+      { role: "system", content: prompt.systemPrompt },
+      { role: "user", content: formalPrompt },
+    ];
+    const continuationFrom = (
+      ctx as AgentContext & { readonly continuationFrom?: string }
+    ).continuationFrom;
+    const messages = continuationFrom === undefined
+      ? baseMessages
+      : [
+          ...baseMessages,
+          { role: "assistant" as const, content: continuationFrom },
+          { role: "user" as const, content: this.buildContinuationMessage(input) },
+        ];
+    return this.executeAndParseMessages(input, ctx, messages);
   }
 
   protected buildEmergencyPrompt(
@@ -165,6 +214,14 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   }
 
   protected override buildUserMessage(input: WriterInput): string {
+    if (input.formalWriterContext !== undefined) {
+      return [
+        "请严格依据下列冻结 WRITER bundle 写作。不得检索、补载或改写上下文权限。",
+        canonicalJsonStringify(
+          input.formalWriterContext.invocation.payload.payload.bundlePayload as unknown as import("@muses/writing-core").JsonValue,
+        ),
+      ].join("\n\n");
+    }
     return this.buildVerifiedEmergencyPrompt(input).finalPrompt;
   }
 

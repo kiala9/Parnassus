@@ -1,0 +1,140 @@
+import { describe, expect, it, vi } from "vitest";
+import type { RouterConfig } from "@muses/writing-contracts";
+import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
+import { EventBus } from "../events/event-bus.js";
+import { MockAgentRuntime } from "../llm/pi-mock.js";
+import { Router } from "../routing/router.js";
+import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
+import type {
+  MaterializedWriterContextV0,
+  VerifiedReadyWriterContextV0,
+  WriterContextRuntimeV0,
+} from "../context/materialize-writer-context-v0.js";
+import { AgentRegistry } from "./agent-registry.js";
+import { Pipeline } from "./pipeline.js";
+
+function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
+  return Object.freeze({
+    result: Object.freeze({ status: "READY", marker }),
+    agentContextKey: Object.freeze({ marker }),
+    bundleEnvelope: Object.freeze({ marker }),
+    validationContext: Object.freeze({ marker }),
+    validationPlan: Object.freeze({ marker }),
+    invocation: Object.freeze({ marker }),
+  }) as unknown as VerifiedReadyWriterContextV0;
+}
+
+function blocked(): MaterializedWriterContextV0 {
+  return Object.freeze({
+    status: "BLOCKED",
+    result: Object.freeze({
+      schemaVersion: "writer-context-build-result-v0",
+      status: "BLOCKED",
+      blockers: Object.freeze([{ code: "INCOMPLETE_CONTEXT_CONTRACT", detailKey: "missing required ref" }]),
+    }),
+  }) as MaterializedWriterContextV0;
+}
+
+function harness(runtime: WriterContextRuntimeV0) {
+  const registry = new AgentRegistry();
+  const composer = vi.fn(async () => ({ legacy: true }));
+  const writer = vi.fn(async () => ({
+    chapterTitle: "formal",
+    chapterText: "字".repeat(2500),
+    rawResponse: "formal",
+  }));
+  registry.register({ name: "composer", invoke: composer });
+  registry.register({ name: "writer", invoke: writer });
+  const codex = emptyCodexStore();
+  const pipeline = new Pipeline({
+    bus: new EventBus(),
+    router: new Router({
+      schemaVersion: 2,
+      agents: {},
+      defaults: { provider: "mock", model: "formal-model", temperature: 0 },
+      allowStyleClassMixing: false,
+    } satisfies RouterConfig),
+    snapshotStore: new InMemorySnapshotStore(),
+    registry,
+    runtime: new MockAgentRuntime(),
+    codexStore: codex.store,
+    bookId: "formal-book",
+    writerContextRuntime: runtime,
+  });
+  pipeline.setActiveRunId("run-formal");
+  pipeline.skipPlanning(1);
+  Object.assign(pipeline, {
+    pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-1", status: "APPLIED" }),
+  });
+  return { pipeline, composer, writer, dispose: () => codex.dispose() };
+}
+
+describe("Pipeline formal Writer context runtime", () => {
+  it("fails closed on BLOCKED without calling legacy Composer or Writer", async () => {
+    const runtime: WriterContextRuntimeV0 = {
+      materializeWriterContext: vi.fn(async () => blocked()),
+      verifyReadyWriterContext: vi.fn(async (candidate) => candidate),
+    };
+    const h = harness(runtime);
+    try {
+      await expect(h.pipeline.compose({ runId: "run-formal" })).rejects.toThrow("INCOMPLETE_CONTEXT_CONTRACT");
+      expect(h.composer).not.toHaveBeenCalled();
+      expect(h.writer).not.toHaveBeenCalled();
+      expect(runtime.verifyReadyWriterContext).not.toHaveBeenCalled();
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("passes only the last reverified issuance to Writer with no tool host", async () => {
+    const issued = frozenReady("issued");
+    const reverified = frozenReady("reverified");
+    const materialized = Object.freeze({ status: "READY" as const, ...issued });
+    const runtime: WriterContextRuntimeV0 = {
+      materializeWriterContext: vi.fn(async () => materialized),
+      verifyReadyWriterContext: vi.fn(async (candidate) => {
+        expect(candidate).toBe(materialized);
+        return reverified;
+      }),
+    };
+    const h = harness(runtime);
+    try {
+      const composed = await h.pipeline.compose({ runId: "run-formal" });
+      expect(h.composer).not.toHaveBeenCalled();
+      expect(composed).toEqual({ formalWriterContextBuild: issued.result });
+
+      await h.pipeline.write({
+        formalWriterContext: frozenReady("caller-crafted"),
+        memo: "legacy memo",
+        context: composed,
+        targetWords: 2500,
+      });
+      expect(runtime.verifyReadyWriterContext).toHaveBeenCalledTimes(1);
+      expect(h.writer).toHaveBeenCalledTimes(1);
+      const [input, ctx] = h.writer.mock.calls[0]!;
+      expect((input as { formalWriterContext: unknown }).formalWriterContext).toBe(reverified);
+      expect(ctx.toolHost).toBeUndefined();
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("makes zero Writer calls when the final READY reread fails", async () => {
+    const issued = frozenReady("issued");
+    const runtime: WriterContextRuntimeV0 = {
+      materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
+      verifyReadyWriterContext: vi.fn(async () => {
+        throw new Error("CONTEXT_HASH_MISMATCH: bundle disappeared");
+      }),
+    };
+    const h = harness(runtime);
+    try {
+      const composed = await h.pipeline.compose({ runId: "run-formal" });
+      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
+        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
+      expect(h.writer).not.toHaveBeenCalled();
+    } finally {
+      h.dispose();
+    }
+  });
+});

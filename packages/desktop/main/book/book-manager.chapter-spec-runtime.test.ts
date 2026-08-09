@@ -174,6 +174,124 @@ describe('BookManager ChapterSpec production composition', () => {
       bookManagerModule,
       'createChapterSpecRuntimeDependencies',
     )).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(bookManagerModule, 'createWriterContextRuntimeFactory')).toBe(false)
+  })
+
+  it('runs an accepted empty-universe ChapterSpec through the durable formal Writer runtime', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-context-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Formal Writer Context Runtime',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 2000,
+      synopsis: 'A minimal formal runtime canary.',
+    })
+    const current = bookManager.getCurrent()!
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+        const candidate: ChapterSpecCandidateV0 = {
+          schemaVersion: 0,
+          chapterId: 'chapter-empty',
+          chapterNumber: 1,
+          planningCatalogSnapshotId,
+          objective: 'Write the production formal canary',
+          narrativeFunctions: ['SETUP'],
+          riskFlags: [], beats: [], codexUses: [],
+          focalization: { mode: 'OMNISCIENT', scopeIds: ['narrator'] },
+          length: { target: 2000, minAcceptable: 1700, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'count-v0' },
+          expectedStateDeltas: [],
+        }
+        const memoText = 'formal empty universe'
+        return {
+          chapterSpecCandidate: candidate,
+          plannerMemoArtifact: {
+            schemaVersion: 0, parserVersion: 'planner-chapter-spec-v2', chapterNumber: 1,
+            memoText, memoUtf8Hash: sha256Utf8(memoText), memoByteLength: new TextEncoder().encode(memoText).byteLength,
+            candidateHash: chapterSpecCandidateHashV0(candidate),
+          },
+        }
+      },
+    })
+    handlers.set('composer', { name: 'composer', invoke: async () => { throw new Error('legacy Composer invoked') } })
+    const writer = vi.fn(async (input: unknown, context: unknown) => ({
+      chapterTitle: 'Formal', chapterText: '字'.repeat(2000), rawResponse: 'formal', input, context,
+    }))
+    handlers.set('writer', { name: 'writer', invoke: writer })
+
+    current.pipeline.setActiveRunId('run-production-formal')
+    current.pipeline.beginChapter(1)
+    await current.pipeline.plan({ chapterNumber: 1 })
+    current.pipeline.approvePlanMemo()
+    const composed = await current.pipeline.compose({})
+    expect(composed).toHaveProperty('formalWriterContextBuild.status', 'READY')
+    const bases = (composed as { formalWriterContextBuild: { repeatableReadBases: Record<string, { artifactId: string }> } })
+      .formalWriterContextBuild.repeatableReadBases
+    expect(bases.disclosureLedgerBaseRevision!.artifactId).toBe(`disclosure-ledger:${current.summary.bookId}`)
+    expect(bases.characterKnowledgeBaseRevision!.artifactId).toBe(`character-knowledge:${current.summary.bookId}`)
+    expect(bases.manuscriptSnapshotRevision!.artifactId).toBe(`planning-input:${current.summary.bookId}`)
+    expect(new Set(Object.values(bases).map((revision) => revision.artifactId)).size).toBe(3)
+    await current.pipeline.write({ context: composed, memo: 'legacy must be ignored', targetWords: 2000 })
+    expect(writer).toHaveBeenCalledTimes(1)
+    expect(writer.mock.calls[0]![0]).toHaveProperty('formalWriterContext.invocation.payload.payload.frozenToolCatalog', [])
+    expect(writer.mock.calls[0]![1]).not.toHaveProperty('toolHost')
+    expect(current.pipeline.pendingChapterSpecReceiptView()?.artifactId).not.toBe('chapter-empty')
+
+  })
+
+  it('blocks unsupported nonempty Codex without invoking legacy Composer or Writer', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-context-blocked-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Blocked Writer Context Runtime',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 2000,
+      synopsis: 'Unsupported authority must fail closed.',
+    })
+    const current = bookManager.getCurrent()!
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    const composer = vi.fn(async () => ({ legacy: true }))
+    const writer = vi.fn(async () => ({ chapterTitle: 'unreachable', chapterText: 'unreachable' }))
+    handlers.set('composer', { name: 'composer', invoke: composer })
+    handlers.set('writer', { name: 'writer', invoke: writer })
+
+    current.pipeline.setActiveRunId('run-production-blocked')
+    current.codexStore.create({ id: 'codex:character:legacy', kind: 'character', name: '旧角色', data: { role: 'ally' } })
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+        const candidate = strictCandidate(
+          resolveCatalogEntityId(input, '旧角色'),
+          planningCatalogSnapshotId,
+        )
+        const memoText = 'unsupported typed authority must block'
+        return {
+          chapterSpecCandidate: candidate,
+          plannerMemoArtifact: {
+            schemaVersion: 0, parserVersion: 'planner-chapter-spec-v2', chapterNumber: 1,
+            memoText, memoUtf8Hash: sha256Utf8(memoText), memoByteLength: new TextEncoder().encode(memoText).byteLength,
+            candidateHash: chapterSpecCandidateHashV0(candidate),
+          },
+        }
+      },
+    })
+    current.pipeline.beginChapter(1)
+    await current.pipeline.plan({ chapterNumber: 1 })
+    current.pipeline.approvePlanMemo()
+    await expect(current.pipeline.compose({})).rejects.toThrow(/UNSUPPORTED_CANON_CONSTRAINT/)
+    expect(composer).not.toHaveBeenCalled()
+    expect(writer).not.toHaveBeenCalled()
   })
 
   it('runs a strict Planner result through the real BookManager-owned Pipeline authorities', async () => {

@@ -106,10 +106,11 @@ function requestFor(
 function authorityFor(
   requests: readonly SurfaceProjectionRequestV0[],
   labelPrefix: string,
-  options: { readerState?: "UNREVEALED" | "HINTED" | "EXPLICIT"; knowledgeState?: "KNOWS" | "BELIEVES_FALSE"; believedValue?: FactAtom["value"]; withHint?: boolean } = {},
+  options: { audience?: "PROSE_GENERATOR" | "AUDITOR"; readerState?: "UNREVEALED" | "HINTED" | "EXPLICIT"; knowledgeState?: "KNOWS" | "BELIEVES_FALSE"; believedValue?: FactAtom["value"]; withHint?: boolean } = {},
 ) {
   const registry = surfaceProjectionRegistrySnapshotV0();
-  const audience = requests[0]!.audience;
+  const audience = requests[0]?.audience ?? options.audience;
+  if (audience === undefined) throw new Error("empty authority fixture requires an audience");
   const audienceKey = audience.toLowerCase();
   const policyPayload = { policyVersion: "projection-policy-v0", audience };
   const policyHash = hash(policyPayload);
@@ -524,6 +525,53 @@ function forceRequiredObjectiveOverBudget(input: CompileContextInputV0): void {
 }
 
 describe("compileContextV0", () => {
+  it("returns READY for the spec-authorized empty Codex/beat universe", () => {
+    const { input, candidates } = fixture();
+    input.chapterSpec.spec.beats = [];
+    input.chapterSpec.spec.codexUses = [];
+    input.chapterSpec.spec.expectedStateDeltas = [];
+    input.codexUseClosureAuthority.payload.bindings = [];
+    input.canonicalAtomSources = [];
+    candidates.candidates = [];
+    const prose = authorityFor([], "Public", { audience: "PROSE_GENERATOR" });
+    const auditor = authorityFor([], "Public", { audience: "AUDITOR" });
+    input.proseProjectionAuthority = prose.authority;
+    input.expectedProseProjectionAuthorityHash = prose.authorityHash;
+    input.auditorProjectionAuthority = auditor.authority;
+    input.expectedAuditorProjectionAuthorityHash = auditor.authorityHash;
+    input.validationSupportRegistry = prose.validationSupportRegistry;
+    input.expectedValidationSupportRegistryHash = prose.validationSupportRegistry.registryHash;
+    input.eventOrder = prose.eventOrder;
+    input.disclosurePolicies = [];
+    input.readerDisclosureStates = [];
+    input.characterKnowledge = [];
+    rehashChapterAndClosure(input);
+    input.chapterFieldProjectionAuthority.records = input.chapterFieldProjectionAuthority.records
+      .filter((record) => record.fieldKind !== "BEAT_INTENT")
+      .map((record) => ({
+        ...record,
+        sourceHandle: { ...record.sourceHandle, contentHash: input.chapterSpec.revision.contentHash },
+      }));
+    input.chapterFieldProjectionAuthority.contentHash = hash({
+      authorityId: input.chapterFieldProjectionAuthority.authorityId,
+      revision: input.chapterFieldProjectionAuthority.revision,
+      projectorVersion: input.chapterFieldProjectionAuthority.projectorVersion,
+      projectionPolicyHash: input.chapterFieldProjectionAuthority.projectionPolicyHash,
+      records: input.chapterFieldProjectionAuthority.records,
+    });
+    input.expectedChapterFieldProjectionAuthorityHash = input.chapterFieldProjectionAuthority.contentHash;
+    rehashCandidateSet(candidates);
+
+    expect(deriveRequiredPlan(input)).toMatchObject({ requirements: [], blockers: [] });
+    const result = compileContextV0(input, candidates);
+    expect(result.status, JSON.stringify(result)).toBe("READY");
+    if (result.status === "READY") {
+      expect(result.contexts.proseContext.chapter.writerBeats).toEqual([]);
+      expect(result.contexts.proseContext.canonicalConstraints).toEqual([]);
+    }
+    expect(verifyCompileContextV0(result, input, candidates)).toEqual(result);
+  });
+
   it("derives effective required closure and returns one frozen identity-free READY result", () => {
     const { input, candidates } = fixture();
     const plan = deriveRequiredPlan(input);

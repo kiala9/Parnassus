@@ -189,7 +189,7 @@ export type SurfaceProjectionRequestV0 = z.infer<typeof SurfaceProjectionRequest
 
 export const SurfaceProjectionRequestSetV0Schema = z.object({
   schemaVersion: z.literal("surface-projector-v0"),
-  requests: BoundedArray(SurfaceProjectionRequestV0Schema).min(1),
+  requests: BoundedArray(SurfaceProjectionRequestV0Schema),
 }).strict().superRefine((set, ctx) => uniqueBy(set.requests, (request) => request.requestId, ctx, "requestId"));
 export type SurfaceProjectionRequestSetV0 = z.infer<typeof SurfaceProjectionRequestSetV0Schema>;
 
@@ -411,7 +411,7 @@ export type EffectiveSurfaceProjectionV0 = z.infer<typeof EffectiveSurfaceProjec
 export const SurfaceProjectionResultV0Schema = z.object({
   resultHash: Sha256Schema,
   payload: z.object({
-    projections: BoundedArray(EffectiveSurfaceProjectionV0Schema).min(1),
+    projections: BoundedArray(EffectiveSurfaceProjectionV0Schema),
     disclosureObligations: BoundedArray(UnboundDisclosureObligationV0Schema),
     receipt: SurfaceProjectionReceiptV0Schema,
   }).strict(),
