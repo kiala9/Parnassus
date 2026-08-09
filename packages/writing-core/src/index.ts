@@ -15,6 +15,7 @@ export * from "./context/agent-bundle-v0.js";
 export * from "./context/execution-context-v0.js";
 export * from "./context/validation-v0.js";
 export * from "./context/surface-projector-v0.js";
+export * from "./context/compile-context-v0.js";
 export {
   ChapterSpecV0Error,
   chapterSpecCandidateHashV0,
