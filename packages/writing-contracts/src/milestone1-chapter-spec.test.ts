@@ -164,6 +164,53 @@ describe("M1 ChapterSpec contracts", () => {
     }
   });
 
+  it("keeps physical Unicode data exports immutable and unable to rewrite policy semantics", async () => {
+    const normalizerUrl = new URL("../dist/unicode-normalization-v0.js", import.meta.url).href;
+    const dataUrl = new URL("../dist/unicode-normalization-data-v0.js", import.meta.url).href;
+    const builtNormalizer = await import(/* @vite-ignore */ normalizerUrl) as {
+      readonly normalizePlanningCatalogSurfaceV0: (value: string) => string;
+    };
+    const builtData = await import(/* @vite-ignore */ dataUrl) as Record<string, unknown>;
+    const forbiddenRawExports = [
+      "planningCatalogNfkcDecompositionMapV0",
+      "planningCatalogCanonicalCombiningClassMapV0",
+      "planningCatalogCanonicalCompositionMapV0",
+      "planningCatalogForbiddenRangesV0",
+      "planningCatalogSeparatorRangesV0",
+    ];
+
+    expect(builtNormalizer.normalizePlanningCatalogSurfaceV0("Ａ")).toBe("a");
+    for (const name of forbiddenRawExports) {
+      expect(Object.prototype.hasOwnProperty.call(builtData, name)).toBe(false);
+    }
+    expect(Object.values(builtData).some((value) => value instanceof Map || Array.isArray(value)))
+      .toBe(false);
+    const lookup = builtData.planningCatalogNfkcDecompositionV0 as
+      | ((codePoint: number) => readonly number[] | undefined)
+      | undefined;
+    expect(lookup).toBeTypeOf("function");
+    const decomposition = lookup!(0xff21)!;
+    expect(Object.isFrozen(decomposition)).toBe(true);
+    expect(() => {
+      (decomposition as number[])[0] = 0x78;
+    }).toThrow(TypeError);
+    expect(builtNormalizer.normalizePlanningCatalogSurfaceV0("Ａ")).toBe("a");
+  });
+
+  it("handles wide combining buckets iteratively and fails only with the standard work-limit error", () => {
+    const wide = "\u0301".repeat(150_000);
+    expect(normalizePlanningCatalogSurfaceV0(wide)).toHaveLength(150_000);
+
+    let caught: unknown;
+    try {
+      normalizePlanningCatalogSurfaceV0("\u0301".repeat(1_000_000));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PlanningCatalogNormalizationLimitV0Error);
+    expect(caught).toMatchObject({ code: "CONTEXT_WORK_LIMIT" });
+  });
+
   it("rejects invisible and model-framing code points from names and aliases", () => {
     const base = {
       planningCatalogSnapshotId: "catalog-1",

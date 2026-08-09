@@ -440,6 +440,65 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
   })
 
+  it('maps a one-million-mark combining run to CONTEXT_WORK_LIMIT without leaking RangeError', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-combining-limit-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Bounded Combining Normalization',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '组合符运行必须保持标准错误边界。',
+    })
+    const current = bookManager.getCurrent()!
+    current.codexStore.create({
+      id: 'codex:character:lin',
+      kind: 'character',
+      name: '林秋',
+      data: { role: 'protagonist' },
+    })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const catalogInput = input as PlannerCatalogInput
+        const source = strictCandidate(
+          resolveCatalogEntityId(input, '林秋'),
+          catalogInput.planningCatalogSnapshotId,
+        )
+        const text = '\u0301'.repeat(1_000_000)
+        return {
+          chapterSpecCandidate: source,
+          plannerMemoArtifact: {
+            schemaVersion: 0,
+            parserVersion: 'planner-chapter-spec-v2',
+            chapterNumber: 1,
+            memoText: text,
+            memoUtf8Hash: sha256Utf8(text),
+            memoByteLength: new TextEncoder().encode(text).byteLength,
+            candidateHash: chapterSpecCandidateHashV0(source),
+          },
+        }
+      },
+    })
+
+    current.pipeline.beginChapter(1)
+    let caught: unknown
+    try {
+      await current.pipeline.plan({ chapterNumber: 1 })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ code: 'CONTEXT_WORK_LIMIT' })
+    expect(caught).not.toBeInstanceOf(RangeError)
+    expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
+  })
+
   it('rejects normalized cross-entity catalog collisions before invoking Planner', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-collision-'))
     roots.push(parent)

@@ -723,7 +723,7 @@ const SEPARATOR_RANGES_DATA_V0 = [
 ] as const;
 
 function parseMap(data: readonly string[]): ReadonlyMap<number, readonly number[]> {
-  return new Map(data.join("").split(";").filter(Boolean).map((entry) => { const [key, value] = entry.split("="); return [Number.parseInt(key!, 16), value!.split(".").map((item) => Number.parseInt(item, 16))] as const; }));
+  return new Map(data.join("").split(";").filter(Boolean).map((entry) => { const [key, value] = entry.split("="); return [Number.parseInt(key!, 16), Object.freeze(value!.split(".").map((item) => Number.parseInt(item, 16)))] as const; }));
 }
 function parseNumberMap(data: readonly string[]): ReadonlyMap<number, number> {
   return new Map(data.join("").split(";").filter(Boolean).map((entry) => { const [key, value] = entry.split("="); return [Number.parseInt(key!, 16), Number.parseInt(value!, 16)] as const; }));
@@ -734,9 +734,47 @@ function parseCompositionMap(data: readonly string[]): ReadonlyMap<string, numbe
 function parseRanges(data: readonly string[]): readonly (readonly [number, number])[] {
   return data.join("").split(";").filter(Boolean).map((entry) => { const [start, end] = entry.split("-"); return [Number.parseInt(start!, 16), Number.parseInt(end!, 16)] as const; });
 }
-export const planningCatalogNfkcDecompositionMapV0 = parseMap(NFKC_DECOMPOSITION_DATA_V0);
-export const planningCatalogCanonicalCombiningClassMapV0 = parseNumberMap(CANONICAL_COMBINING_CLASS_DATA_V0);
-export const planningCatalogCanonicalCompositionMapV0 = parseCompositionMap(CANONICAL_COMPOSITION_DATA_V0);
-export const planningCatalogForbiddenRangesV0 = parseRanges(FORBIDDEN_RANGES_DATA_V0);
-export const planningCatalogSeparatorRangesV0 = parseRanges(SEPARATOR_RANGES_DATA_V0);
+const planningCatalogNfkcDecompositionMapV0 = parseMap(NFKC_DECOMPOSITION_DATA_V0);
+const planningCatalogCanonicalCombiningClassMapV0 = parseNumberMap(CANONICAL_COMBINING_CLASS_DATA_V0);
+const planningCatalogCanonicalCompositionMapV0 = parseCompositionMap(CANONICAL_COMPOSITION_DATA_V0);
+const planningCatalogForbiddenRangesV0 = parseRanges(FORBIDDEN_RANGES_DATA_V0);
+const planningCatalogSeparatorRangesV0 = parseRanges(SEPARATOR_RANGES_DATA_V0);
 
+function inRanges(codePoint: number, ranges: readonly (readonly [number, number])[]): boolean {
+  let low = 0;
+  let high = ranges.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const [start, end] = ranges[middle]!;
+    if (codePoint < start) high = middle - 1;
+    else if (codePoint > end) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+/** Pure lookups; no mutable backing collection crosses the physical module boundary. */
+export function planningCatalogNfkcDecompositionV0(codePoint: number): readonly number[] | undefined {
+  return planningCatalogNfkcDecompositionMapV0.get(codePoint);
+}
+
+export function planningCatalogCanonicalCombiningClassV0(codePoint: number): number {
+  return planningCatalogCanonicalCombiningClassMapV0.get(codePoint) ?? 0;
+}
+
+export function planningCatalogCanonicalCompositionV0(
+  starter: number,
+  codePoint: number,
+): number | undefined {
+  return planningCatalogCanonicalCompositionMapV0.get(
+    `${starter.toString(16)}.${codePoint.toString(16)}`,
+  );
+}
+
+export function planningCatalogForbiddenCodePointV0(codePoint: number): boolean {
+  return inRanges(codePoint, planningCatalogForbiddenRangesV0);
+}
+
+export function planningCatalogSeparatorCodePointV0(codePoint: number): boolean {
+  return inRanges(codePoint, planningCatalogSeparatorRangesV0);
+}

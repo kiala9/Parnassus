@@ -1,11 +1,11 @@
 import { foldPlanningCatalogCodePointV0 } from "./unicode-case-fold-v0.js";
 import {
   PLANNING_CATALOG_UNICODE_NFKC_VERSION_V0,
-  planningCatalogCanonicalCombiningClassMapV0,
-  planningCatalogCanonicalCompositionMapV0,
-  planningCatalogForbiddenRangesV0,
-  planningCatalogNfkcDecompositionMapV0,
-  planningCatalogSeparatorRangesV0,
+  planningCatalogCanonicalCombiningClassV0,
+  planningCatalogCanonicalCompositionV0,
+  planningCatalogForbiddenCodePointV0,
+  planningCatalogNfkcDecompositionV0,
+  planningCatalogSeparatorCodePointV0,
 } from "./unicode-normalization-data-v0.js";
 
 export { PLANNING_CATALOG_UNICODE_NFKC_VERSION_V0 } from "./unicode-normalization-data-v0.js";
@@ -30,25 +30,12 @@ export interface PlanningCatalogNormalizationLimitsV0 {
   readonly maxWorkUnits?: number;
 }
 
-function inPinnedRanges(codePoint: number, ranges: readonly (readonly [number, number])[]): boolean {
-  let low = 0;
-  let high = ranges.length - 1;
-  while (low <= high) {
-    const middle = (low + high) >>> 1;
-    const [start, end] = ranges[middle]!;
-    if (codePoint < start) high = middle - 1;
-    else if (codePoint > end) low = middle + 1;
-    else return true;
-  }
-  return false;
-}
-
 export function isPlanningCatalogForbiddenCodePointV0(codePoint: number): boolean {
-  return inPinnedRanges(codePoint, planningCatalogForbiddenRangesV0);
+  return planningCatalogForbiddenCodePointV0(codePoint);
 }
 
 export function isPlanningCatalogSeparatorCodePointV0(codePoint: number): boolean {
-  return inPinnedRanges(codePoint, planningCatalogSeparatorRangesV0);
+  return planningCatalogSeparatorCodePointV0(codePoint);
 }
 
 function utf8Bytes(codePoint: number): number {
@@ -104,7 +91,7 @@ function compatibilityDecompose(
       chargeWork(budget);
       const codePoint = stack.pop()!;
       const decomposition = hangulDecomposition(codePoint)
-        ?? planningCatalogNfkcDecompositionMapV0.get(codePoint);
+        ?? planningCatalogNfkcDecompositionV0(codePoint);
       if (decomposition !== undefined) {
         for (let index = decomposition.length - 1; index >= 0; index -= 1) {
           stack.push(decomposition[index]!);
@@ -132,14 +119,14 @@ function canonicalOrder(input: readonly number[], budget: NormalizationBudgetV0)
     if (starter !== undefined) output.push(starter);
     usedCanonicalClasses.sort((left, right) => left - right);
     for (const canonicalClass of usedCanonicalClasses) {
-      output.push(...buckets.get(canonicalClass)!);
+      for (const codePoint of buckets.get(canonicalClass)!) output.push(codePoint);
     }
     buckets.clear();
     usedCanonicalClasses.length = 0;
   };
   for (const codePoint of input) {
     chargeWork(budget);
-    const canonicalClass = planningCatalogCanonicalCombiningClassMapV0.get(codePoint) ?? 0;
+    const canonicalClass = planningCatalogCanonicalCombiningClassV0(codePoint);
     if (canonicalClass === 0) {
       flush();
       starter = codePoint;
@@ -184,13 +171,13 @@ function canonicalCompose(input: readonly number[], budget: NormalizationBudgetV
   const output = [input[0]!];
   let starterPosition = 0;
   let starter = input[0]!;
-  let lastCanonicalClass = planningCatalogCanonicalCombiningClassMapV0.get(starter) ?? 0;
+  let lastCanonicalClass = planningCatalogCanonicalCombiningClassV0(starter);
   for (let index = 1; index < input.length; index += 1) {
     chargeWork(budget);
     const codePoint = input[index]!;
-    const canonicalClass = planningCatalogCanonicalCombiningClassMapV0.get(codePoint) ?? 0;
+    const canonicalClass = planningCatalogCanonicalCombiningClassV0(codePoint);
     const composite = hangulComposition(starter, codePoint)
-      ?? planningCatalogCanonicalCompositionMapV0.get(`${starter.toString(16)}.${codePoint.toString(16)}`);
+      ?? planningCatalogCanonicalCompositionV0(starter, codePoint);
     if (composite !== undefined && (lastCanonicalClass === 0 || lastCanonicalClass < canonicalClass)) {
       output[starterPosition] = composite;
       starter = composite;
