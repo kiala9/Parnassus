@@ -222,6 +222,7 @@ function verifyOrRepairCache(path: string, value: JsonValue, maxWriteChunkBytes?
 
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
 type LockOwner = { readonly pid: number; readonly token: string };
+type ReclaimBarrier = { readonly expectedToken: string; readonly reclaimId: string };
 function parseLockOwner(value: unknown): LockOwner {
   if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner is null");
   exactKeys(value, ["pid", "token"], "journal lock owner");
@@ -230,6 +231,13 @@ function parseLockOwner(value: unknown): LockOwner {
   return { pid: owner.pid!, token: owner.token };
 }
 function processIsAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code !== "ESRCH"; } }
+function parseReclaimBarrier(value: unknown): ReclaimBarrier {
+  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim barrier is null");
+  exactKeys(value, ["expectedToken", "reclaimId"], "journal reclaim barrier");
+  const barrier = value as Partial<ReclaimBarrier>;
+  if (typeof barrier.expectedToken !== "string" || barrier.expectedToken.length < 8 || typeof barrier.reclaimId !== "string" || barrier.reclaimId.length < 8) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim barrier is invalid");
+  return barrier as ReclaimBarrier;
+}
 function moveOwnedLock(path: string, token: string): boolean {
   const quarantine = `${path}.${process.pid}.${randomUUID()}.released`;
   try { renameSync(path, quarantine); } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false; throw mappedFsError("journal lock claim failed", cause); }
@@ -248,15 +256,44 @@ function moveOwnedLock(path: string, token: string): boolean {
   fsCall("journal lock cleanup failed", () => unlinkSync(quarantine));
   return true;
 }
+function removeMatchingBarrier(path: string, reclaimId: string): void {
+  const current = readJsonIfPresent(path);
+  if (current === undefined) return;
+  if (parseReclaimBarrier(current).reclaimId !== reclaimId) return;
+  try { unlinkSync(path); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError("journal reclaim barrier cleanup failed", cause); }
+}
+function helpReclaimBarrier(lockPath: string, barrierPath: string, hooks?: FileSystemWriterContextFaultHooksV0): void {
+  const raw = readJsonIfPresent(barrierPath);
+  if (raw === undefined) return;
+  const barrier = parseReclaimBarrier(raw);
+  const currentRaw = readJsonIfPresent(lockPath);
+  if (currentRaw !== undefined) {
+    const current = parseLockOwner(currentRaw);
+    if (current.token === barrier.expectedToken) {
+      if (processIsAlive(current.pid)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "reclaim barrier targets a live journal owner");
+      if (!moveOwnedLock(lockPath, current.token)) return;
+      hooks?.afterStaleLockQuarantined?.();
+    }
+  }
+  hooks?.beforeReclaimBarrierRemoval?.();
+  removeMatchingBarrier(barrierPath, barrier.reclaimId);
+}
 type LockGuard = { readonly assertOwned: () => void; readonly release: () => void };
 function acquireLock(path: string, hooks?: FileSystemWriterContextFaultHooksV0): LockGuard {
   fsCall("journal lock directory create failed", () => mkdirSync(dirname(path), { recursive: true }));
+  const barrierPath = `${path}.reclaim`;
   const owner = { pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}` };
   for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (readJsonIfPresent(barrierPath) !== undefined) { helpReclaimBarrier(path, barrierPath, hooks); continue; }
     if (publishImmutable(path, owner) === "APPLIED") {
+      if (readJsonIfPresent(barrierPath) !== undefined) {
+        moveOwnedLock(path, owner.token);
+        helpReclaimBarrier(path, barrierPath, hooks);
+        continue;
+      }
       const assertOwned = (): void => {
         const current = readJsonIfPresent(path);
-        if (current === undefined || parseLockOwner(current).token !== owner.token) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock ownership fence was lost");
+        if (current === undefined || parseLockOwner(current).token !== owner.token || readJsonIfPresent(barrierPath) !== undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock ownership fence was lost");
       };
       return {
         assertOwned,
@@ -269,7 +306,14 @@ function acquireLock(path: string, hooks?: FileSystemWriterContextFaultHooksV0):
     const current = readJsonIfPresent(path);
     if (current === undefined) continue;
     const held = parseLockOwner(current);
-    if (!processIsAlive(held.pid)) { hooks?.beforeStaleLockReclaim?.(); moveOwnedLock(path, held.token); continue; }
+    if (!processIsAlive(held.pid)) {
+      hooks?.beforeStaleLockReclaim?.();
+      const barrier: ReclaimBarrier = { expectedToken: held.token, reclaimId: randomUUID() };
+      const published = publishImmutable(barrierPath, barrier);
+      if (published === "APPLIED") hooks?.afterReclaimBarrierPublished?.();
+      helpReclaimBarrier(path, barrierPath, hooks);
+      continue;
+    }
     Atomics.wait(LOCK_WAIT, 0, 0, 5);
   }
   throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
@@ -345,6 +389,9 @@ export interface FileSystemWriterContextFaultHooksV0 {
   readonly afterCheckpointTruncate?: () => void;
   readonly afterFirstGenesisSlotWrite?: () => void;
   readonly beforeStaleLockReclaim?: () => void;
+  readonly afterReclaimBarrierPublished?: () => void;
+  readonly afterStaleLockQuarantined?: () => void;
+  readonly beforeReclaimBarrierRemoval?: () => void;
   readonly maxWriteChunkBytes?: number;
 }
 

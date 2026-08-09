@@ -458,7 +458,26 @@ describe("filesystem Writer context stores", () => {
     expect(store.compareAndSetAbsent({ bookId: "book", chapterId: "after-kill", revisionNumber: 1, operationKey: sha256CanonicalJson({ op: "kill" }), expectedHeadRevision: null, committedRevision: revision })).toBe("APPLIED");
   });
 
-  it("fences two delayed stale reclaimers, a paused new owner, and a third entrant", async () => {
+  it("helps reclaim barriers after crashes at publish, quarantine, and pre-removal boundaries", () => {
+    for (const [label, faultHooks] of [
+      ["published", { afterReclaimBarrierPublished: () => { throw new Error("crash:barrier-published"); } }],
+      ["quarantined", { afterStaleLockQuarantined: () => { throw new Error("crash:stale-quarantined"); } }],
+      ["pre-removal", { beforeReclaimBarrierRemoval: () => { throw new Error("crash:before-barrier-removal"); } }],
+    ] as const) {
+      const runtimeRoot = root();
+      new FileSystemContentCasBackendV0(runtimeRoot, `barrier-${label}`);
+      writeFileSync(join(runtimeRoot, "writer-context.authority.lock"), canonicalJsonStringify({ pid: 2_147_483_647, token: `stale-${label}-owner-token` }), "utf8");
+      expect(() => new FileSystemContentCasBackendV0(runtimeRoot, `barrier-${label}`, { faultHooks })).toThrow(/^crash:/);
+      expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim"))).toBe(true);
+      const recovered = new FileSystemContentCasBackendV0(runtimeRoot, `barrier-${label}`);
+      const value = blob(`barrier-${label}`);
+      expect(recovered.compareAndSetAbsent(value.hash, value)).toMatchObject({ status: "APPLIED" });
+      expect(recovered.read(value.hash)).toMatchObject({ state: "PRESENT", value });
+      expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim"))).toBe(false);
+    }
+  });
+
+  it("fences delayed R2 after R1 reclaims and pauses new owner A while entrant B races", async () => {
     const runtimeRoot = root();
     new FileSystemContentCasBackendV0(runtimeRoot, "reclaim-race");
     const lockPath = join(runtimeRoot, "writer-context.authority.lock");
@@ -484,14 +503,15 @@ describe("filesystem Writer context stores", () => {
       for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
       expect(predicate()).toBe(true);
     };
-    const left = launch("left", true);
     const right = launch("right", true);
-    await waitFor(() => existsSync(join(runtimeRoot, "reclaimer-left")) && existsSync(join(runtimeRoot, "reclaimer-right")));
-    writeFileSync(resumeReclaim, "1", "utf8");
+    await waitFor(() => existsSync(join(runtimeRoot, "reclaimer-right")));
+    const left = launch("left", false);
     await waitFor(() => existsSync(ownerPaused));
+    writeFileSync(resumeReclaim, "1", "utf8");
     const third = launch("third", false);
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
     expect(third.exited).toBe(false);
+    expect(right.exited).toBe(false);
     writeFileSync(resumeOwner, "1", "utf8");
     await waitFor(() => children.every((state) => state.exited));
     expect(children.map((state) => ({ code: state.code, error: state.error }))).toEqual([{ code: 0, error: "" }, { code: 0, error: "" }, { code: 0, error: "" }]);
