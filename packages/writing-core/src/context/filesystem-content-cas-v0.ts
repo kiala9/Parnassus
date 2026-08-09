@@ -8,6 +8,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  opendirSync,
   readSync,
   renameSync,
   unlinkSync,
@@ -35,6 +36,8 @@ const MAX_JOURNAL_BYTES = 512 * 1024 * 1024;
 const MAX_JOURNAL_FRAMES = 100_000;
 const CHECKPOINT_SLOT_BYTES = 512;
 const CHECKPOINT_BYTES = CHECKPOINT_SLOT_BYTES * 2;
+const MAX_LOCK_EPOCHS = 100_000;
+const MAX_LOCK_DIRECTORY_ENTRIES = 200_000;
 const ZERO_HASH = "0".repeat(64);
 const PROCESS_OWNER_TOKEN = `${process.pid}:${Math.floor(Date.now() - process.uptime() * 1000)}:${randomUUID()}`;
 
@@ -221,136 +224,86 @@ function verifyOrRepairCache(path: string, value: JsonValue, maxWriteChunkBytes?
 }
 
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
-type LockOwner = { readonly pid: number; readonly token: string };
-type ReclaimBarrier = { readonly expectedToken: string; readonly reclaimId: string };
-function parseLockOwner(value: unknown): LockOwner {
-  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner is null");
-  exactKeys(value, ["pid", "token"], "journal lock owner");
-  const owner = value as Partial<LockOwner>;
-  if (!Number.isInteger(owner.pid) || Number(owner.pid) <= 0 || typeof owner.token !== "string" || owner.token.length < 8) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock owner is invalid");
-  return { pid: owner.pid!, token: owner.token };
+type LockEpochClaim = {
+  readonly epoch: number;
+  readonly state: "ACTIVE" | "RELEASED";
+  readonly pid: number;
+  readonly token: string;
+  readonly previousToken: string | null;
+};
+function parseLockEpochClaim(value: unknown, expectedEpoch: number): LockEpochClaim {
+  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch claim is null");
+  exactKeys(value, ["epoch", "state", "pid", "token", "previousToken"], "journal lock epoch claim");
+  const claim = value as Partial<LockEpochClaim>;
+  if (claim.epoch !== expectedEpoch || (claim.state !== "ACTIVE" && claim.state !== "RELEASED") || !Number.isInteger(claim.pid) || Number(claim.pid) <= 0 || typeof claim.token !== "string" || claim.token.length < 8 || (claim.previousToken !== null && (typeof claim.previousToken !== "string" || claim.previousToken.length < 8))) {
+    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch claim is invalid");
+  }
+  return claim as LockEpochClaim;
 }
 function processIsAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code !== "ESRCH"; } }
-function parseReclaimBarrier(value: unknown): ReclaimBarrier {
-  if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim barrier is null");
-  exactKeys(value, ["expectedToken", "reclaimId"], "journal reclaim barrier");
-  const barrier = value as Partial<ReclaimBarrier>;
-  if (typeof barrier.expectedToken !== "string" || barrier.expectedToken.length < 8 || typeof barrier.reclaimId !== "string" || barrier.reclaimId.length < 8) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim barrier is invalid");
-  return barrier as ReclaimBarrier;
-}
-function moveOwnedLock(path: string, token: string): boolean {
-  const quarantine = `${path}.${process.pid}.${randomUUID()}.released`;
-  try { renameSync(path, quarantine); } catch (cause) { if ((cause as NodeJS.ErrnoException).code === "ENOENT") return false; throw mappedFsError("journal lock claim failed", cause); }
-  const movedValue = readJsonIfPresent(quarantine);
-  if (movedValue === undefined) return false;
-  const moved = parseLockOwner(movedValue);
-  if (moved.token !== token) {
-    const replacement = readJsonIfPresent(path);
-    if (replacement === undefined) {
-      try { renameSync(quarantine, path); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal lock restore failed", cause); }
-    } else {
-      fsCall("superseded journal lock quarantine cleanup failed", () => unlinkSync(quarantine));
-    }
-    return false;
-  }
-  fsCall("journal lock cleanup failed", () => unlinkSync(quarantine));
-  return true;
-}
-function removeMatchingBarrier(path: string, reclaimId: string): void {
-  const current = readJsonIfPresent(path);
-  if (current === undefined) return;
-  if (parseReclaimBarrier(current).reclaimId !== reclaimId) return;
-  try { unlinkSync(path); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError("journal reclaim barrier cleanup failed", cause); }
-}
-function helpReclaimBarrier(lockPath: string, barrierPath: string, hooks?: FileSystemWriterContextFaultHooksV0): void {
-  const raw = readJsonIfPresent(barrierPath);
-  if (raw === undefined) return;
-  const barrier = parseReclaimBarrier(raw);
-  const currentRaw = readJsonIfPresent(lockPath);
-  if (currentRaw !== undefined && parseLockOwner(currentRaw).token === barrier.expectedToken) hooks?.afterReclaimCandidateObserved?.();
-  const verifiedRaw = readJsonIfPresent(barrierPath);
-  if (verifiedRaw === undefined) return;
-  const verifiedBarrier = parseReclaimBarrier(verifiedRaw);
-  if (verifiedBarrier.reclaimId !== barrier.reclaimId || verifiedBarrier.expectedToken !== barrier.expectedToken) return;
-  const verifiedCurrentRaw = readJsonIfPresent(lockPath);
-  if (verifiedCurrentRaw !== undefined) {
-    const verifiedCurrent = parseLockOwner(verifiedCurrentRaw);
-    if (verifiedCurrent.token === barrier.expectedToken) {
-      if (processIsAlive(verifiedCurrent.pid)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "reclaim barrier targets a live journal owner");
-      const finalBarrierRaw = readJsonIfPresent(barrierPath);
-      if (finalBarrierRaw === undefined) return;
-      const finalBarrier = parseReclaimBarrier(finalBarrierRaw);
-      if (finalBarrier.reclaimId !== barrier.reclaimId || finalBarrier.expectedToken !== barrier.expectedToken) return;
-      const finalCurrentRaw = readJsonIfPresent(lockPath);
-      if (finalCurrentRaw === undefined || parseLockOwner(finalCurrentRaw).token !== barrier.expectedToken) return;
-      if (!moveOwnedLock(lockPath, barrier.expectedToken)) return;
-      hooks?.afterStaleLockQuarantined?.();
-    }
-  }
-  hooks?.beforeReclaimBarrierRemoval?.();
-  const remainingRaw = readJsonIfPresent(lockPath);
-  if (remainingRaw !== undefined) {
-    const remaining = parseLockOwner(remainingRaw);
-    const completionMarker = `:reclaim-complete:${barrier.reclaimId}:`;
-    if (!remaining.token.includes(completionMarker) || processIsAlive(remaining.pid)) return;
-    if (!moveOwnedLock(lockPath, remaining.token)) return;
-  }
-  const completionOwner = {
-    pid: process.pid,
-    token: `${PROCESS_OWNER_TOKEN}:reclaim-complete:${barrier.reclaimId}:${randomUUID()}`,
-  };
-  if (publishImmutable(lockPath, completionOwner) !== "APPLIED") return;
-  try {
-    const finalBarrierRaw = readJsonIfPresent(barrierPath);
-    if (finalBarrierRaw === undefined) return;
-    const finalBarrier = parseReclaimBarrier(finalBarrierRaw);
-    if (finalBarrier.reclaimId !== barrier.reclaimId || finalBarrier.expectedToken !== barrier.expectedToken) return;
-    removeMatchingBarrier(barrierPath, barrier.reclaimId);
-  } finally {
-    if (!moveOwnedLock(lockPath, completionOwner.token)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim completion fence was lost");
-  }
-}
 type LockGuard = { readonly assertOwned: () => void; readonly release: () => void };
-function acquireLock(path: string, hooks?: FileSystemWriterContextFaultHooksV0): LockGuard {
-  fsCall("journal lock directory create failed", () => mkdirSync(dirname(path), { recursive: true }));
-  const barrierPath = `${path}.reclaim`;
-  const owner = { pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}` };
+function lockEpochPath(prefix: string, epoch: number): string { return `${prefix}-epoch-${epoch.toString().padStart(6, "0")}`; }
+function readLockEpochs(prefix: string): readonly LockEpochClaim[] {
+  const directory = dirname(prefix);
+  const namePrefix = `${prefix.slice(directory.length + 1)}-epoch-`;
+  const claims = new Map<number, LockEpochClaim>();
+  let entries = 0;
+  const handle = fsCall("journal lock epoch directory open failed", () => opendirSync(directory));
+  try {
+    for (;;) {
+      const entry = fsCall("journal lock epoch directory read failed", () => handle.readSync());
+      if (entry === null) break;
+      entries += 1;
+      if (entries > MAX_LOCK_DIRECTORY_ENTRIES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch directory exceeds bounded entry limit");
+      if (!entry.name.startsWith(namePrefix)) continue;
+      const suffix = entry.name.slice(namePrefix.length);
+      if (/^\d{6}\.[^.]+\.[^.]+\.tmp$/.test(suffix)) continue;
+      if (!/^\d{6}$/.test(suffix)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch filename is invalid");
+      const epoch = Number(suffix);
+      if (epoch < 1 || epoch > MAX_LOCK_EPOCHS) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch cap exceeded");
+      const raw = readJsonIfPresent(join(directory, entry.name));
+      if (raw === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch disappeared during enumeration");
+      claims.set(epoch, parseLockEpochClaim(raw, epoch));
+    }
+  } finally { fsCall("journal lock epoch directory close failed", () => handle.closeSync()); }
+  const ordered = [...claims.entries()].sort(([left], [right]) => left - right);
+  for (let index = 0; index < ordered.length; index += 1) {
+    const [epoch, claim] = ordered[index]!;
+    if (epoch !== index + 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epochs are not contiguous");
+    const expectedPrevious = index === 0 ? null : ordered[index - 1]![1].token;
+    if (claim.previousToken !== expectedPrevious) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch predecessor is invalid");
+  }
+  return ordered.map(([, claim]) => claim);
+}
+function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0): LockGuard {
+  fsCall("journal lock directory create failed", () => mkdirSync(dirname(prefix), { recursive: true }));
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (readJsonIfPresent(barrierPath) !== undefined) { helpReclaimBarrier(path, barrierPath, hooks); continue; }
-    if (publishImmutable(path, owner) === "APPLIED") {
-      if (readJsonIfPresent(barrierPath) !== undefined) {
-        moveOwnedLock(path, owner.token);
-        helpReclaimBarrier(path, barrierPath, hooks);
-        continue;
-      }
+    const claims = readLockEpochs(prefix);
+    const latest = claims.at(-1);
+    if (latest?.state === "ACTIVE" && processIsAlive(latest.pid)) { Atomics.wait(LOCK_WAIT, 0, 0, 5); continue; }
+    hooks?.beforeLockEpochPublish?.();
+    const verified = readLockEpochs(prefix).at(-1);
+    if (verified?.token !== latest?.token || verified?.epoch !== latest?.epoch || (verified?.state === "ACTIVE" && processIsAlive(verified.pid))) continue;
+    const epoch = (latest?.epoch ?? 0) + 1;
+    if (epoch > MAX_LOCK_EPOCHS) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch cap exceeded");
+    const owner: LockEpochClaim = { epoch, state: "ACTIVE", pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}`, previousToken: latest?.token ?? null };
+    if (publishImmutable(lockEpochPath(prefix, epoch), owner) === "APPLIED") {
+      hooks?.afterLockEpochPublished?.();
       const assertOwned = (): void => {
-        const current = readJsonIfPresent(path);
-        if (current === undefined || parseLockOwner(current).token !== owner.token || readJsonIfPresent(barrierPath) !== undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock ownership fence was lost");
+        const current = readLockEpochs(prefix).at(-1);
+        if (current?.epoch !== owner.epoch || current.token !== owner.token || current.state !== "ACTIVE") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch ownership fence was lost");
       };
       return {
         assertOwned,
         release: () => {
           assertOwned();
-          if (!moveOwnedLock(path, owner.token)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock release lost ownership");
+          const release: LockEpochClaim = { epoch: owner.epoch + 1, state: "RELEASED", pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:released:${randomUUID()}`, previousToken: owner.token };
+          if (release.epoch > MAX_LOCK_EPOCHS || publishImmutable(lockEpochPath(prefix, release.epoch), release) !== "APPLIED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release lost ownership");
+          const current = readLockEpochs(prefix).at(-1);
+          if (current?.epoch !== release.epoch || current.token !== release.token || current.state !== "RELEASED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release cannot be verified");
         },
       };
     }
-    const current = readJsonIfPresent(path);
-    if (current === undefined) continue;
-    const held = parseLockOwner(current);
-    if (!processIsAlive(held.pid)) {
-      hooks?.beforeStaleLockReclaim?.();
-      const verifiedHeldRaw = readJsonIfPresent(path);
-      if (verifiedHeldRaw === undefined) continue;
-      const verifiedHeld = parseLockOwner(verifiedHeldRaw);
-      if (verifiedHeld.token !== held.token || processIsAlive(verifiedHeld.pid)) continue;
-      const barrier: ReclaimBarrier = { expectedToken: held.token, reclaimId: randomUUID() };
-      const published = publishImmutable(barrierPath, barrier);
-      if (published === "APPLIED") hooks?.afterReclaimBarrierPublished?.();
-      helpReclaimBarrier(path, barrierPath, hooks);
-      continue;
-    }
-    Atomics.wait(LOCK_WAIT, 0, 0, 5);
   }
   throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
 }
@@ -424,11 +377,8 @@ export interface FileSystemWriterContextFaultHooksV0 {
   readonly afterJournalProvision?: () => void;
   readonly afterCheckpointTruncate?: () => void;
   readonly afterFirstGenesisSlotWrite?: () => void;
-  readonly beforeStaleLockReclaim?: () => void;
-  readonly afterReclaimBarrierPublished?: () => void;
-  readonly afterReclaimCandidateObserved?: () => void;
-  readonly afterStaleLockQuarantined?: () => void;
-  readonly beforeReclaimBarrierRemoval?: () => void;
+  readonly beforeLockEpochPublish?: () => void;
+  readonly afterLockEpochPublished?: () => void;
   readonly maxWriteChunkBytes?: number;
 }
 

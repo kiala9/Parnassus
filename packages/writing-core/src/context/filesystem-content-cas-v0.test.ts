@@ -441,47 +441,43 @@ describe("filesystem Writer context stores", () => {
     expect(JSON.parse(readerOutput)).toMatchObject({ state: "PRESENT", value });
   }, 15_000);
 
-  it("reclaims an atomically published owner-token lock after its process is killed", async () => {
+  it("converges three contenders after a killed epoch owner without deleting its claim", async () => {
     const runtimeRoot = root();
-    const store = new FileSystemChapterSpecHeadStoreV0(runtimeRoot);
-    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
-    const tempPath = join(runtimeRoot, "child-owner.tmp");
-    const script = `const f=await import('node:fs');const v=JSON.stringify({pid:process.pid,token:'child-owner-token'});f.writeFileSync(${JSON.stringify(tempPath)},v);f.linkSync(${JSON.stringify(tempPath)},${JSON.stringify(lockPath)});process.stdout.write('LOCKED');setInterval(()=>{},1000);`;
-    const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
-    await new Promise<void>((resolveLocked, rejectLocked) => {
-      child.once("error", rejectLocked);
-      child.stdout.once("data", () => resolveLocked());
-    });
-    child.kill();
-    await new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
-    const revision = { authority: "test", artifactId: "artifact", revision: "r1", contentHash: sha256CanonicalJson({ revision: "kill" }) };
-    expect(store.compareAndSetAbsent({ bookId: "book", chapterId: "after-kill", revisionNumber: 1, operationKey: sha256CanonicalJson({ op: "kill" }), expectedHeadRevision: null, committedRevision: revision })).toBe("APPLIED");
-  });
+    new FileSystemContentCasBackendV0(runtimeRoot, "epoch-kill");
+    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
+    const paused = join(runtimeRoot, "killed-owner-paused");
+    const key = sha256CanonicalJson({ epoch: "killed-owner" });
+    const ownerScript = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'epoch-kill',{faultHooks:{afterFrameWriteBeforeFsync:()=>{fs.writeFileSync(${JSON.stringify(paused)},'1');for(;;)Atomics.wait(wait,0,0,1000)}}});s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'killed'});`;
+    const owner = spawn(process.execPath, ["--input-type=module", "--eval", ownerScript], { stdio: ["ignore", "pipe", "pipe"] });
+    for (let attempt = 0; attempt < 400 && !existsSync(paused); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    expect(existsSync(paused)).toBe(true);
+    owner.kill();
+    await new Promise<void>((resolveExit) => owner.once("exit", () => resolveExit()));
+    const launch = (id: string) => spawn(process.execPath, ["--input-type=module", "--eval", `const m=await import(${JSON.stringify(moduleUrl)});const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'epoch-kill');const r=s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'winner'});process.stdout.write(r.status);`], { stdio: ["ignore", "pipe", "pipe"] });
+    const contenders = [launch("a"), launch("b"), launch("c")];
+    const outputs = await Promise.all(contenders.map((child) => new Promise<string>((resolveExit, rejectExit) => { let output = ""; let error = ""; child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); }); child.stderr.on("data", (chunk: Buffer) => { error += chunk.toString("utf8"); }); child.once("exit", (code) => code === 0 ? resolveExit(output) : rejectExit(new Error(error || `contender ${code}`))); })));
+    expect(outputs.sort()).toEqual(["APPLIED", "IDEMPOTENT", "IDEMPOTENT"]);
+    expect(readFileSync(join(runtimeRoot, "writer-context.authority.lock-epoch-000005"), "utf8")).toContain("ACTIVE");
+  }, 20_000);
 
-  it("helps reclaim barriers after crashes at publish, quarantine, and pre-removal boundaries", () => {
-    for (const [label, faultHooks] of [
-      ["published", { afterReclaimBarrierPublished: () => { throw new Error("crash:barrier-published"); } }],
-      ["quarantined", { afterStaleLockQuarantined: () => { throw new Error("crash:stale-quarantined"); } }],
-      ["pre-removal", { beforeReclaimBarrierRemoval: () => { throw new Error("crash:before-barrier-removal"); } }],
-    ] as const) {
-      const runtimeRoot = root();
-      new FileSystemContentCasBackendV0(runtimeRoot, `barrier-${label}`);
-      writeFileSync(join(runtimeRoot, "writer-context.authority.lock"), canonicalJsonStringify({ pid: 2_147_483_647, token: `stale-${label}-owner-token` }), "utf8");
-      expect(() => new FileSystemContentCasBackendV0(runtimeRoot, `barrier-${label}`, { faultHooks })).toThrow(/^crash:/);
-      expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim"))).toBe(true);
-      const recovered = new FileSystemContentCasBackendV0(runtimeRoot, `barrier-${label}`);
-      const value = blob(`barrier-${label}`);
-      expect(recovered.compareAndSetAbsent(value.hash, value)).toMatchObject({ status: "APPLIED" });
-      expect(recovered.read(value.hash)).toMatchObject({ state: "PRESENT", value });
-      expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim"))).toBe(false);
-    }
+  it("ignores incomplete epoch temps and fails closed on malformed, gapped, and over-cap claims", () => {
+    const orphanRoot = root();
+    new FileSystemContentCasBackendV0(orphanRoot, "epoch-orphan");
+    writeFileSync(join(orphanRoot, "writer-context.authority.lock-epoch-000003.999.deadbeef.tmp"), "partial", "utf8");
+    expect(() => new FileSystemContentCasBackendV0(orphanRoot, "epoch-orphan")).not.toThrow();
+
+    const gapRoot = root();
+    writeFileSync(join(gapRoot, "writer-context.authority.lock-epoch-000002"), canonicalJsonStringify({ epoch: 2, state: "ACTIVE", pid: 2_147_483_647, token: "gapped-epoch-token", previousToken: null }), "utf8");
+    expect(() => new FileSystemContentCasBackendV0(gapRoot, "gap")).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+
+    const capRoot = root();
+    writeFileSync(join(capRoot, "writer-context.authority.lock-epoch-100001"), canonicalJsonStringify({ epoch: 100001, state: "ACTIVE", pid: 2_147_483_647, token: "over-cap-epoch-token", previousToken: null }), "utf8");
+    expect(() => new FileSystemContentCasBackendV0(capRoot, "cap")).toThrowError(expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }));
   });
 
   it("fences delayed R2 after R1 reclaims and pauses new owner A while entrant B races", async () => {
     const runtimeRoot = root();
     new FileSystemContentCasBackendV0(runtimeRoot, "reclaim-race");
-    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
-    writeFileSync(lockPath, canonicalJsonStringify({ pid: 2_147_483_647, token: "stale-owner-token" }), "utf8");
     const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
     const resumeReclaim = join(runtimeRoot, "resume-reclaim");
     const resumeOwner = join(runtimeRoot, "resume-owner");
@@ -490,7 +486,7 @@ describe("filesystem Writer context stores", () => {
     const children: Array<{ child: ReturnType<typeof spawn>; output: string; error: string; exited: boolean; code?: number | null }> = [];
     const launch = (id: string, delayedReclaimer: boolean): { child: ReturnType<typeof spawn>; output: string; error: string; exited: boolean; code?: number | null } => {
       const signal = join(runtimeRoot, `reclaimer-${id}`);
-      const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const hooks={${delayedReclaimer ? `beforeStaleLockReclaim:()=>{fs.writeFileSync(${JSON.stringify(signal)},'1');while(!fs.existsSync(${JSON.stringify(resumeReclaim)}))Atomics.wait(wait,0,0,5)},` : ""}afterFrameWriteBeforeFsync:()=>{if(!fs.existsSync(${JSON.stringify(ownerPaused)})){fs.writeFileSync(${JSON.stringify(ownerPaused)},${JSON.stringify(id)});while(!fs.existsSync(${JSON.stringify(resumeOwner)}))Atomics.wait(wait,0,0,5)}}};const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'reclaim-race',{faultHooks:hooks});const r=s.compareAndSetAbsent(${JSON.stringify(key)},{contender:${JSON.stringify(id)}});process.stdout.write(String(r.status));`;
+      const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));let delayed=${delayedReclaimer ? "true" : "false"};const hooks={beforeLockEpochPublish:()=>{if(delayed){delayed=false;fs.writeFileSync(${JSON.stringify(signal)},'1');while(!fs.existsSync(${JSON.stringify(resumeReclaim)}))Atomics.wait(wait,0,0,5)}},afterFrameWriteBeforeFsync:()=>{if(!fs.existsSync(${JSON.stringify(ownerPaused)})){fs.writeFileSync(${JSON.stringify(ownerPaused)},${JSON.stringify(id)});while(!fs.existsSync(${JSON.stringify(resumeOwner)}))Atomics.wait(wait,0,0,5)}}};const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'reclaim-race',{faultHooks:hooks});const r=s.compareAndSetAbsent(${JSON.stringify(key)},{contender:${JSON.stringify(id)}});process.stdout.write(String(r.status));`;
       const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
       const state = { child, output: "", error: "", exited: false };
       child.stdout.on("data", (chunk: Buffer) => { state.output += chunk.toString("utf8"); });
@@ -518,69 +514,27 @@ describe("filesystem Writer context stores", () => {
     expect([left.output, right.output, third.output].sort()).toEqual(["APPLIED", "CONFLICT", "CONFLICT"]);
   }, 20_000);
 
-  it("does not let delayed helper H1 move owner A after helper H2 completes the same barrier", async () => {
+  it("permanently fences an old owner before fsync/checkpoint after a higher epoch appears", async () => {
     const runtimeRoot = root();
-    new FileSystemContentCasBackendV0(runtimeRoot, "helper-race");
-    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
-    writeFileSync(lockPath, canonicalJsonStringify({ pid: 2_147_483_647, token: "stale-helper-owner-token" }), "utf8");
+    new FileSystemContentCasBackendV0(runtimeRoot, "epoch-fence");
     const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
-    const h1Observed = join(runtimeRoot, "h1-observed");
-    const resumeH1 = join(runtimeRoot, "resume-h1");
-    const ownerPaused = join(runtimeRoot, "owner-a-paused");
-    const resumeOwner = join(runtimeRoot, "resume-owner-a");
-    const states: Array<{ child: ReturnType<typeof spawn>; output: string; error: string; exited: boolean; code?: number | null }> = [];
-    const launch = (script: string) => {
-      const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
-      const state = { child, output: "", error: "", exited: false };
-      child.stdout.on("data", (chunk: Buffer) => { state.output += chunk.toString("utf8"); });
-      child.stderr.on("data", (chunk: Buffer) => { state.error += chunk.toString("utf8"); });
-      child.once("exit", (code) => { state.exited = true; state.code = code; });
-      states.push(state);
-      return state;
-    };
-    const waitFor = async (predicate: () => boolean): Promise<void> => {
-      for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
-      expect(predicate()).toBe(true);
-    };
-    const h1 = launch(`const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-race',{faultHooks:{afterReclaimCandidateObserved:()=>{fs.writeFileSync(${JSON.stringify(h1Observed)},'1');while(!fs.existsSync(${JSON.stringify(resumeH1)}))Atomics.wait(wait,0,0,5)}}});process.stdout.write('H1');`);
-    await waitFor(() => existsSync(h1Observed));
-    const h2 = launch(`const m=await import(${JSON.stringify(moduleUrl)});new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-race');process.stdout.write('H2');`);
-    await waitFor(() => h2.exited);
-    expect({ code: h2.code, error: h2.error, output: h2.output }).toEqual({ code: 0, error: "", output: "H2" });
-    const key = sha256CanonicalJson({ helper: "owner-a" });
-    const owner = launch(`const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-race',{faultHooks:{afterFrameWriteBeforeFsync:()=>{fs.writeFileSync(${JSON.stringify(ownerPaused)},'1');while(!fs.existsSync(${JSON.stringify(resumeOwner)}))Atomics.wait(wait,0,0,5)}}});const r=s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'A'});process.stdout.write(r.status);`);
-    await waitFor(() => existsSync(ownerPaused));
-    const ownerToken = (JSON.parse(readFileSync(lockPath, "utf8")) as { token: string }).token;
-    writeFileSync(resumeH1, "1", "utf8");
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-    expect((JSON.parse(readFileSync(lockPath, "utf8")) as { token: string }).token).toBe(ownerToken);
-    expect(h1.exited).toBe(false);
-    writeFileSync(resumeOwner, "1", "utf8");
-    await waitFor(() => states.every((state) => state.exited));
-    expect(states.map((state) => ({ code: state.code, error: state.error }))).toEqual([
-      { code: 0, error: "" }, { code: 0, error: "" }, { code: 0, error: "" },
-    ]);
-    expect(h1.output).toBe("H1");
-    expect(owner.output).toBe("APPLIED");
-  }, 20_000);
-
-  it("lets concurrent helpers finish after one helper crashes without a recursive helper lock", async () => {
-    const runtimeRoot = root();
-    new FileSystemContentCasBackendV0(runtimeRoot, "helper-crash");
-    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
-    writeFileSync(lockPath, canonicalJsonStringify({ pid: 2_147_483_647, token: "stale-crashed-helper-token" }), "utf8");
-    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
-    const crashed = spawn(process.execPath, ["--input-type=module", "--eval", `const m=await import(${JSON.stringify(moduleUrl)});new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-crash',{faultHooks:{afterReclaimCandidateObserved:()=>{throw new Error('crash:helper-observed')}}});`], { stdio: ["ignore", "pipe", "pipe"] });
-    await new Promise<void>((resolveExit) => crashed.once("exit", () => resolveExit()));
-    expect(crashed.exitCode).not.toBe(0);
-    const launchHelper = () => spawn(process.execPath, ["--input-type=module", "--eval", `const m=await import(${JSON.stringify(moduleUrl)});new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-crash');`], { stdio: ["ignore", "pipe", "pipe"] });
-    const helpers = [launchHelper(), launchHelper(), launchHelper()];
-    await Promise.all(helpers.map((child) => new Promise<void>((resolveExit, rejectExit) => child.once("exit", (code) => code === 0 ? resolveExit() : rejectExit(new Error(`helper child ${code}`))))));
-    expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim"))).toBe(false);
-    expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim.helper"))).toBe(false);
-    const recovered = new FileSystemContentCasBackendV0(runtimeRoot, "helper-crash");
-    const value = blob("after-helper-crash");
-    expect(recovered.compareAndSetAbsent(value.hash, value)).toMatchObject({ status: "APPLIED" });
+    const paused = join(runtimeRoot, "epoch-owner-paused");
+    const resume = join(runtimeRoot, "resume-epoch-owner");
+    const key = sha256CanonicalJson({ epoch: "forced-fence" });
+    const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'epoch-fence',{faultHooks:{afterFrameWriteBeforeFsync:()=>{fs.writeFileSync(${JSON.stringify(paused)},'1');while(!fs.existsSync(${JSON.stringify(resume)}))Atomics.wait(wait,0,0,5)}}});s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'old'});`;
+    const owner = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
+    let error = ""; owner.stderr.on("data", (chunk: Buffer) => { error += chunk.toString("utf8"); });
+    for (let attempt = 0; attempt < 400 && !existsSync(paused); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    expect(existsSync(paused)).toBe(true);
+    const oldPath = join(runtimeRoot, "writer-context.authority.lock-epoch-000005");
+    const old = JSON.parse(readFileSync(oldPath, "utf8")) as { token: string };
+    writeFileSync(join(runtimeRoot, "writer-context.authority.lock-epoch-000006"), canonicalJsonStringify({ epoch: 6, state: "ACTIVE", pid: 2_147_483_647, token: "forced-higher-epoch-token", previousToken: old.token }), "utf8");
+    writeFileSync(resume, "1", "utf8");
+    await new Promise<void>((resolveExit) => owner.once("exit", () => resolveExit()));
+    expect(owner.exitCode).not.toBe(0);
+    expect(error).toContain("journal lock epoch ownership fence was lost");
+    const recovered = new FileSystemContentCasBackendV0(runtimeRoot, "epoch-fence");
+    expect(recovered.read(key)).toEqual({ state: "ABSENT" });
   }, 20_000);
 
   it("reconciles an exact durable ChapterSpec head after an ambiguous post-fsync failure", () => {
