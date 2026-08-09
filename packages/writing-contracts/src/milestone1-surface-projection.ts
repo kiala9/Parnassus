@@ -15,6 +15,7 @@ import {
 } from "./milestone1-context-contract.js";
 import {
   AgentConstraintProjectionSchema,
+  ProjectedTextSchema,
   ProjectionAudienceSchema,
   SafeHintV0Schema,
 } from "./milestone1-projection-perimeter.js";
@@ -230,6 +231,26 @@ export const PinnedSafeHintV0Schema = z.object({
 });
 export type PinnedSafeHintV0 = z.infer<typeof PinnedSafeHintV0Schema>;
 
+export const PinnedBeliefEvidenceV0Schema = z.object({
+  revisionRef: RevisionRefSchema,
+  payload: z.object({
+    evidenceId: NonBlankStringSchema,
+    focalizerId: NonBlankStringSchema,
+    factId: NonBlankStringSchema,
+    beatId: NonBlankStringSchema,
+    atStoryEventId: NonBlankStringSchema,
+    predicateSchemaId: SurfacePredicateSchemaIdV0Schema,
+    predicateSchemaVersion: z.literal(0),
+    believedValueHash: Sha256Schema,
+    modelText: ProjectedTextSchema,
+  }).strict(),
+}).strict().superRefine((evidence, ctx) => {
+  if (evidence.revisionRef.artifactId !== evidence.payload.evidenceId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Belief evidence artifactId must match evidenceId", path: ["revisionRef", "artifactId"] });
+  }
+});
+export type PinnedBeliefEvidenceV0 = z.infer<typeof PinnedBeliefEvidenceV0Schema>;
+
 export const SafeHintDerivationAuthorityV0Schema = z.object({
   authorityHash: Sha256Schema,
   registryVersion: NonBlankStringSchema,
@@ -259,6 +280,8 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
   expectedReaderStateAuthorityHash: Sha256Schema,
   characterKnowledge: BoundedArray(CharacterKnowledgeV0Schema),
   expectedKnowledgeAuthorityHash: Sha256Schema,
+  beliefEvidence: BoundedArray(PinnedBeliefEvidenceV0Schema),
+  expectedBeliefEvidenceAuthorityHash: Sha256Schema,
   safeHints: BoundedArray(PinnedSafeHintV0Schema),
   expectedSafeHintAuthorityHash: Sha256Schema,
   safeHintDerivations: SafeHintDerivationAuthorityV0Schema,
@@ -270,6 +293,8 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
 }).strict().superRefine((authority, ctx) => {
   uniqueBy(authority.disclosurePolicies, (item) => item.factId, ctx, "disclosurePolicies.factId");
   uniqueBy(authority.readerDisclosureStates, (item) => item.payload.factId, ctx, "readerDisclosureStates.factId");
+  uniqueBy(authority.beliefEvidence, (item) => `${item.payload.focalizerId}\u0000${item.payload.factId}\u0000${item.payload.beatId}\u0000${item.payload.atStoryEventId}`, ctx, "beliefEvidence scope");
+  uniqueBy(authority.beliefEvidence, (item) => item.payload.evidenceId, ctx, "beliefEvidence.evidenceId");
   uniqueBy(authority.safeHints, (item) => item.payload.hintId, ctx, "safeHints.hintId");
   uniqueBy(authority.ruleBindings, (item) => `${item.ruleRef.ruleId}\u0000${item.ruleRef.revision}\u0000${item.beatId}\u0000${item.atStoryEventId}`, ctx, "ruleBindings scope");
   uniqueBy(authority.profileClosures, (item) => `${JSON.stringify(item.payload.targetAtomRef)}\u0000${item.payload.profile}`, ctx, "profileClosures atom/profile");
@@ -295,6 +320,7 @@ export const SurfaceProjectionReceiptV0Schema = z.object({
   disclosureAuthorityHash: Sha256Schema,
   readerStateAuthorityHash: Sha256Schema,
   knowledgeAuthorityHash: Sha256Schema,
+  beliefEvidenceAuthorityHash: Sha256Schema,
   safeHintAuthorityHash: Sha256Schema,
   safeHintDerivationAuthorityHash: Sha256Schema,
   ruleBindingAuthorityHash: Sha256Schema,

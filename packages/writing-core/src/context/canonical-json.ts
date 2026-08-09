@@ -20,43 +20,54 @@ export type CanonicalJsonMeasureOptionsV0 = Readonly<{
   maxStringBytes: number;
 }>;
 
-/** Descriptor-safe exact canonical UTF-8 measurement without materializing the
- * complete serialized value. Limits are checked while traversing. */
-export function measureCanonicalJsonUtf8V0(value: unknown, options: CanonicalJsonMeasureOptionsV0): { bytes: number; nodes: number } {
-  type Frame = { value: unknown; exit?: object };
-  const stack: Frame[] = [{ value }];
+type CanonicalFrame =
+  | { kind: "VALUE"; value: unknown }
+  | { kind: "TOKEN"; token: string }
+  | { kind: "EXIT"; object: object };
+
+function walkCanonicalJsonV0(
+  value: unknown,
+  options: CanonicalJsonMeasureOptionsV0,
+  emit?: (token: string) => void,
+): { bytes: number; nodes: number } {
+  const stack: CanonicalFrame[] = [{ kind: "VALUE", value }];
   const active = new Set<object>();
   let bytes = 0;
   let nodes = 0;
-  const charge = (amount: number) => {
-    bytes += amount;
+  const token = (valueToEmit: string) => {
+    bytes += Buffer.byteLength(valueToEmit, "utf8");
     if (bytes > options.maxBytes) fail("$", "canonical UTF-8 byte limit exceeded");
+    emit?.(valueToEmit);
   };
   while (stack.length > 0) {
     const frame = stack.pop()!;
-    if (frame.exit !== undefined) {
-      active.delete(frame.exit);
+    if (frame.kind === "TOKEN") {
+      token(frame.token);
+      continue;
+    }
+    if (frame.kind === "EXIT") {
+      active.delete(frame.object);
       continue;
     }
     nodes += 1;
     if (nodes > options.maxNodes) fail("$", "canonical node limit exceeded");
     const candidate = frame.value;
     if (candidate === null) {
-      charge(4);
+      token("null");
       continue;
     }
     if (typeof candidate === "string") {
       if (Buffer.byteLength(candidate, "utf8") > options.maxStringBytes) fail("$", "canonical string limit exceeded");
-      charge(Buffer.byteLength(JSON.stringify(candidate), "utf8"));
+      token(JSON.stringify(candidate));
       continue;
     }
     if (typeof candidate === "boolean") {
-      charge(candidate ? 4 : 5);
+      token(candidate ? "true" : "false");
       continue;
     }
     if (typeof candidate === "number") {
       if (!Number.isFinite(candidate)) fail("$", "number must be finite");
-      charge(Buffer.byteLength(JSON.stringify(candidate), "utf8"));
+      token(JSON.stringify(candidate));
       continue;
     }
     if (typeof candidate !== "object") fail("$", `${typeof candidate} is not JSON-compatible`);
@@ -66,88 +77,57 @@ export function measureCanonicalJsonUtf8V0(value: unknown, options: CanonicalJso
     const keys = Reflect.ownKeys(candidate);
     if (keys.length > options.maxWidth) fail("$", "canonical width limit exceeded");
     active.add(candidate);
-    stack.push({ value: null, exit: candidate });
+    stack.push({ kind: "EXIT", object: candidate });
     if (Array.isArray(candidate)) {
       const lengthDescriptor = Object.getOwnPropertyDescriptor(candidate, "length");
-      if (lengthDescriptor === undefined || !("value" in lengthDescriptor) || keys.length !== lengthDescriptor.value + 1 || lengthDescriptor.value > options.maxWidth) fail("$", "invalid array shape");
-      charge(2 + Math.max(0, lengthDescriptor.value - 1));
-      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      if (lengthDescriptor === undefined || !("value" in lengthDescriptor) || lengthDescriptor.value > options.maxWidth) fail("$", "invalid array shape");
+      const expectedKeys = new Set(Array.from({ length: lengthDescriptor.value }, (_item, index) => String(index)));
+      if (keys.some((key) => key !== "length" && (typeof key !== "string" || !expectedKeys.has(key)))) fail("$", "arrays must not have extra own properties");
+      stack.push({ kind: "TOKEN", token: "]" });
+      for (let index = lengthDescriptor.value - 1; index >= 0; index -= 1) {
         const descriptor = Object.getOwnPropertyDescriptor(candidate, String(index));
-        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) fail(`$[${index}]`, "array slots must be enumerable data properties");
-        stack.push({ value: descriptor.value });
+        if (descriptor === undefined) fail(`$[${index}]`, "sparse array slot");
+        if (!("value" in descriptor) || !descriptor.enumerable) fail(`$[${index}]`, "array slots must be enumerable data properties");
+        stack.push({ kind: "VALUE", value: descriptor.value });
+        if (index > 0) stack.push({ kind: "TOKEN", token: "," });
       }
-      if (keys.some((key) => key !== "length" && (typeof key !== "string" || String(Number(key)) !== key))) fail("$", "arrays must not have extra own properties");
+      stack.push({ kind: "TOKEN", token: "[" });
       continue;
     }
-    charge(2 + Math.max(0, keys.length - 1));
-    for (const key of keys) {
+    if (keys.some((key) => typeof key === "symbol")) fail("$", "symbol keys are not JSON-compatible");
+    const sortedKeys = (keys as string[]).sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
+    stack.push({ kind: "TOKEN", token: "}" });
+    for (let index = sortedKeys.length - 1; index >= 0; index -= 1) {
+      const key = sortedKeys[index]!;
       if (typeof key !== "string") fail("$", "symbol keys are not JSON-compatible");
       if (Buffer.byteLength(key, "utf8") > options.maxStringBytes) fail("$", "canonical key limit exceeded");
       const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
       if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) fail(`$.${key}`, "properties must be enumerable data properties");
-      charge(Buffer.byteLength(JSON.stringify(key), "utf8") + 1);
-      stack.push({ value: descriptor.value });
+      stack.push({ kind: "VALUE", value: descriptor.value });
+      stack.push({ kind: "TOKEN", token: `${JSON.stringify(key)}:` });
+      if (index > 0) stack.push({ kind: "TOKEN", token: "," });
     }
+    stack.push({ kind: "TOKEN", token: "{" });
   }
   return { bytes, nodes };
 }
 
-/** Serialize a JSON-compatible value with recursively sorted object keys. */
+/** Descriptor-safe exact canonical UTF-8 measurement without materializing the
+ * complete serialized value. Limits are checked while traversing. */
+export function measureCanonicalJsonUtf8V0(value: unknown, options: CanonicalJsonMeasureOptionsV0): { bytes: number; nodes: number } {
+  return walkCanonicalJsonV0(value, options);
+}
+
+/** Iteratively serialize a JSON-compatible value with recursively sorted object keys. */
 export function canonicalJsonStringify(value: JsonValue): string {
-  const serialize = (candidate: unknown, path: string, ancestors: Set<object>): string => {
-    if (candidate === null) return "null";
-    switch (typeof candidate) {
-      case "string":
-      case "boolean":
-        return JSON.stringify(candidate);
-      case "number":
-        if (!Number.isFinite(candidate)) fail(path, "number must be finite");
-        return JSON.stringify(candidate);
-      case "undefined":
-      case "function":
-      case "symbol":
-      case "bigint":
-        return fail(path, `${typeof candidate} is not JSON-compatible`);
-      case "object":
-        break;
-      default:
-        return fail(path, "unsupported value");
-    }
-    const object = candidate as object;
-    if (ancestors.has(object)) fail(path, "cycle detected");
-    ancestors.add(object);
-    try {
-      if (Array.isArray(candidate)) {
-        const items: string[] = [];
-        const expectedKeys = new Set(Array.from({ length: candidate.length }, (_item, index) => String(index)));
-        for (const key of Reflect.ownKeys(candidate)) {
-          if (key === "length") continue;
-          if (typeof key !== "string" || !expectedKeys.has(key)) fail(path, "arrays must not have extra own properties");
-        }
-        for (let index = 0; index < candidate.length; index += 1) {
-          if (!(index in candidate)) fail(`${path}[${index}]`, "sparse array slot");
-          const descriptor = Object.getOwnPropertyDescriptor(candidate, String(index));
-          if (!descriptor?.enumerable || !("value" in descriptor)) fail(`${path}[${index}]`, "array slots must be enumerable data properties");
-          items.push(serialize(descriptor.value, `${path}[${index}]`, ancestors));
-        }
-        return `[${items.join(",")}]`;
-      }
-      const prototype = Object.getPrototypeOf(candidate);
-      if (prototype !== Object.prototype && prototype !== null) fail(path, "object must be plain");
-      const ownKeys = Reflect.ownKeys(candidate);
-      if (ownKeys.some((key) => typeof key === "symbol")) fail(path, "symbol keys are not JSON-compatible");
-      const keys = (ownKeys as string[]).sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
-      const entries = keys.map((key) => {
-        const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
-        if (!descriptor?.enumerable || !("value" in descriptor)) fail(`${path}.${key}`, "properties must be enumerable data properties");
-        return `${JSON.stringify(key)}:${serialize(descriptor.value, `${path}.${key}`, ancestors)}`;
-      });
-      return `{${entries.join(",")}}`;
-    } finally {
-      ancestors.delete(object);
-    }
-  };
-  return serialize(value, "$", new Set<object>());
+  const chunks: string[] = [];
+  walkCanonicalJsonV0(value, {
+    maxBytes: Number.MAX_SAFE_INTEGER,
+    maxNodes: Number.MAX_SAFE_INTEGER,
+    maxWidth: Number.MAX_SAFE_INTEGER,
+    maxStringBytes: Number.MAX_SAFE_INTEGER,
+  }, (valueToEmit) => chunks.push(valueToEmit));
+  return chunks.join("");
 }
 
 /** Hash the exact UTF-8 bytes of a string. */

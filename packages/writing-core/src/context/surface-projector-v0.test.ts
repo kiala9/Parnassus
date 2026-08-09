@@ -83,6 +83,7 @@ type AuthorityOptions = {
   omitBindingSupport?: boolean;
   earliestExplicitAt?: { kind: "EVENT"; eventId: string } | { kind: "CHAPTER"; chapterNumber: number };
   partialProfileClosure?: boolean;
+  omitBeliefEvidence?: boolean;
 };
 
 const PROFILE_COMPONENTS = {
@@ -102,6 +103,19 @@ function projected(text: string, policy: Sha256, span = "span-hint"): ProjectedT
     targetAudience: "PROSE_GENERATOR",
     derivationId: "safe-hint-v0",
   };
+}
+
+function renderBelievedValue(schemaId: string, value: FactAtom["value"], labels: readonly { entityId: string; label: string }[]): string {
+  if (schemaId === "m1.ownership") {
+    const ownerEntityId = (value as { ownerEntityId: string }).ownerEntityId;
+    return labels.find((label) => label.entityId === ownerEntityId)?.label ?? ownerEntityId;
+  }
+  if (schemaId === "m1.duration") return `${(value as { amount: number }).amount} ${(value as { unit: string }).unit}`;
+  if (schemaId === "m1.ability-limit") {
+    const item = value as { abilityId: string; kind: string; amount?: number; unit?: string };
+    return [item.abilityId, item.kind, item.amount, item.unit].filter((part) => part !== undefined).join(" ");
+  }
+  return String(value);
 }
 
 function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: AuthorityOptions = {}) {
@@ -140,10 +154,41 @@ function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: 
   const safeHints = safeHintPayload === undefined ? [] : [{ revisionRef: revision("hint-1", asHash(safeHintPayload)), payload: safeHintPayload }];
   const safeHintDerivationPayload = { registryVersion: "safe-hint-derivations-v0", derivationIds: ["safe-hint-v0"] };
   const safeHintDerivations = { authorityHash: asHash(safeHintDerivationPayload), ...safeHintDerivationPayload };
+  const beliefEvidenceKeys = new Set<string>();
+  const beliefEvidence = options.knowledgeState !== "BELIEVES_FALSE" || options.omitBeliefEvidence
+    ? []
+    : requests.flatMap((item) => {
+        const atom = item.atom.atom;
+        if (!("factId" in atom) || item.focalizerId === undefined) return [];
+        const key = `${item.focalizerId}\u0000${atom.factId}\u0000${item.beatId}\u0000${item.atStoryEventId}`;
+        if (beliefEvidenceKeys.has(key)) return [];
+        beliefEvidenceKeys.add(key);
+        const entry = registry.entries.find((candidate) => candidate.predicateSchemaId === atom.predicateSchemaId)!;
+        const evidenceId = `belief-evidence-${atom.factId}-${item.focalizerId}-${item.beatId}`;
+        const payload = {
+          evidenceId,
+          focalizerId: item.focalizerId,
+          factId: atom.factId,
+          beatId: item.beatId,
+          atStoryEventId: item.atStoryEventId,
+          predicateSchemaId: entry.predicateSchemaId,
+          predicateSchemaVersion: 0 as const,
+          believedValueHash: asHash(options.believedValue),
+          modelText: {
+            text: renderBelievedValue(atom.predicateSchemaId, options.believedValue, labels),
+            sourceSpanIds: [`span-${evidenceId}`] as [string],
+            projectionPolicyHash: policyHash,
+            targetAudience: item.audience,
+            derivationId: entry.derivationId,
+          },
+        };
+        return [{ revisionRef: revision(evidenceId, asHash(payload)), payload }];
+      });
   const spans = [...new Set([
     ...atoms.map((atom) => atom.sourceSpanId),
     ...labels.map((label) => label.sourceSpanId),
     ...(safeHints.length > 0 ? ["span-hint"] : []),
+    ...beliefEvidence.flatMap((evidence) => evidence.payload.modelText.sourceSpanIds),
   ])].sort().map((sourceSpanId) => ({ sourceSpanId, contentHash: asHash({ sourceSpanId }) }));
   const orderedEvents = ["event-0", "event-1", "event-2"].map((eventId, index) => ({ eventId, index }));
   const eventOrder = { revision: revision("event-order", asHash(orderedEvents)), orderedEvents };
@@ -275,6 +320,8 @@ function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: 
     expectedReaderStateAuthorityHash: asHash(readerDisclosureStates),
     characterKnowledge,
     expectedKnowledgeAuthorityHash: asHash(characterKnowledge),
+    beliefEvidence,
+    expectedBeliefEvidenceAuthorityHash: asHash(beliefEvidence),
     safeHints,
     expectedSafeHintAuthorityHash: asHash(safeHints),
     safeHintDerivations,
@@ -307,7 +354,7 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:38d510763775dc10c9d238d28349e823014ed454fbe596f31c36f8e2aea4e1fd");
+    expect(first.registryHash).toBe("sha256:0db4719787daf6612156e6ce1a5b33d7eb6e123ba08d70c61a09bd569c1b1e22");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
@@ -318,11 +365,20 @@ describe("surfaceProjectorV0", () => {
     const computedSourceSet = execFileSync(process.execPath, [fingerprintScript, "--print"], { encoding: "utf8" }).trim();
     expect(computedSourceSet).toBe(SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0);
     for (const probe of [
+      "packages/writing-contracts/src/index.ts",
       "packages/writing-contracts/src/milestone1-projection-perimeter.ts",
       "packages/writing-contracts/src/milestone1-surface-projection.ts",
+      "packages/writing-core/tsconfig.json",
     ]) {
       expect(execFileSync(process.execPath, [fingerprintScript, "--probe", probe], { encoding: "utf8" }).trim()).not.toBe(computedSourceSet);
     }
+    const reachable = execFileSync(process.execPath, [fingerprintScript, "--list"], { encoding: "utf8" }).trim().split(/\r?\n/);
+    expect(reachable).toContain("packages/writing-contracts/src/state.ts");
+    expect(reachable).toContain("packages/writing-core/src/context/canonical-json.ts");
+    expect(reachable).toContain("packages/writing-core/tsconfig.json");
+    const graphProbe = "packages/writing-contracts/src/milestone1-surface-projection.test.ts";
+    expect(execFileSync(process.execPath, [fingerprintScript, "--graph-probe", graphProbe], { encoding: "utf8" }).trim()).not.toBe(computedSourceSet);
+    expect(execFileSync(process.execPath, [fingerprintScript, "--graph-probe", graphProbe, "--list"], { encoding: "utf8" }).trim().split(/\r?\n/)).toContain(graphProbe);
     const durationFingerprint = surfaceProjectionBehaviorFingerprintV0("m1.duration");
     expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
       render: (value) => (value as { amount: number; unit: string }).unit === "HOUR"
@@ -344,6 +400,14 @@ describe("surfaceProjectorV0", () => {
     expect(compareSurfacePredicateValuesV0("m1.scalar.number", 0, 10, 2)).toBe(1);
     expect(compareSurfacePredicateValuesV0("m1.duration", 0, { amount: 60, unit: "MINUTE" }, { amount: 1, unit: "HOUR" })).not.toBe(0);
     expect(canonicalizeSurfaceRuleOperandV0("m1.enum.status", 0, "IN", ["UNKNOWN", "ACTIVE"])).toEqual(["ACTIVE", "UNKNOWN"]);
+    const ownershipSet = Array.from({ length: 3_000 }, (_unused, index) => ({ ownerEntityId: `owner-${String(2_999 - index).padStart(4, "0")}` }));
+    const canonicalOwnershipSet = canonicalizeSurfaceRuleOperandV0("m1.ownership", 0, "IN", ownershipSet) as readonly { ownerEntityId: string }[];
+    expect(canonicalOwnershipSet[0]!.ownerEntityId).toBe("owner-0000");
+    expect(canonicalOwnershipSet.at(-1)!.ownerEntityId).toBe("owner-2999");
+    let comparatorAccessorCalls = 0;
+    const comparatorAccessor = Object.defineProperty({}, "ownerEntityId", { enumerable: true, get: () => { comparatorAccessorCalls += 1; return "owner"; } });
+    expectCode(() => compareSurfacePredicateValuesV0("m1.ownership", 0, comparatorAccessor, { ownerEntityId: "owner" }), "CONTEXT_WORK_LIMIT");
+    expect(comparatorAccessorCalls).toBe(0);
     expect(() => compareSurfacePredicateValuesV0("m1.ability-limit", 0, { abilityId: "x", kind: "COOLDOWN", amount: 1 }, { abilityId: "x", kind: "PROHIBITED" })).toThrow();
     expect(() => compareSurfacePredicateValuesV0("m1.ownership", 0, { ownerEntityId: " owner " }, { ownerEntityId: "owner" })).toThrow();
     expect(Object.isFrozen(first.entries[0])).toBe(true);
@@ -618,11 +682,58 @@ describe("surfaceProjectorV0", () => {
         expect(serialized).toContain("Trusted Friend");
         expect(serialized).not.toContain("Secret Culprit");
         expect(serialized).not.toContain("owner-secret");
-        expect(projection.modelPayload.value?.sourceSpanIds).toEqual(["span-label-owner-believed"]);
-        expect(projection.modelPayload.instruction.sourceSpanIds).toEqual(["span-label-owner-believed"]);
+        expect(projection.modelPayload.value?.sourceSpanIds).toEqual(["span-belief-evidence-belief-character-1-beat-1"]);
+        expect(projection.modelPayload.instruction.sourceSpanIds).toEqual(["span-belief-evidence-belief-character-1-beat-1"]);
+        expect(Object.values(projection.modelPayload).every((leaf) => leaf.sourceSpanIds.every((span) => span === "span-belief-evidence-belief-character-1-beat-1"))).toBe(true);
+        expect(projection.knowledgeByScope[0]!.believedValue?.sourceSpanIds).toEqual(["span-belief-evidence-belief-character-1-beat-1"]);
         expect(projection.writerView).toBe(readLevel === "FULL" ? "FULL_VALUE" : "OPERATIONAL_ONLY");
       }
     }
+
+    for (const canary of [
+      { id: "belief-scalar", schema: "m1.scalar.number", canonical: 9, believed: 4, role: "SCALAR_MEASURE", expected: "4" },
+      { id: "belief-status", schema: "m1.enum.status", canonical: "ACTIVE", believed: "INACTIVE", role: "STATUS", expected: "INACTIVE" },
+      { id: "belief-duration", schema: "m1.duration", canonical: { amount: 7, unit: "DAY" }, believed: { amount: 2, unit: "HOUR" }, role: "DURATION", expected: "2 HOUR" },
+      { id: "belief-ability", schema: "m1.ability-limit", canonical: { abilityId: "blink", kind: "COOLDOWN", amount: 7, unit: "DAY" }, believed: { abilityId: "blink", kind: "COST", amount: 3 }, role: "ABILITY_LIMIT", expected: "blink COST 3" },
+    ] as const) {
+      const canaryAtom = fact(canary.id, canary.schema, canary.canonical);
+      const canaryRequest = request(canaryAtom, "CONSTRAIN", canary.role, { focalizerId: "character-1", usage: "MUST_CONSTRAIN" });
+      const canaryProjection = run([canaryRequest], { knowledgeState: "BELIEVES_FALSE", believedValue: canary.believed }).result.payload.projections[0]!.projection;
+      expect(canaryProjection.modelPayload.value?.text).toBe(canary.expected);
+      expect(canaryProjection.modelPayload.value?.sourceSpanIds).toEqual([`span-belief-evidence-${canary.id}-character-1-beat-1`]);
+      expect(canaryProjection.modelPayload.value?.sourceSpanIds).not.toContain(canaryAtom.sourceSpanId);
+    }
+
+    expectCode(() => run([item], {
+      readLevel: "FULL",
+      readerState: "EXPLICIT",
+      knowledgeState: "BELIEVES_FALSE",
+      believedValue: { ownerEntityId: "owner-believed" },
+      omitBeliefEvidence: true,
+    }), "POV_COVERAGE_UNAVAILABLE");
+    const canonicalSpanAuthority = authorityFor([item], { knowledgeState: "BELIEVES_FALSE", believedValue: { ownerEntityId: "owner-believed" } });
+    canonicalSpanAuthority.beliefEvidence[0]!.payload.modelText.sourceSpanIds = [atom.sourceSpanId];
+    canonicalSpanAuthority.beliefEvidence[0]!.revisionRef.contentHash = asHash(canonicalSpanAuthority.beliefEvidence[0]!.payload);
+    canonicalSpanAuthority.expectedBeliefEvidenceAuthorityHash = asHash(canonicalSpanAuthority.beliefEvidence);
+    expectCode(() => invoke([item], canonicalSpanAuthority), "POV_COVERAGE_UNAVAILABLE");
+    for (const mutate of [
+      (authority: ReturnType<typeof authorityFor>) => { authority.beliefEvidence[0]!.payload.modelText.projectionPolicyHash = asHash("foreign policy"); },
+      (authority: ReturnType<typeof authorityFor>) => { authority.beliefEvidence[0]!.payload.modelText.derivationId = "caller-belief-derivation"; },
+      (authority: ReturnType<typeof authorityFor>) => { authority.beliefEvidence[0]!.payload.modelText.sourceSpanIds = ["span-unpinned-belief"]; },
+      (authority: ReturnType<typeof authorityFor>) => { authority.beliefEvidence[0]!.payload.modelText.targetAudience = "AUDITOR"; },
+    ]) {
+      const perimeterAuthority = authorityFor([item], { knowledgeState: "BELIEVES_FALSE", believedValue: { ownerEntityId: "owner-believed" } });
+      mutate(perimeterAuthority);
+      perimeterAuthority.beliefEvidence[0]!.revisionRef.contentHash = asHash(perimeterAuthority.beliefEvidence[0]!.payload);
+      perimeterAuthority.expectedBeliefEvidenceAuthorityHash = asHash(perimeterAuthority.beliefEvidence);
+      expectCode(() => invoke([item], perimeterAuthority), "PROJECTION_PERIMETER_VIOLATION");
+    }
+    const staleBeliefAuthority = authorityFor([item], { knowledgeState: "BELIEVES_FALSE", believedValue: { ownerEntityId: "owner-believed" } });
+    staleBeliefAuthority.beliefEvidence[0]!.payload.modelText.text = "Secret Culprit";
+    expectCode(() => invoke([item], staleBeliefAuthority), "STALE_CONTEXT");
+    staleBeliefAuthority.beliefEvidence[0]!.revisionRef.contentHash = asHash(staleBeliefAuthority.beliefEvidence[0]!.payload);
+    staleBeliefAuthority.expectedBeliefEvidenceAuthorityHash = asHash(staleBeliefAuthority.beliefEvidence);
+    expectCode(() => invoke([item], staleBeliefAuthority), "POV_COVERAGE_UNAVAILABLE");
   });
 
   it("enforces temporal applicability and Task11 claim/delta coverage", () => {
@@ -732,6 +843,9 @@ describe("surfaceProjectorV0", () => {
     const derivationReceiptTamper = clone(first.result);
     derivationReceiptTamper.payload.receipt.safeHintDerivationAuthorityHash = asHash("wrong derivation registry");
     expectCode(() => verifySurfaceProjectionResultV0(derivationReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
+    const beliefReceiptTamper = clone(first.result);
+    beliefReceiptTamper.payload.receipt.beliefEvidenceAuthorityHash = asHash("wrong belief evidence");
+    expectCode(() => verifySurfaceProjectionResultV0(beliefReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
     const workReceiptTamper = clone(first.result);
     workReceiptTamper.payload.receipt.workUnits += 1;
     expectCode(() => verifySurfaceProjectionResultV0(workReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");

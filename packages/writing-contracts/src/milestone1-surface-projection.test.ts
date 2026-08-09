@@ -4,6 +4,7 @@ import {
   AbilityLimitValueV0Schema,
   DurationValueV0Schema,
   OwnershipValueV0Schema,
+  PinnedBeliefEvidenceV0Schema,
   ProfileClosureProofV0Schema,
   SafeHintDerivationAuthorityV0Schema,
   SurfaceProjectionAuthorityV0Schema,
@@ -96,6 +97,29 @@ describe("Milestone 1 surface-projection contracts", () => {
     expect(ProfileClosureProofV0Schema.safeParse({ ...coverage, payload: { ...coverage.payload, coverage: [...coverage.payload.coverage, ...coverage.payload.coverage] } }).success).toBe(false);
     expect(SafeHintDerivationAuthorityV0Schema.safeParse({ authorityHash: HASH, registryVersion: "safe-hint-derivations-v0", derivationIds: ["safe-hint-v0"] }).success).toBe(true);
     expect(SafeHintDerivationAuthorityV0Schema.safeParse({ authorityHash: HASH, registryVersion: "safe-hint-derivations-v0", derivationIds: ["safe-hint-v0", "safe-hint-v0"] }).success).toBe(false);
+    const beliefEvidence = {
+      revisionRef: { authority: "test", artifactId: "belief-1", revision: "r1", contentHash: HASH },
+      payload: {
+        evidenceId: "belief-1",
+        focalizerId: "character-1",
+        factId: "fact-1",
+        beatId: "beat-1",
+        atStoryEventId: "event-1",
+        predicateSchemaId: "m1.enum.status",
+        predicateSchemaVersion: 0,
+        believedValueHash: HASH,
+        modelText: {
+          text: "INACTIVE",
+          sourceSpanIds: ["span-belief-1"],
+          projectionPolicyHash: HASH,
+          targetAudience: "PROSE_GENERATOR",
+          derivationId: "projection.m1.enum.status.v0",
+        },
+      },
+    };
+    expect(PinnedBeliefEvidenceV0Schema.safeParse(beliefEvidence).success).toBe(true);
+    expect(PinnedBeliefEvidenceV0Schema.safeParse({ ...beliefEvidence, revisionRef: { ...beliefEvidence.revisionRef, artifactId: "other" } }).success).toBe(false);
+    expect(PinnedBeliefEvidenceV0Schema.safeParse({ ...beliefEvidence, payload: { ...beliefEvidence.payload, rawCanonicalSpan: "span-canon" } }).success).toBe(false);
   });
 
   it("rejects repaired requests and incomplete pinned authorities", () => {

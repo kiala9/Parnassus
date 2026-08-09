@@ -17,7 +17,7 @@ describe("canonical JSON", () => {
   it("publishes the implementation-bound serialization version and exact escaped bytes", () => {
     expect(CANONICAL_JSON_SERIALIZATION_VERSION_V0).toBe("canonical-json-v0");
     expect(canonicalJsonStringify({ nul: "\u0000", spaced: "one  two" })).toBe('{"nul":"\\u0000","spaced":"one  two"}');
-    expect(Function.prototype.toString.call(canonicalJsonStringify)).toContain("const serialize");
+    expect(Function.prototype.toString.call(canonicalJsonStringify)).toContain("walkCanonicalJsonV0");
   });
 
   it("measures exact canonical bytes descriptor-safely and aborts before oversized serialization", () => {
@@ -98,5 +98,34 @@ describe("canonical JSON", () => {
 
     const shared = { x: 1 };
     expect(canonicalJsonStringify([shared, shared])).toBe('[{"x":1},{"x":1}]');
+  });
+
+  it("serializes deep values iteratively and rejects deep accessors and cycles without stack overflow", () => {
+    let deep: unknown = "leaf";
+    for (let index = 0; index < 10_000; index += 1) deep = { value: deep };
+    const serialized = canonicalJsonStringify(unsafe(deep));
+    const measured = measureCanonicalJsonUtf8V0(deep, {
+      maxBytes: 1_000_000,
+      maxNodes: 20_001,
+      maxWidth: 2,
+      maxStringBytes: 20_000,
+    });
+    expect(measured.bytes).toBe(Buffer.byteLength(serialized, "utf8"));
+    expect(serialized.endsWith(`${"}".repeat(10_000)}`)).toBe(true);
+
+    let accessorCalls = 0;
+    let accessorDeep: unknown = Object.defineProperty({}, "value", {
+      enumerable: true,
+      get: () => { accessorCalls += 1; return "secret"; },
+    });
+    for (let index = 0; index < 3_000; index += 1) accessorDeep = { value: accessorDeep };
+    expect(() => canonicalJsonStringify(unsafe(accessorDeep))).toThrow(/data properties/);
+    expect(accessorCalls).toBe(0);
+
+    const cyclic: { value?: unknown } = {};
+    let cyclicDeep: unknown = cyclic;
+    for (let index = 0; index < 3_000; index += 1) cyclicDeep = { value: cyclicDeep };
+    cyclic.value = cyclicDeep;
+    expect(() => canonicalJsonStringify(unsafe(cyclicDeep))).toThrow(/cycle detected/);
   });
 });
