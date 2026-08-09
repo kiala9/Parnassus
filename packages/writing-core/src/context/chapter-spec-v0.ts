@@ -521,7 +521,7 @@ function verifyRuntimeRoot(rootInput: unknown): VerifiedRootPartsV0 {
 }
 
 /** Runtime-internal materializer. It is intentionally not re-exported publicly. */
-export function materializeChapterSpecArtifactV0(
+function materializeChapterSpecArtifactV0(
   rootInput: unknown,
 ): VerifiedChapterSpecArtifactV2 {
   const { candidate, authority, registry } = verifyRuntimeRoot(rootInput);
@@ -563,7 +563,7 @@ export function materializeChapterSpecArtifactV0(
   return deepFreeze(artifact) as VerifiedChapterSpecArtifactV2;
 }
 
-export function verifyChapterSpecArtifactV2(
+function verifyChapterSpecArtifactV2(
   artifactInput: unknown,
   rootInput: unknown,
 ): VerifiedChapterSpecArtifactV2 {
@@ -655,7 +655,7 @@ function revisionIdentityKey(revision: RevisionRef): string {
 }
 
 /** Runtime-only in-memory OCC repository; persistence integration follows later. */
-export class InMemoryChapterSpecArtifactRepositoryV0
+class InMemoryChapterSpecArtifactRepositoryV0
 implements ChapterSpecArtifactRepositoryV0 {
   readonly #records = new Map<string, StoredArtifactV0>();
   readonly #trustedArtifacts = new Map<string, TrustedArtifactV0>();

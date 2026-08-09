@@ -17,9 +17,13 @@ const FORBIDDEN_ISSUANCE_EXPORTS = [
 ] as const;
 
 describe("ChapterSpec public capability boundary", () => {
-  it("does not expose an artifact issuer, verifier, report builder, or repository constructor", () => {
+  it("does not expose an issuer binding through the barrel or a raw file URL", async () => {
+    const rawModuleUrl = new URL("./context/chapter-spec-v0.ts", import.meta.url).href;
+    const rawChapterSpecModule = await import(/* @vite-ignore */ rawModuleUrl) as Record<string, unknown>;
+
     for (const name of FORBIDDEN_ISSUANCE_EXPORTS) {
       expect(Object.prototype.hasOwnProperty.call(publicCore, name)).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(rawChapterSpecModule, name)).toBe(false);
     }
   });
 
