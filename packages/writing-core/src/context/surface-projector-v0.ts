@@ -31,13 +31,17 @@ import {
 } from "@muses/writing-contracts";
 import { z } from "zod";
 
-import { canonicalJsonStringify, sha256CanonicalJson } from "./canonical-json.js";
+import {
+  CANONICAL_JSON_SERIALIZATION_VERSION_V0,
+  canonicalJsonStringify,
+  sha256Utf8,
+} from "./canonical-json.js";
 
 const MAX_NODES = 50_000;
 const MAX_WIDTH = 10_000;
 const MAX_STRING_BYTES = 16_384;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
-const MAX_WORK_UNITS = 100_000;
+const MAX_WORK_UNITS = 1_000_000;
 
 const PROFILE_REQUIREMENTS: Readonly<Record<SurfaceProjectionRequestV0["profile"], readonly ProfileClosureComponentV0[]>> = {
   MENTION: ["IDENTITY", "ALIASES"],
@@ -136,9 +140,14 @@ function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; work
       nodes += 1;
       if (nodes > MAX_NODES) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the cumulative work budget");
       if (typeof value === "string") {
-        bytes += Buffer.byteLength(value, "utf8");
-      } else if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
-        // Primitive leaf already charged as one node.
+        if (Buffer.byteLength(value, "utf8") > MAX_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Surface projection input contains an oversized string");
+        bytes += Buffer.byteLength(JSON.stringify(value), "utf8");
+      } else if (value === null) {
+        bytes += 4;
+      } else if (typeof value === "boolean") {
+        bytes += value ? 4 : 5;
+      } else if (typeof value === "number" && Number.isFinite(value)) {
+        bytes += Buffer.byteLength(JSON.stringify(value), "utf8");
       } else if (typeof value === "object") {
         if (active.has(value)) fail("CONTEXT_WORK_LIMIT", "Surface projection input contains a cycle");
         const prototype = Object.getPrototypeOf(value);
@@ -147,12 +156,14 @@ function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; work
         if (keys.length > MAX_WIDTH) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the width budget");
         active.add(value);
         stack.push({ value: null, exit: value });
+        const dataKeyCount = Array.isArray(value) ? keys.length - 1 : keys.length;
+        bytes += 2 + Math.max(0, dataKeyCount - 1);
         for (const key of keys) {
           if (key === "length" && Array.isArray(value)) continue;
           if (typeof key !== "string") fail("CONTEXT_WORK_LIMIT", "Surface projection input has a symbol key");
-          bytes += Buffer.byteLength(key, "utf8");
           const descriptor = Object.getOwnPropertyDescriptor(value, key);
           if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) fail("CONTEXT_WORK_LIMIT", "Surface projection input contains an accessor");
+          if (!Array.isArray(value)) bytes += Buffer.byteLength(JSON.stringify(key), "utf8") + 1;
           stack.push({ value: descriptor.value });
         }
       } else {
@@ -167,8 +178,14 @@ function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; work
   return { bytes, workUnits: nodes + Math.ceil(bytes / 1_024) };
 }
 
-function canonicalInput(input: unknown, label: string): string {
+type CanonicalPassMeterV0 = { workUnits: number };
+
+function canonicalInput(input: unknown, label: string, meter?: CanonicalPassMeterV0): string {
   if (!isSafePlainData(input)) fail("CONTEXT_WORK_LIMIT", `${label} exceeds bounded plain-data authority`);
+  if (meter !== undefined) {
+    meter.workUnits += boundedPlainDataCost([input]).workUnits;
+    if (meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", `${label} exceeds the shared canonical work budget`);
+  }
   try {
     return canonicalJsonStringify(input as import("./canonical-json.js").JsonValue);
   } catch {
@@ -176,22 +193,22 @@ function canonicalInput(input: unknown, label: string): string {
   }
 }
 
-function parseExact<T>(input: unknown, schema: z.ZodType<T>, label: string): T {
-  const canonical = canonicalInput(input, label);
+function parseExact<T>(input: unknown, schema: z.ZodType<T>, label: string, meter?: CanonicalPassMeterV0): T {
+  const canonical = canonicalInput(input, label, meter);
   const clone = JSON.parse(canonical) as unknown;
   const parsed = schema.safeParse(clone);
-  if (!parsed.success || canonicalInput(parsed.data, `parsed ${label}`) !== canonical) {
+  if (!parsed.success || canonicalInput(parsed.data, `parsed ${label}`, meter) !== canonical) {
     fail("INCOMPLETE_CONTEXT_CONTRACT", `${label} does not match its exact schema`);
   }
   return parsed.data;
 }
 
-function hashJson(input: unknown): Sha256 {
-  return sha256CanonicalJson(JSON.parse(canonicalInput(input, "hash input")) as import("./canonical-json.js").JsonValue);
+function hashJson(input: unknown, meter?: CanonicalPassMeterV0): Sha256 {
+  return sha256Utf8(canonicalInput(input, "hash input", meter));
 }
 
-function sameCanonical(left: unknown, right: unknown): boolean {
-  return canonicalInput(left, "left authority") === canonicalInput(right, "right authority");
+function sameCanonical(left: unknown, right: unknown, meter?: CanonicalPassMeterV0): boolean {
+  return canonicalInput(left, "left authority", meter) === canonicalInput(right, "right authority", meter);
 }
 
 function deepFreeze<T>(value: T): SurfaceProjectionImmutable<T> {
@@ -212,7 +229,7 @@ function deepFreeze<T>(value: T): SurfaceProjectionImmutable<T> {
   return value as SurfaceProjectionImmutable<T>;
 }
 
-type RenderContext = { labels: ReadonlyMap<string, string> };
+type RenderContext = { labels: ReadonlyMap<string, string>; meter?: CanonicalPassMeterV0 };
 type BehaviorCoverageManifest = {
   coverageVersion: "surface-behavior-coverage-v0";
   finiteBranches: readonly string[];
@@ -329,7 +346,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
       const item = value as { abilityId: string; kind: string; amount?: number; unit?: string };
       return `Enforce ability limit ${[item.abilityId, item.kind, item.amount, item.unit].filter((part) => part !== undefined).join(" ")}.`;
     },
-    forbidden: (value) => [`Do not bypass ability limit ${canonicalJsonStringify(value)}.`],
+    forbidden: (value, context) => [`Do not bypass ability limit ${canonicalInput(value, "ability-limit forbidden value", context.meter)}.`],
     compare: scalarCompare,
   },
 ] as const;
@@ -360,7 +377,14 @@ for (const entry of REGISTRY_TABLE) {
 }
 deepFreeze(REGISTRY_TABLE);
 
-export type SurfaceProjectionBehaviorOverrideV0 = Partial<Pick<RegistryEntry, "parse" | "render" | "instruction" | "forbidden" | "compare">>;
+export type SurfaceProjectionBehaviorOverrideV0 = Partial<Pick<RegistryEntry, "parse" | "render" | "instruction" | "forbidden" | "compare">> & {
+  runtimeArtifacts?: Partial<{
+    canonicalSerializer: Function;
+    plainDataValidator: Function;
+    canonicalInput: Function;
+    schemaDslIdentity: unknown;
+  }>;
+};
 
 const SCHEMA_DSL_IDENTITY = deepFreeze({
   "m1.scalar.number": { type: "finite-number" },
@@ -378,8 +402,10 @@ const SCHEMA_DSL_IDENTITY = deepFreeze({
   },
 });
 
-function normalizedImplementationSource(implementation: Function): string {
-  return Function.prototype.toString.call(implementation).replace(/\s+/g, " ").trim();
+function emittedImplementationSource(implementation: Function): string {
+  // Exact emitted bytes are intentional: whitespace inside a literal or generated
+  // runtime body can be output-significant and must therefore change the root.
+  return Function.prototype.toString.call(implementation);
 }
 
 export function surfaceProjectionBehaviorFingerprintV0(
@@ -387,25 +413,47 @@ export function surfaceProjectionBehaviorFingerprintV0(
   override: SurfaceProjectionBehaviorOverrideV0 = {},
 ): Sha256 {
   const entry = entryFor(predicateSchemaId, 0);
-  const implementation = { ...entry, ...override };
+  const { runtimeArtifacts = {}, ...behaviorOverride } = override;
+  const implementation = { ...entry, ...behaviorOverride };
   return hashJson({
     predicateSchemaId,
     coverage: entry.coverageManifest,
-    schemaDslIdentity: SCHEMA_DSL_IDENTITY[predicateSchemaId],
+    canonicalSerializationVersion: CANONICAL_JSON_SERIALIZATION_VERSION_V0,
+    executionLimits: {
+      maxNodes: MAX_NODES,
+      maxWidth: MAX_WIDTH,
+      maxStringBytes: MAX_STRING_BYTES,
+      maxTotalBytes: MAX_TOTAL_BYTES,
+      maxWorkUnits: MAX_WORK_UNITS,
+    },
+    schemaDslIdentity: runtimeArtifacts.schemaDslIdentity ?? SCHEMA_DSL_IDENTITY[predicateSchemaId],
     executable: {
-      parse: normalizedImplementationSource(implementation.parse),
-      render: normalizedImplementationSource(implementation.render),
-      instruction: normalizedImplementationSource(implementation.instruction),
-      forbidden: normalizedImplementationSource(implementation.forbidden),
-      compare: normalizedImplementationSource(implementation.compare),
+      parse: emittedImplementationSource(implementation.parse),
+      render: emittedImplementationSource(implementation.render),
+      instruction: emittedImplementationSource(implementation.instruction),
+      forbidden: emittedImplementationSource(implementation.forbidden),
+      compare: emittedImplementationSource(implementation.compare),
     },
     transitiveInterpreter: {
-      requireValue: normalizedImplementationSource(requireValue),
-      scalarCompare: normalizedImplementationSource(scalarCompare),
-      numberCompare: normalizedImplementationSource(numberCompare),
-      durationCompare: normalizedImplementationSource(durationCompare),
-      canonicalizeRuleOperand: normalizedImplementationSource(canonicalizeSurfaceRuleOperandV0),
-      canonicalJson: normalizedImplementationSource(canonicalJsonStringify),
+      plainDataValidator: emittedImplementationSource(runtimeArtifacts.plainDataValidator ?? isSafePlainData),
+      boundedCanonicalMeter: emittedImplementationSource(boundedPlainDataCost),
+      canonicalInput: emittedImplementationSource(runtimeArtifacts.canonicalInput ?? canonicalInput),
+      requireValue: emittedImplementationSource(requireValue),
+      scalarCompare: emittedImplementationSource(scalarCompare),
+      numberCompare: emittedImplementationSource(numberCompare),
+      durationCompare: emittedImplementationSource(durationCompare),
+      canonicalizeRuleOperand: emittedImplementationSource(canonicalizeSurfaceRuleOperandV0),
+      canonicalJson: emittedImplementationSource(runtimeArtifacts.canonicalSerializer ?? canonicalJsonStringify),
+      hashJson: emittedImplementationSource(hashJson),
+      projectionPerimeterAudit: emittedImplementationSource(auditModelVisibleLeavesV0),
+      projectionAggregator: emittedImplementationSource(aggregateEffectiveProjectionsV0),
+      verifyAuthority: emittedImplementationSource(verifyAuthority),
+      authorityIndex: emittedImplementationSource(buildAuthorityIndex),
+      ruleInterpreter: emittedImplementationSource(ruleEntry),
+      profileClosure: emittedImplementationSource(verifyProfileClosure),
+      projectionBuilder: emittedImplementationSource(buildProjection),
+      knowledgeMerge: emittedImplementationSource(mergeKnowledgeScopes),
+      resultBuilder: emittedImplementationSource(buildExpected),
     },
   });
 }
@@ -495,38 +543,50 @@ function projected(text: string, spans: [string, ...string[]], policy: Sha256, a
   return { text, sourceSpanIds: spans, projectionPolicyHash: policy, targetAudience: audience, derivationId };
 }
 
-function verifyAuthority(candidate: unknown, expectedAuthorityHashCandidate: unknown): SurfaceProjectionAuthorityV0 {
-  const authority = parseExact(candidate, SurfaceProjectionAuthorityV0Schema, "surface projection authority");
-  const expectedAuthorityHash = parseExact(expectedAuthorityHashCandidate, Sha256Schema, "expected surface projection authority hash");
-  if (hashJson(authority) !== expectedAuthorityHash) fail("STALE_CONTEXT", "Surface projection authority is not the externally pinned authority");
+function verifyAuthority(candidate: unknown, expectedAuthorityHashCandidate: unknown, meter: CanonicalPassMeterV0): SurfaceProjectionAuthorityV0 {
+  const authorityCanonical = canonicalInput(candidate, "surface projection authority", meter);
+  const authorityClone = JSON.parse(authorityCanonical) as unknown;
+  const authorityResult = SurfaceProjectionAuthorityV0Schema.safeParse(authorityClone);
+  if (!authorityResult.success) {
+    if (authorityResult.error.issues.some((issue) => issue.path[0] === "safeHints")) {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "SafeHint authority has malformed canonical structure");
+    }
+    fail("INCOMPLETE_CONTEXT_CONTRACT", "surface projection authority does not match its exact schema");
+  }
+  if (canonicalInput(authorityResult.data, "parsed surface projection authority", meter) !== authorityCanonical) {
+    fail("INCOMPLETE_CONTEXT_CONTRACT", "surface projection authority does not match its exact schema");
+  }
+  const authority = authorityResult.data;
+  const expectedAuthorityHash = parseExact(expectedAuthorityHashCandidate, Sha256Schema, "expected surface projection authority hash", meter);
+  if (hashJson(authority, meter) !== expectedAuthorityHash) fail("STALE_CONTEXT", "Surface projection authority is not the externally pinned authority");
   const expectedRegistry = surfaceProjectionRegistrySnapshotV0();
-  const policyHash = hashJson(authority.projectionPolicy.payload);
-  const sourceHash = hashJson(authority.sourceSpans.spans);
-  const labelHash = hashJson(authority.entityLabels.labels);
-  const eventHash = hashJson(authority.eventOrder.orderedEvents);
-  const support = parseExact(authority.validationSupportRegistry, ValidationSupportRegistryEnvelopeV0Schema, "validation support registry");
+  const policyHash = hashJson(authority.projectionPolicy.payload, meter);
+  const sourceHash = hashJson(authority.sourceSpans.spans, meter);
+  const labelHash = hashJson(authority.entityLabels.labels, meter);
+  const eventHash = hashJson(authority.eventOrder.orderedEvents, meter);
+  const support = parseExact(authority.validationSupportRegistry, ValidationSupportRegistryEnvelopeV0Schema, "validation support registry", meter);
   const pinsMatch =
     authority.expectedRegistryHash === expectedRegistry.registryHash &&
-    sameCanonical(authority.registry, expectedRegistry) &&
+    sameCanonical(authority.registry, expectedRegistry, meter) &&
     authority.projectionPolicy.policyHash === policyHash && policyHash === authority.expectedProjectionPolicyHash &&
     authority.sourceSpans.authorityHash === sourceHash && sourceHash === authority.expectedSourceSpanAuthorityHash &&
     authority.entityLabels.authorityHash === labelHash && labelHash === authority.expectedEntityLabelAuthorityHash &&
-    authority.eventOrder.revision.contentHash === eventHash && sameCanonical(authority.eventOrder.revision, authority.expectedEventOrderRevision) &&
-    support.registryHash === hashJson(support.payload) && support.registryHash === authority.expectedValidationSupportRegistryHash &&
-    hashJson(authority.authorAccess) === authority.expectedAuthorAccessHash &&
-    hashJson(authority.disclosurePolicies) === authority.expectedDisclosureAuthorityHash &&
-    hashJson(authority.readerDisclosureStates) === authority.expectedReaderStateAuthorityHash &&
-    hashJson(authority.characterKnowledge) === authority.expectedKnowledgeAuthorityHash &&
-    hashJson(authority.safeHints) === authority.expectedSafeHintAuthorityHash &&
-    authority.safeHintDerivations.authorityHash === hashJson({ registryVersion: authority.safeHintDerivations.registryVersion, derivationIds: authority.safeHintDerivations.derivationIds }) &&
+    authority.eventOrder.revision.contentHash === eventHash && sameCanonical(authority.eventOrder.revision, authority.expectedEventOrderRevision, meter) &&
+    support.registryHash === hashJson(support.payload, meter) && support.registryHash === authority.expectedValidationSupportRegistryHash &&
+    hashJson(authority.authorAccess, meter) === authority.expectedAuthorAccessHash &&
+    hashJson(authority.disclosurePolicies, meter) === authority.expectedDisclosureAuthorityHash &&
+    hashJson(authority.readerDisclosureStates, meter) === authority.expectedReaderStateAuthorityHash &&
+    hashJson(authority.characterKnowledge, meter) === authority.expectedKnowledgeAuthorityHash &&
+    hashJson(authority.safeHints, meter) === authority.expectedSafeHintAuthorityHash &&
+    authority.safeHintDerivations.authorityHash === hashJson({ registryVersion: authority.safeHintDerivations.registryVersion, derivationIds: authority.safeHintDerivations.derivationIds }, meter) &&
     authority.safeHintDerivations.authorityHash === authority.expectedSafeHintDerivationAuthorityHash &&
-    hashJson(authority.ruleBindings) === authority.expectedRuleBindingAuthorityHash &&
-    hashJson(authority.profileClosures) === authority.expectedProfileClosureAuthorityHash;
+    hashJson(authority.ruleBindings, meter) === authority.expectedRuleBindingAuthorityHash &&
+    hashJson(authority.profileClosures, meter) === authority.expectedProfileClosureAuthorityHash;
   if (!pinsMatch) fail("STALE_CONTEXT", "Surface projection authority does not match its external pins");
-  if (authority.readerDisclosureStates.some((state) => state.readerStateRevision.contentHash !== hashJson(state.payload))) {
+  if (authority.readerDisclosureStates.some((state) => state.readerStateRevision.contentHash !== hashJson(state.payload, meter))) {
     fail("STALE_CONTEXT", "Pinned reader-state revision does not bind its payload");
   }
-  if (authority.profileClosures.some((proof) => proof.closureHash !== hashJson(proof.payload))) {
+  if (authority.profileClosures.some((proof) => proof.closureHash !== hashJson(proof.payload, meter))) {
     fail("STALE_CONTEXT", "Profile closure proof hash does not bind its payload");
   }
   if (authority.projectionPolicy.payload.audience === "AUDITOR" && authority.safeHints.length > 0) {
@@ -574,6 +634,7 @@ type AuthorityIndexV0 = {
   bindingVersions: Set<string>;
   subjectKinds: Set<string>;
   safeHintDerivations: Set<string>;
+  meter: CanonicalPassMeterV0;
   operations: number;
 };
 
@@ -583,15 +644,15 @@ function addToIndex<T>(map: Map<string, T[]>, key: string, value: T): void {
   map.set(key, items);
 }
 
-function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: readonly SurfaceProjectionRequestV0[], initialWorkUnits: number): AuthorityIndexV0 {
+function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: readonly SurfaceProjectionRequestV0[], meter: CanonicalPassMeterV0): AuthorityIndexV0 {
   const index: AuthorityIndexV0 = {
     grants: new Map(), labels: new Map(), labelText: new Map(), spans: new Set(), policies: new Map(), readers: new Map(),
     knowledge: new Map(), approvedHints: new Map(), allowedHintRefs: new Map(), bindings: new Map(), closures: new Map(), atoms: new Map(), atomRequests: new Map(),
-    events: new Map(), claimSchemas: new Set(), claimMatchers: new Set(), deltaSchemas: new Set(), bindingVersions: new Set(), subjectKinds: new Set(), safeHintDerivations: new Set(), operations: initialWorkUnits,
+    events: new Map(), claimSchemas: new Set(), claimMatchers: new Set(), deltaSchemas: new Set(), bindingVersions: new Set(), subjectKinds: new Set(), safeHintDerivations: new Set(), meter, operations: 0,
   };
   const tick = (count = 1) => {
     index.operations += count;
-    if (index.operations > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection authority indexing exceeds the deterministic work budget");
+    if (index.operations + index.meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection authority indexing exceeds the deterministic work budget");
   };
   for (const item of authority.authorAccess.grants) { tick(); addToIndex(index.grants, `${refKey(item.atomRef)}\u0000${item.principal}`, item); }
   for (const item of authority.entityLabels.labels) { tick(); addToIndex(index.labels, item.entityId, item); index.labelText.set(item.entityId, item.label); }
@@ -599,7 +660,7 @@ function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: 
   for (const item of authority.disclosurePolicies) {
     tick(1 + item.allowedHintRefs.length);
     addToIndex(index.policies, item.factId, item);
-    index.allowedHintRefs.set(item.factId, new Set(item.allowedHintRefs.map((ref) => canonicalJsonStringify(ref as never))));
+    index.allowedHintRefs.set(item.factId, new Set(item.allowedHintRefs.map((ref) => canonicalInput(ref, "allowed SafeHint revision", meter))));
   }
   for (const item of authority.readerDisclosureStates) { tick(); addToIndex(index.readers, item.payload.factId, item); }
   for (const item of authority.characterKnowledge) {
@@ -616,7 +677,7 @@ function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: 
     if (hintLeaves.some((leaf) => leaf.sourceSpanIds.some((sourceSpanId) => !index.spans.has(sourceSpanId)))) {
       fail("PROJECTION_PERIMETER_VIOLATION", "SafeHint text references an unpinned source span");
     }
-    if (item.revisionRef.contentHash === hashJson(item.payload) && index.allowedHintRefs.get(item.payload.factId)?.has(canonicalJsonStringify(item.revisionRef as never)) === true) {
+    if (item.revisionRef.contentHash === hashJson(item.payload, meter) && index.allowedHintRefs.get(item.payload.factId)?.has(canonicalInput(item.revisionRef, "SafeHint revision", meter)) === true) {
       addToIndex(index.approvedHints, `${item.payload.factId}\u0000${item.payload.revision}`, item);
     }
   }
@@ -624,12 +685,12 @@ function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: 
   for (const item of authority.profileClosures) { tick(1 + item.payload.coverage.reduce((sum, coverage) => sum + coverage.atomRefs.length, 0)); addToIndex(index.closures, `${refKey(item.payload.targetAtomRef)}\u0000${item.payload.profile}`, item); }
   for (const request of requests) {
     tick();
-    if (request.atom.atomHash !== hashJson(request.atom.atom)) fail("CONTEXT_HASH_MISMATCH", "Pinned profile-closure atom hash is stale");
+    if (request.atom.atomHash !== hashJson(request.atom.atom, meter)) fail("CONTEXT_HASH_MISMATCH", "Pinned profile-closure atom hash is stale");
     const key = refKey(atomRef(request.atom.atom));
     addToIndex(index.atomRequests, key, request);
     const current = index.atoms.get(key);
     if (current === undefined) index.atoms.set(key, [request.atom]);
-    else if (!sameCanonical(current[0], request.atom)) fail("AMBIGUOUS_FACT", "One atom revision resolves to conflicting pinned envelopes");
+    else if (!sameCanonical(current[0], request.atom, meter)) fail("AMBIGUOUS_FACT", "One atom revision resolves to conflicting pinned envelopes");
   }
   for (const item of authority.eventOrder.orderedEvents) { tick(); index.events.set(item.eventId, item.index); }
   for (const item of authority.validationSupportRegistry.payload.claimSchemas) { tick(); index.claimSchemas.add(`${item.claimSchemaId}\u0000${item.claimSchemaVersion}`); }
@@ -645,7 +706,7 @@ function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0, requests: 
 
 function indexTick(index: AuthorityIndexV0, count = 1): void {
   index.operations += count;
-  if (index.operations > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection requests exceed the deterministic work budget");
+  if (index.operations + index.meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection requests exceed the deterministic work budget");
 }
 
 function ruleEntry(request: SurfaceProjectionRequestV0, atom: RuleAtom, authority: SurfaceProjectionAuthorityV0, index: AuthorityIndexV0): { entry: RegistryEntry; value?: JsonValue; entityId: string; operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS" } {
@@ -658,7 +719,7 @@ function ruleEntry(request: SurfaceProjectionRequestV0, atom: RuleAtom, authorit
   if (test.operator !== "EXISTS") fail("UNSUPPORTED_PROJECTION", "V0 has no disclosure/POV authority for RuleAtom expected values");
   if (test.subject.kind === "ENTITY") return { entry, ...(value === undefined ? {} : { value }), entityId: test.subject.entityId, operator: test.operator };
   const binding = exactOne(index.bindings.get(`${atom.ruleId}\u0000${atom.editorialRevision}\u0000${request.beatId}\u0000${request.atStoryEventId}`) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "ROLE rule requires one exact pinned binding");
-  if (!sameCanonical(binding.eventOrderSnapshotRevision, authority.eventOrder.revision)) fail("UNSUPPORTED_CANON_CONSTRAINT", "ROLE binding event order is stale");
+  if (!sameCanonical(binding.eventOrderSnapshotRevision, authority.eventOrder.revision, index.meter)) fail("UNSUPPORTED_CANON_CONSTRAINT", "ROLE binding event order is stale");
   if (!index.subjectKinds.has("ROLE") ||
       !index.bindingVersions.has(binding.bindingSchemaVersion) ||
       binding.bindingSchemaVersion !== "binding-v1" || !(test.subject.roleId in binding.roleBindings)) {
@@ -706,7 +767,7 @@ function verifyProfileClosure(
   const proof = exactOne(index.closures.get(`${refKey(targetRef)}\u0000${request.profile}`) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "Requested profile lacks an externally pinned complete closure proof");
   const requiredComponents = [...PROFILE_REQUIREMENTS[request.profile]].sort();
   const actualComponents = proof.payload.coverage.map((coverage) => coverage.component).sort();
-  if (!sameCanonical(actualComponents, requiredComponents)) {
+  if (!sameCanonical(actualComponents, requiredComponents, index.meter)) {
     fail("UNSUPPORTED_CANON_CONSTRAINT", "Profile closure proof is partial or contains unsupported components");
   }
   const evidenceUses = new Map<string, { predicateSchemaId: string; components: ProfileClosureComponentV0[] }>();
@@ -727,6 +788,19 @@ function verifyProfileClosure(
       evidenceUses.set(useKey, use);
       if (!entry.metadata.supportedClosureComponents.includes(coverage.component)) {
         fail("UNSUPPORTED_CANON_CONSTRAINT", `Predicate ${predicateSchemaId}@${predicateSchemaVersion} cannot cover ${coverage.component}`);
+      }
+      if (predicateSchemaId === "m1.ability-limit") {
+        if (!("factId" in atom)) fail("UNSUPPORTED_CANON_CONSTRAINT", "RuleAtom ability predicates cannot prove fact-profile components");
+        const ability = AbilityLimitValueV0Schema.safeParse(atom.value);
+        const componentsByKind = {
+          MAX_USES: ["CURRENT_AVAILABILITY", "CANON_RULE", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"],
+          COOLDOWN: ["DURATION", "CANON_RULE", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"],
+          COST: ["COST", "CANON_RULE", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"],
+          PROHIBITED: ["PRECONDITIONS", "CANON_RULE", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"],
+        } as const;
+        if (!ability.success || !(componentsByKind[ability.data.kind] as readonly ProfileClosureComponentV0[]).includes(coverage.component)) {
+          fail("UNSUPPORTED_CANON_CONSTRAINT", `Ability-limit kind cannot prove ${coverage.component}`);
+        }
       }
       const evidenceEntityId = refKey(coverageRef) === refKey(targetRef)
         ? targetEntityId
@@ -753,10 +827,12 @@ function verifyProfileClosure(
           fail("UNSUPPORTED_CANON_CONSTRAINT", `Profile closure ${coverage.component} does not bind the target abilityId`);
         }
       }
-      if ("factId" in targetAtom && targetAtom.predicateSchemaId === "m1.ownership" && "factId" in atom && atom.predicateSchemaId === "m1.ownership") {
+      if ("factId" in targetAtom && targetAtom.predicateSchemaId === "m1.ownership") {
         const targetOwner = OwnershipValueV0Schema.safeParse(targetAtom.value);
-        const evidenceOwner = OwnershipValueV0Schema.safeParse(atom.value);
-        if (!targetOwner.success || !evidenceOwner.success || evidenceOwner.data.ownerEntityId !== targetOwner.data.ownerEntityId) {
+        const evidenceOwner = "factId" in atom && atom.predicateSchemaId === "m1.ownership"
+          ? OwnershipValueV0Schema.safeParse(atom.value)
+          : undefined;
+        if (!targetOwner.success || evidenceOwner === undefined || !evidenceOwner.success || evidenceOwner.data.ownerEntityId !== targetOwner.data.ownerEntityId) {
           fail("UNSUPPORTED_CANON_CONSTRAINT", `Profile closure ${coverage.component} does not bind the target ownership relation`);
         }
       }
@@ -767,9 +843,9 @@ function verifyProfileClosure(
     if (components.length < 2) continue;
     const factId = targetRef.kind === "FACT" ? targetRef.factId : undefined;
     const explicitlyExecutable =
-      (request.profile === "REVEAL" && sameCanonical(components, ["DISCLOSURE_DELTA", "EXPLICIT_TRUTH"]) && factId !== undefined && (index.policies.get(factId)?.length === 1) && (index.readers.get(factId)?.length === 1)) ||
-      (request.profile === "MENTION" && use.predicateSchemaId === "m1.ownership" && sameCanonical(components, ["ALIASES", "IDENTITY"]) && index.labels.has(targetEntityId)) ||
-      (request.profile === "FORESHADOW" && use.predicateSchemaId === "m1.ownership" && sameCanonical(components, ["APPROVED_HINTS", "CERTAINTY", "FORBIDDEN_NAMES"]) && factId !== undefined && (index.approvedHints.get(`${factId}\u0000${targetRef.revision}`)?.length ?? 0) > 0);
+      (request.profile === "REVEAL" && sameCanonical(components, ["DISCLOSURE_DELTA", "EXPLICIT_TRUTH"], index.meter) && factId !== undefined && (index.policies.get(factId)?.length === 1) && (index.readers.get(factId)?.length === 1)) ||
+      (request.profile === "MENTION" && use.predicateSchemaId === "m1.ownership" && sameCanonical(components, ["ALIASES", "IDENTITY"], index.meter) && index.labels.has(targetEntityId)) ||
+      (request.profile === "FORESHADOW" && use.predicateSchemaId === "m1.ownership" && sameCanonical(components, ["APPROVED_HINTS", "CERTAINTY", "FORBIDDEN_NAMES"], index.meter));
     if (!explicitlyExecutable) {
       fail("UNSUPPORTED_CANON_CONSTRAINT", `Atom evidence ${evidenceRefKey} is reused without an executable multi-component proof`);
     }
@@ -779,7 +855,7 @@ function verifyProfileClosure(
 function buildProjection(request: SurfaceProjectionRequestV0, authority: SurfaceProjectionAuthorityV0, index: AuthorityIndexV0): ProjectionBuildV0 {
   indexTick(index, 12);
   const atom = request.atom.atom;
-  if (request.atom.atomHash !== hashJson(atom)) fail("CONTEXT_HASH_MISMATCH", "Pinned atom hash is stale");
+  if (request.atom.atomHash !== hashJson(atom, index.meter)) fail("CONTEXT_HASH_MISMATCH", "Pinned atom hash is stale");
   temporalCheck(atom, request, index.events);
   const ref = atomRef(atom);
   const access = exactOne(index.grants.get(`${refKey(ref)}\u0000${request.principal}`) ?? [], "UNSUPPORTED_PROJECTION", "Author access coverage is missing or ambiguous");
@@ -828,7 +904,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   if (audience !== authority.projectionPolicy.payload.audience || (request.principal === "AUDITOR") !== (audience === "AUDITOR")) {
     fail("POLICY_CONFLICT", "Principal, audience, and projection policy disagree");
   }
-  const context = { labels: index.labelText };
+  const context = { labels: index.labelText, meter: index.meter };
   const policyEntry = "factId" in atom
     ? exactOne(index.policies.get(atom.factId) ?? [], "DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure policy is missing or ambiguous")
     : undefined;
@@ -863,10 +939,9 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     knowledgeByScope.push({ focalizerId: knowledge.focalizerId, beatIds: [request.beatId], atStoryEventId: request.atStoryEventId, state: "BELIEVES_FALSE", believedValue: believedText });
   } else if (future || knowledge?.state === "UNKNOWN" || knowledge?.state === "SUSPECTS") {
     const approvedHintPins = policyEntry === undefined || fact === undefined ? [] : [...(index.approvedHints.get(`${fact.factId}\u0000${fact.editorialRevision}`) ?? [])]
-      .sort((left, right) => Buffer.compare(
-        Buffer.from(canonicalInput([left.revisionRef, left.payload.hintId], "SafeHint order key")),
-        Buffer.from(canonicalInput([right.revisionRef, right.payload.hintId], "SafeHint order key")),
-      ));
+      .map((pin) => ({ pin, key: canonicalInput([pin.revisionRef, pin.payload.hintId], "SafeHint order key", index.meter) }))
+      .sort((left, right) => Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)))
+      .map(({ pin }) => pin);
     const approvedHints = approvedHintPins.map((hint) => hint.payload);
     if (request.surface === "HINT_ONLY" && policyEntry?.preRevealModes.includes("HINT") && approvedHints.length > 0 && audience === "PROSE_GENERATOR") {
       if (approvedHints.some((hint) => hint.modelText.projectionPolicyHash !== policy || hint.modelText.targetAudience !== audience)) {
@@ -877,7 +952,9 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
       surfaceEvidence = { kind: "APPROVED_HINT", allowedHintIds };
       instructionText = approvedHints[0]!.modelText;
       forbiddenClaims = approvedHintPins.flatMap((hint) => hint.payload.forbiddenClaims)
-        .sort((left, right) => Buffer.compare(Buffer.from(canonicalInput(left, "SafeHint forbidden claim")), Buffer.from(canonicalInput(right, "SafeHint forbidden claim"))));
+        .map((claim) => ({ claim, key: canonicalInput(claim, "SafeHint forbidden claim", index.meter) }))
+        .sort((left, right) => Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)))
+        .map(({ claim }) => claim);
       authorizedHintDerivationIds = approvedHintPins.flatMap((hint) => [hint.payload.modelText.derivationId, ...hint.payload.forbiddenClaims.map((claim) => claim.derivationId)]);
       writerView = "OPAQUE_CONSTRAINT";
     } else if (request.usage !== "MUST_SURFACE" || request.surface === "FORBIDDEN") {
@@ -986,10 +1063,11 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
 
 function mergeKnowledgeScopes(
   candidates: Array<{ provenanceIds: [string, ...string[]]; projection: AgentConstraintProjection }>,
+  meter: CanonicalPassMeterV0,
 ): void {
   const groups = new Map<string, typeof candidates>();
   for (const candidate of candidates) {
-    const key = canonicalJsonStringify([candidate.projection.atomRef, candidate.projection.projectionAudience]);
+    const key = canonicalInput([candidate.projection.atomRef, candidate.projection.projectionAudience], "knowledge projection key", meter);
     const group = groups.get(key) ?? [];
     group.push(candidate);
     groups.set(key, group);
@@ -999,14 +1077,14 @@ function mergeKnowledgeScopes(
     const groupedScopes = new Map<string, AgentConstraintProjection["knowledgeByScope"][number]>();
     for (const candidate of group) {
       for (const scope of candidate.projection.knowledgeByScope) {
-        const stateSignature = canonicalInput({ state: scope.state, believedValue: scope.believedValue ?? null }, "knowledge state signature");
+        const stateSignature = canonicalInput({ state: scope.state, believedValue: scope.believedValue ?? null }, "knowledge state signature", meter);
         for (const beatId of scope.beatIds) {
-          const beatKey = canonicalJsonStringify([scope.focalizerId, beatId]);
+          const beatKey = canonicalInput([scope.focalizerId, beatId], "knowledge beat key", meter);
           const prior = effectiveByBeat.get(beatKey);
           if (prior !== undefined && prior !== stateSignature) fail("AMBIGUOUS_KNOWLEDGE", "One focalizer/fact/beat has conflicting effective knowledge");
           effectiveByBeat.set(beatKey, stateSignature);
         }
-        const scopeKey = canonicalJsonStringify([scope.focalizerId, scope.atStoryEventId, stateSignature]);
+        const scopeKey = canonicalInput([scope.focalizerId, scope.atStoryEventId, stateSignature], "knowledge scope key", meter);
         const current = groupedScopes.get(scopeKey);
         if (current === undefined) {
           groupedScopes.set(scopeKey, { ...scope, beatIds: [...scope.beatIds] as [string, ...string[]] });
@@ -1018,23 +1096,28 @@ function mergeKnowledgeScopes(
     const merged = [...groupedScopes.entries()]
       .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
       .map(([, scope]) => scope);
-    for (const candidate of group) candidate.projection.knowledgeByScope = JSON.parse(canonicalInput(merged, "merged knowledge scopes")) as AgentConstraintProjection["knowledgeByScope"];
+    for (const candidate of group) candidate.projection.knowledgeByScope = JSON.parse(canonicalInput(merged, "merged knowledge scopes", meter)) as AgentConstraintProjection["knowledgeByScope"];
   }
 }
 
 function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, expectedAuthorityHashCandidate: unknown): SurfaceProjectionResultV0 {
-  const inputCost = boundedPlainDataCost([requestCandidate, authorityCandidate, expectedAuthorityHashCandidate]);
+  const inputCost = boundedPlainDataCost([{
+    requestSet: requestCandidate,
+    authority: authorityCandidate,
+    expectedAuthorityHash: expectedAuthorityHashCandidate,
+  }]);
   if (inputCost.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the cumulative canonicalization budget");
-  const requestSet = parseExact(requestCandidate, SurfaceProjectionRequestSetV0Schema, "surface projection request set");
-  const authority = verifyAuthority(authorityCandidate, expectedAuthorityHashCandidate);
-  const keyedRequests = requestSet.requests.map((request) => ({ request, key: canonicalInput(request, "request") }));
+  const meter: CanonicalPassMeterV0 = { workUnits: inputCost.workUnits };
+  const requestSet = parseExact(requestCandidate, SurfaceProjectionRequestSetV0Schema, "surface projection request set", meter);
+  const authority = verifyAuthority(authorityCandidate, expectedAuthorityHashCandidate, meter);
+  const keyedRequests = requestSet.requests.map((request) => ({ request, key: canonicalInput(request, "request", meter) }));
   const sortedRequests = keyedRequests
     .sort((left, right) => Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)))
     .map(({ request }) => request);
-  const authorityIndex = buildAuthorityIndex(authority, sortedRequests, inputCost.workUnits);
+  const authorityIndex = buildAuthorityIndex(authority, sortedRequests, meter);
   indexTick(authorityIndex, keyedRequests.reduce((sum, item) => sum + Math.ceil(Buffer.byteLength(item.key, "utf8") / 128), 0));
   indexTick(authorityIndex, Math.ceil(sortedRequests.length * Math.log2(Math.max(2, sortedRequests.length))));
-  const requestSetHash = hashJson({ ...requestSet, requests: sortedRequests });
+  const requestSetHash = hashJson({ ...requestSet, requests: sortedRequests }, meter);
   if (requestSetHash !== authority.expectedRequestSetHash) fail("STALE_CONTEXT", "Surface projection request set is not pinned by the authority");
   const builds: Array<{ request: SurfaceProjectionRequestV0; build: ProjectionBuildV0 }> = [];
   let generatedBytes = 0;
@@ -1047,7 +1130,7 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     builds.push({ request, build });
   }
   const candidates = builds.map(({ request, build }) => ({ provenanceIds: request.provenanceIds as [string, ...string[]], projection: build.projection }));
-  mergeKnowledgeScopes(candidates);
+  mergeKnowledgeScopes(candidates, meter);
   const aggregated = aggregateEffectiveProjectionsV0(candidates);
   if (!aggregated.valid) fail(aggregated.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", aggregated.issues[0]?.message ?? "Projection aggregation failed");
   const projections = aggregated.projections as EffectiveSurfaceProjectionV0[];
@@ -1072,10 +1155,12 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
       deltaSchemaId: item.deltaSchemaId,
       deltaSchemaVersion: item.deltaSchemaVersion,
     });
-    if (!sameCanonical(invariant(prior), invariant(obligation))) fail("POLICY_CONFLICT", "Divergent REVEAL authorities target one fact revision");
-    const eligibleScopes = [...new Map([...prior.eligibleScopes, ...obligation.eligibleScopes]
-      .map((scope) => [canonicalJsonStringify(scope as never), scope])).values()]
-      .sort((left, right) => canonicalJsonStringify(left as never) < canonicalJsonStringify(right as never) ? -1 : canonicalJsonStringify(left as never) > canonicalJsonStringify(right as never) ? 1 : 0);
+    if (!sameCanonical(invariant(prior), invariant(obligation), meter)) fail("POLICY_CONFLICT", "Divergent REVEAL authorities target one fact revision");
+    const keyedScopes = [...prior.eligibleScopes, ...obligation.eligibleScopes]
+      .map((scope) => ({ scope, key: canonicalInput(scope, "eligible disclosure scope", meter) }));
+    const eligibleScopes = [...new Map(keyedScopes.map(({ scope, key }) => [key, scope])).entries()]
+      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      .map(([, scope]) => scope);
     const effectiveAtStoryEventId = [prior.effectiveAtStoryEventId, obligation.effectiveAtStoryEventId]
       .sort((left, right) => (authorityIndex.events.get(left) ?? Number.MAX_SAFE_INTEGER) - (authorityIndex.events.get(right) ?? Number.MAX_SAFE_INTEGER) || (left < right ? -1 : left > right ? 1 : 0))[0]!;
     disclosureByFact.set(key, {
@@ -1085,21 +1170,23 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
       eligibleScopes,
     });
   }
-  const disclosureObligations = [...disclosureByFact.values()].sort((left, right) =>
-    canonicalInput(left, "disclosure obligation") < canonicalInput(right, "disclosure obligation") ? -1 : canonicalInput(left, "disclosure obligation") > canonicalInput(right, "disclosure obligation") ? 1 : 0
-  );
-  const outputCost = boundedPlainDataCost([projections, disclosureObligations]);
+  const disclosureObligations = [...disclosureByFact.values()]
+    .map((obligation) => ({ obligation, key: canonicalInput(obligation, "disclosure obligation", meter) }))
+    .sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
+    .map(({ obligation }) => obligation);
+  const outputEnvelope = { projections, disclosureObligations };
+  const outputCost = boundedPlainDataCost([outputEnvelope]);
   if (outputCost.bytes > MAX_TOTAL_BYTES) fail("CONTEXT_WORK_LIMIT", "Surface projection output exceeds the cumulative UTF-8 byte budget");
   indexTick(authorityIndex, outputCost.workUnits);
-  const outputHash = hashJson({ projections, disclosureObligations });
+  const outputHash = hashJson(outputEnvelope, meter);
   const receipt = {
     requestSetHash,
-    authorityHash: hashJson(authority),
+    authorityHash: hashJson(authority, meter),
     registryHash: authority.expectedRegistryHash,
     projectionPolicyHash: authority.expectedProjectionPolicyHash,
     sourceSpanAuthorityHash: authority.expectedSourceSpanAuthorityHash,
     entityLabelAuthorityHash: authority.expectedEntityLabelAuthorityHash,
-    eventOrderAuthorityHash: hashJson(authority.eventOrder),
+    eventOrderAuthorityHash: hashJson(authority.eventOrder, meter),
     validationSupportRegistryHash: authority.expectedValidationSupportRegistryHash,
     authorAccessHash: authority.expectedAuthorAccessHash,
     disclosureAuthorityHash: authority.expectedDisclosureAuthorityHash,
@@ -1111,11 +1198,21 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     profileClosureAuthorityHash: authority.expectedProfileClosureAuthorityHash,
     inputBytes: inputCost.bytes,
     outputBytes: outputCost.bytes,
-    workUnits: authorityIndex.operations,
+    workUnits: authorityIndex.operations + meter.workUnits,
     outputHash,
   };
   const payload = { projections, disclosureObligations, receipt };
-  return { resultHash: hashJson(payload), payload };
+  for (let iteration = 0; iteration < 8; iteration += 1) {
+    const payloadHashPass = boundedPlainDataCost([payload]).workUnits;
+    const reportedWorkUnits = authorityIndex.operations + meter.workUnits + payloadHashPass;
+    if (receipt.workUnits === reportedWorkUnits) {
+      meter.workUnits += payloadHashPass;
+      if (authorityIndex.operations + meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection result hashing exceeds the shared work budget");
+      return { resultHash: hashJson(payload), payload };
+    }
+    receipt.workUnits = reportedWorkUnits;
+  }
+  return fail("CONTEXT_WORK_LIMIT", "Surface projection receipt work accounting did not converge");
 }
 
 export function surfaceProjectorV0(

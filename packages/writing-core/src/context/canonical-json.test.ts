@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CANONICAL_JSON_SERIALIZATION_VERSION_V0,
   canonicalJsonStringify,
   sha256Bytes,
   sha256CanonicalJson,
@@ -12,6 +13,12 @@ function unsafe(value: unknown): JsonValue {
 }
 
 describe("canonical JSON", () => {
+  it("publishes the implementation-bound serialization version and exact escaped bytes", () => {
+    expect(CANONICAL_JSON_SERIALIZATION_VERSION_V0).toBe("canonical-json-v0");
+    expect(canonicalJsonStringify({ nul: "\u0000", spaced: "one  two" })).toBe('{"nul":"\\u0000","spaced":"one  two"}');
+    expect(Function.prototype.toString.call(canonicalJsonStringify)).toContain("const serialize");
+  });
+
   it("recursively sorts object keys while preserving array order", () => {
     const left = { z: [{ b: 2, a: 1 }, "first"], a: true };
     const right = { a: true, z: [{ a: 1, b: 2 }, "first"] };

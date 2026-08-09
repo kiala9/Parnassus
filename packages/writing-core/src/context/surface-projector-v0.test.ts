@@ -304,7 +304,7 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:77371d0c9e0c19993a3894e6b33df855fb5a9f8618c18c1659a14021d385b5c3");
+    expect(first.registryHash).toBe("sha256:46f06a99c2e08a26933255cc17f72044e682270041f8c99e651124c48fa99755");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
@@ -316,6 +316,17 @@ describe("surfaceProjectorV0", () => {
       render: (value) => (value as { amount: number; unit: string }).unit === "HOUR"
         ? `${(value as { amount: number }).amount * 60} MINUTE`
         : `${(value as { amount: number }).amount} ${(value as { unit: string }).unit}`,
+    })).not.toBe(durationFingerprint);
+    expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
+      instruction: () => "Preserve one space.",
+    })).not.toBe(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
+      instruction: () => "Preserve  one space.",
+    }));
+    expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
+      runtimeArtifacts: { canonicalSerializer: (value: unknown) => JSON.stringify(value) },
+    })).not.toBe(durationFingerprint);
+    expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
+      runtimeArtifacts: { schemaDslIdentity: { type: "mutated-duration-schema" } },
     })).not.toBe(durationFingerprint);
     expect(compareSurfacePredicateValuesV0("m1.scalar.number", 0, 2, 2)).toBe(0);
     expect(compareSurfacePredicateValuesV0("m1.scalar.number", 0, 10, 2)).toBe(1);
@@ -377,6 +388,35 @@ describe("surfaceProjectorV0", () => {
     scopeClosure.closureHash = asHash(scopeClosure.payload);
     scopeAuthority.expectedProfileClosureAuthorityHash = asHash(scopeAuthority.profileClosures);
     expectCode(() => invoke([scopedTarget, scopedForeign], scopeAuthority), "UNSUPPORTED_CANON_CONSTRAINT");
+
+    const costPatchwork = Array.from({ length: 8 }, (_unused, index) => request(
+      fact(`cost-kind-${index}`, "m1.ability-limit", { abilityId: "blink", kind: "COST", amount: index + 1 }, "shared-ability-entity"),
+      index === 0 ? "OPERATE" : "CONSTRAIN",
+      "ABILITY_LIMIT",
+      { requestId: `cost-kind-request-${index}`, usage: "MUST_CONSTRAIN" },
+    ));
+    const costPatchworkAuthority = authorityFor(costPatchwork);
+    const costClosure = costPatchworkAuthority.profileClosures.find((proof) => proof.payload.profile === "OPERATE")!;
+    costClosure.payload.coverage.forEach((coverage, index) => {
+      coverage.atomRefs = [{ kind: "FACT", factId: `cost-kind-${index + 1}`, revision: 1 }];
+    });
+    costClosure.closureHash = asHash(costClosure.payload);
+    costPatchworkAuthority.expectedProfileClosureAuthorityHash = asHash(costPatchworkAuthority.profileClosures);
+    expectCode(() => invoke(costPatchwork, costPatchworkAuthority), "UNSUPPORTED_CANON_CONSTRAINT");
+
+    const ownershipTarget = request(fact("ownership-target", "m1.ownership", { ownerEntityId: "owner-believed" }, "ownership-entity"), "MENTION", "OWNERSHIP");
+    const ownershipExistsRule: RuleAtom = {
+      ruleId: "ownership-exists-evidence",
+      expression: { kind: "TEST", test: { subject: { kind: "ENTITY", entityId: "ownership-entity" }, predicateSchemaId: "m1.ownership", predicateSchemaVersion: 0, operator: "EXISTS" } },
+      sourceSpanId: "span-ownership-exists-evidence", editorialRevision: 1, enforcement: "CONSTRAINT",
+    };
+    const ownershipExistsRequest = request(ownershipExistsRule, "CONSTRAIN", "OWNERSHIP", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" });
+    const ownershipExistsAuthority = authorityFor([ownershipTarget, ownershipExistsRequest]);
+    const ownershipClosure = ownershipExistsAuthority.profileClosures.find((proof) => proof.payload.profile === "MENTION")!;
+    ownershipClosure.payload.coverage[0]!.atomRefs = [{ kind: "RULE", ruleId: ownershipExistsRule.ruleId, revision: 1 }];
+    ownershipClosure.closureHash = asHash(ownershipClosure.payload);
+    ownershipExistsAuthority.expectedProfileClosureAuthorityHash = asHash(ownershipExistsAuthority.profileClosures);
+    expectCode(() => invoke([ownershipTarget, ownershipExistsRequest], ownershipExistsAuthority), "UNSUPPORTED_CANON_CONSTRAINT");
   });
 
   it("supports only TEST roots, allowed operators, and pinned ENTITY/ROLE bindings", () => {
@@ -508,7 +548,7 @@ describe("surfaceProjectorV0", () => {
     expect(hinted.surfaceEvidence.kind).toBe("APPROVED_HINT");
     expect(JSON.stringify(hinted)).not.toContain("Secret Culprit");
     expect(JSON.stringify(hinted)).not.toContain("Label entity-future");
-    expectCode(() => run([hintRequest], { readerState: "UNREVEALED" }), "UNSUPPORTED_CANON_CONSTRAINT");
+    expectCode(() => run([hintRequest], { readerState: "UNREVEALED" }), "UNSUPPORTED_PROJECTION");
     const opaqueRequest = request(atom, "CONSTRAIN", "OWNERSHIP", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" });
     const opaque = run([opaqueRequest], { readerState: "UNREVEALED" }).result.payload.projections[0]!.projection;
     expect(opaque.writerView).toBe("OPAQUE_CONSTRAINT");
@@ -519,7 +559,13 @@ describe("surfaceProjectorV0", () => {
     const staleHintAuthority = authorityFor([hintRequest], { readerState: "UNREVEALED", withHint: true });
     staleHintAuthority.safeHints[0]!.revisionRef = { ...staleHintAuthority.safeHints[0]!.revisionRef, revision: "r2" };
     staleHintAuthority.expectedSafeHintAuthorityHash = asHash(staleHintAuthority.safeHints);
-    expectCode(() => invoke([hintRequest], staleHintAuthority), "UNSUPPORTED_CANON_CONSTRAINT");
+    expectCode(() => invoke([hintRequest], staleHintAuthority), "UNSUPPORTED_PROJECTION");
+    const stalePinnedHintAuthority = authorityFor([hintRequest], { readerState: "UNREVEALED", withHint: true });
+    stalePinnedHintAuthority.safeHints[0]!.payload.modelText.text = "Changed after the external pin.";
+    expectCode(() => invoke([hintRequest], stalePinnedHintAuthority), "STALE_CONTEXT");
+    const malformedHintAuthority = authorityFor([hintRequest], { readerState: "UNREVEALED", withHint: true });
+    (malformedHintAuthority.safeHints[0]!.payload as unknown as Record<string, unknown>).rawCanonicalProse = "not a SafeHint field";
+    expectCode(() => invoke([hintRequest], malformedHintAuthority), "UNSUPPORTED_CANON_CONSTRAINT");
     const unknownDerivation = authorityFor([hintRequest], { readerState: "UNREVEALED", withHint: true });
     unknownDerivation.safeHints[0]!.payload.modelText.derivationId = "caller-invented-hint-derivation";
     unknownDerivation.safeHints[0]!.revisionRef = revision("hint-1", asHash(unknownDerivation.safeHints[0]!.payload));
@@ -656,6 +702,18 @@ describe("surfaceProjectorV0", () => {
     expectCode(() => verifySurfaceProjectionResultV0(workReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
     expect(first.result.payload.receipt.inputBytes).toBeGreaterThan(0);
     expect(first.result.payload.receipt.outputBytes).toBeGreaterThan(0);
+    expect(first.result.payload.receipt.inputBytes).toBe(Buffer.byteLength(canonicalJsonStringify({
+      requestSet: first.requestSet,
+      authority: first.authority,
+      expectedAuthorityHash: first.authorityHash,
+    } as never), "utf8"));
+    expect(first.result.payload.receipt.outputBytes).toBe(Buffer.byteLength(canonicalJsonStringify({
+      projections: first.result.payload.projections,
+      disclosureObligations: first.result.payload.disclosureObligations,
+    } as never), "utf8"));
+    expect(first.result.payload.receipt.workUnits).toBeGreaterThan(
+      2 * Math.ceil((first.result.payload.receipt.inputBytes + first.result.payload.receipt.outputBytes) / 1_024),
+    );
     const byteReceiptTamper = clone(first.result);
     byteReceiptTamper.payload.receipt.outputBytes += 1;
     expectCode(() => verifySurfaceProjectionResultV0(byteReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
@@ -693,6 +751,18 @@ describe("surfaceProjectorV0", () => {
     expandingAuthority.entityLabels.authorityHash = asHash(expandingAuthority.entityLabels.labels);
     expandingAuthority.expectedEntityLabelAuthorityHash = expandingAuthority.entityLabels.authorityHash;
     expect(() => invoke(expandingRequests, expandingAuthority)).toThrow(/output exceeds the cumulative UTF-8 byte budget/);
+
+    const escapedExpansionRequests = Array.from({ length: 120 }, (_unused, index) => request(
+      fact(`escaped-${index}`, "m1.scalar.number", index, "shared-escaped-entity"),
+      "CONSTRAIN",
+      "SCALAR_MEASURE",
+      { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" },
+    ));
+    const escapedExpansionAuthority = authorityFor(escapedExpansionRequests);
+    escapedExpansionAuthority.entityLabels.labels[0]!.label = "\u0000".repeat(16_000);
+    escapedExpansionAuthority.entityLabels.authorityHash = asHash(escapedExpansionAuthority.entityLabels.labels);
+    escapedExpansionAuthority.expectedEntityLabelAuthorityHash = escapedExpansionAuthority.entityLabels.authorityHash;
+    expectCode(() => invoke(escapedExpansionRequests, escapedExpansionAuthority), "CONTEXT_WORK_LIMIT");
   });
 
   it("indexes large request and authority sets once instead of multiplying scans", () => {
@@ -702,6 +772,8 @@ describe("surfaceProjectorV0", () => {
         surface: "FORBIDDEN",
       })
     );
-    expect(run(requests).result.payload.projections).toHaveLength(300);
+    const bounded = run(requests).result;
+    expect(bounded.payload.projections).toHaveLength(300);
+    expect(bounded.payload.receipt.workUnits).toBeLessThan(1_000_000);
   });
 });
