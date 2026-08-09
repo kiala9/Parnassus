@@ -1006,6 +1006,39 @@ describe("recursive model-visible leaf audit", () => {
     expect(counter.workUnits).toBeGreaterThan(afterAudit);
   });
 
+  it("preserves the work-limit sentinel through every public projection boundary", () => {
+    const assertWorkLimit = (result: { valid: boolean; issues: Array<{ code: string }> }) => {
+      expect(result.valid).toBe(false);
+      expect(result.issues).toEqual([
+        expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }),
+      ]);
+    };
+
+    const validationCounter = createProjectionPerimeterWorkCounterV0(2);
+    assertWorkLimit(validateAgentConstraintProjectionV0(
+      projection("PROSE_GENERATOR"),
+      validationCounter,
+    ));
+    expect(validationCounter.workUnits).toBeGreaterThan(2);
+
+    const auditCounter = createProjectionPerimeterWorkCounterV0(2);
+    assertWorkLimit(auditModelVisibleLeavesV0(
+      { value: text("visible", "PROSE_GENERATOR") },
+      { ...options, machineOnlyPaths: {} },
+      auditCounter,
+    ));
+    expect(auditCounter.workUnits).toBeGreaterThan(2);
+    expect(auditCounter.auditUnits).toBe(auditCounter.workUnits);
+
+    const aggregateCounter = createProjectionPerimeterWorkCounterV0(2);
+    assertWorkLimit(aggregateEffectiveProjectionsV0([{
+      provenanceIds: ["source-1"],
+      projection: projection("PROSE_GENERATOR"),
+    }], aggregateCounter));
+    expect(aggregateCounter.workUnits).toBeGreaterThan(2);
+    expect(aggregateCounter.aggregateUnits).toBe(aggregateCounter.workUnits);
+  });
+
   it("rejects sparse and extra-property arrays without invoking their values", () => {
     const sparse: unknown[] = [];
     sparse.length = 2;

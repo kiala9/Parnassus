@@ -1127,7 +1127,8 @@ function safelyReadDataEntries(
       entries.push([key, descriptor.value]);
     }
     return entries;
-  } catch {
+  } catch (error) {
+    if (error instanceof ProjectionPerimeterWorkLimitV0) throw error;
     // allow-silent-fallback: descriptor walker treats any inspection fault as unsafe plain data
     return undefined;
   }
