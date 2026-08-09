@@ -17,9 +17,7 @@ export * from "./context/validation-v0.js";
 export {
   ChapterSpecV0Error,
   chapterSpecCandidateHashV0,
-  verifyChapterSpecArtifactV2,
   buildOutlineConstrainCandidateV0,
-  InMemoryChapterSpecArtifactRepositoryV0,
   type ChapterSpecImmutable,
   type VerifiedChapterSpecArtifactV2,
   type ChapterSpecRepositoryReadV0,

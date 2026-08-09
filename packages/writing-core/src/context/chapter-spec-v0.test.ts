@@ -9,15 +9,17 @@ import type {
 
 import {
   ChapterSpecV0Error,
-  InMemoryChapterSpecArtifactRepositoryV0,
   buildOutlineConstrainCandidateV0,
   buildValidationSupportRegistryEnvelopeV0,
   chapterSpecCandidateHashV0,
   sha256CanonicalJson,
   sha256Utf8,
-  verifyChapterSpecArtifactV2,
 } from "../index.js";
-import { materializeChapterSpecArtifactV0 } from "./chapter-spec-v0.js";
+import {
+  InMemoryChapterSpecArtifactRepositoryV0,
+  materializeChapterSpecArtifactV0,
+  verifyChapterSpecArtifactV2,
+} from "./chapter-spec-v0.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
 const HASH_B = `sha256:${"b".repeat(64)}` as Sha256;
