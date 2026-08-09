@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  ProjectedText,
   Sha256,
   ValidationContextPayload,
   ValidatorCompletion,
@@ -41,6 +42,16 @@ function revision(artifactId: string, revisionId = "r1") {
   };
 }
 
+function projectedText(value: string): ProjectedText<"PROSE_GENERATOR"> {
+  return {
+    text: value,
+    sourceSpanIds: ["span-1"],
+    projectionPolicyHash: HASH_A,
+    targetAudience: "PROSE_GENERATOR",
+    derivationId: "renderer-v1",
+  };
+}
+
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -66,6 +77,8 @@ function supportRegistry() {
       matcherKinds: ["TYPED_COMPARATOR"],
     }],
     expectedStateDeltaSchemas: [{ schemaId: "state.scalar", schemaVersion: 0 }],
+    supportedBindingSchemaVersions: ["binding-v1"],
+    supportedRuleSubjectKinds: ["ENTITY", "ROLE"],
   });
 }
 
@@ -96,10 +109,10 @@ function validationContext(): ValidationContextPayload {
   };
 }
 
-function validationFixture(blocking = false) {
+function validationFixture(blocking = false, contextPayload = validationContext()) {
   const registry = supportRegistry();
   const context = buildValidationContextEnvelopeV0(
-    validationContext(),
+    contextPayload,
     registry,
     registry.registryHash,
   );
@@ -177,6 +190,143 @@ function validationFixture(blocking = false) {
 }
 
 describe("M1 frozen validation", () => {
+  it("requires executable pinned support for every beat proof criterion", () => {
+    const registry = supportRegistry();
+    const context = validationContext();
+    context.beats = [{
+      beatId: "beat-1",
+      required: true,
+      dependency: { kind: "BOUND", codexUseIds: ["use-1"] },
+      intent: "advance",
+      orderAfter: [],
+      proofCriteria: [{
+        criterionId: "criterion-1",
+        claimSchemaId: "claim.scalar",
+        claimSchemaVersion: 0,
+        expected: true,
+      }],
+      expectedStateDeltaIds: [],
+    }];
+    context.claimMatcherRegistry = [{
+      claimSchemaId: "claim.scalar",
+      claimSchemaVersion: 0,
+      matcherVersion: "matcher-v0",
+      matcherKind: "TYPED_COMPARATOR",
+      matcherPayload: { operator: "EQ" },
+    }];
+    context.claimValidationObligations = [{
+      obligationId: "obligation-1",
+      usage: "MUST_CONSTRAIN",
+      surface: "EXPLICIT_ALLOWED",
+      allowedHintIds: [],
+      forbiddenClaims: [],
+      claimMatcherRefs: [{
+        claimSchemaId: "claim.scalar",
+        claimSchemaVersion: 0,
+        matcherVersion: "matcher-v0",
+      }],
+    }];
+    expect(buildValidationContextEnvelopeV0(context, registry, registry.registryHash).payload.beats).toHaveLength(1);
+
+    const unknown = clone(context);
+    unknown.beats[0]!.proofCriteria[0]!.claimSchemaId = "claim.unknown";
+    expectCode(
+      () => buildValidationContextEnvelopeV0(unknown, registry, registry.registryHash),
+      "UNSUPPORTED_CANON_CONSTRAINT",
+    );
+    const noObligation = clone(context);
+    noObligation.claimValidationObligations = [];
+    expectCode(
+      () => buildValidationContextEnvelopeV0(noObligation, registry, registry.registryHash),
+      "UNSUPPORTED_CANON_CONSTRAINT",
+    );
+  });
+
+  it("resolves canonical, rule, beat, knowledge, hint, obligation, and surface references", () => {
+    const registry = supportRegistry();
+    const context = validationContext();
+    context.canonicalAtoms = [
+      {
+        factId: "fact-1", entityId: "entity-1", predicateSchemaId: "predicate.scalar",
+        predicateSchemaVersion: 0, value: true, editorialRevision: 0,
+        enforcement: "CONSTRAINT", sourceSpanId: "source-1",
+      },
+      {
+        ruleId: "rule-1",
+        expression: {
+          kind: "TEST",
+          test: {
+            subject: { kind: "ROLE", roleId: "hero" },
+            predicateSchemaId: "predicate.scalar",
+            predicateSchemaVersion: 0,
+            operator: "EQ",
+            expected: true,
+          },
+        },
+        sourceSpanId: "source-2", editorialRevision: 0, enforcement: "CONSTRAINT",
+      },
+    ];
+    context.beats = [{
+      beatId: "beat-1", required: true,
+      dependency: { kind: "BOUND", codexUseIds: ["use-1"] }, intent: "advance", orderAfter: [],
+      proofCriteria: [{ criterionId: "criterion-1", claimSchemaId: "claim.scalar", claimSchemaVersion: 0, expected: true }],
+      expectedStateDeltaIds: [],
+    }];
+    context.claimMatcherRegistry = [{
+      claimSchemaId: "claim.scalar", claimSchemaVersion: 0, matcherVersion: "matcher-v0",
+      matcherKind: "TYPED_COMPARATOR", matcherPayload: {},
+    }];
+    context.safeHints = [{
+      hintId: "hint-1", factId: "fact-1", revision: 0,
+      modelText: projectedText("安全暗示"), forbiddenClaims: [],
+    }];
+    context.claimValidationObligations = [{
+      obligationId: "obligation-1", atomRef: { kind: "FACT", factId: "fact-1", revision: 0 },
+      usage: "MUST_CONSTRAIN", surface: "EXPLICIT_ALLOWED", allowedHintIds: ["hint-1"],
+      forbiddenClaims: [],
+      claimMatcherRefs: [{ claimSchemaId: "claim.scalar", claimSchemaVersion: 0, matcherVersion: "matcher-v0" }],
+    }];
+    context.surfaceEvidence = [{
+      requirementId: "obligation-1",
+      atomRef: { kind: "FACT", factId: "fact-1", revision: 0 },
+      requirement: { kind: "NONE" },
+    }];
+    context.ruleEvaluationBindings = [{
+      ruleRef: { kind: "RULE", ruleId: "rule-1", revision: 0 }, beatId: "beat-1",
+      atStoryEventId: "event-1", eventOrderSnapshotRevision: context.eventOrderSnapshotRevision,
+      roleBindings: { hero: "entity-1" }, bindingSchemaVersion: "binding-v1",
+    }];
+    context.characterKnowledgeInputs = [{
+      focalizerId: "entity-1", factId: "fact-1", beatIds: ["beat-1"], state: "KNOWS",
+      authorityRevision: revision("knowledge-1"),
+    }];
+    expect(buildValidationContextEnvelopeV0(context, registry, registry.registryHash).payload.ruleEvaluationBindings).toHaveLength(1);
+
+    const mutations: Array<(candidate: ValidationContextPayload) => void> = [
+      (candidate) => { candidate.ruleEvaluationBindings[0]!.ruleRef.revision = 1; },
+      (candidate) => { candidate.ruleEvaluationBindings[0]!.beatId = "missing"; },
+      (candidate) => { candidate.ruleEvaluationBindings[0]!.roleBindings = {}; },
+      (candidate) => { candidate.characterKnowledgeInputs[0]!.factId = "missing"; },
+      (candidate) => { candidate.characterKnowledgeInputs[0]!.beatIds = ["missing"]; },
+      (candidate) => { candidate.safeHints[0]!.revision = 1; },
+      (candidate) => { candidate.surfaceEvidence[0]!.requirementId = "missing"; },
+    ];
+    for (const mutate of mutations) {
+      const candidate = clone(context);
+      mutate(candidate);
+      expectCode(
+        () => buildValidationContextEnvelopeV0(candidate, registry, registry.registryHash),
+        "UNRESOLVED_REF",
+      );
+    }
+    const unsupportedBinding = clone(context);
+    unsupportedBinding.ruleEvaluationBindings[0]!.bindingSchemaVersion = "unknown";
+    expectCode(
+      () => buildValidationContextEnvelopeV0(unsupportedBinding, registry, registry.registryHash),
+      "UNSUPPORTED_CANON_CONSTRAINT",
+    );
+  });
+
   it("fails closed on unknown claim, matcher, and expected-delta schemas", () => {
     const registry = supportRegistry();
     const unknownClaim = validationContext();
@@ -274,7 +424,7 @@ describe("M1 frozen validation", () => {
         ...fixture.authority,
         completions: [fixture.completions[0]!, fixture.completions[0]!],
       }),
-      "VALIDATION_PLAN_INCOMPLETE",
+      "VALIDATOR_COMPLETION_MISMATCH",
     );
     expectCode(
       () => buildValidationAttestationV0("extra", {
@@ -284,7 +434,71 @@ describe("M1 frozen validation", () => {
           validatorId: "extra",
         }],
       }),
+      "VALIDATOR_COMPLETION_MISMATCH",
+    );
+    expectCode(
+      () => buildValidationAttestationV0("missing-result", {
+        ...fixture.authority,
+        results: fixture.results.slice(0, 1),
+      }),
       "VALIDATION_PLAN_INCOMPLETE",
+    );
+    expectCode(
+      () => buildValidationAttestationV0("duplicate-result", {
+        ...fixture.authority,
+        results: [fixture.results[0]!, fixture.results[0]!],
+      }),
+      "VALIDATOR_COMPLETION_MISMATCH",
+    );
+    const extraResult = buildValidatorResultEnvelopeV0({
+      ...fixture.results[0]!.payload,
+      validatorId: "extra",
+    });
+    expectCode(
+      () => buildValidationAttestationV0("extra-result", {
+        ...fixture.authority,
+        results: [...fixture.results, extraResult],
+      }),
+      "VALIDATOR_COMPLETION_MISMATCH",
+    );
+  });
+
+  it("rejects cross-execution draft authority and bounds the aggregate outer authority", () => {
+    const fixture = validationFixture();
+    expectCode(
+      () => buildValidationAttestationV0("cross-execution", {
+        ...fixture.authority,
+        boundDraftIdentity: { ...fixture.identity, executionContextId: HASH_B },
+      }),
+      "VALIDATOR_COMPLETION_MISMATCH",
+    );
+
+    let getterCalls = 0;
+    const accessor = Object.defineProperty(
+      { ...fixture.authority },
+      "validationContext",
+      { enumerable: true, get() { getterCalls += 1; return fixture.context; } },
+    );
+    expectCode(
+      () => buildValidationAttestationV0("accessor", accessor as typeof fixture.authority),
+      "INCOMPLETE_CONTEXT_CONTRACT",
+    );
+    expect(getterCalls).toBe(0);
+
+    const largeResult = clone(fixture.results[0]);
+    largeResult.payload.valid = false;
+    largeResult.payload.blockingViolations = Array.from({ length: 100 }, (_, index) => ({
+      code: `BLOCK-${index}`,
+      evidenceSpans: [`span-${index}`],
+      overridePolicy: "NEVER" as const,
+    }));
+    largeResult.resultPayloadHash = sha256CanonicalJson(largeResult.payload);
+    expectCode(
+      () => buildValidationAttestationV0("aggregate", {
+        ...fixture.authority,
+        results: Array.from({ length: 1_000 }, () => clone(largeResult)),
+      }),
+      "INCOMPLETE_CONTEXT_CONTRACT",
     );
   });
 
@@ -382,7 +596,6 @@ describe("M1 frozen validation", () => {
 });
 
 function disclosureFixture(state: "UNREVEALED" | "HINTED" | "EXPLICIT" = "UNREVEALED") {
-  const validation = validationFixture();
   const manuscriptSnapshotRevision = revision("snapshot-1");
   const readerStatePayload = {
     manuscriptSnapshotRevision,
@@ -390,6 +603,26 @@ function disclosureFixture(state: "UNREVEALED" | "HINTED" | "EXPLICIT" = "UNREVE
     state,
     evidenceSpanRefs: [],
   };
+  const context = validationContext();
+  context.canonicalAtoms = [{
+    factId: "fact-1",
+    entityId: "entity-1",
+    predicateSchemaId: "predicate.scalar",
+    predicateSchemaVersion: 0,
+    value: true,
+    editorialRevision: 0,
+    enforcement: "CONSTRAINT",
+    sourceSpanId: "source-1",
+  }];
+  context.disclosurePolicies = [{
+    factId: "fact-1",
+    preRevealModes: ["HINT"],
+    allowedHintRefs: [],
+    forbiddenAliases: [],
+    authorityRevision: revision("disclosure-policy-fact-1"),
+  }];
+  context.readerDisclosureStates = [readerStatePayload];
+  const validation = validationFixture(false, context);
   const readerStateRevision = {
     ...revision("reader-state-fact-1"),
     contentHash: sha256CanonicalJson(readerStatePayload),
@@ -434,7 +667,7 @@ function disclosureFixture(state: "UNREVEALED" | "HINTED" | "EXPLICIT" = "UNREVE
         candidates.candidateFactSetHash,
         evidence.evidenceSetHash,
       );
-  return { validation, candidates, evidence, payload, deltaSet, readerStateRevision };
+  return { validation, context, candidates, evidence, payload, deltaSet, readerStateRevision };
 }
 
 describe("M1 disclosure delta proof", () => {
@@ -569,6 +802,37 @@ describe("M1 disclosure delta proof", () => {
         authority,
       ),
       "DELTA_ATTESTATION_STALE",
+    );
+  });
+
+  it("requires the frozen candidate universe to match validated policy and reader authorities", () => {
+    const fixture = disclosureFixture();
+    for (const field of ["disclosurePolicies", "readerDisclosureStates"] as const) {
+      const context = clone(fixture.context);
+      context[field] = [];
+      const validation = validationFixture(false, context);
+      expectCode(
+        () => buildDisclosureDeltaAttestationV0({
+          validationAttestation: validation.attestation,
+          validationAuthority: validation.authority,
+          deltaSet: fixture.deltaSet!,
+          candidateSet: fixture.candidates,
+          evidenceSet: fixture.evidence,
+          expectedCandidateFactSetHash: fixture.candidates.candidateFactSetHash,
+          expectedEvidenceSetHash: fixture.evidence.evidenceSetHash,
+          executionContextId: validation.identity.executionContextId,
+          expectedExtractorVersion: "extractor-v1",
+          expectedDisclosureReducerVersion: "reducer-v1",
+        }),
+        "DISCLOSURE_COVERAGE_UNAVAILABLE",
+      );
+    }
+
+    const executionB = clone(fixture.validation.authority);
+    executionB.boundDraftIdentity.executionContextId = HASH_B;
+    expectCode(
+      () => buildValidationAttestationV0("execution-b", executionB),
+      "VALIDATOR_COMPLETION_MISMATCH",
     );
   });
 

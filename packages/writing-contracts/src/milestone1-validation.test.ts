@@ -8,6 +8,7 @@ import {
   FrozenClaimMatcherSchema,
   ValidationAttestationSchema,
   ValidationContextPayloadSchema,
+  ValidationSupportRegistryPayloadV0Schema,
   ValidatorResultPayloadV0Schema,
 } from "./index.js";
 
@@ -94,6 +95,10 @@ describe("Milestone 1 validation contracts", () => {
     };
     expect(ValidationContextPayloadSchema.safeParse(context).success).toBe(true);
     expect(ValidationContextPayloadSchema.safeParse({ ...context, currentLedger: {} }).success).toBe(false);
+    expect(ValidationContextPayloadSchema.safeParse({
+      ...context,
+      schemaVersion: "界".repeat(6_000),
+    }).success).toBe(false);
 
     const attestation = {
       attestationId: "attestation-1",
@@ -111,6 +116,22 @@ describe("Milestone 1 validation contracts", () => {
     };
     expect(ValidationAttestationSchema.safeParse(attestation).success).toBe(true);
     expect(ValidationAttestationSchema.safeParse({ ...attestation, skipBlocking: true }).success).toBe(false);
+  });
+
+  it("pins rule-binding and subject execution support when declared", () => {
+    const registry = {
+      registryVersion: "support-v0",
+      claimSchemas: [],
+      claimMatchers: [],
+      expectedStateDeltaSchemas: [],
+      supportedBindingSchemaVersions: ["binding-v1"],
+      supportedRuleSubjectKinds: ["ENTITY", "ROLE"],
+    };
+    expect(ValidationSupportRegistryPayloadV0Schema.safeParse(registry).success).toBe(true);
+    expect(ValidationSupportRegistryPayloadV0Schema.safeParse({
+      ...registry,
+      supportedBindingSchemaVersions: ["binding-v1", "binding-v1"],
+    }).success).toBe(false);
   });
 
   it("requires result validity to follow the frozen blocking payload", () => {

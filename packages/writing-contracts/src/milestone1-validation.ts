@@ -26,9 +26,13 @@ import {
 } from "./writer-context-contract.js";
 
 const MAX_COLLECTION_ITEMS = 10_000;
+const MAX_STRING_UTF8_BYTES = 16_384;
 const NonBlankStringSchema = z
   .string()
   .min(1)
+  .refine((value) => new TextEncoder().encode(value).byteLength <= MAX_STRING_UTF8_BYTES, {
+    message: `String exceeds ${MAX_STRING_UTF8_BYTES} UTF-8 bytes`,
+  })
   .refine((value) => value === value.trim() && value.length > 0, {
     message: "Expected a nonblank string without surrounding whitespace",
   });
@@ -323,6 +327,10 @@ export const ValidationSupportRegistryPayloadV0Schema = z
     expectedStateDeltaSchemas: BoundedArray(
       ExpectedStateDeltaSchemaSupportV0Schema,
     ),
+    supportedBindingSchemaVersions: uniqueStringArray(
+      "supportedBindingSchemaVersions must be unique",
+    ).optional(),
+    supportedRuleSubjectKinds: BoundedArray(z.enum(["ENTITY", "ROLE"])).optional(),
   })
   .strict();
 export type ValidationSupportRegistryPayloadV0 = z.infer<

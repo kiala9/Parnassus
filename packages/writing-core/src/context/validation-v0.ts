@@ -48,6 +48,7 @@ import {
 
 const MAX_CANONICAL_NODES = 50_000;
 const MAX_CONTAINER_WIDTH = 10_000;
+const MAX_STRING_UTF8_BYTES = 16_384;
 
 export class ValidationV0Error extends TypeError {
   readonly code: WriterContextErrorCode;
@@ -89,7 +90,7 @@ function isSafePlainData(input: unknown): boolean {
       const value = frame.value;
       if (
         value === null ||
-        typeof value === "string" ||
+        (typeof value === "string" && Buffer.byteLength(value, "utf8") <= MAX_STRING_UTF8_BYTES) ||
         typeof value === "boolean" ||
         (typeof value === "number" && Number.isFinite(value))
       ) continue;
@@ -233,6 +234,43 @@ function refKey(ref: RevisionRef): string {
   return canonicalInput(ref, "revision reference");
 }
 
+function atomKey(atom: ValidationContextPayload["canonicalAtoms"][number]): string {
+  return "factId" in atom
+    ? JSON.stringify(["FACT", atom.factId, atom.editorialRevision])
+    : JSON.stringify(["RULE", atom.ruleId, atom.editorialRevision]);
+}
+
+function atomRefKey(ref: { kind: "FACT"; factId: string; revision: number } | {
+  kind: "RULE";
+  ruleId: string;
+  revision: number;
+}): string {
+  return ref.kind === "FACT"
+    ? JSON.stringify(["FACT", ref.factId, ref.revision])
+    : JSON.stringify(["RULE", ref.ruleId, ref.revision]);
+}
+
+function ruleSubjects(expression: unknown): Array<
+  { kind: "ENTITY"; entityId: string } | { kind: "ROLE"; roleId: string }
+> {
+  const subjects: Array<{ kind: "ENTITY"; entityId: string } | { kind: "ROLE"; roleId: string }> = [];
+  const stack: unknown[] = [expression];
+  while (stack.length > 0) {
+    const node = stack.pop() as Record<string, unknown>;
+    if (node.kind === "TEST") {
+      const test = node.test as { subject: { kind: "ENTITY"; entityId: string } | { kind: "ROLE"; roleId: string } };
+      subjects.push(test.subject);
+    } else if (node.kind === "ALL" || node.kind === "ANY") {
+      stack.push(...node.items as unknown[]);
+    } else if (node.kind === "NOT") {
+      stack.push(node.item);
+    } else if (node.kind === "IMPLIES") {
+      stack.push(node.if, node.then);
+    }
+  }
+  return subjects;
+}
+
 function assertUnique(values: readonly string[], code: WriterContextErrorCode, label: string): void {
   if (new Set(values).size !== values.length) fail(code, `${label} must be unique`);
 }
@@ -330,11 +368,14 @@ function validateContextCompleteness(
   assertUnique(matcherKeys, "INCOMPLETE_CONTEXT_CONTRACT", "claim matcher identities");
 
   const factKeys = context.canonicalAtoms.map((atom) =>
-    "factId" in atom
-      ? JSON.stringify(["FACT", atom.factId, atom.editorialRevision])
-      : JSON.stringify(["RULE", atom.ruleId, atom.editorialRevision]),
+    atomKey(atom),
   );
   assertUnique(factKeys, "INCOMPLETE_CONTEXT_CONTRACT", "canonical atom identities");
+  const canonicalAtomKeys = new Set(factKeys);
+  const factAtoms = context.canonicalAtoms.filter((atom) => "factId" in atom);
+  const factIds = new Set(factAtoms.map((atom) => atom.factId));
+  const entityIds = new Set(factAtoms.map((atom) => atom.entityId));
+  const beatIds = new Set(context.beats.map((beat) => beat.beatId));
 
   const declaredDeltaIds = new Set(context.expectedStateDeltas.map((delta) => delta.deltaId));
   const referencedDeltaIds = context.beats.flatMap((beat) => beat.expectedStateDeltaIds);
@@ -391,8 +432,37 @@ function validateContextCompleteness(
       fail("UNVALIDATED_HARD_CLAIM", "Unknown matcher identity or kind");
     }
   }
+  const obligationMatcherKeys = new Set(
+    context.claimValidationObligations.flatMap((obligation) =>
+      obligation.claimMatcherRefs.map((ref) =>
+        JSON.stringify([ref.claimSchemaId, ref.claimSchemaVersion, ref.matcherVersion]),
+      )
+    ),
+  );
+  for (const beat of context.beats) {
+    for (const dependencyId of beat.orderAfter) {
+      if (!beatIds.has(dependencyId)) fail("UNRESOLVED_REF", "Beat order references an unknown beat");
+    }
+    for (const criterion of beat.proofCriteria) {
+      const claimKey = JSON.stringify([criterion.claimSchemaId, criterion.claimSchemaVersion]);
+      const executableMatcherKeys = [...matcherByKey.keys()].filter((key) => {
+        const parsed = JSON.parse(key) as [string, number, string];
+        return parsed[0] === criterion.claimSchemaId && parsed[1] === criterion.claimSchemaVersion;
+      });
+      if (
+        !supportedClaims.has(claimKey) ||
+        executableMatcherKeys.length === 0 ||
+        !executableMatcherKeys.some((key) => obligationMatcherKeys.has(key))
+      ) {
+        fail("UNSUPPORTED_CANON_CONSTRAINT", "Beat proof criterion lacks pinned executable matcher/obligation support");
+      }
+    }
+  }
   const safeHintIds = new Set(context.safeHints.map((hint) => hint.hintId));
   for (const obligation of context.claimValidationObligations) {
+    if (obligation.atomRef !== undefined && !canonicalAtomKeys.has(atomRefKey(obligation.atomRef))) {
+      fail("UNRESOLVED_REF", "Claim obligation references an unknown canonical atom");
+    }
     for (const hintId of obligation.allowedHintIds) {
       if (!safeHintIds.has(hintId)) {
         fail("UNRESOLVED_REF", "Claim obligation references an unknown SafeHint");
@@ -405,9 +475,69 @@ function validateContextCompleteness(
       }
     }
   }
+  for (const projection of context.effectiveProseConstraints) {
+    if (!canonicalAtomKeys.has(atomRefKey(projection.atomRef))) {
+      fail("UNRESOLVED_REF", "Effective prose constraint references an unknown canonical atom");
+    }
+  }
+  for (const hint of context.safeHints) {
+    if (!canonicalAtomKeys.has(JSON.stringify(["FACT", hint.factId, hint.revision]))) {
+      fail("UNRESOLVED_REF", "SafeHint references an unknown canonical fact revision");
+    }
+  }
+  const obligationIds = new Set(context.claimValidationObligations.map((item) => item.obligationId));
+  for (const evidence of context.surfaceEvidence) {
+    if (!canonicalAtomKeys.has(atomRefKey(evidence.atomRef)) || !obligationIds.has(evidence.requirementId)) {
+      fail("UNRESOLVED_REF", "Surface evidence references an unknown atom or obligation");
+    }
+  }
+  for (const knowledge of context.characterKnowledgeInputs) {
+    if (!factIds.has(knowledge.factId) || knowledge.beatIds.some((beatId) => !beatIds.has(beatId))) {
+      fail("UNRESOLVED_REF", "Character knowledge references an unknown fact or beat");
+    }
+  }
+  for (const policy of context.disclosurePolicies) {
+    if (!factIds.has(policy.factId)) fail("UNRESOLVED_REF", "Disclosure policy references an unknown fact");
+    for (const hintRef of policy.allowedHintRefs) {
+      const hint = context.safeHints.find((item) => item.hintId === hintRef.artifactId);
+      if (hint === undefined || hintRef.contentHash !== hashJson(hint)) {
+        fail("UNRESOLVED_REF", "Disclosure policy references an unknown or stale SafeHint");
+      }
+    }
+  }
+  for (const state of context.readerDisclosureStates) {
+    if (!factIds.has(state.factId)) fail("UNRESOLVED_REF", "Reader disclosure state references an unknown fact");
+  }
+  const supportedBindingVersions = new Set(registry.payload.supportedBindingSchemaVersions ?? []);
+  const supportedSubjectKinds = new Set(registry.payload.supportedRuleSubjectKinds ?? []);
   for (const binding of context.ruleEvaluationBindings) {
     if (!sameCanonical(binding.eventOrderSnapshotRevision, context.eventOrderSnapshotRevision)) {
       fail("STALE_CONTEXT", "Rule binding uses a different event-order revision");
+    }
+    const rule = context.canonicalAtoms.find((atom) =>
+      "ruleId" in atom && atomKey(atom) === atomRefKey(binding.ruleRef)
+    );
+    if (rule === undefined || !("ruleId" in rule) || !beatIds.has(binding.beatId)) {
+      fail("UNRESOLVED_REF", "Rule binding references an unknown rule revision or beat");
+    }
+    if (!supportedBindingVersions.has(binding.bindingSchemaVersion)) {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule binding schema version is not supported");
+    }
+    const subjects = ruleSubjects(rule.expression);
+    if (subjects.some((subject) => !supportedSubjectKinds.has(subject.kind))) {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule subject kind is not supported");
+    }
+    const requiredRoles = new Set(
+      subjects.filter((subject) => subject.kind === "ROLE").map((subject) => subject.roleId),
+    );
+    const boundRoles = Object.keys(binding.roleBindings);
+    if (
+      boundRoles.length !== requiredRoles.size ||
+      boundRoles.some((roleId) => !requiredRoles.has(roleId)) ||
+      Object.values(binding.roleBindings).some((entityId) => !entityIds.has(entityId)) ||
+      subjects.some((subject) => subject.kind === "ENTITY" && !entityIds.has(subject.entityId))
+    ) {
+      fail("UNRESOLVED_REF", "Rule role bindings do not exactly cover resolvable subjects");
     }
   }
 }
@@ -536,44 +666,50 @@ function deriveValidationAttestationFields(
   resultHash: Sha256;
   blockingViolationCount: number;
 } {
+  const authority = JSON.parse(
+    canonicalInput(authorityCandidate, "validation attestation authority"),
+  ) as ValidationAttestationAuthorityV0;
   const context = verifyValidationContextEnvelopeV0(
-    authorityCandidate.validationContext,
-    authorityCandidate.supportRegistry,
-    authorityCandidate.expectedSupportRegistryHash,
+    authority.validationContext,
+    authority.supportRegistry,
+    authority.expectedSupportRegistryHash,
   );
-  const plan = verifyValidationPlanEnvelopeV0(authorityCandidate.validationPlan, context);
+  const plan = verifyValidationPlanEnvelopeV0(authority.validationPlan, context);
   const boundDraftIdentity = parseExact(
-    authorityCandidate.boundDraftIdentity,
+    authority.boundDraftIdentity,
     BoundDraftIdentitySchema,
     "bound draft identity",
   );
   if (
-    authorityCandidate.expectedValidationPolicyVersion.length === 0 ||
-    authorityCandidate.expectedValidationPolicyVersion !==
-      authorityCandidate.expectedValidationPolicyVersion.trim()
+    authority.expectedValidationPolicyVersion.length === 0 ||
+    authority.expectedValidationPolicyVersion !== authority.expectedValidationPolicyVersion.trim()
   ) {
     fail("INCOMPLETE_CONTEXT_CONTRACT", "Validation policy version must be externally pinned");
   }
-  const completions = authorityCandidate.completions.map((completion) =>
+  if (context.payload.executionContextId !== boundDraftIdentity.executionContextId) {
+    fail("VALIDATOR_COMPLETION_MISMATCH", "Validation context and bound draft execution identities differ");
+  }
+  const completions = authority.completions.map((completion) =>
     parseExact(completion, ValidatorCompletionSchema, "validator completion"),
   );
-  const results = authorityCandidate.results.map(verifyValidatorResultEnvelope);
-  if (
-    completions.length !== plan.payload.requiredValidators.length ||
-    new Set(completions.map((item) => item.validatorId)).size !== completions.length
-  ) {
-    fail(
-      "VALIDATION_PLAN_INCOMPLETE",
-      "Every required validator must have exactly one completion",
-    );
-  }
+  const results = authority.results.map(verifyValidatorResultEnvelope);
   const requiredById = new Map(
     plan.payload.requiredValidators.map((item) => [item.validatorId, item]),
   );
+  const completionIds = completions.map((item) => item.validatorId);
+  if (new Set(completionIds).size !== completionIds.length) {
+    fail("VALIDATOR_COMPLETION_MISMATCH", "Completion set contains duplicate validators");
+  }
+  if (completionIds.some((id) => !requiredById.has(id))) {
+    fail("VALIDATOR_COMPLETION_MISMATCH", "Completion set contains an extra validator");
+  }
+  if (plan.payload.requiredValidators.some((item) => !completionIds.includes(item.validatorId))) {
+    fail("VALIDATION_PLAN_INCOMPLETE", "A required validator completion is missing");
+  }
   for (const completion of completions) {
     const required = requiredById.get(completion.validatorId);
     if (required === undefined) {
-      fail("VALIDATION_PLAN_INCOMPLETE", "Completion set contains an extra validator");
+      fail("VALIDATOR_COMPLETION_MISMATCH", "Completion set contains an extra validator");
     }
     if (
       completion.validatorVersion !== required.validatorVersion ||
@@ -589,13 +725,17 @@ function deriveValidationAttestationFields(
       fail("VALIDATOR_COMPLETION_MISMATCH", "Validator completion identity drifted");
     }
   }
-  if (
-    results.length !== completions.length ||
-    new Set(results.map((item) => item.payload.validatorId)).size !== results.length
-  ) {
-    fail("VALIDATION_PLAN_INCOMPLETE", "Every completion must have exactly one result payload");
-  }
   const completionById = new Map(completions.map((item) => [item.validatorId, item]));
+  const resultIds = results.map((item) => item.payload.validatorId);
+  if (new Set(resultIds).size !== resultIds.length) {
+    fail("VALIDATOR_COMPLETION_MISMATCH", "Result set contains duplicate validators");
+  }
+  if (resultIds.some((id) => !completionById.has(id))) {
+    fail("VALIDATOR_COMPLETION_MISMATCH", "Result set contains an extra validator");
+  }
+  if (completions.some((item) => !resultIds.includes(item.validatorId))) {
+    fail("VALIDATION_PLAN_INCOMPLETE", "A validator result is missing");
+  }
   for (const result of results) {
     const completion = completionById.get(result.payload.validatorId);
     if (
@@ -621,15 +761,15 @@ function deriveValidationAttestationFields(
     authority: deepFreeze({
       validationContext: context,
       supportRegistry: verifySupportRegistry(
-        authorityCandidate.supportRegistry,
-        authorityCandidate.expectedSupportRegistryHash,
+        authority.supportRegistry,
+        authority.expectedSupportRegistryHash,
       ),
-      expectedSupportRegistryHash: authorityCandidate.expectedSupportRegistryHash,
+      expectedSupportRegistryHash: authority.expectedSupportRegistryHash,
       validationPlan: plan,
       boundDraftIdentity,
       completions: sortedCompletions,
       results: sortedResults,
-      expectedValidationPolicyVersion: authorityCandidate.expectedValidationPolicyVersion,
+      expectedValidationPolicyVersion: authority.expectedValidationPolicyVersion,
     }),
     completionSetHash: hashJson(sortedCompletions),
     resultHash: hashJson(sortedResults),
@@ -852,6 +992,40 @@ function verifyDisclosureDeltaCoverage(
   }
 }
 
+function verifyDisclosureValidationCoverage(
+  context: ValidationImmutable<ValidationContextPayload>,
+  candidates: ValidationImmutable<DisclosureCandidateFactSetEnvelopeV0>,
+  deltaSet: ValidationImmutable<DisclosureDeltaSetEnvelopeV0>,
+): void {
+  const policies = new Map(context.disclosurePolicies.map((policy) => [policy.factId, policy]));
+  const states = new Map(context.readerDisclosureStates.map((state) => [state.factId, state]));
+  const candidateIds = new Set(candidates.payload.candidates.map((candidate) => candidate.factId));
+  if (
+    candidateIds.size !== policies.size ||
+    candidateIds.size !== states.size ||
+    [...policies.keys()].some((factId) => !candidateIds.has(factId)) ||
+    [...states.keys()].some((factId) => !candidateIds.has(factId))
+  ) {
+    fail("DISCLOSURE_COVERAGE_UNAVAILABLE", "Frozen disclosure candidate universe lacks exact policy/state coverage");
+  }
+  for (const candidate of candidates.payload.candidates) {
+    const policy = policies.get(candidate.factId);
+    const state = states.get(candidate.factId);
+    if (
+      policy === undefined ||
+      state === undefined ||
+      !sameCanonical(state, candidate.readerState.payload) ||
+      !sameCanonical(state.manuscriptSnapshotRevision, candidates.payload.manuscriptSnapshotRevision) ||
+      candidate.readerState.readerStateRevision.contentHash !== hashJson(state)
+    ) {
+      fail("DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure candidate does not bind exact policy/reader authority");
+    }
+  }
+  if (deltaSet.payload.deltas.some((delta) => !policies.has(delta.factId) || !states.has(delta.factId))) {
+    fail("DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure delta is outside validated disclosure authorities");
+  }
+}
+
 export function buildDisclosureDeltaSetEnvelopeV0(
   payloadCandidate: unknown,
   candidateSetCandidate: unknown,
@@ -918,8 +1092,11 @@ export interface DisclosureDeltaAttestationAuthorityV0 {
 }
 
 export function buildDisclosureDeltaAttestationV0(
-  authority: DisclosureDeltaAttestationAuthorityV0,
+  authorityCandidate: DisclosureDeltaAttestationAuthorityV0,
 ): ValidationImmutable<DisclosureDeltaAttestationV0> {
+  const authority = JSON.parse(
+    canonicalInput(authorityCandidate, "disclosure delta attestation authority"),
+  ) as DisclosureDeltaAttestationAuthorityV0;
   const validation = verifyValidationAttestationV0(
     authority.validationAttestation,
     authority.validationAuthority,
@@ -945,8 +1122,11 @@ export function buildDisclosureDeltaAttestationV0(
 
 export function verifyDisclosureDeltaAttestationV0(
   candidate: unknown,
-  authority: DisclosureDeltaAttestationAuthorityV0,
+  authorityCandidate: DisclosureDeltaAttestationAuthorityV0,
 ): ValidationImmutable<DisclosureDeltaAttestationV0> {
+  const authority = JSON.parse(
+    canonicalInput(authorityCandidate, "disclosure delta attestation authority"),
+  ) as DisclosureDeltaAttestationAuthorityV0;
   const attestation = parseExact(
     candidate,
     DisclosureDeltaAttestationV0Schema,
@@ -963,9 +1143,15 @@ export function verifyDisclosureDeltaAttestationV0(
     authority.expectedCandidateFactSetHash,
     authority.expectedEvidenceSetHash,
   );
+  const context = verifyValidationContextEnvelopeV0(
+    authority.validationAuthority.validationContext,
+    authority.validationAuthority.supportRegistry,
+    authority.validationAuthority.expectedSupportRegistryHash,
+  );
   if (validation.blockingViolationCount !== 0) {
     fail("VALIDATOR_COMPLETION_MISMATCH", "Blocking validation results cannot authorize disclosure commit");
   }
+  verifyDisclosureValidationCoverage(context.payload, authority.candidateSet, deltaSet);
   if (
     attestation.artifactId !== validation.artifactId ||
     attestation.draftContentHash !== validation.draftContentHash ||
