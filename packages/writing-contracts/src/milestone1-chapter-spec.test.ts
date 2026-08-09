@@ -10,6 +10,9 @@ import {
   PlannerChapterSpecCandidateEnvelopeV0Schema,
   PlannerMemoArtifactV0Schema,
   PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
+  PLANNING_CATALOG_UNICODE_CASE_FOLD_ENTRY_COUNT_V0,
+  PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0,
+  PlanningCatalogNormalizationLimitV0Error,
   PlanningCatalogSnapshotV0Schema,
   UnboundMentionReportV0Schema,
   normalizePlanningCatalogSurfaceV0,
@@ -100,9 +103,22 @@ describe("M1 ChapterSpec contracts", () => {
     expect(normalizePlanningCatalogSurfaceV0("A   Luo")).toBe("a luo");
     expect(normalizePlanningCatalogSurfaceV0("Straße")).toBe("strasse");
     expect(normalizePlanningCatalogSurfaceV0("STRASSE")).toBe("strasse");
+    expect(normalizePlanningCatalogSurfaceV0("STRAẞE")).toBe("strasse");
+    expect(normalizePlanningCatalogSurfaceV0("i")).toBe("i");
+    expect(normalizePlanningCatalogSurfaceV0("ı")).toBe("ı");
+    expect(normalizePlanningCatalogSurfaceV0("i")).not.toBe(normalizePlanningCatalogSurfaceV0("ı"));
     expect(normalizePlanningCatalogSurfaceV0("ΟΣ")).toBe("οσ");
     expect(normalizePlanningCatalogSurfaceV0("ος")).toBe("οσ");
     expect(normalizePlanningCatalogSurfaceV0("Ａ\u200bＬＵＯ")).toBe("aluo");
+    expect(PLANNING_CATALOG_UNICODE_CASE_FOLD_VERSION_V0).toBe("15.1.0");
+    expect(PLANNING_CATALOG_UNICODE_CASE_FOLD_ENTRY_COUNT_V0).toBe(1_530);
+    for (const control of ["\u0085", "\u0001", "\u0600", "\ud800", "\u2028", "\u202e"]) {
+      expect(normalizePlanningCatalogSurfaceV0(`Al${control}ice`)).toBe(
+        "alice",
+      );
+    }
+    expect(() => normalizePlanningCatalogSurfaceV0("abc", { maxInputCodePoints: 2 }))
+      .toThrow(PlanningCatalogNormalizationLimitV0Error);
     const ambiguous = PlanningCatalogSnapshotV0Schema.safeParse({
       planningCatalogSnapshotId: "catalog-1",
       revision: REVISION,

@@ -40,6 +40,7 @@ import {
   PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
   PlanningCatalogSurfaceTextV0Schema,
   PlanningCatalogStableIdV0Schema,
+  PlanningCatalogNormalizationLimitV0Error,
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
@@ -131,7 +132,16 @@ function normalizeChapterSpecCatalogSurface(value: string): string {
       'BookManager ChapterSpec catalog surface is not safe canonical source text',
     )
   }
-  const normalized = normalizePlanningCatalogSurfaceV0(value)
+  let normalized: string
+  try {
+    normalized = normalizePlanningCatalogSurfaceV0(value, {
+      maxInputCodePoints: PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+      maxOutputUtf8Bytes: PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
+    })
+  } catch (error) {
+    if (!(error instanceof PlanningCatalogNormalizationLimitV0Error)) throw error
+    throw new ChapterSpecV0Error('CONTEXT_WORK_LIMIT', error.message)
+  }
   if (normalized.length === 0) {
     throw new ChapterSpecV0Error(
       'INCOMPLETE_CONTEXT_CONTRACT',
@@ -314,7 +324,13 @@ function createChapterSpecRuntimeDependencies(input: {
     detectUnboundMentions: ({ candidate, plannerMemoArtifact, planningCatalog }) => {
       const boundEntityIds = new Set(candidate.codexUses.map((use) => use.entityId))
       const mentions: Array<{ mentionId: string; detectedSurfaceHash: Sha256 }> = []
-      const normalizedMemo = normalizePlanningCatalogSurfaceV0(plannerMemoArtifact.memoText)
+      let normalizedMemo: string
+      try {
+        normalizedMemo = normalizePlanningCatalogSurfaceV0(plannerMemoArtifact.memoText)
+      } catch (error) {
+        if (!(error instanceof PlanningCatalogNormalizationLimitV0Error)) throw error
+        throw new ChapterSpecV0Error('CONTEXT_WORK_LIMIT', error.message)
+      }
       for (const entity of planningCatalog.entities) {
         if (boundEntityIds.has(entity.entityId)) continue
         const surface = [entity.canonicalName, ...entity.aliases]

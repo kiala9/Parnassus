@@ -240,6 +240,129 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(listSpy).toHaveBeenCalledTimes(listCallsAtPlanner)
   })
 
+  it('detects unbound mentions across every forbidden embedded control class', async () => {
+    for (const [label, control] of [
+      ['c1', '\u0085'],
+      ['c0', '\u0001'],
+      ['non-default-cf', '\u0600'],
+      ['lone-surrogate', '\ud800'],
+      ['line-separator', '\u2028'],
+    ] as const) {
+      const parent = await mkdtemp(path.join(tmpdir(), `muses-book-manager-control-${label}-`))
+      roots.push(parent)
+      await bookManager.create({
+        path: parent,
+        bookTitle: `Control ${label}`,
+        genre: 'fantasy',
+        platform: 'qidian',
+        targetChapters: 10,
+        chapterWordCount: 3000,
+        synopsis: '控制字符不能绕过未绑定提及检测。',
+      })
+      const current = bookManager.getCurrent()!
+      current.codexStore.create({
+        id: 'codex:character:lin',
+        kind: 'character',
+        name: '林秋',
+        data: { role: 'protagonist' },
+      })
+      current.codexStore.create({
+        id: 'codex:character:alice',
+        kind: 'character',
+        name: 'Alice',
+        data: { role: 'ally' },
+      })
+      const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+      const handlers = (registry as unknown as {
+        readonly handlers: Map<string, AgentHandler>
+      }).handlers
+      handlers.set('planner', {
+        name: 'planner',
+        invoke: async (input) => {
+          const catalogInput = input as PlannerCatalogInput
+          const source = strictCandidate(
+            resolveCatalogEntityId(input, '林秋'),
+            catalogInput.planningCatalogSnapshotId,
+          )
+          const text = `---\nchapter: 1\ngoal: controls\n---\nAl${control}ice arrives.`
+          return {
+            chapterSpecCandidate: source,
+            plannerMemoArtifact: {
+              schemaVersion: 0,
+              parserVersion: 'planner-chapter-spec-v2',
+              chapterNumber: 1,
+              memoText: text,
+              memoUtf8Hash: sha256Utf8(text),
+              memoByteLength: new TextEncoder().encode(text).byteLength,
+              candidateHash: chapterSpecCandidateHashV0(source),
+            },
+          }
+        },
+      })
+
+      current.pipeline.beginChapter(1)
+      await expect(current.pipeline.plan({ chapterNumber: 1 }), label).rejects.toMatchObject({
+        code: 'UNBOUND_CODEX_MENTION',
+      })
+      expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
+      bookManager.close()
+    }
+  })
+
+  it('maps bounded memo-fold expansion to CONTEXT_WORK_LIMIT', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-memo-fold-limit-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Bounded Memo Fold',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '备忘录折叠必须保持确定的工作量上限。',
+    })
+    const current = bookManager.getCurrent()!
+    current.codexStore.create({
+      id: 'codex:character:lin',
+      kind: 'character',
+      name: '林秋',
+      data: { role: 'protagonist' },
+    })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const catalogInput = input as PlannerCatalogInput
+        const source = strictCandidate(
+          resolveCatalogEntityId(input, '林秋'),
+          catalogInput.planningCatalogSnapshotId,
+        )
+        const text = '\ufdfa'.repeat(130_000)
+        return {
+          chapterSpecCandidate: source,
+          plannerMemoArtifact: {
+            schemaVersion: 0,
+            parserVersion: 'planner-chapter-spec-v2',
+            chapterNumber: 1,
+            memoText: text,
+            memoUtf8Hash: sha256Utf8(text),
+            memoByteLength: new TextEncoder().encode(text).byteLength,
+            candidateHash: chapterSpecCandidateHashV0(source),
+          },
+        }
+      },
+    })
+
+    current.pipeline.beginChapter(1)
+    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+      code: 'CONTEXT_WORK_LIMIT',
+    })
+    expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
+  })
+
   it('rejects normalized cross-entity catalog collisions before invoking Planner', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-collision-'))
     roots.push(parent)

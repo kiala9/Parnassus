@@ -76,6 +76,16 @@ describe("normalizeCodexEntityName", () => {
       normalizeCodexEntityName("沈砚"),
     );
   });
+
+  it("uses the versioned caseless fold without Turkic over-collision", () => {
+    expect(normalizeCodexEntityName("Straße")).toBe("strasse");
+    expect(normalizeCodexEntityName("STRASSE")).toBe("strasse");
+    expect(normalizeCodexEntityName("STRAẞE")).toBe("strasse");
+    expect(normalizeCodexEntityName("i")).not.toBe(normalizeCodexEntityName("ı"));
+    for (const control of ["\u0085", "\u0001", "\u0600", "\ud800"]) {
+      expect(normalizeCodexEntityName(`Al${control}ice`)).toBe("alice");
+    }
+  });
 });
 
 describe("resolveReconcilerCodexTarget", () => {
