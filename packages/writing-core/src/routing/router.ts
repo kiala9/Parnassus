@@ -43,6 +43,11 @@ export class Router {
     private readonly opts: RouterOptions = {},
   ) {}
 
+  /** Immutable routing authority snapshot used to bind formal executions. */
+  configSnapshot(): RouterConfig {
+    return Object.freeze(structuredClone(this.config));
+  }
+
   resolve(query: RouteQuery): ResolvedRoute {
     const resolved = this.resolveInternal(query);
     this.emit(query, resolved);

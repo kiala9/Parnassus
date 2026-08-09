@@ -447,8 +447,15 @@ export interface PipelineAcceptedChapterSpecV0 {
   readonly planningCatalog: PlanningCatalogSnapshotV0;
 }
 
+export interface PipelineWriterRouteAuthoritySnapshotV0 {
+  readonly routingPolicyVersion: Sha256;
+  readonly routes: Readonly<Record<"planner" | "writer" | "reviser" | "auditor", ResolvedRoute>>;
+}
+
 export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
   readonly loadAcceptedChapterSpec: (artifactId: string) => PipelineAcceptedChapterSpecV0;
+  /** One synchronous snapshot of the live Router plus run override. */
+  readonly snapshotWriterRoutes: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
 }) => WriterContextRuntimeV0;
 
 export type PipelineRouteOverride = Pick<
@@ -740,6 +747,27 @@ export class Pipeline {
           return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer runtime requires the Pipeline ChapterSpec owner");
         }
         return this.#chapterSpecRuntimeOwner.loadAcceptedArtifact(artifactId);
+      },
+      snapshotWriterRoutes: (chapterNumber: number) => {
+        const router = this.router;
+        const override = this.routeOverride === undefined ? undefined : Object.freeze({ ...this.routeOverride });
+        const resolve = (agent: "planner" | "writer" | "reviser" | "auditor"): ResolvedRoute =>
+          Object.freeze({ ...applyRouteOverride(router.resolve({ agent, chapterNumber }), override) });
+        const routes = Object.freeze({
+          planner: resolve("planner"),
+          writer: resolve("writer"),
+          reviser: resolve("reviser"),
+          auditor: resolve("auditor"),
+        });
+        return Object.freeze({
+          routingPolicyVersion: sha256CanonicalJson({
+            schemaVersion: "pipeline-writer-route-authority-v0",
+            routerConfig: router.configSnapshot(),
+            routeOverride: override ?? null,
+            routes,
+          } as unknown as JsonValue),
+          routes,
+        });
       },
     }));
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
@@ -7520,6 +7548,10 @@ export interface PipelineChapterSpecRuntimeCommitRequestV0 {
   readonly committedRevision: RevisionRef;
 }
 
+export interface PipelineChapterSpecRuntimeAcceptedCommitRequestV0 extends PipelineChapterSpecRuntimeCommitRequestV0 {
+  readonly authorityRecord: PipelineAcceptedChapterSpecAuthorityRecordV0;
+}
+
 export interface PipelineAcceptedChapterSpecAuthorityRecordV0 {
   readonly operationKey: Sha256;
   readonly candidateHash: Sha256;
@@ -7557,6 +7589,8 @@ export interface PipelineChapterSpecRuntimeDependenciesV0 {
   ) => void;
   readonly loadAcceptedAuthorityRecords?: () => readonly PipelineAcceptedChapterSpecAuthorityRecordV0[];
   readonly commitAcceptedAuthorityRecord?: (record: PipelineAcceptedChapterSpecAuthorityRecordV0) => void;
+  /** Production atomic authority publication: durable record, then cross-process head CAS. */
+  readonly commitAcceptedRevision?: (request: PipelineChapterSpecRuntimeAcceptedCommitRequestV0) => void;
 }
 
 interface PipelineChapterSpecRuntimeOwnerV0 {
@@ -8150,12 +8184,12 @@ function createPipelineChapterSpecRuntimeOwner(
             [pipelineChapterSpecBrand]: true as const,
           });
           const acceptedResult = Object.freeze({ status: "APPLIED" as const, artifact: pipelineChapterSpecCloneFrozen(artifact, "accepted ChapterSpec artifact") });
-          dependencies.commitRevision(Object.freeze({
+          const commitRequest = Object.freeze({
             commitToken: issuance.commitToken,
             expectedHeadRevision,
             committedRevision: pipelineChapterSpecCloneFrozen(artifact.revision, "committed ChapterSpec revision"),
-          }));
-          dependencies.commitAcceptedAuthorityRecord?.(pipelineChapterSpecCloneFrozen({
+          });
+          const authorityRecord = pipelineChapterSpecCloneFrozen({
             operationKey,
             candidateHash,
             memoUtf8Hash: memo.memoUtf8Hash,
@@ -8163,7 +8197,13 @@ function createPipelineChapterSpecRuntimeOwner(
             unboundMentionReport: report,
             validationSupportRegistry: registry,
             planningCatalog: catalog,
-          }, "accepted ChapterSpec durable authority"));
+          }, "accepted ChapterSpec durable authority");
+          if (dependencies.commitAcceptedRevision !== undefined) {
+            dependencies.commitAcceptedRevision(Object.freeze({ ...commitRequest, authorityRecord }));
+          } else {
+            dependencies.commitAcceptedAuthorityRecord?.(authorityRecord);
+            dependencies.commitRevision(commitRequest);
+          }
           records.set(candidate.chapterId, owned);
           operationKeys.set(operationKey, owned);
           return acceptedResult;

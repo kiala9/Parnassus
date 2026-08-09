@@ -1,11 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Sha256 } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { ContentCasStoreBoundaryV0, ExecutionManifestStoreBoundaryV0, type ContentCasCodecV0 } from "./content-cas-v0.js";
-import { FileSystemContentCasBackendV0, FileSystemExecutionManifestStoreBackendV0 } from "./filesystem-content-cas-v0.js";
+import { FileSystemContentCasBackendV0, FileSystemExecutionManifestStoreBackendV0, FileSystemWriterContextJournalV0 } from "./filesystem-content-cas-v0.js";
 
 type Blob = { readonly hash: Sha256; readonly payload: { readonly value: string } };
 const roots: string[] = [];
@@ -153,7 +154,10 @@ describe("filesystem Writer context stores", () => {
 
     const statePath = join(runtimeRoot, "execution-manifests", `${afterId.slice(7)}.state.json`);
     unlinkSync(statePath);
-    expect(() => after.read(afterId)).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+    expect(after.read(afterId)).toMatchObject({ state: "READY", executionContextId: afterId });
+    writeFileSync(statePath, JSON.stringify({ state: "PENDING", executionContextId: afterId }), "utf8");
+    expect(after.read(afterId)).toMatchObject({ state: "READY", executionContextId: afterId });
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toMatchObject({ state: "READY", executionContextId: afterId });
   });
 
   it("retries a crash immediately before or after the durable PENDING state replace", () => {
@@ -172,10 +176,10 @@ describe("filesystem Writer context stores", () => {
       const reopened = new ExecutionManifestStoreBoundaryV0(
         new FileSystemExecutionManifestStoreBackendV0(runtimeRoot),
       );
-      expect(reopened.read(executionContextId)).toEqual({ state: "ABSENT", executionContextId });
+      expect(reopened.read(executionContextId)).toEqual({ state: boundary === "before" ? "ABSENT" : "PENDING", executionContextId });
       crash = false;
-      expect(reopened.compareAndSet({ executionContextId, expected: "ABSENT", next: "PENDING" }).status)
-        .toBe("APPLIED");
+      expect(reopened.compareAndSet({ executionContextId, expected: boundary === "before" ? "ABSENT" : "PENDING", next: "PENDING" }).status)
+        .toBe(boundary === "before" ? "APPLIED" : "IDEMPOTENT");
       expect(reopened.read(executionContextId)).toEqual({ state: "PENDING", executionContextId });
     }
     const staleLockId = sha256CanonicalJson({ pendingBoundary: "dead-lock-owner" });
@@ -201,5 +205,82 @@ describe("filesystem Writer context stores", () => {
     writeFileSync(join(directory, `${"a".repeat(64)}.json`), "{}", "utf8");
     writeFileSync(join(directory, `${"b".repeat(64)}.json`), "{}", "utf8");
     expect(() => backend.listKeys(undefined, 10)).toThrowError(expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }));
+  });
+
+  it("ignores only a crash-truncated journal tail and fails closed on committed interior corruption", () => {
+    const runtimeRoot = root();
+    const journal = new FileSystemWriterContextJournalV0(runtimeRoot);
+    expect(journal.appendUnique({ kind: "test-v0", key: "one", value: { ordinal: 1 } })).toBe("APPLIED");
+    expect(journal.appendUnique({ kind: "test-v0", key: "two", value: { ordinal: 2 } })).toBe("APPLIED");
+    const journalPath = join(runtimeRoot, "writer-context.authority.journal");
+    appendFileSync(journalPath, "00000020 deadbeef");
+    expect(new FileSystemWriterContextJournalV0(runtimeRoot).records("test-v0")).toHaveLength(2);
+    expect(new FileSystemWriterContextJournalV0(runtimeRoot).appendUnique({ kind: "test-v0", key: "three", value: { ordinal: 3 } })).toBe("APPLIED");
+    expect(new FileSystemWriterContextJournalV0(runtimeRoot).records("test-v0")).toHaveLength(3);
+    const repaired = readFileSync(journalPath);
+    const corrupt = Buffer.from(repaired);
+    const firstPayload = corrupt.indexOf(0x20, 9) + 1;
+    corrupt[firstPayload] = corrupt[firstPayload] === 0x7b ? 0x5b : 0x7b;
+    writeFileSync(journalPath, corrupt);
+    expect(() => new FileSystemWriterContextJournalV0(runtimeRoot).records()).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+  });
+
+  it("serializes divergent READY/head claims across actual processes", async () => {
+    const runtimeRoot = root();
+    const moduleUrl = new URL("../../dist/index.js", import.meta.url).href;
+    const runChild = (record: unknown): Promise<string> => new Promise((resolveChild, rejectChild) => {
+      const script = `const m=await import(${JSON.stringify(moduleUrl)});const j=new m.FileSystemWriterContextJournalV0(${JSON.stringify(runtimeRoot)});process.stdout.write(j.appendUnique(${JSON.stringify(record)}));`;
+      const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
+      child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+      child.once("error", rejectChild);
+      child.once("exit", (code) => code === 0 ? resolveChild(stdout) : rejectChild(new Error(`child ${code}: ${stderr}`)));
+    });
+    const key = sha256CanonicalJson({ crossProcess: "same-head-slot" });
+    const [left, right] = await Promise.all([
+      runChild({ kind: "chapter-spec-head-v0", key, value: { operationKey: "left" } }),
+      runChild({ kind: "chapter-spec-head-v0", key, value: { operationKey: "right" } }),
+    ]);
+    expect([left, right].sort()).toEqual(["APPLIED", "CONFLICT"]);
+    expect(new FileSystemWriterContextJournalV0(runtimeRoot).records("chapter-spec-head-v0")).toHaveLength(1);
+  });
+
+  it("reclaims an atomically published owner-token lock after its process is killed", async () => {
+    const runtimeRoot = root();
+    new FileSystemWriterContextJournalV0(runtimeRoot);
+    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
+    const tempPath = join(runtimeRoot, "child-owner.tmp");
+    const script = `const f=await import('node:fs');const v=JSON.stringify({pid:process.pid,token:'child-owner-token'});f.writeFileSync(${JSON.stringify(tempPath)},v);f.linkSync(${JSON.stringify(tempPath)},${JSON.stringify(lockPath)});process.stdout.write('LOCKED');setInterval(()=>{},1000);`;
+    const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
+    await new Promise<void>((resolveLocked, rejectLocked) => {
+      child.once("error", rejectLocked);
+      child.stdout.once("data", () => resolveLocked());
+    });
+    child.kill();
+    await new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
+    const journal = new FileSystemWriterContextJournalV0(runtimeRoot);
+    expect(journal.appendUnique({ kind: "test-v0", key: "after-kill", value: { recovered: true } })).toBe("APPLIED");
+  });
+
+  it("standardizes early filesystem failures and refuses symlink-backed reads", () => {
+    const runtimeRoot = root();
+    const notDirectory = join(runtimeRoot, "not-a-directory");
+    writeFileSync(notDirectory, "file", "utf8");
+    expect(() => new FileSystemContentCasBackendV0(notDirectory, "blobs"))
+      .toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+
+    const backend = new FileSystemContentCasBackendV0(runtimeRoot, "safe-reads");
+    const key = sha256CanonicalJson({ symlink: true });
+    const target = join(runtimeRoot, "target.json");
+    writeFileSync(target, "{}", "utf8");
+    try {
+      symlinkSync(target, join(runtimeRoot, "safe-reads", `${key.slice(7)}.json`), "file");
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === "EPERM") return;
+      throw cause;
+    }
+    expect(() => backend.read(key)).toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -238,6 +238,11 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(bases.manuscriptSnapshotRevision!.artifactId).toBe(`planning-input:${current.summary.bookId}`)
     expect(new Set(Object.values(bases).map((revision) => revision.artifactId)).size).toBe(3)
     const acceptedBeforeRestart = current.pipeline.pendingChapterSpecReceiptView()!
+    const authorityDir = path.join(created.path, '.muses', 'runtime', 'writer-context-v0', 'chapter-spec-authorities')
+    const authorityFiles = (await readdir(authorityDir)).filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
+    expect(authorityFiles).toHaveLength(1)
+    const orphanName = authorityFiles[0] === `${'f'.repeat(64)}.json` ? `${'e'.repeat(64)}.json` : `${'f'.repeat(64)}.json`
+    await copyFile(path.join(authorityDir, authorityFiles[0]!), path.join(authorityDir, orphanName))
     bookManager.close()
     await bookManager.open(created.path)
     const reopened = bookManager.getCurrent()!

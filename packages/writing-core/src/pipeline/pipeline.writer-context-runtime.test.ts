@@ -12,7 +12,7 @@ import type {
   WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
 import { AgentRegistry } from "./agent-registry.js";
-import { Pipeline } from "./pipeline.js";
+import { Pipeline, type PipelineWriterRouteAuthoritySnapshotV0 } from "./pipeline.js";
 
 function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
   const route = frozenResolvedRouteTokenV0({
@@ -56,7 +56,7 @@ function blocked(): MaterializedWriterContextV0 {
   }) as MaterializedWriterContextV0;
 }
 
-function harness(runtime: WriterContextRuntimeV0) {
+function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snapshot: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0) => void) {
   const registry = new AgentRegistry();
   const composer = vi.fn(async () => ({ legacy: true }));
   const writer = vi.fn(async () => ({
@@ -80,7 +80,10 @@ function harness(runtime: WriterContextRuntimeV0) {
     runtime: new MockAgentRuntime(),
     codexStore: codex.store,
     bookId: "formal-book",
-    writerContextRuntimeFactory: () => runtime,
+    writerContextRuntimeFactory: (authority) => {
+      observeRouteAuthority?.(authority.snapshotWriterRoutes);
+      return runtime;
+    },
   });
   pipeline.setActiveRunId("run-formal");
   pipeline.skipPlanning(1);
@@ -189,5 +192,33 @@ describe("Pipeline formal Writer context runtime", () => {
     } finally {
       h.dispose();
     }
+  });
+
+  it("snapshots the live Router, config, and run override as one formal route authority", () => {
+    const runtime: WriterContextRuntimeV0 = {
+      materializeWriterContext: vi.fn(async () => blocked()),
+      verifyReadyWriterContext: vi.fn(async (candidate) => candidate),
+    };
+    let snapshot!: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
+    const h = harness(runtime, (authority) => { snapshot = authority; });
+    try {
+      const before = snapshot(1);
+      h.pipeline.setRouter(new Router({
+        schemaVersion: 2,
+        agents: {},
+        defaults: { provider: "hot", model: "hot-model", temperature: 0.5 },
+        allowStyleClassMixing: false,
+      } satisfies RouterConfig));
+      h.pipeline.setRouteOverrideForRun({ provider: "override", model: "override-model", temperature: 1 });
+      const after = snapshot(1);
+      expect(after.routingPolicyVersion).not.toBe(before.routingPolicyVersion);
+      expect(after.routes).toEqual({
+        planner: expect.objectContaining({ provider: "override", model: "override-model" }),
+        writer: expect.objectContaining({ provider: "override", model: "override-model" }),
+        reviser: expect.objectContaining({ provider: "override", model: "override-model" }),
+        auditor: expect.objectContaining({ provider: "override", model: "override-model" }),
+      });
+      expect(Object.isFrozen(after.routes)).toBe(true);
+    } finally { h.dispose(); }
   });
 });
