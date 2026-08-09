@@ -5,6 +5,7 @@ import {
   DurationValueV0Schema,
   OwnershipValueV0Schema,
   ProfileClosureProofV0Schema,
+  SafeHintDerivationAuthorityV0Schema,
   SurfaceProjectionAuthorityV0Schema,
   SurfaceProjectionRegistrySnapshotV0Schema,
   SurfaceProjectionRequestSetV0Schema,
@@ -48,6 +49,7 @@ describe("Milestone 1 surface-projection contracts", () => {
       rendererVersion: "renderer.scalar.v0",
       forbiddenVersion: "forbidden.scalar.v0",
       comparatorVersion: "comparator.scalar.v0",
+      behaviorCoverageHash: HASH,
       behaviorManifestHash: HASH,
       derivationId: "derivation.scalar.v0",
       claimSchemaId: "claim.scalar",
@@ -72,6 +74,7 @@ describe("Milestone 1 surface-projection contracts", () => {
     };
     expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse(snapshot).success).toBe(true);
     expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse({ ...snapshot, entries: [entry, entry] }).success).toBe(false);
+    expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse({ ...snapshot, entries: [{ ...entry, supportedClosureComponents: ["COST", "COST"] }] }).success).toBe(false);
     expect(SurfaceProjectionRegistrySnapshotV0Schema.safeParse({ ...snapshot, extra: true }).success).toBe(false);
   });
 
@@ -91,6 +94,8 @@ describe("Milestone 1 surface-projection contracts", () => {
     expect(ProfileClosureProofV0Schema.safeParse(coverage).success).toBe(true);
     expect(ProfileClosureProofV0Schema.safeParse({ ...coverage, payload: { ...coverage.payload, coverage: [{ component: "CANON_RULE", atomRefs: [] }] } }).success).toBe(false);
     expect(ProfileClosureProofV0Schema.safeParse({ ...coverage, payload: { ...coverage.payload, coverage: [...coverage.payload.coverage, ...coverage.payload.coverage] } }).success).toBe(false);
+    expect(SafeHintDerivationAuthorityV0Schema.safeParse({ authorityHash: HASH, registryVersion: "safe-hint-derivations-v0", derivationIds: ["safe-hint-v0"] }).success).toBe(true);
+    expect(SafeHintDerivationAuthorityV0Schema.safeParse({ authorityHash: HASH, registryVersion: "safe-hint-derivations-v0", derivationIds: ["safe-hint-v0", "safe-hint-v0"] }).success).toBe(false);
   });
 
   it("rejects repaired requests and incomplete pinned authorities", () => {

@@ -130,6 +130,7 @@ export const PredicateRegistryEntryMetadataV0Schema = z.object({
   rendererVersion: NonBlankStringSchema,
   forbiddenVersion: NonBlankStringSchema,
   comparatorVersion: NonBlankStringSchema,
+  behaviorCoverageHash: Sha256Schema,
   behaviorManifestHash: Sha256Schema,
   derivationId: NonBlankStringSchema,
   claimSchemaId: NonBlankStringSchema,
@@ -140,6 +141,7 @@ export const PredicateRegistryEntryMetadataV0Schema = z.object({
   matcherKind: z.literal("TYPED_COMPARATOR"),
 }).strict().superRefine((entry, ctx) => {
   uniqueBy(entry.supportedProfiles, (value) => value, ctx, "supportedProfiles");
+  uniqueBy(entry.supportedClosureComponents, (value) => value, ctx, "supportedClosureComponents");
   uniqueBy(entry.supportedOperators, (value) => value, ctx, "supportedOperators");
 });
 export type PredicateRegistryEntryMetadataV0 = z.infer<typeof PredicateRegistryEntryMetadataV0Schema>;
@@ -228,6 +230,13 @@ export const PinnedSafeHintV0Schema = z.object({
 });
 export type PinnedSafeHintV0 = z.infer<typeof PinnedSafeHintV0Schema>;
 
+export const SafeHintDerivationAuthorityV0Schema = z.object({
+  authorityHash: Sha256Schema,
+  registryVersion: NonBlankStringSchema,
+  derivationIds: BoundedArray(NonBlankStringSchema),
+}).strict().superRefine((authority, ctx) => uniqueBy(authority.derivationIds, (value) => value, ctx, "derivationIds"));
+export type SafeHintDerivationAuthorityV0 = z.infer<typeof SafeHintDerivationAuthorityV0Schema>;
+
 export const SurfaceProjectionAuthorityV0Schema = z.object({
   expectedRequestSetHash: Sha256Schema,
   registry: SurfaceProjectionRegistrySnapshotV0Schema,
@@ -252,6 +261,8 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
   expectedKnowledgeAuthorityHash: Sha256Schema,
   safeHints: BoundedArray(PinnedSafeHintV0Schema),
   expectedSafeHintAuthorityHash: Sha256Schema,
+  safeHintDerivations: SafeHintDerivationAuthorityV0Schema,
+  expectedSafeHintDerivationAuthorityHash: Sha256Schema,
   ruleBindings: BoundedArray(RuleEvaluationBindingSchema),
   expectedRuleBindingAuthorityHash: Sha256Schema,
   profileClosures: BoundedArray(ProfileClosureProofV0Schema),
@@ -279,8 +290,11 @@ export const SurfaceProjectionReceiptV0Schema = z.object({
   readerStateAuthorityHash: Sha256Schema,
   knowledgeAuthorityHash: Sha256Schema,
   safeHintAuthorityHash: Sha256Schema,
+  safeHintDerivationAuthorityHash: Sha256Schema,
   ruleBindingAuthorityHash: Sha256Schema,
   profileClosureAuthorityHash: Sha256Schema,
+  inputBytes: z.number().int().nonnegative(),
+  outputBytes: z.number().int().nonnegative(),
   workUnits: z.number().int().nonnegative(),
   outputHash: Sha256Schema,
 }).strict();
