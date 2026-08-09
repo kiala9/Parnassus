@@ -3,6 +3,8 @@ import {
   SurfaceProjectionRequestSetV0Schema,
   SurfaceProjectionResultV0Schema,
   Sha256Schema,
+  AbilityLimitValueV0Schema,
+  OwnershipValueV0Schema,
   ValidationSupportRegistryEnvelopeV0Schema,
   aggregateEffectiveProjectionsV0,
   auditModelVisibleLeavesV0,
@@ -13,6 +15,7 @@ import {
   type FactAtom,
   type JsonValue,
   type PredicateRegistryEntryMetadataV0,
+  type ProfileClosureComponentV0,
   type ProjectedText,
   type ProjectionAudience,
   type RuleAtom,
@@ -23,6 +26,7 @@ import {
   type SurfaceProjectionRequestSetV0,
   type SurfaceProjectionRequestV0,
   type SurfaceProjectionResultV0,
+  type UnboundDisclosureObligationV0,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
 import { z } from "zod";
@@ -32,6 +36,15 @@ import { canonicalJsonStringify, sha256CanonicalJson } from "./canonical-json.js
 const MAX_NODES = 50_000;
 const MAX_WIDTH = 10_000;
 const MAX_STRING_BYTES = 16_384;
+
+const PROFILE_REQUIREMENTS: Readonly<Record<SurfaceProjectionRequestV0["profile"], readonly ProfileClosureComponentV0[]>> = {
+  MENTION: ["IDENTITY", "ALIASES"],
+  PARTICIPATE: ["IDENTITY", "CURRENT_STATE", "LOCATION", "POV_RELATION", "BEHAVIOR", "VOICE"],
+  OPERATE: ["PRECONDITIONS", "COST", "EFFECT", "DURATION", "EXCEPTIONS", "FAILURE", "CURRENT_AVAILABILITY"],
+  CONSTRAIN: ["CANON_RULE"],
+  FORESHADOW: ["APPROVED_HINTS", "FORBIDDEN_NAMES", "CERTAINTY"],
+  REVEAL: ["EXPLICIT_TRUTH", "DISCLOSURE_DELTA"],
+};
 
 export class SurfaceProjectorV0Error extends TypeError {
   readonly code: WriterContextErrorCode;
@@ -162,15 +175,18 @@ type RegistryEntry = {
 const metadata = (
   predicateSchemaId: SurfacePredicateSchemaIdV0,
   semanticRole: PredicateRegistryEntryMetadataV0["semanticRole"],
-  supportedProfiles: PredicateRegistryEntryMetadataV0["supportedProfiles"],
   supportedOperators: PredicateRegistryEntryMetadataV0["supportedOperators"],
 ): PredicateRegistryEntryMetadataV0 => ({
   predicateSchemaId,
   predicateSchemaVersion: 0,
   semanticRole,
-  supportedProfiles,
+  supportedProfiles: [],
   supportedOperators,
   rendererId: `renderer.${predicateSchemaId}.v0`,
+  parserVersion: `parser.${predicateSchemaId}.v0`,
+  rendererVersion: `renderer.${predicateSchemaId}.v0`,
+  forbiddenVersion: `forbidden.${predicateSchemaId}.v0`,
+  comparatorVersion: `comparator.${predicateSchemaId}.v0`,
   derivationId: `derivation.${predicateSchemaId}.v0`,
   claimSchemaId: `claim.${predicateSchemaId}`,
   claimSchemaVersion: 0,
@@ -189,18 +205,6 @@ function requireValue(value: unknown, schema: z.ZodType<unknown>, label: string)
 const NUMBER = z.number().finite();
 const DURATION = z.object({ amount: z.number().finite().nonnegative(), unit: z.enum(["SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "YEAR"]) }).strict();
 const STATUS = z.enum(["ACTIVE", "INACTIVE", "UNKNOWN"]);
-const OWNERSHIP = z.object({ ownerEntityId: z.string().min(1) }).strict();
-const ABILITY = z.object({
-  abilityId: z.string().min(1),
-  kind: z.enum(["MAX_USES", "COOLDOWN", "COST", "PROHIBITED"]),
-  amount: z.number().finite().nonnegative().optional(),
-  unit: z.enum(["SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "YEAR"]).optional(),
-}).strict().superRefine((value, ctx) => {
-  const amount = value.kind !== "PROHIBITED";
-  const unit = value.kind === "COOLDOWN";
-  if (amount !== (value.amount !== undefined)) ctx.addIssue({ code: "custom", message: "amount/kind mismatch", path: ["amount"] });
-  if (unit !== (value.unit !== undefined)) ctx.addIssue({ code: "custom", message: "unit/kind mismatch", path: ["unit"] });
-});
 
 function scalarCompare(left: JsonValue, right: JsonValue): number {
   return canonicalJsonStringify(left) < canonicalJsonStringify(right) ? -1 : canonicalJsonStringify(left) > canonicalJsonStringify(right) ? 1 : 0;
@@ -220,7 +224,7 @@ function durationCompare(left: JsonValue, right: JsonValue): number {
 /** The only executable registry truth. Metadata, coverage, renderers and matchers derive from this table. */
 const REGISTRY_TABLE: readonly RegistryEntry[] = [
   {
-    metadata: metadata("m1.scalar.number", "SCALAR_MEASURE", ["PARTICIPATE", "OPERATE", "CONSTRAIN", "REVEAL"], ["EQ", "NE", "RANGE", "EXISTS"]),
+    metadata: metadata("m1.scalar.number", "SCALAR_MEASURE", ["EQ", "NE", "RANGE", "EXISTS"]),
     parse: (value) => requireValue(value, NUMBER, "scalar number"),
     render: (value) => String(value),
     instruction: (value) => `Preserve the exact scalar constraint ${String(value)}.`,
@@ -228,7 +232,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
     compare: numberCompare,
   },
   {
-    metadata: metadata("m1.duration", "DURATION", ["OPERATE", "CONSTRAIN", "REVEAL"], ["EQ", "NE", "RANGE", "EXISTS"]),
+    metadata: metadata("m1.duration", "DURATION", ["EQ", "NE", "RANGE", "EXISTS"]),
     parse: (value) => requireValue(value, DURATION, "duration"),
     render: (value) => `${(value as { amount: number }).amount} ${(value as { unit: string }).unit}`,
     instruction: (value) => `Preserve the exact duration ${(value as { amount: number }).amount} ${(value as { unit: string }).unit}; do not convert units.`,
@@ -236,7 +240,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
     compare: durationCompare,
   },
   {
-    metadata: metadata("m1.enum.status", "STATUS", ["PARTICIPATE", "OPERATE", "CONSTRAIN", "REVEAL"], ["EQ", "NE", "IN", "EXISTS"]),
+    metadata: metadata("m1.enum.status", "STATUS", ["EQ", "NE", "IN", "EXISTS"]),
     parse: (value) => requireValue(value, STATUS, "status"),
     render: (value) => String(value),
     instruction: (value) => `Preserve current status ${String(value)}.`,
@@ -244,16 +248,16 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
     compare: scalarCompare,
   },
   {
-    metadata: metadata("m1.ownership", "OWNERSHIP", ["MENTION", "PARTICIPATE", "CONSTRAIN", "FORESHADOW", "REVEAL"], ["EQ", "NE", "IN", "EXISTS"]),
-    parse: (value) => requireValue(value, OWNERSHIP, "ownership"),
+    metadata: metadata("m1.ownership", "OWNERSHIP", ["EQ", "NE", "IN", "EXISTS"]),
+    parse: (value) => requireValue(value, OwnershipValueV0Schema, "ownership"),
     render: (value, context) => context.labels.get((value as { ownerEntityId: string }).ownerEntityId) ?? fail("UNRESOLVED_REF", "Ownership owner label is unavailable"),
     instruction: (value, context) => `Preserve ownership by ${context.labels.get((value as { ownerEntityId: string }).ownerEntityId) ?? fail("UNRESOLVED_REF", "Ownership owner label is unavailable")}.`,
     forbidden: (value, context) => [`Do not assign ownership to anyone other than ${context.labels.get((value as { ownerEntityId: string }).ownerEntityId) ?? fail("UNRESOLVED_REF", "Ownership owner label is unavailable")}.`],
     compare: scalarCompare,
   },
   {
-    metadata: metadata("m1.ability-limit", "ABILITY_LIMIT", ["OPERATE", "CONSTRAIN", "FORESHADOW", "REVEAL"], ["EQ", "NE", "EXISTS"]),
-    parse: (value) => requireValue(value, ABILITY, "ability limit"),
+    metadata: metadata("m1.ability-limit", "ABILITY_LIMIT", ["EQ", "NE", "EXISTS"]),
+    parse: (value) => requireValue(value, AbilityLimitValueV0Schema, "ability limit"),
     render: (value) => {
       const item = value as { abilityId: string; kind: string; amount?: number; unit?: string };
       return [item.abilityId, item.kind, item.amount, item.unit].filter((part) => part !== undefined).join(" ");
@@ -301,6 +305,38 @@ export function compareSurfacePredicateValuesV0(
   return comparison < 0 ? -1 : comparison > 0 ? 1 : 0;
 }
 
+export function canonicalizeSurfaceRuleOperandV0(
+  predicateSchemaId: SurfacePredicateSchemaIdV0,
+  predicateSchemaVersion: 0,
+  operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS",
+  expectedCandidate?: unknown,
+): SurfaceProjectionImmutable<JsonValue> {
+  const entry = entryFor(predicateSchemaId, predicateSchemaVersion);
+  if (!entry.metadata.supportedOperators.includes(operator)) fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule operator is not executable for predicate family");
+  if (operator === "EXISTS") {
+    if (expectedCandidate !== undefined) fail("UNSUPPORTED_CANON_CONSTRAINT", "EXISTS must not carry an expected value");
+    return null;
+  }
+  if (expectedCandidate === undefined) fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule comparison requires an expected value");
+  if (operator === "IN") {
+    if (!Array.isArray(expectedCandidate) || expectedCandidate.length === 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN requires a nonempty array of typed values");
+    const values = expectedCandidate.map((candidate) => entry.parse(candidate));
+    if (new Set(values.map((candidate) => canonicalJsonStringify(candidate))).size !== values.length) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN values must be unique");
+    values.sort((left, right) => entry.compare(left, right) || (canonicalJsonStringify(left) < canonicalJsonStringify(right) ? -1 : canonicalJsonStringify(left) > canonicalJsonStringify(right) ? 1 : 0));
+    return deepFreeze(values);
+  }
+  if (operator === "RANGE") {
+    if (!Array.isArray(expectedCandidate) || expectedCandidate.length !== 2) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE requires exactly two typed endpoints");
+    const values = [entry.parse(expectedCandidate[0]), entry.parse(expectedCandidate[1])] as JsonValue[];
+    if (predicateSchemaId === "m1.duration" && (values[0] as { unit: string }).unit !== (values[1] as { unit: string }).unit) {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "Duration RANGE endpoints must use the same unit; V0 does not convert units");
+    }
+    if (entry.compare(values[0]!, values[1]!) > 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE endpoints must be in ascending order");
+    return deepFreeze(values);
+  }
+  return deepFreeze(entry.parse(expectedCandidate));
+}
+
 function entryFor(id: string, version: number): RegistryEntry {
   const entry = REGISTRY_TABLE.find((candidate) => candidate.metadata.predicateSchemaId === id && version === 0);
   return entry ?? fail("UNSUPPORTED_CANON_CONSTRAINT", `Unsupported predicate ${id}@${version}`);
@@ -339,7 +375,8 @@ function verifyAuthority(candidate: unknown, expectedAuthorityHashCandidate: unk
     hashJson(authority.readerDisclosureStates) === authority.expectedReaderStateAuthorityHash &&
     hashJson(authority.characterKnowledge) === authority.expectedKnowledgeAuthorityHash &&
     hashJson(authority.safeHints) === authority.expectedSafeHintAuthorityHash &&
-    hashJson(authority.ruleBindings) === authority.expectedRuleBindingAuthorityHash;
+    hashJson(authority.ruleBindings) === authority.expectedRuleBindingAuthorityHash &&
+    hashJson(authority.profileClosures) === authority.expectedProfileClosureAuthorityHash;
   if (!pinsMatch) fail("STALE_CONTEXT", "Surface projection authority does not match its external pins");
   if (authority.projectionPolicy.payload.audience === "AUDITOR" && authority.safeHints.length > 0) {
     fail("UNSUPPORTED_PROJECTION", "PROSE_GENERATOR SafeHints cannot authorize AUDITOR text");
@@ -347,12 +384,7 @@ function verifyAuthority(candidate: unknown, expectedAuthorityHashCandidate: unk
   return deepFreeze(authority) as SurfaceProjectionAuthorityV0;
 }
 
-function eventIndex(authority: SurfaceProjectionAuthorityV0): Map<string, number> {
-  return new Map(authority.eventOrder.orderedEvents.map((event) => [event.eventId, event.index]));
-}
-
-function temporalCheck(atom: FactAtom | RuleAtom, request: SurfaceProjectionRequestV0, authority: SurfaceProjectionAuthorityV0): void {
-  const order = eventIndex(authority);
+function temporalCheck(atom: FactAtom | RuleAtom, request: SurfaceProjectionRequestV0, order: ReadonlyMap<string, number>): void {
   const at = order.get(request.atStoryEventId);
   const from = atom.validFromEventId === undefined ? undefined : order.get(atom.validFromEventId);
   const to = atom.validToEventId === undefined ? undefined : order.get(atom.validToEventId);
@@ -366,99 +398,183 @@ function exactOne<T>(items: readonly T[], code: WriterContextErrorCode, message:
   return items[0]!;
 }
 
-function ruleEntry(request: SurfaceProjectionRequestV0, atom: RuleAtom, authority: SurfaceProjectionAuthorityV0): { entry: RegistryEntry; value: JsonValue; entityId: string; operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS" } {
+function refKey(ref: CanonicalAtomRef): string {
+  return ref.kind === "FACT" ? `FACT\u0000${ref.factId}\u0000${ref.revision}` : `RULE\u0000${ref.ruleId}\u0000${ref.revision}`;
+}
+
+type AuthorityIndexV0 = {
+  grants: Map<string, SurfaceProjectionAuthorityV0["authorAccess"]["grants"]>;
+  labels: Map<string, SurfaceProjectionAuthorityV0["entityLabels"]["labels"]>;
+  labelText: Map<string, string>;
+  spans: Set<string>;
+  policies: Map<string, SurfaceProjectionAuthorityV0["disclosurePolicies"]>;
+  readers: Map<string, SurfaceProjectionAuthorityV0["readerDisclosureStates"]>;
+  knowledge: Map<string, SurfaceProjectionAuthorityV0["characterKnowledge"]>;
+  approvedHints: Map<string, SurfaceProjectionAuthorityV0["safeHints"]>;
+  allowedHintRefs: Map<string, Set<string>>;
+  bindings: Map<string, SurfaceProjectionAuthorityV0["ruleBindings"]>;
+  closures: Map<string, SurfaceProjectionAuthorityV0["profileClosures"]>;
+  events: Map<string, number>;
+  claimSchemas: Set<string>;
+  claimMatchers: Set<string>;
+  deltaSchemas: Set<string>;
+  bindingVersions: Set<string>;
+  subjectKinds: Set<string>;
+  operations: number;
+};
+
+function addToIndex<T>(map: Map<string, T[]>, key: string, value: T): void {
+  const items = map.get(key) ?? [];
+  items.push(value);
+  map.set(key, items);
+}
+
+function buildAuthorityIndex(authority: SurfaceProjectionAuthorityV0): AuthorityIndexV0 {
+  const index: AuthorityIndexV0 = {
+    grants: new Map(), labels: new Map(), labelText: new Map(), spans: new Set(), policies: new Map(), readers: new Map(),
+    knowledge: new Map(), approvedHints: new Map(), allowedHintRefs: new Map(), bindings: new Map(), closures: new Map(),
+    events: new Map(), claimSchemas: new Set(), claimMatchers: new Set(), deltaSchemas: new Set(), bindingVersions: new Set(), subjectKinds: new Set(), operations: 0,
+  };
+  const tick = (count = 1) => {
+    index.operations += count;
+    if (index.operations > MAX_NODES) fail("CONTEXT_WORK_LIMIT", "Surface projection authority indexing exceeds the deterministic work budget");
+  };
+  for (const item of authority.authorAccess.grants) { tick(); addToIndex(index.grants, `${refKey(item.atomRef)}\u0000${item.principal}`, item); }
+  for (const item of authority.entityLabels.labels) { tick(); addToIndex(index.labels, item.entityId, item); index.labelText.set(item.entityId, item.label); }
+  for (const item of authority.sourceSpans.spans) { tick(); index.spans.add(item.sourceSpanId); }
+  for (const item of authority.disclosurePolicies) {
+    tick(1 + item.allowedHintRefs.length);
+    addToIndex(index.policies, item.factId, item);
+    index.allowedHintRefs.set(item.factId, new Set(item.allowedHintRefs.map((ref) => canonicalJsonStringify(ref as never))));
+  }
+  for (const item of authority.readerDisclosureStates) { tick(); addToIndex(index.readers, item.payload.factId, item); }
+  for (const item of authority.characterKnowledge) {
+    tick(item.beatIds.length);
+    for (const beatId of item.beatIds) addToIndex(index.knowledge, `${item.focalizerId}\u0000${item.factId}\u0000${beatId}`, item);
+  }
+  for (const item of authority.safeHints) {
+    tick(2 + item.payload.forbiddenClaims.length);
+    const hintLeaves = [item.payload.modelText, ...item.payload.forbiddenClaims];
+    if (hintLeaves.some((leaf) => leaf.sourceSpanIds.some((sourceSpanId) => !index.spans.has(sourceSpanId)))) {
+      fail("PROJECTION_PERIMETER_VIOLATION", "SafeHint text references an unpinned source span");
+    }
+    if (item.revisionRef.contentHash === hashJson(item.payload) && index.allowedHintRefs.get(item.payload.factId)?.has(canonicalJsonStringify(item.revisionRef as never)) === true) {
+      addToIndex(index.approvedHints, `${item.payload.factId}\u0000${item.payload.revision}`, item);
+    }
+  }
+  for (const item of authority.ruleBindings) { tick(); addToIndex(index.bindings, `${item.ruleRef.ruleId}\u0000${item.ruleRef.revision}\u0000${item.beatId}\u0000${item.atStoryEventId}`, item); }
+  for (const item of authority.profileClosures) { tick(); addToIndex(index.closures, `${refKey(item.atomRef)}\u0000${item.profile}`, item); }
+  for (const item of authority.eventOrder.orderedEvents) { tick(); index.events.set(item.eventId, item.index); }
+  for (const item of authority.validationSupportRegistry.payload.claimSchemas) { tick(); index.claimSchemas.add(`${item.claimSchemaId}\u0000${item.claimSchemaVersion}`); }
+  for (const item of authority.validationSupportRegistry.payload.claimMatchers) {
+    tick(1 + item.matcherKinds.length);
+    for (const kind of item.matcherKinds) index.claimMatchers.add(`${item.claimSchemaId}\u0000${item.claimSchemaVersion}\u0000${item.matcherVersion}\u0000${kind}`);
+  }
+  for (const item of authority.validationSupportRegistry.payload.expectedStateDeltaSchemas) { tick(); index.deltaSchemas.add(`${item.schemaId}\u0000${item.schemaVersion}`); }
+  for (const item of authority.validationSupportRegistry.payload.supportedBindingSchemaVersions ?? []) { tick(); index.bindingVersions.add(item); }
+  for (const item of authority.validationSupportRegistry.payload.supportedRuleSubjectKinds ?? []) { tick(); index.subjectKinds.add(item); }
+  return index;
+}
+
+function indexTick(index: AuthorityIndexV0, count = 1): void {
+  index.operations += count;
+  if (index.operations > MAX_NODES) fail("CONTEXT_WORK_LIMIT", "Surface projection requests exceed the deterministic work budget");
+}
+
+function ruleEntry(request: SurfaceProjectionRequestV0, atom: RuleAtom, authority: SurfaceProjectionAuthorityV0, index: AuthorityIndexV0): { entry: RegistryEntry; value: JsonValue; entityId: string; operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS" } {
   if (atom.expression.kind !== "TEST") fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 supports RuleExpr TEST roots only");
   const test = atom.expression.test;
   const entry = entryFor(test.predicateSchemaId, test.predicateSchemaVersion);
-  if (!entry.metadata.supportedOperators.includes(test.operator)) fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule operator is not executable for predicate family");
-  if (test.operator === "EXISTS") {
-    if (test.expected !== undefined) fail("UNSUPPORTED_CANON_CONSTRAINT", "EXISTS must not carry expected value");
-  } else if (test.expected === undefined) {
-    fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule comparison requires an expected value");
-  }
-  let value: JsonValue;
-  if (test.expected === undefined) {
-    value = null;
-  } else if (test.operator === "IN") {
-    if (!Array.isArray(test.expected) || test.expected.length === 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN requires a nonempty array of typed values");
-    value = test.expected.map((candidate) => entry.parse(candidate));
-    if (new Set(value.map((candidate) => canonicalJsonStringify(candidate))).size !== value.length) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN values must be unique");
-  } else if (test.operator === "RANGE") {
-    if (!Array.isArray(test.expected) || test.expected.length !== 2) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE requires exactly two typed endpoints");
-    value = [entry.parse(test.expected[0]), entry.parse(test.expected[1])];
-    if (entry.metadata.predicateSchemaId === "m1.duration" && (value[0] as { unit: string }).unit !== (value[1] as { unit: string }).unit) {
-      fail("UNSUPPORTED_CANON_CONSTRAINT", "Duration RANGE endpoints must use the same unit; V0 does not convert units");
-    }
-    if (entry.compare(value[0]!, value[1]!) > 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE endpoints must be in ascending order");
-  } else {
-    value = entry.parse(test.expected);
-  }
+  const value = canonicalizeSurfaceRuleOperandV0(test.predicateSchemaId as SurfacePredicateSchemaIdV0, 0, test.operator, test.expected) as JsonValue;
+  if (test.operator !== "EXISTS") fail("UNSUPPORTED_PROJECTION", "V0 has no disclosure/POV authority for RuleAtom expected values");
   if (test.subject.kind === "ENTITY") return { entry, value, entityId: test.subject.entityId, operator: test.operator };
-  const binding = exactOne(authority.ruleBindings.filter((candidate) =>
-    candidate.ruleRef.ruleId === atom.ruleId && candidate.ruleRef.revision === atom.editorialRevision &&
-    candidate.beatId === request.beatId && candidate.atStoryEventId === request.atStoryEventId &&
-    sameCanonical(candidate.eventOrderSnapshotRevision, authority.eventOrder.revision)
-  ), "UNSUPPORTED_CANON_CONSTRAINT", "ROLE rule requires one exact pinned binding");
-  const support = authority.validationSupportRegistry.payload;
-  if (!support.supportedRuleSubjectKinds?.includes("ROLE") ||
-      !support.supportedBindingSchemaVersions?.includes(binding.bindingSchemaVersion) ||
+  const binding = exactOne(index.bindings.get(`${atom.ruleId}\u0000${atom.editorialRevision}\u0000${request.beatId}\u0000${request.atStoryEventId}`) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "ROLE rule requires one exact pinned binding");
+  if (!sameCanonical(binding.eventOrderSnapshotRevision, authority.eventOrder.revision)) fail("UNSUPPORTED_CANON_CONSTRAINT", "ROLE binding event order is stale");
+  if (!index.subjectKinds.has("ROLE") ||
+      !index.bindingVersions.has(binding.bindingSchemaVersion) ||
       binding.bindingSchemaVersion !== "binding-v1" || !(test.subject.roleId in binding.roleBindings)) {
     fail("UNSUPPORTED_CANON_CONSTRAINT", "ROLE binding is incomplete or unsupported");
   }
   return { entry, value, entityId: binding.roleBindings[test.subject.roleId]!, operator: test.operator };
 }
 
-function knowledgeFor(request: SurfaceProjectionRequestV0, fact: FactAtom, authority: SurfaceProjectionAuthorityV0): CharacterKnowledgeV0 | undefined {
+function knowledgeFor(request: SurfaceProjectionRequestV0, fact: FactAtom, index: AuthorityIndexV0): CharacterKnowledgeV0 | undefined {
   if (request.focalizerId === undefined) return undefined;
-  return exactOne(authority.characterKnowledge.filter((item) =>
-    item.focalizerId === request.focalizerId && item.factId === fact.factId && item.beatIds.includes(request.beatId)
-  ), "POV_COVERAGE_UNAVAILABLE", "POV-sensitive projection requires one exact knowledge authority");
+  const matches = index.knowledge.get(`${request.focalizerId}\u0000${fact.factId}\u0000${request.beatId}`) ?? [];
+  if (matches.length === 0) fail("POV_COVERAGE_UNAVAILABLE", "POV-sensitive projection requires one exact knowledge authority");
+  if (matches.length > 1) fail("AMBIGUOUS_KNOWLEDGE", "Overlapping POV knowledge authorities are ambiguous");
+  return matches[0]!;
 }
 
-function buildProjection(request: SurfaceProjectionRequestV0, authority: SurfaceProjectionAuthorityV0): AgentConstraintProjection {
+function revealTimingIsSatisfied(
+  request: SurfaceProjectionRequestV0,
+  policy: SurfaceProjectionAuthorityV0["disclosurePolicies"][number],
+  order: ReadonlyMap<string, number>,
+): boolean {
+  const earliest = policy.earliestExplicitAt;
+  if (earliest === undefined) return true;
+  if (earliest.kind === "CHAPTER") {
+    return request.chapterNumber !== undefined && request.chapterNumber >= earliest.chapterNumber;
+  }
+  const at = order.get(request.atStoryEventId);
+  const threshold = order.get(earliest.eventId);
+  if (at === undefined || threshold === undefined) fail("DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure timing event is absent from the pinned event order");
+  return at >= threshold;
+}
+
+type ProjectionBuildV0 = {
+  projection: AgentConstraintProjection;
+  disclosureObligation?: UnboundDisclosureObligationV0;
+};
+
+function buildProjection(request: SurfaceProjectionRequestV0, authority: SurfaceProjectionAuthorityV0, index: AuthorityIndexV0): ProjectionBuildV0 {
+  indexTick(index, 12);
   const atom = request.atom.atom;
   if (request.atom.atomHash !== hashJson(atom)) fail("CONTEXT_HASH_MISMATCH", "Pinned atom hash is stale");
-  temporalCheck(atom, request, authority);
+  temporalCheck(atom, request, index.events);
   const ref = atomRef(atom);
-  const access = exactOne(authority.authorAccess.grants.filter((grant) =>
-    grant.principal === request.principal && sameCanonical(grant.atomRef, ref)
-  ), "UNSUPPORTED_PROJECTION", "Author access coverage is missing or ambiguous");
+  const access = exactOne(index.grants.get(`${refKey(ref)}\u0000${request.principal}`) ?? [], "UNSUPPORTED_PROJECTION", "Author access coverage is missing or ambiguous");
   if (access.readLevel === "NONE") fail("UNSUPPORTED_PROJECTION", "Author principal cannot read this atom");
 
   const resolved = "factId" in atom
     ? { entry: entryFor(atom.predicateSchemaId, atom.predicateSchemaVersion), value: entryFor(atom.predicateSchemaId, atom.predicateSchemaVersion).parse(atom.value), entityId: atom.entityId, operator: undefined }
-    : ruleEntry(request, atom, authority);
+    : ruleEntry(request, atom, authority, index);
   const { entry, value, entityId, operator } = resolved;
-  if (entry.metadata.semanticRole !== request.semanticRole || !entry.metadata.supportedProfiles.includes(request.profile)) {
-    fail("UNSUPPORTED_CANON_CONSTRAINT", "Requested profile lacks complete semantic-role registry support");
+  if (entry.metadata.semanticRole !== request.semanticRole) {
+    fail("UNSUPPORTED_CANON_CONSTRAINT", "Requested semantic role does not match the executable predicate");
   }
-  const support = authority.validationSupportRegistry.payload;
-  if (!support.claimSchemas.some((item) => item.claimSchemaId === entry.metadata.claimSchemaId && item.claimSchemaVersion === 0) ||
-      !support.claimMatchers.some((item) => item.claimSchemaId === entry.metadata.claimSchemaId && item.claimSchemaVersion === 0 && item.matcherVersion === entry.metadata.matcherVersion && item.matcherKinds.includes("TYPED_COMPARATOR"))) {
+  const closure = exactOne(index.closures.get(`${refKey(ref)}\u0000${request.profile}`) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "Requested profile lacks an externally pinned complete closure proof");
+  const requiredComponents = [...PROFILE_REQUIREMENTS[request.profile]].sort();
+  if (!sameCanonical([...closure.coveredComponents].sort(), requiredComponents)) {
+    fail("UNSUPPORTED_CANON_CONSTRAINT", "Profile closure proof is partial or contains unsupported components");
+  }
+  if (!index.claimSchemas.has(`${entry.metadata.claimSchemaId}\u00000`) ||
+      !index.claimMatchers.has(`${entry.metadata.claimSchemaId}\u00000\u0000${entry.metadata.matcherVersion}\u0000TYPED_COMPARATOR`)) {
     fail("UNSUPPORTED_CANON_CONSTRAINT", "Task11 support registry does not cover the executable predicate claim");
   }
-  if (request.profile === "REVEAL" && !support.expectedStateDeltaSchemas.some((item) =>
-    item.schemaId === entry.metadata.deltaSchemaId && item.schemaVersion === entry.metadata.deltaSchemaVersion
-  )) {
+  if (request.profile === "REVEAL" && !index.deltaSchemas.has(`${entry.metadata.deltaSchemaId}\u0000${entry.metadata.deltaSchemaVersion}`)) {
     fail("UNSUPPORTED_CANON_CONSTRAINT", "Task11 support registry does not cover the disclosure delta");
   }
+  if (request.profile === "REVEAL" && "ruleId" in atom) {
+    fail("UNSUPPORTED_CANON_CONSTRAINT", "REVEAL requires a FactAtom-backed disclosure authority");
+  }
   if ("ruleId" in atom && atom.expression.kind === "TEST" && atom.expression.test.subject.kind === "ENTITY" &&
-      !support.supportedRuleSubjectKinds?.includes("ENTITY")) {
+      !index.subjectKinds.has("ENTITY")) {
     fail("UNSUPPORTED_CANON_CONSTRAINT", "Task11 support registry does not cover ENTITY rule subjects");
   }
-  const label = exactOne(authority.entityLabels.labels.filter((item) => item.entityId === entityId), "UNRESOLVED_REF", "Entity label is unavailable");
+  const label = exactOne(index.labels.get(entityId) ?? [], "UNRESOLVED_REF", "Entity label is unavailable");
   const atomSpan = atom.sourceSpanId;
-  const knowledge = "factId" in atom ? knowledgeFor(request, atom, authority) : undefined;
+  const knowledge = "factId" in atom ? knowledgeFor(request, atom, index) : undefined;
   const provenanceValue = knowledge?.state === "BELIEVES_FALSE" ? knowledge.believedValue : value;
   const referencedLabels = entry.metadata.semanticRole === "OWNERSHIP"
     ? (Array.isArray(provenanceValue) ? provenanceValue : [provenanceValue]).map((candidate) =>
-        exactOne(authority.entityLabels.labels.filter((item) =>
-          candidate !== null && typeof candidate === "object" && !Array.isArray(candidate) && item.entityId === (candidate as { ownerEntityId?: unknown }).ownerEntityId
-        ), "UNRESOLVED_REF", "Ownership value label is unavailable")
+        exactOne(candidate !== null && typeof candidate === "object" && !Array.isArray(candidate)
+          ? index.labels.get(String((candidate as { ownerEntityId?: unknown }).ownerEntityId)) ?? []
+          : [], "UNRESOLVED_REF", "Ownership value label is unavailable")
       )
     : [];
   const requiredSpans = [atomSpan, label.sourceSpanId, ...referencedLabels.map((item) => item.sourceSpanId)];
-  if (requiredSpans.some((sourceSpanId) => !authority.sourceSpans.spans.some((span) => span.sourceSpanId === sourceSpanId))) {
+  if (requiredSpans.some((sourceSpanId) => !index.spans.has(sourceSpanId))) {
     fail("PROJECTION_PERIMETER_VIOLATION", "Projection source span is not pinned");
   }
   const spans = [...new Set(requiredSpans)].sort() as [string, ...string[]];
@@ -467,15 +583,19 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   if (audience !== authority.projectionPolicy.payload.audience || (request.principal === "AUDITOR") !== (audience === "AUDITOR")) {
     fail("POLICY_CONFLICT", "Principal, audience, and projection policy disagree");
   }
-  const context = { labels: new Map(authority.entityLabels.labels.map((item) => [item.entityId, item.label])) };
+  const context = { labels: index.labelText };
   const policyEntry = "factId" in atom
-    ? exactOne(authority.disclosurePolicies.filter((item) => item.factId === atom.factId), "DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure policy is missing or ambiguous")
+    ? exactOne(index.policies.get(atom.factId) ?? [], "DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure policy is missing or ambiguous")
     : undefined;
-  const reader = "factId" in atom
-    ? exactOne(authority.readerDisclosureStates.filter((item) => item.factId === atom.factId), "DISCLOSURE_COVERAGE_UNAVAILABLE", "Reader state is missing or ambiguous")
+  const readerPinned = "factId" in atom
+    ? exactOne(index.readers.get(atom.factId) ?? [], "DISCLOSURE_COVERAGE_UNAVAILABLE", "Reader state is missing or ambiguous")
     : undefined;
-  const future = reader !== undefined && reader.state !== "EXPLICIT";
+  const reader = readerPinned?.payload;
   const fact = "factId" in atom ? atom : undefined;
+  const revealRequested = request.profile === "REVEAL";
+  const revealAuthorized = revealRequested && policyEntry !== undefined && revealTimingIsSatisfied(request, policyEntry, index.events);
+  if (revealRequested && !revealAuthorized) fail("DISCLOSURE_CONFLICT", "REVEAL is earlier than the pinned disclosure policy permits");
+  const future = reader !== undefined && reader.state !== "EXPLICIT" && !revealAuthorized;
   const falseBelief = knowledge?.state === "BELIEVES_FALSE";
   const canonicalVisible = !future && (knowledge === undefined || knowledge.state === "KNOWS");
   let writerView: AgentConstraintProjection["writerView"] = access.readLevel === "FULL" ? "FULL_VALUE" : "OPERATIONAL_ONLY";
@@ -487,11 +607,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   let forbiddenClaims: ProjectedText[] = [];
   const knowledgeByScope: AgentConstraintProjection["knowledgeByScope"] = [];
 
-  if (access.readLevel === "OPERATIONAL") {
-    if (request.usage === "MUST_SURFACE") fail("UNSUPPORTED_PROJECTION", "Operational author access cannot authorize an explicit claim");
-    surface = "FORBIDDEN";
-    instructionText = projected("Preserve the operational constraint without exposing its canonical value.", spans, policy, audience, entry.metadata.derivationId);
-  } else if (falseBelief) {
+  if (falseBelief && access.readLevel === "FULL") {
     const believed = entry.parse(knowledge!.believedValue!);
     const believedText = projected(entry.render(believed, context), spans, policy, audience, entry.metadata.derivationId);
     valueText = believedText;
@@ -500,10 +616,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     if (request.usage === "MUST_SURFACE") surfaceEvidence = { kind: "EXPLICIT_CLAIM", claimSchemaId: entry.metadata.claimSchemaId };
     knowledgeByScope.push({ focalizerId: knowledge.focalizerId, beatIds: [request.beatId], atStoryEventId: request.atStoryEventId, state: "BELIEVES_FALSE", believedValue: believedText });
   } else if (future || knowledge?.state === "UNKNOWN" || knowledge?.state === "SUSPECTS") {
-    const approvedHints = policyEntry === undefined ? [] : authority.safeHints.filter((hint) =>
-      fact !== undefined && hint.factId === fact.factId && hint.revision === fact.editorialRevision &&
-      policyEntry.allowedHintRefs.some((refValue) => refValue.artifactId === hint.hintId && refValue.contentHash === hashJson(hint))
-    );
+    const approvedHints = policyEntry === undefined || fact === undefined ? [] : (index.approvedHints.get(`${fact.factId}\u0000${fact.editorialRevision}`) ?? []).map((hint) => hint.payload);
     if (request.surface === "HINT_ONLY" && policyEntry?.preRevealModes.includes("HINT") && approvedHints.length > 0 && audience === "PROSE_GENERATOR") {
       if (approvedHints.some((hint) => hint.modelText.projectionPolicyHash !== policy || hint.modelText.targetAudience !== audience)) {
         fail("PROJECTION_PERIMETER_VIOLATION", "SafeHint policy or audience is stale");
@@ -517,10 +630,15 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
       surface = "FORBIDDEN";
       writerView = "OPAQUE_CONSTRAINT";
       instructionText = projected("Preserve the hidden constraint without naming, identifying, quantifying, or explaining it.", spans, policy, audience, entry.metadata.derivationId);
-      forbiddenClaims = (policyEntry?.forbiddenAliases ?? []).map((claim) => projected(claim, spans, policy, audience, entry.metadata.derivationId));
+      forbiddenClaims = [projected("Do not name or identify the hidden canonical fact.", spans, policy, audience, entry.metadata.derivationId)];
     } else {
       fail(request.profile === "REVEAL" ? "DISCLOSURE_CONFLICT" : "UNSUPPORTED_PROJECTION", "Future or POV-hidden fact lacks an approved safe projection");
     }
+  } else if (access.readLevel === "OPERATIONAL") {
+    if (request.usage === "MUST_SURFACE" || request.surface === "HINT_ONLY") {
+      fail("UNSUPPORTED_PROJECTION", "Operational author access cannot satisfy the requested visible surface");
+    }
+    instructionText = projected("Preserve the operational constraint without exposing its canonical value.", spans, policy, audience, entry.metadata.derivationId);
   } else {
     const exists = operator === "EXISTS";
     const rendered = exists ? "exists" : operator === "IN" || operator === "RANGE" ? "" : entry.render(value, context);
@@ -545,6 +663,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   if (knowledge !== undefined && !falseBelief) {
     knowledgeByScope.push({ focalizerId: knowledge.focalizerId, beatIds: [request.beatId], atStoryEventId: request.atStoryEventId, state: knowledge.state });
   }
+  const exposeCanonicalLabel = access.readLevel === "FULL" && canonicalVisible && !falseBelief;
   const projection: AgentConstraintProjection = {
     atomRef: ref,
     entityId,
@@ -555,7 +674,9 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     surfaceEvidence,
     knowledgeByScope,
     modelPayload: {
-      entityLabel: projected(label.label, [label.sourceSpanId], policy, audience, entry.metadata.derivationId),
+      entityLabel: exposeCanonicalLabel
+        ? projected(label.label, [label.sourceSpanId], policy, audience, entry.metadata.derivationId)
+        : projected("Restricted entity", [atomSpan], policy, audience, entry.metadata.derivationId),
       predicate: projected(entry.metadata.semanticRole, [atomSpan], policy, audience, entry.metadata.derivationId),
       ...(valueText === undefined ? {} : { value: valueText }),
       instruction: instructionText,
@@ -564,34 +685,104 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     ...(forbiddenClaims.length === 0 ? {} : { forbiddenClaims }),
     ...(atom.enforcement === "CLOSED_WORLD" ? { closedWorld: true } : {}),
   };
-  const audit = auditModelVisibleLeavesV0({
+  const auditPayload = {
     modelPayload: projection.modelPayload,
     forbiddenClaims: projection.forbiddenClaims ?? [],
     believedValues: projection.knowledgeByScope.flatMap((item) => item.believedValue === undefined ? [] : [item.believedValue]),
-  }, {
+  };
+  const auditLeaves = [
+    projection.modelPayload.entityLabel,
+    projection.modelPayload.predicate,
+    projection.modelPayload.instruction,
+    ...(projection.modelPayload.value === undefined ? [] : [projection.modelPayload.value]),
+    ...(projection.forbiddenClaims ?? []),
+    ...auditPayload.believedValues,
+  ];
+  const audit = auditModelVisibleLeavesV0(auditPayload, {
     targetAudience: audience,
     projectionPolicyHash: policy,
-    registeredDerivationIds: [...new Set([entry.metadata.derivationId, ...authority.safeHints.flatMap((hint) => [hint.modelText.derivationId, ...hint.forbiddenClaims.map((claim) => claim.derivationId)])])],
-    registeredSourceSpanIds: authority.sourceSpans.spans.map((span) => span.sourceSpanId),
+    registeredDerivationIds: [...new Set(auditLeaves.map((leaf) => leaf.derivationId))],
+    registeredSourceSpanIds: [...new Set(auditLeaves.flatMap((leaf) => leaf.sourceSpanIds))],
     machineOnlyPaths: {},
   });
   if (!audit.valid) fail("PROJECTION_PERIMETER_VIOLATION", audit.issues[0]?.message ?? "Projection audit failed");
-  return projection;
+  const disclosureObligation = revealRequested && fact !== undefined && reader !== undefined ? {
+    obligationId: `disclosure:${fact.factId}@${fact.editorialRevision}:${request.atStoryEventId}`,
+    atomRef: { kind: "FACT" as const, factId: fact.factId, revision: fact.editorialRevision },
+    factId: fact.factId,
+    atStoryEventId: request.atStoryEventId,
+    mode: "EXPLICIT" as const,
+    nextState: "EXPLICIT" as const,
+    baseReaderStateRevision: readerPinned!.readerStateRevision,
+    deltaSchemaId: entry.metadata.deltaSchemaId,
+    deltaSchemaVersion: 0 as const,
+  } : undefined;
+  return { projection, ...(disclosureObligation === undefined ? {} : { disclosureObligation }) };
+}
+
+function mergeKnowledgeScopes(
+  candidates: Array<{ provenanceIds: [string, ...string[]]; projection: AgentConstraintProjection }>,
+): void {
+  const groups = new Map<string, typeof candidates>();
+  for (const candidate of candidates) {
+    const key = canonicalJsonStringify([candidate.projection.atomRef, candidate.projection.projectionAudience]);
+    const group = groups.get(key) ?? [];
+    group.push(candidate);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    const effectiveByBeat = new Map<string, string>();
+    const groupedScopes = new Map<string, AgentConstraintProjection["knowledgeByScope"][number]>();
+    for (const candidate of group) {
+      for (const scope of candidate.projection.knowledgeByScope) {
+        const stateSignature = canonicalInput({ state: scope.state, believedValue: scope.believedValue ?? null }, "knowledge state signature");
+        for (const beatId of scope.beatIds) {
+          const beatKey = canonicalJsonStringify([scope.focalizerId, beatId]);
+          const prior = effectiveByBeat.get(beatKey);
+          if (prior !== undefined && prior !== stateSignature) fail("AMBIGUOUS_KNOWLEDGE", "One focalizer/fact/beat has conflicting effective knowledge");
+          effectiveByBeat.set(beatKey, stateSignature);
+        }
+        const scopeKey = canonicalJsonStringify([scope.focalizerId, scope.atStoryEventId, stateSignature]);
+        const current = groupedScopes.get(scopeKey);
+        if (current === undefined) {
+          groupedScopes.set(scopeKey, { ...scope, beatIds: [...scope.beatIds] as [string, ...string[]] });
+        } else {
+          current.beatIds = [...new Set([...current.beatIds, ...scope.beatIds])].sort() as [string, ...string[]];
+        }
+      }
+    }
+    const merged = [...groupedScopes.entries()]
+      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      .map(([, scope]) => scope);
+    for (const candidate of group) candidate.projection.knowledgeByScope = JSON.parse(canonicalInput(merged, "merged knowledge scopes")) as AgentConstraintProjection["knowledgeByScope"];
+  }
 }
 
 function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, expectedAuthorityHashCandidate: unknown): SurfaceProjectionResultV0 {
   const requestSet = parseExact(requestCandidate, SurfaceProjectionRequestSetV0Schema, "surface projection request set");
   const authority = verifyAuthority(authorityCandidate, expectedAuthorityHashCandidate);
+  const authorityIndex = buildAuthorityIndex(authority);
   const sortedRequests = [...requestSet.requests]
     .sort((left, right) => Buffer.compare(Buffer.from(canonicalInput(left, "request")), Buffer.from(canonicalInput(right, "request"))));
   const requestSetHash = hashJson({ ...requestSet, requests: sortedRequests });
   if (requestSetHash !== authority.expectedRequestSetHash) fail("STALE_CONTEXT", "Surface projection request set is not pinned by the authority");
-  const candidates = sortedRequests
-    .map((request) => ({ provenanceIds: request.provenanceIds as [string, ...string[]], projection: buildProjection(request, authority) }));
+  const builds = sortedRequests.map((request) => ({ request, build: buildProjection(request, authority, authorityIndex) }));
+  const candidates = builds.map(({ request, build }) => ({ provenanceIds: request.provenanceIds as [string, ...string[]], projection: build.projection }));
+  mergeKnowledgeScopes(candidates);
   const aggregated = aggregateEffectiveProjectionsV0(candidates);
   if (!aggregated.valid) fail(aggregated.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", aggregated.issues[0]?.message ?? "Projection aggregation failed");
   const projections = aggregated.projections as EffectiveSurfaceProjectionV0[];
-  const outputHash = hashJson(projections);
+  const disclosureByFact = new Map<string, UnboundDisclosureObligationV0>();
+  for (const obligation of builds.flatMap(({ build }) => build.disclosureObligation === undefined ? [] : [build.disclosureObligation])) {
+    const key = `${obligation.factId}\u0000${obligation.atomRef.revision}`;
+    const prior = disclosureByFact.get(key);
+    if (prior !== undefined && !sameCanonical(prior, obligation)) fail("POLICY_CONFLICT", "Divergent REVEAL obligations target one fact revision");
+    disclosureByFact.set(key, obligation);
+  }
+  const disclosureObligations = [...disclosureByFact.values()].sort((left, right) =>
+    canonicalJsonStringify(left) < canonicalJsonStringify(right) ? -1 : canonicalJsonStringify(left) > canonicalJsonStringify(right) ? 1 : 0
+  );
+  const outputHash = hashJson({ projections, disclosureObligations });
   const receipt = {
     requestSetHash,
     authorityHash: hashJson(authority),
@@ -607,9 +798,11 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     knowledgeAuthorityHash: authority.expectedKnowledgeAuthorityHash,
     safeHintAuthorityHash: authority.expectedSafeHintAuthorityHash,
     ruleBindingAuthorityHash: authority.expectedRuleBindingAuthorityHash,
+    profileClosureAuthorityHash: authority.expectedProfileClosureAuthorityHash,
+    workUnits: authorityIndex.operations,
     outputHash,
   };
-  const payload = { projections, receipt };
+  const payload = { projections, disclosureObligations, receipt };
   return { resultHash: hashJson(payload), payload };
 }
 

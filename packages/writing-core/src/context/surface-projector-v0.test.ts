@@ -12,6 +12,7 @@ import { canonicalJsonStringify, sha256CanonicalJson } from "./canonical-json.js
 import {
   SurfaceProjectorV0Error,
   compareSurfacePredicateValuesV0,
+  canonicalizeSurfaceRuleOperandV0,
   surfaceProjectionRegistrySnapshotV0,
   surfaceProjectorV0,
   verifySurfaceProjectionResultV0,
@@ -76,7 +77,18 @@ type AuthorityOptions = {
   withHint?: boolean;
   omitDelta?: boolean;
   omitBindingSupport?: boolean;
+  earliestExplicitAt?: { kind: "EVENT"; eventId: string } | { kind: "CHAPTER"; chapterNumber: number };
+  partialProfileClosure?: boolean;
 };
+
+const PROFILE_COMPONENTS = {
+  MENTION: ["IDENTITY", "ALIASES"],
+  PARTICIPATE: ["IDENTITY", "CURRENT_STATE", "LOCATION", "POV_RELATION", "BEHAVIOR", "VOICE"],
+  OPERATE: ["PRECONDITIONS", "COST", "EFFECT", "DURATION", "EXCEPTIONS", "FAILURE", "CURRENT_AVAILABILITY"],
+  CONSTRAIN: ["CANON_RULE"],
+  FORESHADOW: ["APPROVED_HINTS", "FORBIDDEN_NAMES", "CERTAINTY"],
+  REVEAL: ["EXPLICIT_TRUTH", "DISCLOSURE_DELTA"],
+} as const;
 
 function projected(text: string, policy: Sha256, span = "span-hint"): ProjectedText<"PROSE_GENERATOR"> {
   return {
@@ -114,13 +126,14 @@ function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: 
     sourceSpanId: `span-label-${entityId}`,
   }));
   const hintFact = facts[0];
-  const safeHints = options.withHint && hintFact !== undefined ? [{
+  const safeHintPayload = options.withHint && hintFact !== undefined ? {
     hintId: "hint-1",
     factId: hintFact.factId,
     revision: hintFact.editorialRevision,
     modelText: projected("A shadow suggests a hidden constraint.", policyHash),
     forbiddenClaims: [projected("Do not name the hidden owner.", policyHash)],
-  }] : [];
+  } : undefined;
+  const safeHints = safeHintPayload === undefined ? [] : [{ revisionRef: revision("hint-1", asHash(safeHintPayload)), payload: safeHintPayload }];
   const spans = [...new Set([
     ...atoms.map((atom) => atom.sourceSpanId),
     ...labels.map((label) => label.sourceSpanId),
@@ -156,16 +169,20 @@ function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: 
   const authorAccess = { authorityRevision: revision("author-access"), grants };
   const disclosurePolicies = facts.map((item) => ({
     factId: item.factId,
+    ...(options.earliestExplicitAt === undefined ? {} : { earliestExplicitAt: options.earliestExplicitAt }),
     preRevealModes: options.withHint ? ["HINT" as const] : ["NONE" as const],
-    allowedHintRefs: safeHints.filter((hint) => hint.factId === item.factId).map((hint) => revision(hint.hintId, asHash(hint))),
+    allowedHintRefs: safeHints.filter((hint) => hint.payload.factId === item.factId).map((hint) => hint.revisionRef),
     forbiddenAliases: ["canonical secret alias"],
     authorityRevision: revision(`policy-${item.factId}`),
   }));
   const readerDisclosureStates = facts.map((item) => ({
-    manuscriptSnapshotRevision: revision("manuscript"),
-    factId: item.factId,
-    state: options.readerState ?? "EXPLICIT",
-    evidenceSpanRefs: [],
+    readerStateRevision: revision(`reader-state-${item.factId}`),
+    payload: {
+      manuscriptSnapshotRevision: revision("manuscript"),
+      factId: item.factId,
+      state: options.readerState ?? "EXPLICIT",
+      evidenceSpanRefs: [],
+    },
   }));
   const characterKnowledge = requests.flatMap((item) => {
     const atom = item.atom.atom;
@@ -190,6 +207,23 @@ function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: 
       eventOrderSnapshotRevision: eventOrder.revision,
       roleBindings: { [atom.expression.test.subject.roleId]: "entity-role-bound" },
       bindingSchemaVersion: "binding-v1",
+    }];
+  });
+  const closureKeys = new Set<string>();
+  const profileClosures = requests.flatMap((item) => {
+    const atom = item.atom.atom;
+    const atomRef = "factId" in atom
+      ? { kind: "FACT" as const, factId: atom.factId, revision: atom.editorialRevision }
+      : { kind: "RULE" as const, ruleId: atom.ruleId, revision: atom.editorialRevision };
+    const key = JSON.stringify([atomRef, item.profile]);
+    if (closureKeys.has(key)) return [];
+    closureKeys.add(key);
+    const components = PROFILE_COMPONENTS[item.profile];
+    return [{
+      atomRef,
+      profile: item.profile,
+      closureVersion: "profile-closure-v0" as const,
+      coveredComponents: options.partialProfileClosure ? components.slice(0, 1) : [...components],
     }];
   });
   return {
@@ -221,6 +255,8 @@ function authorityFor(requests: readonly SurfaceProjectionRequestV0[], options: 
     expectedSafeHintAuthorityHash: asHash(safeHints),
     ruleBindings,
     expectedRuleBindingAuthorityHash: asHash(ruleBindings),
+    profileClosures,
+    expectedProfileClosureAuthorityHash: asHash(profileClosures),
   };
 }
 
@@ -244,13 +280,18 @@ describe("surfaceProjectorV0", () => {
     const first = surfaceProjectionRegistrySnapshotV0();
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
+    expect(first.registryHash).toBe("sha256:ce97531fbc63995f69c525ccc94633e6c40970a5ff37afcc1911fe7cfccc74d9");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
+    expect(first.entries.every((entry) => entry.supportedProfiles.length === 0)).toBe(true);
+    expect(first.entries.every((entry) => [entry.parserVersion, entry.rendererVersion, entry.forbiddenVersion, entry.comparatorVersion, entry.matcherVersion].every((value) => value.endsWith(".v0")))).toBe(true);
     expect(compareSurfacePredicateValuesV0("m1.scalar.number", 0, 2, 2)).toBe(0);
     expect(compareSurfacePredicateValuesV0("m1.scalar.number", 0, 10, 2)).toBe(1);
     expect(compareSurfacePredicateValuesV0("m1.duration", 0, { amount: 60, unit: "MINUTE" }, { amount: 1, unit: "HOUR" })).not.toBe(0);
+    expect(canonicalizeSurfaceRuleOperandV0("m1.enum.status", 0, "IN", ["UNKNOWN", "ACTIVE"])).toEqual(["ACTIVE", "UNKNOWN"]);
     expect(() => compareSurfacePredicateValuesV0("m1.ability-limit", 0, { abilityId: "x", kind: "COOLDOWN", amount: 1 }, { abilityId: "x", kind: "PROHIBITED" })).toThrow();
+    expect(() => compareSurfacePredicateValuesV0("m1.ownership", 0, { ownerEntityId: " owner " }, { ownerEntityId: "owner" })).toThrow();
     expect(Object.isFrozen(first.entries[0])).toBe(true);
   });
 
@@ -284,7 +325,7 @@ describe("surfaceProjectorV0", () => {
       ruleId: "rule-range",
       expression: { kind: "TEST", test: { subject: { kind: "ENTITY", entityId: "entity-rule" }, predicateSchemaId: "m1.duration", predicateSchemaVersion: 0, operator: "RANGE", expected: [{ amount: 1, unit: "HOUR" }, { amount: 2, unit: "HOUR" }] } },
     };
-    expect(run([request(rangeRule, "CONSTRAIN", "DURATION", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]).result.payload.projections[0]!.projection.modelPayload.value?.text).toBe("1 HOUR through 2 HOUR");
+    expectCode(() => run([request(rangeRule, "CONSTRAIN", "DURATION", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_PROJECTION");
     const crossUnitRange = clone(rangeRule);
     if (crossUnitRange.expression.kind === "TEST") crossUnitRange.expression.test.expected = [{ amount: 1, unit: "HOUR" }, { amount: 2, unit: "MINUTE" }];
     expectCode(() => run([request(crossUnitRange, "CONSTRAIN", "DURATION", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_CANON_CONSTRAINT");
@@ -293,7 +334,7 @@ describe("surfaceProjectorV0", () => {
       ruleId: "rule-in",
       expression: { kind: "TEST", test: { subject: { kind: "ENTITY", entityId: "entity-rule" }, predicateSchemaId: "m1.enum.status", predicateSchemaVersion: 0, operator: "IN", expected: ["ACTIVE", "UNKNOWN"] } },
     };
-    expect(run([request(inRule, "CONSTRAIN", "STATUS", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]).result.payload.projections[0]!.projection.modelPayload.value?.text).toBe("ACTIVE, UNKNOWN");
+    expectCode(() => run([request(inRule, "CONSTRAIN", "STATUS", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_PROJECTION");
     const duplicateIn = clone(inRule);
     if (duplicateIn.expression.kind === "TEST") duplicateIn.expression.test.expected = ["ACTIVE", "ACTIVE"];
     expectCode(() => run([request(duplicateIn, "CONSTRAIN", "STATUS", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_CANON_CONSTRAINT");
@@ -301,7 +342,7 @@ describe("surfaceProjectorV0", () => {
     const roleRule: RuleAtom = {
       ...entityRule,
       ruleId: "rule-role",
-      expression: { kind: "TEST", test: { subject: { kind: "ROLE", roleId: "owner" }, predicateSchemaId: "m1.enum.status", predicateSchemaVersion: 0, operator: "EQ", expected: "ACTIVE" } },
+      expression: { kind: "TEST", test: { subject: { kind: "ROLE", roleId: "owner" }, predicateSchemaId: "m1.enum.status", predicateSchemaVersion: 0, operator: "EXISTS" } },
     };
     const roleRequest = request(roleRule, "CONSTRAIN", "STATUS", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" });
     expect(run([roleRequest]).result.payload.projections).toHaveLength(1);
@@ -312,6 +353,12 @@ describe("surfaceProjectorV0", () => {
     expectCode(() => run([request(unsupported, "CONSTRAIN", "STATUS", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_CANON_CONSTRAINT");
     const composite: RuleAtom = { ...entityRule, ruleId: "rule-all", expression: { kind: "ALL", items: [entityRule.expression] } };
     expectCode(() => run([request(composite, "CONSTRAIN", "DURATION", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_CANON_CONSTRAINT");
+    const secretRule: RuleAtom = {
+      ...entityRule,
+      ruleId: "rule-secret-owner",
+      expression: { kind: "TEST", test: { subject: { kind: "ENTITY", entityId: "entity-rule" }, predicateSchemaId: "m1.ownership", predicateSchemaVersion: 0, operator: "EQ", expected: { ownerEntityId: "owner-secret" } } },
+    };
+    expectCode(() => run([request(secretRule, "CONSTRAIN", "OWNERSHIP", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" })]), "UNSUPPORTED_PROJECTION");
   });
 
   it("keeps author access, disclosure, POV knowledge, and usage policy independent", () => {
@@ -319,9 +366,10 @@ describe("surfaceProjectorV0", () => {
     const item = request(atom, "PARTICIPATE", "STATUS", { focalizerId: "character-1" });
     expect(run([item], { knowledgeState: "KNOWS" }).result.payload.projections).toHaveLength(1);
     expectCode(() => run([item], { readLevel: "NONE", knowledgeState: "KNOWS" }), "UNSUPPORTED_PROJECTION");
-    const operationalItem = request(atom, "CONSTRAIN", "STATUS", { focalizerId: "character-1", usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" });
+    const operationalItem = request(atom, "CONSTRAIN", "STATUS", { focalizerId: "character-1", usage: "MUST_CONSTRAIN", surface: "EXPLICIT_ALLOWED" });
     const operational = run([operationalItem], { readLevel: "OPERATIONAL", knowledgeState: "KNOWS" }).result.payload.projections[0]!.projection;
     expect(operational.writerView).toBe("OPERATIONAL_ONLY");
+    expect(operational.surface).toBe("EXPLICIT_ALLOWED");
     expect(JSON.stringify(operational)).not.toContain("ACTIVE");
     const missingKnowledge = authorityFor([item]);
     missingKnowledge.characterKnowledge = [];
@@ -343,6 +391,16 @@ describe("surfaceProjectorV0", () => {
     if ("factId" in invented.atom.atom) invented.atom.atom.value = "INACTIVE";
     invented.atom.atomHash = asHash(invented.atom.atom);
     expectCode(() => surfaceProjectorV0({ schemaVersion: "surface-projector-v0", requests: [invented] }, pinned, pinnedRoot), "STALE_CONTEXT");
+    const driftedRegistry = clone(pinned);
+    driftedRegistry.registry.entries[0]!.parserVersion = "parser.m1.scalar.number.v1";
+    const driftedRegistryPayload = {
+      registryVersion: driftedRegistry.registry.registryVersion,
+      entries: driftedRegistry.registry.entries,
+      validationCoverage: driftedRegistry.registry.validationCoverage,
+    };
+    driftedRegistry.registry.registryHash = asHash(driftedRegistryPayload);
+    driftedRegistry.expectedRegistryHash = driftedRegistry.registry.registryHash;
+    expectCode(() => invoke([item], driftedRegistry), "STALE_CONTEXT");
   });
 
   it("allows future facts only through an approved hint or opaque constraint", () => {
@@ -351,11 +409,19 @@ describe("surfaceProjectorV0", () => {
     const hinted = run([hintRequest], { readerState: "UNREVEALED", withHint: true }).result.payload.projections[0]!.projection;
     expect(hinted.surfaceEvidence.kind).toBe("APPROVED_HINT");
     expect(JSON.stringify(hinted)).not.toContain("Secret Culprit");
+    expect(JSON.stringify(hinted)).not.toContain("Label entity-future");
     expectCode(() => run([hintRequest], { readerState: "UNREVEALED" }), "UNSUPPORTED_PROJECTION");
     const opaqueRequest = request(atom, "CONSTRAIN", "OWNERSHIP", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" });
     const opaque = run([opaqueRequest], { readerState: "UNREVEALED" }).result.payload.projections[0]!.projection;
     expect(opaque.writerView).toBe("OPAQUE_CONSTRAINT");
     expect(JSON.stringify(opaque)).not.toContain("Secret Culprit");
+    expect(JSON.stringify(opaque)).not.toContain("Label entity-future");
+    expect(JSON.stringify(opaque)).not.toContain("canonical secret alias");
+
+    const staleHintAuthority = authorityFor([hintRequest], { readerState: "UNREVEALED", withHint: true });
+    staleHintAuthority.safeHints[0]!.revisionRef = { ...staleHintAuthority.safeHints[0]!.revisionRef, revision: "r2" };
+    staleHintAuthority.expectedSafeHintAuthorityHash = asHash(staleHintAuthority.safeHints);
+    expectCode(() => invoke([hintRequest], staleHintAuthority), "UNSUPPORTED_PROJECTION");
   });
 
   it("projects BELIEVES_FALSE only as the pinned belief and never canonical truth", () => {
@@ -374,6 +440,47 @@ describe("surfaceProjectorV0", () => {
     expectCode(() => run([outside]), "UNSUPPORTED_CANON_CONSTRAINT");
     const reveal = request(atom, "REVEAL", "STATUS");
     expectCode(() => invoke([reveal], authorityFor([reveal], { omitDelta: true })), "UNSUPPORTED_CANON_CONSTRAINT");
+    const revealed = run([reveal], { readerState: "UNREVEALED", earliestExplicitAt: { kind: "EVENT", eventId: "event-1" } });
+    expect(revealed.result.payload.disclosureObligations).toEqual([expect.objectContaining({ factId: "temporal", mode: "EXPLICIT", nextState: "EXPLICIT" })]);
+    const tamperedObligation = clone(revealed.result);
+    tamperedObligation.payload.disclosureObligations[0]!.atStoryEventId = "event-2";
+    expectCode(() => verifySurfaceProjectionResultV0(tamperedObligation, revealed.requestSet, revealed.authority, revealed.authorityHash), "CONTEXT_HASH_MISMATCH");
+    expectCode(() => run([reveal], { readerState: "UNREVEALED", earliestExplicitAt: { kind: "EVENT", eventId: "event-2" } }), "DISCLOSURE_CONFLICT");
+    const chapterReveal = request(atom, "REVEAL", "STATUS", { chapterNumber: 3 });
+    expect(run([chapterReveal], { readerState: "UNREVEALED", earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 3 } }).result.payload.disclosureObligations).toHaveLength(1);
+    expectCode(() => run([reveal], { readerState: "UNREVEALED", earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 3 } }), "DISCLOSURE_CONFLICT");
+  });
+
+  it("requires full externally pinned profile closure and unions compatible beat scopes", () => {
+    const atom = fact("scopes", "m1.enum.status", "ACTIVE");
+    const beatOne = request(atom, "PARTICIPATE", "STATUS", { requestId: "scope-1", beatId: "beat-1", focalizerId: "character-1" });
+    const beatTwo = request(atom, "PARTICIPATE", "STATUS", { requestId: "scope-2", beatId: "beat-2", focalizerId: "character-1" });
+    expectCode(() => invoke([beatOne], authorityFor([beatOne], { knowledgeState: "KNOWS", partialProfileClosure: true })), "UNSUPPORTED_CANON_CONSTRAINT");
+    const missingClosure = authorityFor([beatOne], { knowledgeState: "KNOWS" });
+    missingClosure.profileClosures = [];
+    missingClosure.expectedProfileClosureAuthorityHash = asHash([]);
+    expectCode(() => invoke([beatOne], missingClosure), "UNSUPPORTED_CANON_CONSTRAINT");
+    const separateAuthority = authorityFor([beatOne, beatTwo], { knowledgeState: "KNOWS" });
+    const separateMerged = invoke([beatOne, beatTwo], separateAuthority);
+    expect(separateMerged.payload.projections).toHaveLength(1);
+    expect(separateMerged.payload.projections[0]!.projection.knowledgeByScope[0]!.beatIds).toEqual(["beat-1", "beat-2"]);
+
+    const authority = authorityFor([beatOne, beatTwo], { knowledgeState: "KNOWS" });
+    authority.characterKnowledge = [{
+      focalizerId: "character-1",
+      factId: atom.factId,
+      beatIds: ["beat-1", "beat-2"],
+      state: "KNOWS",
+      authorityRevision: revision("knowledge-scopes"),
+    }];
+    authority.expectedKnowledgeAuthorityHash = asHash(authority.characterKnowledge);
+    const merged = invoke([beatOne, beatTwo], authority);
+    expect(merged.payload.projections[0]!.projection.knowledgeByScope[0]!.beatIds).toEqual(["beat-1", "beat-2"]);
+
+    const ambiguous = clone(authority);
+    ambiguous.characterKnowledge.push({ ...ambiguous.characterKnowledge[0]!, beatIds: ["beat-1"], state: "UNKNOWN" });
+    ambiguous.expectedKnowledgeAuthorityHash = asHash(ambiguous.characterKnowledge);
+    expectCode(() => invoke([beatOne, beatTwo], ambiguous), "AMBIGUOUS_KNOWLEDGE");
   });
 
   it("aggregates identical projections deterministically and verifies every receipt hash", () => {
@@ -389,6 +496,12 @@ describe("surfaceProjectorV0", () => {
     const tampered = clone(first.result);
     tampered.payload.projections[0]!.projection.modelPayload.instruction.text = "raw future secret";
     expectCode(() => verifySurfaceProjectionResultV0(tampered, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
+    const closureReceiptTamper = clone(first.result);
+    closureReceiptTamper.payload.receipt.profileClosureAuthorityHash = asHash("wrong closure");
+    expectCode(() => verifySurfaceProjectionResultV0(closureReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
+    const workReceiptTamper = clone(first.result);
+    workReceiptTamper.payload.receipt.workUnits += 1;
+    expectCode(() => verifySurfaceProjectionResultV0(workReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
   });
 
   it("fails closed on unknown prose leaves, accessors, cycles, and aggregate work overflow", () => {
@@ -410,5 +523,15 @@ describe("surfaceProjectorV0", () => {
     cyclic.self = cyclic;
     expectCode(() => surfaceProjectorV0(cyclic, boundAuthority, asHash(boundAuthority)), "CONTEXT_WORK_LIMIT");
     expectCode(() => surfaceProjectorV0({ schemaVersion: "surface-projector-v0", requests: Array.from({ length: 10_001 }, () => item) }, boundAuthority, asHash(boundAuthority)), "CONTEXT_WORK_LIMIT");
+  });
+
+  it("indexes large request and authority sets once instead of multiplying scans", () => {
+    const requests = Array.from({ length: 300 }, (_unused, index) =>
+      request(fact(`indexed-${index}`, "m1.enum.status", "ACTIVE"), "CONSTRAIN", "STATUS", {
+        usage: "MUST_CONSTRAIN",
+        surface: "FORBIDDEN",
+      })
+    );
+    expect(run(requests).result.payload.projections).toHaveLength(300);
   });
 });

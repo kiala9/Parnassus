@@ -7,7 +7,6 @@ import {
   CodexUseProfileSchema,
   DisclosurePolicyV0Schema,
   FactAtomSchema,
-  ReaderDisclosureStateV0Schema,
   RuleAtomSchema,
   RuleEvaluationBindingSchema,
   SurfacePolicySchema,
@@ -20,6 +19,7 @@ import {
 } from "./milestone1-projection-perimeter.js";
 import {
   EventOrderAuthorityV0Schema,
+  PinnedReaderDisclosureStateV0Schema,
   ValidationSupportRegistryEnvelopeV0Schema,
 } from "./milestone1-validation.js";
 import { RevisionRefSchema, Sha256Schema } from "./writer-context-contract.js";
@@ -88,13 +88,35 @@ export const PredicateSemanticRoleV0Schema = z.enum([
 ]);
 export type PredicateSemanticRoleV0 = z.infer<typeof PredicateSemanticRoleV0Schema>;
 
+export const ProfileClosureComponentV0Schema = z.enum([
+  "IDENTITY", "ALIASES", "CURRENT_STATE", "LOCATION", "POV_RELATION", "BEHAVIOR", "VOICE",
+  "PRECONDITIONS", "COST", "EFFECT", "DURATION", "EXCEPTIONS", "FAILURE", "CURRENT_AVAILABILITY",
+  "CANON_RULE", "APPROVED_HINTS", "FORBIDDEN_NAMES", "CERTAINTY", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA",
+]);
+export type ProfileClosureComponentV0 = z.infer<typeof ProfileClosureComponentV0Schema>;
+
+export const ProfileClosureProofV0Schema = z.object({
+  atomRef: z.union([
+    z.object({ kind: z.literal("FACT"), factId: NonBlankStringSchema, revision: z.number().int().nonnegative() }).strict(),
+    z.object({ kind: z.literal("RULE"), ruleId: NonBlankStringSchema, revision: z.number().int().nonnegative() }).strict(),
+  ]),
+  profile: CodexUseProfileSchema,
+  closureVersion: z.literal("profile-closure-v0"),
+  coveredComponents: BoundedArray(ProfileClosureComponentV0Schema),
+}).strict().superRefine((proof, ctx) => uniqueBy(proof.coveredComponents, (value) => value, ctx, "coveredComponents"));
+export type ProfileClosureProofV0 = z.infer<typeof ProfileClosureProofV0Schema>;
+
 export const PredicateRegistryEntryMetadataV0Schema = z.object({
   predicateSchemaId: SurfacePredicateSchemaIdV0Schema,
   predicateSchemaVersion: z.literal(0),
   semanticRole: PredicateSemanticRoleV0Schema,
-  supportedProfiles: BoundedArray(CodexUseProfileSchema).min(1),
+  supportedProfiles: BoundedArray(CodexUseProfileSchema),
   supportedOperators: BoundedArray(z.enum(["EQ", "NE", "IN", "RANGE", "EXISTS"])).min(1),
   rendererId: NonBlankStringSchema,
+  parserVersion: NonBlankStringSchema,
+  rendererVersion: NonBlankStringSchema,
+  forbiddenVersion: NonBlankStringSchema,
+  comparatorVersion: NonBlankStringSchema,
   derivationId: NonBlankStringSchema,
   claimSchemaId: NonBlankStringSchema,
   claimSchemaVersion: z.literal(0),
@@ -142,6 +164,7 @@ export const SurfaceProjectionRequestV0Schema = z.object({
   surface: SurfacePolicySchema,
   beatId: NonBlankStringSchema,
   atStoryEventId: NonBlankStringSchema,
+  chapterNumber: z.number().int().positive().optional(),
   focalizerId: NonBlankStringSchema.optional(),
   provenanceIds: BoundedArray(NonBlankStringSchema).min(1),
 }).strict().superRefine((request, ctx) => uniqueBy(request.provenanceIds, (value) => value, ctx, "provenanceIds"));
@@ -181,6 +204,16 @@ export const EntityLabelAuthorityV0Schema = z.object({
 }).strict().superRefine((value, ctx) => uniqueBy(value.labels, (label) => label.entityId, ctx, "entityId"));
 export type EntityLabelAuthorityV0 = z.infer<typeof EntityLabelAuthorityV0Schema>;
 
+export const PinnedSafeHintV0Schema = z.object({
+  revisionRef: RevisionRefSchema,
+  payload: SafeHintV0Schema,
+}).strict().superRefine((hint, ctx) => {
+  if (hint.revisionRef.artifactId !== hint.payload.hintId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "SafeHint artifactId must match hintId", path: ["revisionRef", "artifactId"] });
+  }
+});
+export type PinnedSafeHintV0 = z.infer<typeof PinnedSafeHintV0Schema>;
+
 export const SurfaceProjectionAuthorityV0Schema = z.object({
   expectedRequestSetHash: Sha256Schema,
   registry: SurfaceProjectionRegistrySnapshotV0Schema,
@@ -199,20 +232,22 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
   expectedAuthorAccessHash: Sha256Schema,
   disclosurePolicies: BoundedArray(DisclosurePolicyV0Schema),
   expectedDisclosureAuthorityHash: Sha256Schema,
-  readerDisclosureStates: BoundedArray(ReaderDisclosureStateV0Schema),
+  readerDisclosureStates: BoundedArray(PinnedReaderDisclosureStateV0Schema),
   expectedReaderStateAuthorityHash: Sha256Schema,
   characterKnowledge: BoundedArray(CharacterKnowledgeV0Schema),
   expectedKnowledgeAuthorityHash: Sha256Schema,
-  safeHints: BoundedArray(SafeHintV0Schema),
+  safeHints: BoundedArray(PinnedSafeHintV0Schema),
   expectedSafeHintAuthorityHash: Sha256Schema,
   ruleBindings: BoundedArray(RuleEvaluationBindingSchema),
   expectedRuleBindingAuthorityHash: Sha256Schema,
+  profileClosures: BoundedArray(ProfileClosureProofV0Schema),
+  expectedProfileClosureAuthorityHash: Sha256Schema,
 }).strict().superRefine((authority, ctx) => {
   uniqueBy(authority.disclosurePolicies, (item) => item.factId, ctx, "disclosurePolicies.factId");
-  uniqueBy(authority.readerDisclosureStates, (item) => item.factId, ctx, "readerDisclosureStates.factId");
-  uniqueBy(authority.characterKnowledge, (item) => `${item.focalizerId}\u0000${item.factId}\u0000${item.beatIds.join("\u0000")}`, ctx, "characterKnowledge scope");
-  uniqueBy(authority.safeHints, (item) => item.hintId, ctx, "safeHints.hintId");
+  uniqueBy(authority.readerDisclosureStates, (item) => item.payload.factId, ctx, "readerDisclosureStates.factId");
+  uniqueBy(authority.safeHints, (item) => item.payload.hintId, ctx, "safeHints.hintId");
   uniqueBy(authority.ruleBindings, (item) => `${item.ruleRef.ruleId}\u0000${item.ruleRef.revision}\u0000${item.beatId}\u0000${item.atStoryEventId}`, ctx, "ruleBindings scope");
+  uniqueBy(authority.profileClosures, (item) => `${JSON.stringify(item.atomRef)}\u0000${item.profile}`, ctx, "profileClosures atom/profile");
 });
 export type SurfaceProjectionAuthorityV0 = z.infer<typeof SurfaceProjectionAuthorityV0Schema>;
 
@@ -231,9 +266,32 @@ export const SurfaceProjectionReceiptV0Schema = z.object({
   knowledgeAuthorityHash: Sha256Schema,
   safeHintAuthorityHash: Sha256Schema,
   ruleBindingAuthorityHash: Sha256Schema,
+  profileClosureAuthorityHash: Sha256Schema,
+  workUnits: z.number().int().nonnegative(),
   outputHash: Sha256Schema,
 }).strict();
 export type SurfaceProjectionReceiptV0 = z.infer<typeof SurfaceProjectionReceiptV0Schema>;
+
+export const UnboundDisclosureObligationV0Schema = z.object({
+  obligationId: NonBlankStringSchema,
+  atomRef: z.object({
+    kind: z.literal("FACT"),
+    factId: NonBlankStringSchema,
+    revision: z.number().int().nonnegative(),
+  }).strict(),
+  factId: NonBlankStringSchema,
+  atStoryEventId: NonBlankStringSchema,
+  mode: z.literal("EXPLICIT"),
+  nextState: z.literal("EXPLICIT"),
+  baseReaderStateRevision: RevisionRefSchema,
+  deltaSchemaId: NonBlankStringSchema,
+  deltaSchemaVersion: z.literal(0),
+}).strict().superRefine((obligation, ctx) => {
+  if (obligation.atomRef.factId !== obligation.factId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "atomRef factId must match obligation factId", path: ["atomRef", "factId"] });
+  }
+});
+export type UnboundDisclosureObligationV0 = z.infer<typeof UnboundDisclosureObligationV0Schema>;
 
 export const EffectiveSurfaceProjectionV0Schema = z.object({
   projectionKey: NonBlankStringSchema,
@@ -246,7 +304,12 @@ export const SurfaceProjectionResultV0Schema = z.object({
   resultHash: Sha256Schema,
   payload: z.object({
     projections: BoundedArray(EffectiveSurfaceProjectionV0Schema).min(1),
+    disclosureObligations: BoundedArray(UnboundDisclosureObligationV0Schema),
     receipt: SurfaceProjectionReceiptV0Schema,
   }).strict(),
-}).strict().superRefine((result, ctx) => uniqueBy(result.payload.projections, (item) => item.projectionKey, ctx, "projectionKey"));
+}).strict().superRefine((result, ctx) => {
+  uniqueBy(result.payload.projections, (item) => item.projectionKey, ctx, "projectionKey");
+  uniqueBy(result.payload.disclosureObligations, (item) => item.obligationId, ctx, "obligationId");
+  uniqueBy(result.payload.disclosureObligations, (item) => `${item.factId}\u0000${item.atomRef.revision}`, ctx, "disclosure obligation fact revision");
+});
 export type SurfaceProjectionResultV0 = z.infer<typeof SurfaceProjectionResultV0Schema>;

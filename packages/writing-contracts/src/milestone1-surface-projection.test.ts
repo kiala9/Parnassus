@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   AbilityLimitValueV0Schema,
   DurationValueV0Schema,
+  OwnershipValueV0Schema,
   SurfaceProjectionAuthorityV0Schema,
   SurfaceProjectionRegistrySnapshotV0Schema,
   SurfaceProjectionRequestSetV0Schema,
+  UnboundDisclosureObligationV0Schema,
 } from "./milestone1-surface-projection.js";
 
 const HASH = `sha256:${"a".repeat(64)}`;
@@ -28,6 +30,8 @@ describe("Milestone 1 surface-projection contracts", () => {
       { abilityId: "blink", kind: "COST", amount: 2, unit: "MINUTE" },
       { abilityId: "blink", kind: "PROHIBITED", amount: 1 },
     ]) expect(AbilityLimitValueV0Schema.safeParse(value).success).toBe(false);
+    expect(OwnershipValueV0Schema.safeParse({ ownerEntityId: " owner " }).success).toBe(false);
+    expect(AbilityLimitValueV0Schema.safeParse({ abilityId: " blink ", kind: "PROHIBITED" }).success).toBe(false);
   });
 
   it("requires exact registry metadata and unique code-derived entries", () => {
@@ -38,6 +42,10 @@ describe("Milestone 1 surface-projection contracts", () => {
       supportedProfiles: ["OPERATE"],
       supportedOperators: ["EQ"],
       rendererId: "renderer.scalar.v0",
+      parserVersion: "parser.scalar.v0",
+      rendererVersion: "renderer.scalar.v0",
+      forbiddenVersion: "forbidden.scalar.v0",
+      comparatorVersion: "comparator.scalar.v0",
       derivationId: "derivation.scalar.v0",
       claimSchemaId: "claim.scalar",
       claimSchemaVersion: 0,
@@ -97,5 +105,27 @@ describe("Milestone 1 surface-projection contracts", () => {
     expect(SurfaceProjectionRequestSetV0Schema.safeParse({ ...request, requests: [{ ...request.requests[0], rawProse: "future secret" }] }).success).toBe(false);
     expect(SurfaceProjectionRequestSetV0Schema.safeParse({ ...request, requests: [{ ...request.requests[0], provenanceIds: ["source-1", "source-1"] }] }).success).toBe(false);
     expect(SurfaceProjectionAuthorityV0Schema.safeParse({ expectedRegistryHash: HASH }).success).toBe(false);
+    expect(UnboundDisclosureObligationV0Schema.safeParse({
+      obligationId: "disclosure-1",
+      atomRef: { kind: "FACT", factId: "fact-1", revision: 1 },
+      factId: "fact-1",
+      atStoryEventId: "event-1",
+      mode: "EXPLICIT",
+      nextState: "EXPLICIT",
+      baseReaderStateRevision: { authority: "test", artifactId: "reader", revision: "r1", contentHash: HASH },
+      deltaSchemaId: "delta.m1.enum.status",
+      deltaSchemaVersion: 0,
+    }).success).toBe(true);
+    expect(UnboundDisclosureObligationV0Schema.safeParse({
+      obligationId: "disclosure-1",
+      atomRef: { kind: "FACT", factId: "other", revision: 1 },
+      factId: "fact-1",
+      atStoryEventId: "event-1",
+      mode: "EXPLICIT",
+      nextState: "EXPLICIT",
+      baseReaderStateRevision: { authority: "test", artifactId: "reader", revision: "r1", contentHash: HASH },
+      deltaSchemaId: "delta.m1.enum.status",
+      deltaSchemaVersion: 0,
+    }).success).toBe(false);
   });
 });
