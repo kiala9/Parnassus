@@ -161,11 +161,15 @@ function validateInputPins(input: CompileContextInputV0): CompileFailure[] {
     planningInputSnapshot: input.chapterSpec.planningInputSnapshot,
     runtimeStampedAt: input.chapterSpec.runtimeStampedAt,
   };
-  if (
-    !sameCanonical(input.chapterSpec.revision, input.expectedChapterSpecRevision)
-    || input.chapterSpec.revision.contentHash !== sha256CanonicalJson(asJson(chapterBase))
-    || input.chapterSpec.artifactId !== input.chapterSpec.spec.chapterId
-  ) failures.push(failure("STALE_CONTEXT", "chapter-spec-revision"));
+  if (!sameCanonical(input.chapterSpec.revision, input.expectedChapterSpecRevision)) {
+    failures.push(failure("STALE_CONTEXT", "chapter-spec-revision"));
+  }
+  if (input.chapterSpec.revision.contentHash !== sha256CanonicalJson(asJson(chapterBase))) {
+    failures.push(failure("CONTEXT_HASH_MISMATCH", "chapter-spec-content-hash"));
+  }
+  if (input.chapterSpec.artifactId !== input.chapterSpec.spec.chapterId) {
+    failures.push(failure("CONTRACT_EDGE_MISMATCH", "chapter-spec-artifact-id"));
+  }
 
   const reportHash = sha256CanonicalJson(unboundReportPayload(input.unboundMentionReport));
   if (reportHash !== input.unboundMentionReport.resultHash || reportHash !== input.expectedUnboundMentionReportHash) {
@@ -193,11 +197,15 @@ function validateInputPins(input: CompileContextInputV0): CompileFailure[] {
     || validationHash !== input.expectedValidationSupportRegistryHash
     || !sameCanonical(input.validationSupportRegistry, input.proseProjectionAuthority.validationSupportRegistry)
   ) failures.push(failure("CONTEXT_HASH_MISMATCH", "validation-support-registry"));
-  if (
-    input.eventOrder.revision.contentHash !== sha256CanonicalJson(asJson(input.eventOrder.orderedEvents))
-    || !sameCanonical(input.eventOrder, input.proseProjectionAuthority.eventOrder)
-    || !sameCanonical(input.eventOrder.revision, input.proseProjectionAuthority.expectedEventOrderRevision)
-  ) failures.push(failure("STALE_CONTEXT", "event-order-authority"));
+  if (input.eventOrder.revision.contentHash !== sha256CanonicalJson(asJson(input.eventOrder.orderedEvents))) {
+    failures.push(failure("CONTEXT_HASH_MISMATCH", "event-order-content-hash"));
+  }
+  if (!sameCanonical(input.eventOrder, input.proseProjectionAuthority.eventOrder)) {
+    failures.push(failure("CONTEXT_HASH_MISMATCH", "event-order-authority-payload"));
+  }
+  if (!sameCanonical(input.eventOrder.revision, input.proseProjectionAuthority.expectedEventOrderRevision)) {
+    failures.push(failure("STALE_CONTEXT", "event-order-revision"));
+  }
   for (const [detailKey, actual, authorityValue, expectedHash] of [
     ["disclosure-authority", input.disclosurePolicies, input.proseProjectionAuthority.disclosurePolicies, input.proseProjectionAuthority.expectedDisclosureAuthorityHash],
     ["reader-state-authority", input.readerDisclosureStates, input.proseProjectionAuthority.readerDisclosureStates, input.proseProjectionAuthority.expectedReaderStateAuthorityHash],
@@ -220,6 +228,13 @@ function useSurface(intent: CompileContextInputV0["chapterSpec"]["spec"]["codexU
 function derivePlanFromParsed(input: CompileContextInputV0): { plan: RequiredPlanV0; failures: CompileFailure[] } {
   const failures = validateInputPins(input);
   const focalization = input.chapterSpec.spec.focalization;
+  const duplicateBeatIds = input.chapterSpec.spec.beats.filter((beat, index, all) => all.findIndex((item) => item.beatId === beat.beatId) !== index);
+  const duplicateDeltaIds = input.chapterSpec.spec.expectedStateDeltas.filter((delta, index, all) => all.findIndex((item) => item.deltaId === delta.deltaId) !== index);
+  if (duplicateBeatIds.length > 0) failures.push(failure("INCOMPLETE_CONTEXT_CONTRACT", "duplicate-beat-id"));
+  if (duplicateDeltaIds.length > 0) failures.push(failure("UNSUPPORTED_CANON_CONSTRAINT", "duplicate-delta-id"));
+  if (focalization.mode === "SINGLE" && focalization.scopeIds.length !== 1) {
+    failures.push(failure("POV_COVERAGE_UNAVAILABLE", "single-focalization-scope-count"));
+  }
   const deltaById = new Map(input.chapterSpec.spec.expectedStateDeltas.map((delta) => [delta.deltaId, delta]));
   const referencedDeltaIds = new Set<string>();
   const beatsById = new Map(input.chapterSpec.spec.beats.map((beat) => [beat.beatId, beat]));
@@ -321,20 +336,21 @@ function derivePlanFromParsed(input: CompileContextInputV0): { plan: RequiredPla
     }
     const refs = new Map<string, CanonicalAtomRef>();
     let closureUnavailable = binding.entityId !== use.entityId || binding.profile !== use.profile;
+    let closureHashMismatch = false;
     for (const target of binding.targetAtomRefs) {
       refs.set(refKey(target), target);
       const proof = input.proseProjectionAuthority.profileClosures.find((item) =>
         item.payload.profile === use.profile && refKey(item.payload.targetAtomRef) === refKey(target));
       const auditProof = input.auditorProjectionAuthority.profileClosures.find((item) =>
         item.payload.profile === use.profile && refKey(item.payload.targetAtomRef) === refKey(target));
-      if (
-        proof === undefined
-        || auditProof === undefined
-        || proof.closureHash !== sha256CanonicalJson(asJson(proof.payload))
-        || auditProof.closureHash !== sha256CanonicalJson(asJson(auditProof.payload))
-        || !sameCanonical(proof, auditProof)
-      ) {
+      if (proof === undefined || auditProof === undefined) {
         closureUnavailable = true;
+        continue;
+      }
+      if (proof.closureHash !== sha256CanonicalJson(asJson(proof.payload))
+          || auditProof.closureHash !== sha256CanonicalJson(asJson(auditProof.payload))
+          || !sameCanonical(proof, auditProof)) {
+        closureHashMismatch = true;
         continue;
       }
       for (const ref of proof?.payload.coverage.flatMap((coverage) => coverage.atomRefs) ?? []) refs.set(refKey(ref), ref);
@@ -344,7 +360,7 @@ function derivePlanFromParsed(input: CompileContextInputV0): { plan: RequiredPla
     const corruptSource = resolvedSources.find((source) => source !== undefined && (
       sha256CanonicalJson(asJson(selectPinnedCanonicalAtomHashPayloadV0(source))) !== source.atom.atomHash
       || source.atom.atomHash !== source.sourceHandle.contentHash));
-    const missing = closureUnavailable || resolvedSources.some((source) => source === undefined) || corruptSource !== undefined;
+    const missing = closureUnavailable || closureHashMismatch || resolvedSources.some((source) => source === undefined) || corruptSource !== undefined;
     requirements.push({
       requirementId, codexUseId: use.useId, entityId: use.entityId, profile: use.profile,
       effectiveRequired, usage: effectiveRequired ? PROFILE_USAGE[use.profile] : "MAY_ENRICH",
@@ -353,8 +369,8 @@ function derivePlanFromParsed(input: CompileContextInputV0): { plan: RequiredPla
       status: missing ? "MISSING" : "RESOLVED",
     });
     if (missing && effectiveRequired) failures.push(failure(
-      closureUnavailable ? "UNSUPPORTED_CANON_CONSTRAINT" : corruptSource === undefined ? "UNRESOLVED_REF" : "CONTEXT_HASH_MISMATCH",
-      closureUnavailable ? `missing-closure-${use.useId}` : corruptSource === undefined ? `missing-atom-${use.useId}` : `atom-hash-${corruptSource.sourceHandle.stableId}`,
+      closureHashMismatch ? "CONTEXT_HASH_MISMATCH" : closureUnavailable ? "UNSUPPORTED_CANON_CONSTRAINT" : corruptSource === undefined ? "UNRESOLVED_REF" : "CONTEXT_HASH_MISMATCH",
+      closureHashMismatch ? `closure-proof-hash-${use.useId}` : closureUnavailable ? `missing-closure-${use.useId}` : corruptSource === undefined ? `missing-atom-${use.useId}` : `atom-hash-${corruptSource.sourceHandle.stableId}`,
       { requirementId },
     ));
   }
@@ -454,152 +470,6 @@ function optionalMayMergeInto(candidate: FrozenCandidateV0, representative: Froz
 function tokenCount(value: unknown): number {
   const bytes = Buffer.byteLength(canonicalJsonStringify(asJson(value)), "utf8");
   return Math.max(1, Math.ceil(bytes / 4));
-}
-
-const REGISTERED_SHORT_STATUS_RENDERER_V0 = "registered-short-status-v0" as const;
-
-/** The only V0 short mode is registered for the executable status predicate. Chapter-field
- * and optional prose candidates are deliberately ineligible. */
-function registeredShortRenderingV0(candidate: FrozenCandidateV0): JsonValue | undefined {
-  if (candidate.kind !== "CANONICAL_ATOM" || candidate.profile !== "CONSTRAIN") return undefined;
-  const atom = candidate.atom.atom;
-  if (!("factId" in atom) || atom.predicateSchemaId !== "m1.enum.status" || atom.predicateSchemaVersion !== 0) return undefined;
-  return {
-    schemaVersion: REGISTERED_SHORT_STATUS_RENDERER_V0,
-    candidateId: candidate.candidateId,
-    codexUseId: candidate.codexUseId,
-    beatIds: candidate.beatIds,
-    profile: candidate.profile,
-    atom: candidate.atom,
-  } as JsonValue;
-}
-
-function buildPack(
-  candidates: FrozenCandidateSetV0,
-  optionalSourceConflicts: ReadonlySet<string> = new Set(),
-  optionalBudgetDrops: ReadonlySet<string> = new Set(),
-  registeredShortIds: ReadonlySet<string> = new Set(),
-) {
-  const candidateTokens = candidates.candidates.map((candidate) => {
-    const fullTokens = tokenCount(candidate);
-    const short = registeredShortRenderingV0(candidate);
-    const registeredShortTokens = short === undefined ? undefined : tokenCount(short);
-    return {
-      candidateId: candidate.candidateId,
-      fullTokens,
-      ...(registeredShortTokens !== undefined && registeredShortTokens < fullTokens ? { registeredShortTokens } : {}),
-    };
-  });
-  const entries: Array<{
-    sequence: number; candidateId: string; action: "ADMIT_REQUIRED" | "ADMIT_OPTIONAL" | "MERGE_OPTIONAL_PROVENANCE" | "DROP_OPTIONAL_CONFLICT" | "DROP_OPTIONAL_BUDGET" | "USE_REGISTERED_SHORT_RENDERING" | "DEDUPE";
-    beforeTokens: number; afterTokens: number; relatedCandidateId?: string; reasonCode?: "OPTIONAL_SOURCE_CONFLICT"; rendererId?: typeof REGISTERED_SHORT_STATUS_RENDERER_V0;
-  }> = [];
-  const representatives = new Map<string, FrozenCandidateV0>();
-  let total = 0;
-  let required = 0;
-  let optionalCandidates = 0;
-  let admittedOptional = 0;
-  let admittedOptionalCount = 0;
-  let droppedOptional = 0;
-  const admittedCandidateIds = new Set<string>();
-  const admittedRequired: FrozenCandidateV0[] = [];
-  const packOrder = [
-    ...candidates.candidates.filter((candidate) => candidate.provenance === "REQUIRED"),
-    ...candidates.candidates.filter((candidate) => candidate.provenance === "OPTIONAL"),
-  ];
-  for (const candidate of packOrder) {
-    const tokens = candidateTokens.find((item) => item.candidateId === candidate.candidateId)!.fullTokens;
-    const before = total;
-    const identity = sourceIdentity(candidate);
-    const representative = representatives.get(identity);
-    if (candidate.provenance === "OPTIONAL" && optionalSourceConflicts.has(candidate.candidateId)) {
-      optionalCandidates += tokens;
-      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_CONFLICT", beforeTokens: before, afterTokens: before, reasonCode: "OPTIONAL_SOURCE_CONFLICT" });
-      droppedOptional += 1;
-      continue;
-    }
-    if (candidate.provenance === "OPTIONAL" && optionalBudgetDrops.has(candidate.candidateId)) {
-      optionalCandidates += tokens;
-      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_BUDGET", beforeTokens: before, afterTokens: before });
-      droppedOptional += 1;
-      continue;
-    }
-    if (candidate.provenance === "REQUIRED") {
-      if (representative !== undefined && representative.provenance === "REQUIRED" && sameCanonical(semanticCandidate(candidate), semanticCandidate(representative))) {
-        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "ADMIT_REQUIRED", beforeTokens: total, afterTokens: total + tokens });
-        total += tokens;
-        required += tokens;
-        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, relatedCandidateId: representative.candidateId, action: "DEDUPE", beforeTokens: total, afterTokens: total - tokens });
-        total -= tokens;
-        required -= tokens;
-      } else {
-        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "ADMIT_REQUIRED", beforeTokens: before, afterTokens: before + tokens });
-        total += tokens;
-        required += tokens;
-        representatives.set(identity, candidate);
-        admittedCandidateIds.add(candidate.candidateId);
-        admittedRequired.push(candidate);
-      }
-      continue;
-    }
-    optionalCandidates += tokens;
-    if (representative !== undefined) {
-      if (optionalMayMergeInto(candidate, representative)) {
-        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, relatedCandidateId: representative.candidateId, action: "MERGE_OPTIONAL_PROVENANCE", beforeTokens: before, afterTokens: before });
-      } else {
-        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_CONFLICT", beforeTokens: before, afterTokens: before, reasonCode: "OPTIONAL_SOURCE_CONFLICT" });
-        droppedOptional += 1;
-      }
-      continue;
-    }
-    const shareOkay = (admittedOptional + tokens) * 10_000 <= (total + tokens) * CODE_OWNED_COMPILE_POLICY_V0.packer.optionalShareBasisPointsCap;
-    const budgetOkay = admittedOptional + tokens <= CODE_OWNED_COMPILE_POLICY_V0.packer.optionalTokenCap
-      && total + tokens <= CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap;
-    if (!shareOkay || !budgetOkay) {
-      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_BUDGET", beforeTokens: before, afterTokens: before });
-      droppedOptional += 1;
-    } else {
-      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "ADMIT_OPTIONAL", beforeTokens: before, afterTokens: before + tokens });
-      total += tokens;
-      admittedOptional += tokens;
-      admittedOptionalCount += 1;
-      representatives.set(identity, candidate);
-      admittedCandidateIds.add(candidate.candidateId);
-    }
-  }
-  let requiredShortRenderingCount = 0;
-  if (registeredShortIds.size > 0) {
-    for (const candidate of admittedRequired) {
-      if (!registeredShortIds.has(candidate.candidateId)) continue;
-      const accounting = candidateTokens.find((item) => item.candidateId === candidate.candidateId)!;
-      if (accounting.registeredShortTokens === undefined) continue;
-      const before = total;
-      const saving = accounting.fullTokens - accounting.registeredShortTokens;
-      entries.push({
-        sequence: entries.length,
-        candidateId: candidate.candidateId,
-        action: "USE_REGISTERED_SHORT_RENDERING",
-        rendererId: REGISTERED_SHORT_STATUS_RENDERER_V0,
-        beforeTokens: before,
-        afterTokens: before - saving,
-      });
-      total -= saving;
-      required -= saving;
-      requiredShortRenderingCount += 1;
-    }
-  }
-  return {
-    candidateTokens,
-    entries,
-    requiredCoreTokens: required,
-    optionalCandidateTokens: optionalCandidates,
-    admittedOptionalTokens: admittedOptional,
-    admittedOptionalCount,
-    totalPackedTokens: total,
-    droppedOptionalCount: droppedOptional,
-    requiredShortRenderingCount,
-    admittedCandidateIds,
-  };
 }
 
 function candidatePayload(candidates: FrozenCandidateSetV0): JsonValue {
@@ -760,36 +630,10 @@ function compileReady(
   const allowedToState = proseProjections.filter((item) => item.usage === "MUST_SURFACE" && item.surface === "EXPLICIT_ALLOWED");
   const hintOnly = proseProjections.filter((item) => item.surface === "HINT_ONLY");
   const forbiddenSurfaceClaims = proseProjections.flatMap((item) => item.forbiddenClaims ?? []);
-  const materialize = (pack: ReturnType<typeof buildPack>, shortIds: ReadonlySet<string>) => {
+  const materialize = (admittedCandidateIds: ReadonlySet<string>) => {
     const admittedProjected = candidates.candidates
       .filter((candidate): candidate is FrozenProjectedCandidateV0 =>
-        candidate.kind !== "CANONICAL_ATOM" && pack.admittedCandidateIds.has(candidate.candidateId))
-    const renderedCanonicalConstraints = canonicalConstraints.map((projection) => {
-      const candidate = candidates.candidates.find((item) => item.kind === "CANONICAL_ATOM"
-        && shortIds.has(item.candidateId)
-        && refKey(candidateAtomRef(item)!) === refKey(projection.atomRef));
-      if (candidate?.kind !== "CANONICAL_ATOM") return projection;
-      const atom = candidate.atom.atom;
-      if (!("factId" in atom)) return projection;
-      const projected = (text: string) => ({
-        text,
-        sourceSpanIds: [atom.sourceSpanId],
-        projectionPolicyHash: projection.modelPayload.instruction.projectionPolicyHash,
-        targetAudience: "PROSE_GENERATOR" as const,
-        derivationId: REGISTERED_SHORT_STATUS_RENDERER_V0,
-      });
-      const value = canonicalJsonStringify(asJson(atom.value));
-      return {
-        ...projection,
-        modelPayload: {
-          ...projection.modelPayload,
-          entityLabel: projected(atom.entityId),
-          predicate: projected(atom.predicateSchemaId),
-          value: projected(value),
-          instruction: projected(`Enforce ${atom.entityId} ${atom.predicateSchemaId}=${value}.`),
-        },
-      };
-    });
+        candidate.kind !== "CANONICAL_ATOM" && admittedCandidateIds.has(candidate.candidateId));
     const contexts = {
       proseContext: {
       schemaVersion: "prose-context-v0",
@@ -801,7 +645,7 @@ function compileReady(
         focalization: { ...input.chapterSpec.spec.focalization, instruction: focalization },
         length: input.chapterSpec.spec.length,
       },
-      canonicalConstraints: renderedCanonicalConstraints,
+      canonicalConstraints,
       allowedToState,
       hintOnly,
       forbiddenSurfaceClaims,
@@ -844,48 +688,121 @@ function compileReady(
       { target: "AUDITOR" as const, contentHash: sha256CanonicalJson(asJson(auditorTargetPayload)), tokens: tokenCount(auditorTargetPayload) },
       { target: "PROSE_SHARED" as const, contentHash: sha256CanonicalJson(asJson(proseTargetPayload)), tokens: tokenCount(proseTargetPayload) },
     ] as const;
-    return { contexts, modelVisibleTargets, maxTargetTokens: Math.max(...modelVisibleTargets.map((item) => item.tokens)) };
+    return {
+      contexts,
+      proseTargetPayload,
+      auditorTargetPayload,
+      modelVisibleTargets,
+      maxTargetTokens: Math.max(...modelVisibleTargets.map((item) => item.tokens)),
+    };
   };
-  const optionalBudgetDrops = new Set<string>();
-  const registeredShortIds = new Set<string>();
-  let pack = buildPack(candidates, optionalSourceConflicts, optionalBudgetDrops, registeredShortIds);
-  let materialized = materialize(pack, registeredShortIds);
-  const optionalDropOrder = [...candidates.candidates]
-    .filter((candidate) => candidate.provenance === "OPTIONAL" && pack.admittedCandidateIds.has(candidate.candidateId))
-    .reverse();
-  for (const candidate of optionalDropOrder) {
-    if (materialized.maxTargetTokens <= CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) break;
-    optionalBudgetDrops.add(candidate.candidateId);
-    pack = buildPack(candidates, optionalSourceConflicts, optionalBudgetDrops, registeredShortIds);
-    materialized = materialize(pack, registeredShortIds);
+  const representatives = new Map<string, FrozenCandidateV0>();
+  const requiredRepresentative = new Map<string, string>();
+  const admittedCandidateIds = new Set<string>();
+  for (const candidate of candidates.candidates.filter((item) => item.provenance === "REQUIRED")) {
+    const identity = sourceIdentity(candidate);
+    const representative = representatives.get(identity);
+    if (representative !== undefined && sameCanonical(semanticCandidate(candidate), semanticCandidate(representative))) {
+      requiredRepresentative.set(candidate.candidateId, representative.candidateId);
+    } else {
+      representatives.set(identity, candidate);
+      admittedCandidateIds.add(candidate.candidateId);
+    }
   }
-  const shortOrder = candidates.candidates.filter((candidate) =>
-    candidate.provenance === "REQUIRED"
-    && pack.admittedCandidateIds.has(candidate.candidateId)
-    && registeredShortRenderingV0(candidate) !== undefined);
-  for (const candidate of shortOrder) {
-    if (materialized.maxTargetTokens <= CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) break;
-    registeredShortIds.add(candidate.candidateId);
-    pack = buildPack(candidates, optionalSourceConflicts, optionalBudgetDrops, registeredShortIds);
-    materialized = materialize(pack, registeredShortIds);
-  }
-  const { contexts, modelVisibleTargets, maxTargetTokens } = materialized;
-  if (maxTargetTokens > CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) {
+  const requiredMaterialized = materialize(admittedCandidateIds);
+  const requiredModelVisibleTargets = requiredMaterialized.modelVisibleTargets;
+  const requiredCoreTokens = requiredMaterialized.maxTargetTokens;
+  if (requiredCoreTokens > CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap) {
     throw failure("CORE_OVER_BUDGET", "model-visible-target-over-budget", {
-      requiredCoreTokens: maxTargetTokens,
-      proseTargetTokens: modelVisibleTargets[1].tokens,
-      auditorTargetTokens: modelVisibleTargets[0].tokens,
+      requiredCoreTokens,
+      proseTargetTokens: requiredModelVisibleTargets[1].tokens,
+      auditorTargetTokens: requiredModelVisibleTargets[0].tokens,
     });
   }
+  const entries: Array<{
+    sequence: number; candidateId: string; action: "ADMIT_REQUIRED" | "ADMIT_OPTIONAL" | "MERGE_OPTIONAL_PROVENANCE" | "DROP_OPTIONAL_CONFLICT" | "DROP_OPTIONAL_BUDGET" | "DEDUPE";
+    beforeTokens: number; afterTokens: number; relatedCandidateId?: string; reasonCode?: "OPTIONAL_SOURCE_CONFLICT";
+  }> = [];
+  const candidateTokenById = new Map<string, { candidateId: string; fullTokens: number }>();
+  let runningTokens = requiredCoreTokens;
+  for (const candidate of candidates.candidates.filter((item) => item.provenance === "REQUIRED")) {
+    candidateTokenById.set(candidate.candidateId, { candidateId: candidate.candidateId, fullTokens: 0 });
+    entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "ADMIT_REQUIRED", beforeTokens: runningTokens, afterTokens: runningTokens });
+    const representativeId = requiredRepresentative.get(candidate.candidateId);
+    if (representativeId !== undefined) {
+      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, relatedCandidateId: representativeId, action: "DEDUPE", beforeTokens: runningTokens, afterTokens: runningTokens });
+    }
+  }
+  let materialized = requiredMaterialized;
+  let optionalCandidateTokens = 0;
+  let admittedOptionalTokens = 0;
+  let admittedOptionalCount = 0;
+  let droppedOptionalCount = 0;
+  for (const candidate of candidates.candidates.filter((item) => item.provenance === "OPTIONAL")) {
+    const before = runningTokens;
+    const identity = sourceIdentity(candidate);
+    const representative = representatives.get(identity);
+    const hypotheticalIds = new Set(admittedCandidateIds);
+    hypotheticalIds.add(candidate.candidateId);
+    const hypothetical = representative !== undefined || candidate.kind === "CANONICAL_ATOM"
+      ? materialized
+      : materialize(hypotheticalIds);
+    const marginalTokens = Math.max(0, hypothetical.maxTargetTokens - before);
+    candidateTokenById.set(candidate.candidateId, { candidateId: candidate.candidateId, fullTokens: marginalTokens });
+    optionalCandidateTokens += marginalTokens;
+    if (optionalSourceConflicts.has(candidate.candidateId) || (candidate.kind === "CANONICAL_ATOM" && representative === undefined)) {
+      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_CONFLICT", beforeTokens: before, afterTokens: before, reasonCode: "OPTIONAL_SOURCE_CONFLICT" });
+      droppedOptionalCount += 1;
+      continue;
+    }
+    if (representative !== undefined) {
+      if (optionalMayMergeInto(candidate, representative)) {
+        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, relatedCandidateId: representative.candidateId, action: "MERGE_OPTIONAL_PROVENANCE", beforeTokens: before, afterTokens: before });
+      } else {
+        entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_CONFLICT", beforeTokens: before, afterTokens: before, reasonCode: "OPTIONAL_SOURCE_CONFLICT" });
+        droppedOptionalCount += 1;
+      }
+      continue;
+    }
+    const nextOptional = admittedOptionalTokens + marginalTokens;
+    const shareOkay = nextOptional * 10_000 <= hypothetical.maxTargetTokens * CODE_OWNED_COMPILE_POLICY_V0.packer.optionalShareBasisPointsCap;
+    const budgetOkay = nextOptional <= CODE_OWNED_COMPILE_POLICY_V0.packer.optionalTokenCap
+      && hypothetical.maxTargetTokens <= CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap;
+    if (!shareOkay || !budgetOkay || marginalTokens <= 0) {
+      entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "DROP_OPTIONAL_BUDGET", beforeTokens: before, afterTokens: before });
+      droppedOptionalCount += 1;
+      continue;
+    }
+    entries.push({ sequence: entries.length, candidateId: candidate.candidateId, action: "ADMIT_OPTIONAL", beforeTokens: before, afterTokens: hypothetical.maxTargetTokens });
+    runningTokens = hypothetical.maxTargetTokens;
+    admittedOptionalTokens = nextOptional;
+    admittedOptionalCount += 1;
+    admittedCandidateIds.add(candidate.candidateId);
+    representatives.set(identity, candidate);
+    materialized = hypothetical;
+  }
+  const candidateTokens = candidates.candidates.map((candidate) => candidateTokenById.get(candidate.candidateId)!);
+  const { contexts, modelVisibleTargets, maxTargetTokens } = materialized;
   const registry = surfaceProjectionRegistrySnapshotV0();
   const sources = new Map(input.canonicalAtomSources.map((source) => [refKey(source.atomRef), source]));
   const claimMatchers = new Map<string, {
     claimSchemaId: string; claimSchemaVersion: number; matcherVersion: string; matcherKind: "TYPED_COMPARATOR"; matcherPayload: JsonValue;
   }>();
   const requiredPairs = plan.requirements.filter((item) => item.effectiveRequired && item.status === "RESOLVED")
-    .flatMap((requirement) => requirement.atomRefs.map((atomRef) => ({ requirement, atomRef })));
-  const claimValidationObligations = requiredPairs.map(({ requirement, atomRef }) => {
-    const projection = proseProjections.find((item) => refKey(item.atomRef) === refKey(atomRef))!;
+    .flatMap((requirement) => requirement.atomRefs.flatMap((atomRef) => requirement.beatIds.map((beatId) => ({ requirement, atomRef, beatId }))));
+  const exactProjection = (requirementId: string, atomRef: CanonicalAtomRef, beatId: string) => {
+    const matches = proseResult.payload.projections.filter((item) =>
+      refKey(item.projection.atomRef) === refKey(atomRef)
+      && item.projection.projectionAudience === "PROSE_GENERATOR"
+      && item.provenanceIds.includes(`requirement:${requirementId}`)
+      && item.provenanceIds.includes(`beat:${beatId}`));
+    if (matches.length !== 1) throw failure("UNVALIDATED_HARD_CLAIM", `projection-binding-${requirementId}-${beatId}`);
+    const projection = matches[0]!.projection;
+    if (projection.projectionAudience !== "PROSE_GENERATOR") throw failure("UNVALIDATED_HARD_CLAIM", `projection-audience-${requirementId}-${beatId}`);
+    return projection;
+  };
+  const claimValidationObligations = requiredPairs.map(({ requirement, atomRef, beatId }) => {
+    const projection = exactProjection(requirement.requirementId, atomRef, beatId);
     const source = sources.get(refKey(atomRef))!;
     const predicate = predicateForSource(source);
     const entry = registry.entries.find((item) => item.predicateSchemaId === predicate.id && item.predicateSchemaVersion === predicate.version)!;
@@ -903,7 +820,10 @@ function compileReady(
     };
     claimMatchers.set(JSON.stringify([matcher.claimSchemaId, matcher.claimSchemaVersion, matcher.matcherVersion]), matcher);
     return {
-      obligationId: `obligation:${requirement.requirementId}:${projection.atomRef.kind.toLowerCase()}:${projection.atomRef.kind === "FACT" ? projection.atomRef.factId : projection.atomRef.ruleId}`,
+      obligationId: `obligation:${requirement.requirementId}:${beatId}:${projection.atomRef.kind.toLowerCase()}:${projection.atomRef.kind === "FACT" ? projection.atomRef.factId : projection.atomRef.ruleId}`,
+      requirementId: requirement.requirementId,
+      beatId,
+      projectionRequestId: `request:prose_generator:${requirement.codexUseId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}:${beatId}`,
       atomRef: projection.atomRef,
       usage: projection.usage,
       surface: projection.surface,
@@ -912,13 +832,55 @@ function compileReady(
       claimMatcherRefs: [{ claimSchemaId: matcher.claimSchemaId, claimSchemaVersion: matcher.claimSchemaVersion, matcherVersion: matcher.matcherVersion }],
     };
   }).sort((left, right) => compareCanonicalUtf8V0(left.obligationId, right.obligationId));
-  const surfaceEvidence = requiredPairs.map(({ requirement, atomRef }) => {
-    const projection = proseProjections.find((item) => refKey(item.atomRef) === refKey(atomRef))!;
-    return { requirementId: requirement.requirementId, atomRef, requirement: projection.surfaceEvidence };
-  }).sort((left, right) => compareCanonicalUtf8V0(`${left.requirementId}:${refKey(left.atomRef)}`, `${right.requirementId}:${refKey(right.atomRef)}`));
+  const surfaceEvidence = requiredPairs.map(({ requirement, atomRef, beatId }) => {
+    const projection = exactProjection(requirement.requirementId, atomRef, beatId);
+    return {
+      requirementId: requirement.requirementId,
+      beatId,
+      projectionRequestId: `request:prose_generator:${requirement.codexUseId}:${atomRef.kind.toLowerCase()}:${atomRef.kind === "FACT" ? atomRef.factId : atomRef.ruleId}:${atomRef.revision}:${beatId}`,
+      atomRef,
+      requirement: projection.surfaceEvidence,
+    };
+  }).sort((left, right) => compareCanonicalUtf8V0(`${left.requirementId}:${left.beatId}:${refKey(left.atomRef)}`, `${right.requirementId}:${right.beatId}:${refKey(right.atomRef)}`));
+  const beatProofValidationObligations = input.chapterSpec.spec.beats.flatMap((beat) => beat.proofCriteria.map((criterion) => {
+    const support = input.validationSupportRegistry.payload.claimMatchers.find((item) =>
+      item.claimSchemaId === criterion.claimSchemaId
+      && item.claimSchemaVersion === criterion.claimSchemaVersion
+      && item.matcherKinds.includes("TYPED_COMPARATOR"));
+    if (support === undefined) throw failure("UNVALIDATED_HARD_CLAIM", `beat-proof-${beat.beatId}-${criterion.criterionId}`);
+    const registryEntry = registry.entries.find((item) =>
+      item.claimSchemaId === criterion.claimSchemaId
+      && item.claimSchemaVersion === criterion.claimSchemaVersion);
+    if (registryEntry === undefined) throw failure("UNVALIDATED_HARD_CLAIM", `beat-proof-registry-${beat.beatId}-${criterion.criterionId}`);
+    const matcher = {
+      claimSchemaId: criterion.claimSchemaId,
+      claimSchemaVersion: criterion.claimSchemaVersion,
+      matcherVersion: registryEntry.matcherVersion,
+      matcherKind: "TYPED_COMPARATOR" as const,
+      matcherPayload: {
+        predicateSchemaId: registryEntry.predicateSchemaId,
+        predicateSchemaVersion: registryEntry.predicateSchemaVersion,
+        comparatorVersion: registryEntry.comparatorVersion,
+        behaviorManifestHash: registryEntry.behaviorManifestHash,
+      },
+    };
+    claimMatchers.set(JSON.stringify([matcher.claimSchemaId, matcher.claimSchemaVersion, matcher.matcherVersion]), matcher);
+    return {
+      obligationId: `beat-proof:${beat.beatId}:${criterion.criterionId}`,
+      beatId: beat.beatId,
+      criterionId: criterion.criterionId,
+      expected: criterion.expected,
+      claimMatcherRef: {
+        claimSchemaId: matcher.claimSchemaId,
+        claimSchemaVersion: matcher.claimSchemaVersion,
+        matcherVersion: matcher.matcherVersion,
+      },
+    };
+  })).sort((left, right) => compareCanonicalUtf8V0(left.obligationId, right.obligationId));
   const validation = {
     beats: input.chapterSpec.spec.beats,
     claimValidationObligations,
+    beatProofValidationObligations,
     claimMatchers: [...claimMatchers.entries()].sort(([left], [right]) => compareCanonicalUtf8V0(left, right)).map(([, item]) => item),
     surfaceEvidence,
     expectedStateDeltas: input.chapterSpec.spec.expectedStateDeltas,
@@ -927,7 +889,7 @@ function compileReady(
     characterKnowledge: input.characterKnowledge,
     lengthContract: input.chapterSpec.spec.length,
   };
-  const evidence = buildEvidence(input, plan, candidates, pack.admittedCandidateIds);
+  const evidence = buildEvidence(input, plan, candidates, admittedCandidateIds);
   const routeSignals = {
     chapterId: input.chapterSpec.spec.chapterId,
     chapterNumber: input.chapterSpec.spec.chapterNumber,
@@ -954,18 +916,21 @@ function compileReady(
         hardTokenCap: CODE_OWNED_COMPILE_POLICY_V0.packer.hardTokenCap,
         proseTargetTokens: modelVisibleTargets[1].tokens,
         auditorTargetTokens: modelVisibleTargets[0].tokens,
-        requiredCoreTokens: maxTargetTokens,
-        optionalCandidateTokens: pack.optionalCandidateTokens,
-        admittedOptionalTokens: pack.admittedOptionalTokens,
-        admittedOptionalCount: pack.admittedOptionalCount,
+        requiredCoreTokens,
+        optionalCandidateTokens,
+        admittedOptionalTokens,
+        admittedOptionalCount,
         totalPackedTokens: maxTargetTokens,
-        droppedOptionalCount: pack.droppedOptionalCount,
-        requiredShortRenderingCount: pack.requiredShortRenderingCount,
+        droppedOptionalCount,
+        requiredShortRenderingCount: 0,
       },
       work,
     },
-    packTrace: { policy: CODE_OWNED_COMPILE_POLICY_V0, candidateSet: candidates, candidateTokens: pack.candidateTokens, entries: pack.entries, modelVisibleTargets },
-    requiredCoreHash: sha256CanonicalJson(asJson({ contexts, validation })),
+    packTrace: { policy: CODE_OWNED_COMPILE_POLICY_V0, candidateSet: candidates, candidateTokens, entries, requiredModelVisibleTargets, modelVisibleTargets },
+    requiredCoreHash: sha256CanonicalJson(asJson({
+      proseTargetPayload: requiredMaterialized.proseTargetPayload,
+      auditorTargetPayload: requiredMaterialized.auditorTargetPayload,
+    })),
     projectionReceipts: {
       proseSurface: [proseResult.payload.receipt],
       auditorSurface: [auditorResult.payload.receipt],
@@ -1024,20 +989,25 @@ function buildEvidence(
       contentHash: sha256CanonicalJson(asJson(authority)),
     });
   }
-  for (const policy of input.disclosurePolicies) if (usedFactIds.has(policy.factId)) {
+  const disclosurePolicies = [input.proseProjectionAuthority.disclosurePolicies, input.auditorProjectionAuthority.disclosurePolicies].flat();
+  const safeHints = [input.proseProjectionAuthority.safeHints, input.auditorProjectionAuthority.safeHints].flat();
+  const readerStates = [input.proseProjectionAuthority.readerDisclosureStates, input.auditorProjectionAuthority.readerDisclosureStates].flat();
+  const knowledgeStates = [input.proseProjectionAuthority.characterKnowledge, input.auditorProjectionAuthority.characterKnowledge].flat();
+  const ruleBindings = [input.proseProjectionAuthority.ruleBindings, input.auditorProjectionAuthority.ruleBindings].flat();
+  for (const policy of disclosurePolicies) if (usedFactIds.has(policy.factId)) {
     add("DISCLOSURE_POLICY", { ...revisionHandle(policy.authorityRevision), contentHash: sha256CanonicalJson(asJson(policy)) });
     for (const hintRef of policy.allowedHintRefs) {
-      const hint = input.proseProjectionAuthority.safeHints.find((item) => sameCanonical(item.revisionRef, hintRef));
+      const hint = safeHints.find((item) => sameCanonical(item.revisionRef, hintRef));
       if (hint !== undefined) add("SAFE_HINT", { ...revisionHandle(hint.revisionRef), contentHash: sha256CanonicalJson(asJson(hint)) });
     }
   }
-  for (const state of input.readerDisclosureStates) if (usedFactIds.has(state.payload.factId)) {
+  for (const state of readerStates) if (usedFactIds.has(state.payload.factId)) {
     add("READER_DISCLOSURE", { ...revisionHandle(state.readerStateRevision), contentHash: sha256CanonicalJson(asJson(state)) });
   }
-  for (const knowledge of input.characterKnowledge) if (usedFactIds.has(knowledge.factId)) {
+  for (const knowledge of knowledgeStates) if (usedFactIds.has(knowledge.factId)) {
     add("CHARACTER_KNOWLEDGE", { ...revisionHandle(knowledge.authorityRevision), contentHash: sha256CanonicalJson(asJson(knowledge)) });
   }
-  for (const binding of input.ruleBindings) if (usedRefs.has(refKey(binding.ruleRef))) {
+  for (const binding of ruleBindings) if (usedRefs.has(refKey(binding.ruleRef))) {
     add("RULE_STACK", {
       stableId: `${binding.ruleRef.ruleId}:${binding.beatId}`,
       authority: binding.eventOrderSnapshotRevision.authority,

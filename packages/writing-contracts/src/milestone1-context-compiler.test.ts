@@ -393,7 +393,17 @@ function ready() {
         expectedStateDeltaIds: [],
       }],
       claimValidationObligations: [],
-      claimMatchers: [],
+      beatProofValidationObligations: [{
+        obligationId: "beat-proof:beat-1:criterion-1",
+        beatId: "beat-1",
+        criterionId: "criterion-1",
+        expected: true,
+        claimMatcherRef: { claimSchemaId: "claim-1", claimSchemaVersion: 0, matcherVersion: "matcher-v1" },
+      }],
+      claimMatchers: [{
+        claimSchemaId: "claim-1", claimSchemaVersion: 0, matcherVersion: "matcher-v1",
+        matcherKind: "TYPED_COMPARATOR" as const, matcherPayload: { comparator: "boolean-equals" },
+      }],
       surfaceEvidence: [],
       expectedStateDeltas: [],
       disclosurePolicies: [],
@@ -436,10 +446,13 @@ function ready() {
       },
       candidateTokens: [{
         candidateId: "candidate-1",
-        fullTokens: 100,
-        registeredShortTokens: 80,
+        fullTokens: 0,
       }],
-      entries: [{ sequence: 0, candidateId: "candidate-1", action: "ADMIT_REQUIRED" as const, beforeTokens: 0, afterTokens: 100 }],
+      entries: [{ sequence: 0, candidateId: "candidate-1", action: "ADMIT_REQUIRED" as const, beforeTokens: 100, afterTokens: 100 }],
+      requiredModelVisibleTargets: [
+        { target: "AUDITOR" as const, contentHash: H2, tokens: 100 },
+        { target: "PROSE_SHARED" as const, contentHash: H, tokens: 100 },
+      ],
       modelVisibleTargets: [
         { target: "AUDITOR" as const, contentHash: H2, tokens: 100 },
         { target: "PROSE_SHARED" as const, contentHash: H, tokens: 100 },
@@ -630,7 +643,7 @@ describe("M1 compiler contracts", () => {
     admittedOptional.stats.token.admittedOptionalCount = 1;
     admittedOptional.stats.token.proseTargetTokens = 110;
     admittedOptional.stats.token.auditorTargetTokens = 110;
-    admittedOptional.stats.token.requiredCoreTokens = 110;
+    admittedOptional.stats.token.requiredCoreTokens = 100;
     admittedOptional.stats.token.totalPackedTokens = 110;
     admittedOptional.packTrace.modelVisibleTargets[0]!.tokens = 110;
     admittedOptional.packTrace.modelVisibleTargets[1]!.tokens = 110;
@@ -691,7 +704,7 @@ describe("M1 compiler contracts", () => {
     shortRequired.packTrace.modelVisibleTargets[0]!.tokens = 80;
     shortRequired.packTrace.modelVisibleTargets[1]!.tokens = 80;
     shortRequired.stats.token.requiredShortRenderingCount = 1;
-    expect(ReadyUnboundCompileResultV0Schema.safeParse(shortRequired).success).toBe(true);
+    expect(ReadyUnboundCompileResultV0Schema.safeParse(shortRequired).success).toBe(false);
     const wrongShortCount = structuredClone(shortRequired);
     wrongShortCount.stats.token.requiredShortRenderingCount = 0;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(wrongShortCount).success).toBe(false);
@@ -719,7 +732,7 @@ describe("M1 compiler contracts", () => {
     ];
     mergedDuplicate.packTrace.candidateTokens = [
       ...mergedDuplicate.packTrace.candidateTokens,
-      { candidateId: "candidate-2", fullTokens: 25 },
+      { candidateId: "candidate-2", fullTokens: 0 },
     ];
     mergedDuplicate.packTrace.entries = [
       mergedDuplicate.packTrace.entries[0]!,
@@ -732,7 +745,7 @@ describe("M1 compiler contracts", () => {
         afterTokens: 100,
       },
     ];
-    mergedDuplicate.stats.token.optionalCandidateTokens = 25;
+    mergedDuplicate.stats.token.optionalCandidateTokens = 0;
     expect(ReadyUnboundCompileResultV0Schema.safeParse(mergedDuplicate).success).toBe(true);
     const mergeUnknownTarget = structuredClone(mergedDuplicate);
     mergeUnknownTarget.packTrace.entries[1]!.relatedCandidateId = "candidate-unknown";
@@ -742,6 +755,8 @@ describe("M1 compiler contracts", () => {
     expect(ReadyUnboundCompileResultV0Schema.safeParse(divergentMergedSource).success).toBe(false);
 
     const dedupeOptionalIntoRequired = structuredClone(mergedDuplicate);
+    dedupeOptionalIntoRequired.packTrace.candidateTokens[1]!.fullTokens = 25;
+    dedupeOptionalIntoRequired.stats.token.optionalCandidateTokens = 25;
     dedupeOptionalIntoRequired.packTrace.entries = [
       dedupeOptionalIntoRequired.packTrace.entries[0]!,
       { sequence: 1, candidateId: "candidate-2", action: "ADMIT_OPTIONAL", beforeTokens: 100, afterTokens: 125 },
@@ -786,23 +801,24 @@ describe("M1 compiler contracts", () => {
     ];
     dedupeRequiredIntoRequired.packTrace.candidateTokens = [
       dedupeRequiredIntoRequired.packTrace.candidateTokens[0]!,
-      { candidateId: "candidate-2", fullTokens: 25 },
+      { candidateId: "candidate-2", fullTokens: 0 },
     ];
     dedupeRequiredIntoRequired.packTrace.entries = [
       dedupeRequiredIntoRequired.packTrace.entries[0]!,
-      { sequence: 1, candidateId: "candidate-2", action: "ADMIT_REQUIRED", beforeTokens: 100, afterTokens: 125 },
+      { sequence: 1, candidateId: "candidate-2", action: "ADMIT_REQUIRED", beforeTokens: 100, afterTokens: 100 },
       {
         sequence: 2,
-        candidateId: "candidate-1",
-        relatedCandidateId: "candidate-2",
+        candidateId: "candidate-2",
+        relatedCandidateId: "candidate-1",
         action: "DEDUPE",
-        beforeTokens: 125,
-        afterTokens: 25,
+        beforeTokens: 100,
+        afterTokens: 100,
       },
     ];
     dedupeRequiredIntoRequired.stats.token.requiredCoreTokens = 100;
     dedupeRequiredIntoRequired.stats.token.totalPackedTokens = 100;
-    expect(ReadyUnboundCompileResultV0Schema.safeParse(dedupeRequiredIntoRequired).success).toBe(true);
+    const requiredDedupe = ReadyUnboundCompileResultV0Schema.safeParse(dedupeRequiredIntoRequired);
+    expect(requiredDedupe.success, requiredDedupe.success ? "" : JSON.stringify(requiredDedupe.error.issues)).toBe(true);
 
     const mergeOptionalIntoOptional = ready();
     const optionalSharedHandle = { stableId: "reference-shared", authority: "reference", revision: "r1", contentHash: H2 };
@@ -833,7 +849,7 @@ describe("M1 compiler contracts", () => {
     mergeOptionalIntoOptional.stats.token.admittedOptionalCount = 1;
     mergeOptionalIntoOptional.stats.token.proseTargetTokens = 110;
     mergeOptionalIntoOptional.stats.token.auditorTargetTokens = 110;
-    mergeOptionalIntoOptional.stats.token.requiredCoreTokens = 110;
+    mergeOptionalIntoOptional.stats.token.requiredCoreTokens = 100;
     mergeOptionalIntoOptional.stats.token.totalPackedTokens = 110;
     mergeOptionalIntoOptional.packTrace.modelVisibleTargets[0]!.tokens = 110;
     mergeOptionalIntoOptional.packTrace.modelVisibleTargets[1]!.tokens = 110;
@@ -922,6 +938,23 @@ describe("M1 compiler contracts", () => {
     duplicateUseId.chapterSpec.spec.codexUses.push(structuredClone(duplicateUseId.chapterSpec.spec.codexUses[0]!));
     expect(duplicateUseId.codexUseClosureAuthority.payload.bindings).toHaveLength(1);
     expect(CompileContextInputV0Schema.safeParse(duplicateUseId).success).toBe(false);
+
+    const duplicateBeatId = structuredClone(valid);
+    duplicateBeatId.chapterSpec.spec.beats.push(structuredClone(duplicateBeatId.chapterSpec.spec.beats[0]!));
+    expect(CompileContextInputV0Schema.safeParse(duplicateBeatId).success).toBe(false);
+
+    const duplicateDeltaId = structuredClone(valid);
+    const delta = { deltaId: "delta-1", schemaId: "delta.status", schemaVersion: 0, payload: {} };
+    duplicateDeltaId.chapterSpec.spec.expectedStateDeltas.push(delta, structuredClone(delta));
+    expect(CompileContextInputV0Schema.safeParse(duplicateDeltaId).success).toBe(false);
+
+    const invalidSingle = structuredClone(valid);
+    invalidSingle.chapterSpec.spec.focalization = { mode: "SINGLE", scopeIds: ["character-1", "character-2"] };
+    const invalidSingleResult = CompileContextInputV0Schema.safeParse(invalidSingle);
+    expect(invalidSingleResult.success).toBe(false);
+    if (!invalidSingleResult.success) {
+      expect(invalidSingleResult.error.issues.some((issue) => issue.params?.contractCode === "POV_COVERAGE_UNAVAILABLE")).toBe(true);
+    }
 
     const nonCanonicalUses = structuredClone(sameProfileUses);
     nonCanonicalUses.chapterSpec.spec.codexUses.reverse();
