@@ -298,7 +298,17 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     emptyCandidate.codexUses = [];
     emptyCandidate.expectedStateDeltas = [];
     const pipeline = makePipeline(emptyCandidate, memo(emptyCandidate), dependencies(), {
-      runtime: { materializeWriterContext, verifyReadyWriterContext },
+      runtime: {
+        materializeWriterContext,
+        verifyReadyWriterContext,
+        finalizeWriterDraft: vi.fn(async () => ({
+          status: "COMMITTED", artifactId: "writer-artifact-1",
+          artifactCommitHash: `sha256:${"d".repeat(64)}`,
+          draftContentHash: `sha256:${"e".repeat(64)}`,
+          executionContextId: `sha256:${"f".repeat(64)}`,
+        })),
+        verifyCommittedArtifact: vi.fn(async (candidate) => candidate),
+      },
       onWriter,
     });
 

@@ -1,0 +1,120 @@
+import { z } from "zod";
+
+import { BoundDraftIdentitySchema } from "./milestone1-agent-bundle.js";
+import {
+  DisclosureCandidateFactSetEnvelopeV0Schema,
+  DisclosureDeltaAttestationV0Schema,
+  DisclosureDeltaSetEnvelopeV0Schema,
+  DisclosureEvidenceSetEnvelopeV0Schema,
+  ValidationAttestationSchema,
+} from "./milestone1-validation.js";
+import {
+  ReaderDisclosureStateV0Schema,
+} from "./milestone1-context-contract.js";
+import {
+  RevisionRefSchema,
+  Sha256Schema,
+  WriterContextErrorCodeSchema,
+} from "./writer-context-contract.js";
+
+const MAX_ITEMS = 10_000;
+const NonBlankStringSchema = z.string().min(1).refine(
+  (value) => value === value.trim() && new TextEncoder().encode(value).byteLength <= 16_384,
+  { message: "Expected a bounded nonblank string without surrounding whitespace" },
+);
+
+export const ArtifactLifecycleStateV0Schema = z.enum(["PENDING", "COMMITTED"]);
+export type ArtifactLifecycleStateV0 = z.infer<typeof ArtifactLifecycleStateV0Schema>;
+
+export const ReaderDisclosureStateTransitionV0Schema = z.object({
+  factId: NonBlankStringSchema,
+  baseRevision: RevisionRefSchema,
+  baseState: ReaderDisclosureStateV0Schema,
+  nextRevision: RevisionRefSchema,
+  nextState: ReaderDisclosureStateV0Schema,
+}).strict();
+export type ReaderDisclosureStateTransitionV0 = z.infer<
+  typeof ReaderDisclosureStateTransitionV0Schema
+>;
+
+/** Self-hash-free complete authority payload for the one M1 commit transaction. */
+export const ArtifactCommitPayloadV0Schema = z.object({
+  schemaVersion: z.literal("artifact-commit-v0"),
+  artifactId: NonBlankStringSchema,
+  chapterSpecArtifactId: NonBlankStringSchema,
+  chapterNumber: z.number().int().positive(),
+  expectedLifecycle: z.literal("PENDING"),
+  nextLifecycle: z.literal("COMMITTED"),
+  draftUtf8ByteLength: z.number().int().nonnegative(),
+  draftUtf8Base64: z.string().min(1).max(12 * 1024 * 1024).regex(/^[A-Za-z0-9_-]+$/),
+  draftContentHash: Sha256Schema,
+  boundDraftIdentity: BoundDraftIdentitySchema,
+  writerBundleHash: Sha256Schema,
+  writerAgentContextId: Sha256Schema,
+  writerExecutionContextId: Sha256Schema,
+  writerProducerContextHash: Sha256Schema,
+  writerInvocationHash: Sha256Schema,
+  validationContextHash: Sha256Schema,
+  validationPlanHash: Sha256Schema,
+  validationAuthorityHash: Sha256Schema,
+  disclosureAuthorityHash: Sha256Schema,
+  validationAttestation: ValidationAttestationSchema,
+  disclosureCandidateSet: DisclosureCandidateFactSetEnvelopeV0Schema,
+  disclosureEvidenceSet: DisclosureEvidenceSetEnvelopeV0Schema,
+  disclosureDeltaSet: DisclosureDeltaSetEnvelopeV0Schema,
+  disclosureDeltaAttestation: DisclosureDeltaAttestationV0Schema,
+  candidateFactSetHash: Sha256Schema,
+  evidenceSetHash: Sha256Schema,
+  readerStateTransitions: z.array(ReaderDisclosureStateTransitionV0Schema).max(MAX_ITEMS),
+  validationPolicyVersion: NonBlankStringSchema,
+  extractionPolicyVersion: NonBlankStringSchema,
+  extractorVersion: NonBlankStringSchema,
+  disclosureReducerVersion: NonBlankStringSchema,
+  commitPolicyVersion: NonBlankStringSchema,
+}).strict().superRefine((payload, ctx) => {
+  const ids = payload.readerStateTransitions.map((transition) => transition.factId);
+  if (new Set(ids).size !== ids.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "readerStateTransitions factId values must be unique" });
+  }
+});
+export type ArtifactCommitPayloadV0 = z.infer<typeof ArtifactCommitPayloadV0Schema>;
+
+export const ArtifactCommitEnvelopeV0Schema = z.object({
+  artifactCommitHash: Sha256Schema,
+  payload: ArtifactCommitPayloadV0Schema,
+}).strict();
+export type ArtifactCommitEnvelopeV0 = z.infer<typeof ArtifactCommitEnvelopeV0Schema>;
+
+export const ArtifactPendingRecordV0Schema = z.object({
+  schemaVersion: z.literal("artifact-pending-v0"),
+  artifactId: NonBlankStringSchema,
+  chapterSpecArtifactId: NonBlankStringSchema,
+  chapterNumber: z.number().int().positive(),
+  lifecycle: z.literal("PENDING"),
+  draftContentHash: Sha256Schema,
+  boundDraftIdentity: BoundDraftIdentitySchema,
+}).strict();
+export type ArtifactPendingRecordV0 = z.infer<typeof ArtifactPendingRecordV0Schema>;
+
+export const BlockedArtifactCommitResultV0Schema = z.object({
+  status: z.literal("BLOCKED"),
+  artifactId: NonBlankStringSchema,
+  code: WriterContextErrorCodeSchema,
+}).strict();
+export type BlockedArtifactCommitResultV0 = z.infer<typeof BlockedArtifactCommitResultV0Schema>;
+
+/** Structural receipt only; authority remains in the runtime-owned store. */
+export const CommittedArtifactReceiptV0Schema = z.object({
+  status: z.literal("COMMITTED"),
+  artifactId: NonBlankStringSchema,
+  artifactCommitHash: Sha256Schema,
+  draftContentHash: Sha256Schema,
+  executionContextId: Sha256Schema,
+}).strict();
+export type CommittedArtifactReceiptV0 = z.infer<typeof CommittedArtifactReceiptV0Schema>;
+
+export const ArtifactCommitResultV0Schema = z.discriminatedUnion("status", [
+  BlockedArtifactCommitResultV0Schema,
+  CommittedArtifactReceiptV0Schema,
+]);
+export type ArtifactCommitResultV0 = z.infer<typeof ArtifactCommitResultV0Schema>;

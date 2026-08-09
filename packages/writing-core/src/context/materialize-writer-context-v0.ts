@@ -21,6 +21,7 @@ import {
   type TypedRouteSignalsV0,
   type ValidationContextEnvelopeV0,
   type ValidationPlanEnvelope,
+  type CommittedArtifactReceiptV0,
   type WriterContextBuildResultV0,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
@@ -52,15 +53,26 @@ import {
   canonicalJsonStringify,
   measureCanonicalJsonUtf8V0,
   sha256CanonicalJson,
+  sha256Utf8,
   type JsonValue,
 } from "./canonical-json.js";
 import type { ContentCasStoreV0 } from "./content-cas-v0.js";
 import {
   buildValidationContextEnvelopeV0,
+  buildDisclosureCandidateFactSetEnvelopeV0,
+  buildDisclosureDeltaAttestationV0,
+  buildDisclosureDeltaSetEnvelopeV0,
+  buildDisclosureEvidenceSetEnvelopeV0,
+  buildValidationAttestationV0,
   buildValidationPlanEnvelopeV0,
+  buildValidatorResultEnvelopeV0,
   verifyValidationContextEnvelopeV0,
   verifyValidationPlanEnvelopeV0,
+  type DisclosureDeltaAttestationAuthorityV0,
+  type ValidationAttestationAuthorityV0,
 } from "./validation-v0.js";
+import { commitArtifactV0, type ArtifactCommitStoreV0 } from "./artifact-commit-v0.js";
+import { countLength } from "../pipeline/length-contract.js";
 
 const MAX_MATERIALIZER_BYTES = 32 * 1024 * 1024;
 const MAX_MATERIALIZER_NODES = 200_000;
@@ -188,6 +200,7 @@ export interface WriterContextMaterializerDependenciesV0 {
   readonly validationContextStore: ContentCasStoreV0<ValidationContextEnvelopeV0>;
   readonly validationPlanStore: ContentCasStoreV0<ValidationPlanEnvelope>;
   readonly executionManifestStore: ExecutionManifestStore;
+  readonly artifactCommitStore?: ArtifactCommitStoreV0;
   readonly recordBlocked?: (result: Immutable<WriterContextBuildResultV0>) => void | Promise<void>;
   readonly afterBoundary?: (boundary: WriterContextMaterializationBoundaryV0) => void | Promise<void>;
 }
@@ -209,6 +222,11 @@ export interface WriterContextRuntimeV0 {
   verifyReadyWriterContext(
     candidate: VerifiedReadyWriterContextV0,
   ): Promise<VerifiedReadyWriterContextV0>;
+  finalizeWriterDraft(input: {
+    readonly ready: VerifiedReadyWriterContextV0;
+    readonly draft: string;
+  }): Promise<CommittedArtifactReceiptV0>;
+  verifyCommittedArtifact(receipt: CommittedArtifactReceiptV0): Promise<CommittedArtifactReceiptV0>;
 }
 
 /** Opaque authority whose identity, rather than its public shape, binds a Writer to one materializer. */
@@ -692,6 +710,144 @@ export class WriterContextMaterializerV0 {
       return fail("CONTEXT_HASH_MISMATCH", "READY Writer context candidate differs from the reverified issuance");
     }
     return verified;
+  }
+
+  async finalizeWriterDraft(input: {
+    readonly ready: VerifiedReadyWriterContextV0;
+    readonly draft: string;
+  }): Promise<CommittedArtifactReceiptV0> {
+    if (this.dependencies.artifactCommitStore === undefined) {
+      return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization store is unavailable");
+    }
+    const ready = await this.verifyReadyWriterContext(input.ready);
+    const authority = this.#readyAuthorities.get(ready.result.executionContextId);
+    if (authority === undefined) return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization authority is unavailable");
+    if (
+      ready.validationContext.payload.disclosurePolicies.length !== 0 ||
+      ready.validationContext.payload.readerDisclosureStates.length !== 0 ||
+      ready.validationContext.payload.canonicalAtoms.length !== 0
+    ) return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 production disclosure extraction supports only the exact empty universe");
+    const draftHash = sha256Utf8(input.draft);
+    const artifactId = `writer-artifact:${sha256CanonicalJson({
+      executionContextId: ready.result.executionContextId,
+      draftContentHash: draftHash,
+      producerContextHash: ready.invocation.authorityHash,
+    })}`;
+    const boundDraftIdentity = {
+      artifactId,
+      draftContentHash: draftHash,
+      executionContextId: ready.result.executionContextId,
+      sourceBundleHash: ready.bundleEnvelope.bundleHash,
+      sourceAgentContextId: ready.bundleEnvelope.agentContextId,
+      producerContextHash: ready.invocation.authorityHash,
+    };
+    const results = ready.validationPlan.payload.requiredValidators.map((validator) => {
+      if (validator.validatorId !== "length" || validator.validatorVersion !== "v0") {
+        return fail("VALIDATION_PLAN_INCOMPLETE", "Formal Writer finalization encountered an unregistered validator");
+      }
+      const actual = countLength(input.draft, ready.validationContext.payload.lengthContract);
+      const valid = actual >= ready.validationContext.payload.lengthContract.minAcceptable;
+      return buildValidatorResultEnvelopeV0({
+        validatorId: validator.validatorId,
+        validatorVersion: validator.validatorVersion,
+        policyVersion: validator.policyVersion,
+        immutableInputHash: validator.immutableInputHash,
+        valid,
+        blockingViolations: valid ? [] : [{ code: "LENGTH_FAIL", evidenceSpans: [], overridePolicy: "NEVER" }],
+      });
+    });
+    const completions = ready.validationPlan.payload.requiredValidators.map((validator) => {
+      const result = results.find((candidate) => candidate.payload.validatorId === validator.validatorId)!;
+      return {
+        ...validator,
+        validationPlanHash: ready.validationPlan.validationPlanHash,
+        artifactId,
+        draftContentHash: draftHash,
+        bundleHash: ready.bundleEnvelope.bundleHash,
+        agentContextId: ready.bundleEnvelope.agentContextId,
+        producerContextHash: ready.invocation.authorityHash,
+        resultPayloadHash: result.resultPayloadHash,
+      };
+    });
+    const validationAuthority = mutableTypedClone<ValidationAttestationAuthorityV0>({
+      validationContext: ready.validationContext,
+      supportRegistry: authority.snapshot.compileInput.validationSupportRegistry,
+      expectedSupportRegistryHash: authority.snapshot.compileInput.expectedValidationSupportRegistryHash,
+      eventOrderAuthority: authority.snapshot.compileInput.eventOrder,
+      expectedEventOrderRevision: authority.snapshot.compileInput.eventOrder.revision,
+      validationPlan: ready.validationPlan,
+      boundDraftIdentity,
+      completions,
+      results,
+      expectedValidationPolicyVersion: authority.snapshot.runProtocolFence.validationPolicyVersion,
+    }, "Writer validation authority");
+    const validationAttestationId = `validation-attestation:${sha256CanonicalJson({ artifactId, draftHash, validationPlanHash: ready.validationPlan.validationPlanHash })}`;
+    const validationAttestation = buildValidationAttestationV0(validationAttestationId, validationAuthority);
+    const candidateSet = buildDisclosureCandidateFactSetEnvelopeV0({
+      manuscriptSnapshotRevision: authority.snapshot.repeatableReadBases.manuscriptSnapshotRevision,
+      candidates: [],
+    });
+    const evidenceSet = buildDisclosureEvidenceSetEnvelopeV0({ artifactId, draftContentHash: draftHash, evidenceSpanRefs: [] });
+    const deltaSet = buildDisclosureDeltaSetEnvelopeV0({
+      artifactId,
+      draftContentHash: draftHash,
+      manuscriptSnapshotRevision: authority.snapshot.repeatableReadBases.manuscriptSnapshotRevision,
+      deltas: [],
+      candidateFactSetHash: candidateSet.candidateFactSetHash,
+      evidenceSetHash: evidenceSet.evidenceSetHash,
+      extractionPolicyVersion: "empty-disclosure-extractor-v0",
+    }, candidateSet, evidenceSet, candidateSet.candidateFactSetHash, evidenceSet.evidenceSetHash);
+    const disclosureAuthority = mutableTypedClone<DisclosureDeltaAttestationAuthorityV0>({
+      validationAttestation,
+      validationAuthority,
+      deltaSet,
+      candidateSet,
+      evidenceSet,
+      expectedCandidateFactSetHash: candidateSet.candidateFactSetHash,
+      expectedEvidenceSetHash: evidenceSet.evidenceSetHash,
+      executionContextId: ready.result.executionContextId,
+      expectedExtractorVersion: "empty-disclosure-extractor-v0",
+      expectedDisclosureReducerVersion: "disclosure-reducer-v0",
+    }, "Writer disclosure authority");
+    const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
+    return commitArtifactV0({
+      artifactId,
+      chapterSpecArtifactId: authority.snapshot.compileInput.chapterSpec.artifactId,
+      chapterNumber: authority.compiled.routeSignals.chapterNumber,
+      draft: input.draft,
+      boundDraftIdentity,
+      writerInvocation: {
+        invocationHash: ready.invocation.invocationHash,
+        authorityHash: ready.invocation.authorityHash,
+        bundleHash: ready.invocation.bundleHash,
+        agentContextId: ready.invocation.agentContextId,
+        executionContextId: ready.invocation.executionContextId,
+        targetAgent: "WRITER",
+        frozenToolCount: 0,
+      },
+      validationContextHash: ready.validationContext.validationSubjectHash,
+      validationPlanHash: ready.validationPlan.validationPlanHash,
+      validationAttestation,
+      validationAuthority,
+      disclosureDeltaAttestation,
+      disclosureAuthority,
+      expectedCommitPolicyVersion: "artifact-commit-policy-v0",
+    }, this.dependencies.artifactCommitStore);
+  }
+
+  async verifyCommittedArtifact(receipt: CommittedArtifactReceiptV0): Promise<CommittedArtifactReceiptV0> {
+    if (this.dependencies.artifactCommitStore === undefined) {
+      return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal artifact commit store is unavailable");
+    }
+    const parsed = canonicalClone<CommittedArtifactReceiptV0>(receipt, "committed artifact receipt");
+    const reread = this.dependencies.artifactCommitStore.readArtifact(parsed.artifactId);
+    if (
+      reread.state !== "COMMITTED" ||
+      reread.commit.artifactCommitHash !== parsed.artifactCommitHash ||
+      reread.commit.payload.draftContentHash !== parsed.draftContentHash ||
+      reread.commit.payload.writerExecutionContextId !== parsed.executionContextId
+    ) return fail("CONTEXT_HASH_MISMATCH", "Prior formal artifact is not exact COMMITTED authority");
+    return parsed;
   }
 
   private async verifyReadyArtifacts(input: {

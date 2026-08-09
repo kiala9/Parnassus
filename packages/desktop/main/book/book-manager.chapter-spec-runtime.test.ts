@@ -51,6 +51,7 @@ import {
   type AgentHandler,
   type AgentRegistry,
   chapterSpecCandidateHashV0,
+  FileSystemArtifactCommitStoreV0,
   sha256Utf8,
 } from '@muses/writing-core'
 
@@ -268,7 +269,11 @@ describe('BookManager ChapterSpec production composition', () => {
     const recoveredComposed = await reopened.pipeline.compose({})
     expect(recoveredComposed).toHaveProperty('formalWriterContextBuild.executionContextId',
       (composed as { formalWriterContextBuild: { executionContextId: string } }).formalWriterContextBuild.executionContextId)
-    await reopened.pipeline.write({ context: recoveredComposed, memo: 'legacy must be ignored', targetWords: 2000 })
+    const written = await reopened.pipeline.write({ context: recoveredComposed, memo: 'legacy must be ignored', targetWords: 2000 })
+    const formalReceipt = (written as { formalArtifactCommit: { artifactId: string; status: string } }).formalArtifactCommit
+    expect(formalReceipt).toMatchObject({ status: 'COMMITTED' })
+    const commitReader = new FileSystemArtifactCommitStoreV0(path.join(created.path, '.muses', 'runtime', 'writer-context-v0'))
+    expect(commitReader.readArtifact(formalReceipt.artifactId)).toMatchObject({ state: 'COMMITTED' })
     expect(replanner).not.toHaveBeenCalled()
     expect(formalDispatch).toHaveBeenCalledTimes(1)
     expect(formalDispatch.mock.calls[0]![0]).toHaveProperty('formalWriterContext.invocation.payload.payload.frozenToolCatalog', [])

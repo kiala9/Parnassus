@@ -56,6 +56,20 @@ function blocked(): MaterializedWriterContextV0 {
   }) as MaterializedWriterContextV0;
 }
 
+function finalizationStubs() {
+  const receipt = Object.freeze({
+    status: "COMMITTED" as const,
+    artifactId: "writer-artifact-1",
+    artifactCommitHash: `sha256:${"d".repeat(64)}`,
+    draftContentHash: `sha256:${"e".repeat(64)}`,
+    executionContextId: `sha256:${"f".repeat(64)}`,
+  });
+  return {
+    finalizeWriterDraft: vi.fn(async () => receipt),
+    verifyCommittedArtifact: vi.fn(async () => receipt),
+  };
+}
+
 function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snapshot: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0) => void) {
   const registry = new AgentRegistry();
   const composer = vi.fn(async () => ({ legacy: true }));
@@ -96,6 +110,7 @@ function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snaps
 describe("Pipeline formal Writer context runtime", () => {
   it("fails closed on BLOCKED without calling legacy Composer or Writer", async () => {
     const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => blocked()),
       verifyReadyWriterContext: vi.fn(async (candidate) => candidate),
     };
@@ -115,6 +130,7 @@ describe("Pipeline formal Writer context runtime", () => {
     const reverified = frozenReady("reverified");
     const materialized = Object.freeze({ status: "READY" as const, ...issued });
     const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => materialized),
       verifyReadyWriterContext: vi.fn(async (candidate) => {
         expect(candidate).toBe(materialized);
@@ -161,6 +177,7 @@ describe("Pipeline formal Writer context runtime", () => {
   it("rejects a conflicting caller target before Writer and cannot lower the frozen minimum", async () => {
     const issued = frozenReady("issued");
     const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
     };
@@ -178,6 +195,7 @@ describe("Pipeline formal Writer context runtime", () => {
   it("makes zero Writer calls when the final READY reread fails", async () => {
     const issued = frozenReady("issued");
     const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => {
         throw new Error("CONTEXT_HASH_MISMATCH: bundle disappeared");
@@ -196,6 +214,7 @@ describe("Pipeline formal Writer context runtime", () => {
 
   it("snapshots the live Router, config, and run override as one formal route authority", () => {
     const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => blocked()),
       verifyReadyWriterContext: vi.fn(async (candidate) => candidate),
     };
@@ -223,7 +242,7 @@ describe("Pipeline formal Writer context runtime", () => {
   });
 
   it("finishes one immutable route authority before decision listeners mutate config, Router, or override", () => {
-    const runtime: WriterContextRuntimeV0 = { materializeWriterContext: vi.fn(async () => blocked()), verifyReadyWriterContext: vi.fn(async (candidate) => candidate) };
+    const runtime: WriterContextRuntimeV0 = { ...finalizationStubs(), materializeWriterContext: vi.fn(async () => blocked()), verifyReadyWriterContext: vi.fn(async (candidate) => candidate) };
     let snapshot!: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
     const h = harness(runtime, (authority) => { snapshot = authority; });
     try {

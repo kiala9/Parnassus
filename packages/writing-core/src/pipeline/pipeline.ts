@@ -62,6 +62,7 @@ import type {
   UnboundMentionReportV0,
   ValidationSupportRegistryEnvelopeV0,
   WriterContextErrorCode,
+  CommittedArtifactReceiptV0,
 } from "@muses/writing-contracts";
 import {
   resolvedRouteFromFrozenTokenV0,
@@ -542,6 +543,7 @@ export class Pipeline {
   readonly #chapterSpecRuntimeOwner: PipelineChapterSpecRuntimeOwnerV0 | undefined;
   readonly #writerContextRuntime: WriterContextRuntimeV0 | undefined;
   #readyWriterContext: VerifiedReadyWriterContextV0 | undefined;
+  readonly #committedWriterArtifacts = new Map<number, CommittedArtifactReceiptV0>();
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
   private state: RuntimeState;
@@ -2489,6 +2491,10 @@ export class Pipeline {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer materialization requires the active run and accepted ChapterSpec");
       }
       this.#chapterSpecRuntimeOwner?.assertAcceptedArtifact(chapterSpecId);
+      const priorReceipt = this.#committedWriterArtifacts.get(this.chapter() - 1);
+      if (priorReceipt !== undefined) {
+        await this.#writerContextRuntime.verifyCommittedArtifact(priorReceipt);
+      }
       const materialized = await this.#writerContextRuntime.materializeWriterContext({ runId, chapterSpecId });
       if (materialized.status !== "READY") {
         const blocker = materialized.result.blockers[0]!;
@@ -2834,6 +2840,18 @@ export class Pipeline {
       throw error;
     } finally {
       unsubscribeWriterCalls();
+    }
+    if (
+      this.#writerContextRuntime !== undefined &&
+      this.#readyWriterContext !== undefined &&
+      typeof result === "object" && result !== null && "chapterText" in result
+    ) {
+      const formalCommit = await this.#writerContextRuntime.finalizeWriterDraft({
+        ready: this.#readyWriterContext,
+        draft: String((result as { chapterText: unknown }).chapterText),
+      });
+      this.#committedWriterArtifacts.set(this.chapter(), formalCommit);
+      result = Object.freeze({ ...result, formalArtifactCommit: formalCommit });
     }
     const receipt = readEmergencyContextReceipt(result);
     if (this.phase1Guardrail !== undefined && receipt !== undefined) {

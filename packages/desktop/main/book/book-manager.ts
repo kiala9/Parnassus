@@ -32,6 +32,7 @@ import {
   FileSystemAgentBundleStoreBackendV0,
   FileSystemContentCasBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
+  FileSystemArtifactCommitStoreV0,
   FileSystemChapterSpecAuthorityReaderV0,
   frozenResolvedRouteTokenV0,
   validationContextStoreCodecV0,
@@ -658,6 +659,7 @@ function createWriterContextRuntimeFactory(input: {
       validationContextStore: contextStore,
       validationPlanStore: planStore,
       executionManifestStore: manifestStore,
+      artifactCommitStore: new FileSystemArtifactCommitStoreV0(runtimeRoot),
     })
     input.bindFormalWriterVerifier(materializer.writerVerifierCapability())
     return materializer

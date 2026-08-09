@@ -19,15 +19,27 @@ import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   ChapterSpecArtifactV2Schema,
+  ArtifactCommitEnvelopeV0Schema,
+  ArtifactPendingRecordV0Schema,
+  ReaderDisclosureStateV0Schema,
   PlanningCatalogSnapshotV0Schema,
   UnboundMentionReportV0Schema,
   ValidationSupportRegistryEnvelopeV0Schema,
   type RevisionRef,
+  type ArtifactCommitEnvelopeV0,
+  type ArtifactPendingRecordV0,
+  type ReaderDisclosureStateTransitionV0,
   type Sha256,
 } from "@muses/writing-contracts";
 import type { AgentBundleBlob, AgentBundleStoreBackendV0, ExecutionManifestCasRequest } from "./execution-context-v0.js";
 import type { ContentCasBackendV0, ExecutionManifestStoreBackendV0 } from "./content-cas-v0.js";
 import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
+import {
+  verifyArtifactCommitEnvelopeV0,
+  verifyArtifactCommitAuthorityBlobsV0,
+  type ArtifactCommitAtomicRequestV0,
+  type ArtifactCommitStoreV0,
+} from "./artifact-commit-v0.js";
 
 const HASH = /^sha256:([a-f0-9]{64})$/;
 const NAMESPACE = /^[a-z][a-z0-9-]{0,63}$/;
@@ -315,7 +327,10 @@ export interface ChapterSpecHeadRecordV0 {
   readonly expectedHeadRevision: RevisionRef | null; readonly committedRevision: RevisionRef;
 }
 type HeadRecord = { readonly kind: "chapter-spec-head-v0"; readonly key: string; readonly value: ChapterSpecHeadRecordV0 };
-type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord;
+type ArtifactPendingJournalRecord = { readonly kind: "artifact-pending-v0"; readonly key: string; readonly value: ArtifactPendingRecordV0 };
+type ArtifactCommitJournalRecord = { readonly kind: "artifact-commit-v0"; readonly key: string; readonly value: ArtifactCommitEnvelopeV0 };
+type ReaderStateBaseJournalRecord = { readonly kind: "reader-state-base-v0"; readonly key: string; readonly value: { readonly revision: RevisionRef; readonly state: ReaderDisclosureStateTransitionV0["nextState"] } };
+type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord | ArtifactPendingJournalRecord | ArtifactCommitJournalRecord | ReaderStateBaseJournalRecord;
 type FrameEnvelope = { readonly sequence: number; readonly prevFrameHash: string; readonly record: AuthorityRecord };
 type CheckpointBase = { readonly sequence: number; readonly committedOffset: number; readonly frameHash: string; readonly prevFrameHash: string };
 type Checkpoint = CheckpointBase & { readonly checksum: string };
@@ -365,6 +380,32 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
     validateRevision(record.value.expectedHeadRevision, true);
     validateRevision(record.value.committedRevision, false);
     if (record.key !== `${record.value.bookId}:${record.value.chapterId}:r${record.value.revisionNumber}`) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "ChapterSpec head key is stale");
+    return record;
+  }
+  if (kind === "artifact-pending-v0") {
+    exactKeys(value, ["kind", "key", "value"], "artifact pending journal record");
+    const record = value as ArtifactPendingJournalRecord;
+    const parsed = ArtifactPendingRecordV0Schema.safeParse(record.value);
+    if (!parsed.success || record.key !== parsed.data.artifactId) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact pending record is invalid");
+    return { ...record, value: parsed.data };
+  }
+  if (kind === "artifact-commit-v0") {
+    exactKeys(value, ["kind", "key", "value"], "artifact commit journal record");
+    const record = value as ArtifactCommitJournalRecord;
+    const parsed = ArtifactCommitEnvelopeV0Schema.safeParse(record.value);
+    if (!parsed.success || record.key !== parsed.data.payload.artifactId) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact commit record is invalid");
+    verifyArtifactCommitEnvelopeV0(parsed.data);
+    return { ...record, value: parsed.data };
+  }
+  if (kind === "reader-state-base-v0") {
+    exactKeys(value, ["kind", "key", "value"], "reader-state base journal record");
+    const record = value as ReaderStateBaseJournalRecord;
+    if (record.value === null || typeof record.value !== "object") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state base is invalid");
+    exactKeys(record.value, ["revision", "state"], "reader-state base");
+    validateRevision(record.value.revision, false);
+    if (!ReaderDisclosureStateV0Schema.safeParse(record.value.state).success || record.key !== record.value.state.factId || record.value.revision.contentHash !== `sha256:${sha256Hex(canonicalJsonStringify(record.value.state as unknown as JsonValue))}`) {
+      throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state base identity is stale");
+    }
     return record;
   }
   throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "unknown journal record kind");
@@ -742,6 +783,108 @@ export class FileSystemChapterSpecHeadStoreV0 {
       if (reread === undefined || canonicalJsonStringify(reread as unknown as JsonValue) !== canonicalJsonStringify(value as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "ChapterSpec head reread failed");
     }
     return status;
+  }
+}
+
+/** Capability-specific M1 artifact transaction store; the generic journal remains private. */
+export class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
+  readonly #journal: WriterContextAuthorityJournal;
+  constructor(
+    rootDir: string,
+    initialReaderStates: readonly { readonly revision: RevisionRef; readonly value: ReaderDisclosureStateTransitionV0["nextState"] }[] = [],
+    hooks?: FileSystemWriterContextFaultHooksV0,
+  ) {
+    this.#journal = new WriterContextAuthorityJournal(rootDir, hooks);
+    for (const entry of initialReaderStates) {
+      const record = validateAuthorityRecord({
+        kind: "reader-state-base-v0",
+        key: entry.value.factId,
+        value: { revision: entry.revision, state: entry.value },
+      }) as ReaderStateBaseJournalRecord;
+      const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "reader-state-base-v0" && candidate.key === record.key);
+      if (status === "CONFLICT") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state base conflicts with durable authority");
+    }
+  }
+  compareAndSetAuthorityBlob(key: Sha256, value: JsonValue): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    if (`sha256:${sha256Hex(canonicalJsonStringify(value))}` !== key) return "CONFLICT";
+    const record: ContentRecord = { kind: "content-cas-v0", namespace: "artifact-authorities", key, value };
+    return this.#journal.appendUnique(record, (candidate) => candidate.kind === "content-cas-v0" && candidate.namespace === "artifact-authorities" && candidate.key === key);
+  }
+  readAuthorityBlob(key: Sha256): ReturnType<ArtifactCommitStoreV0["readAuthorityBlob"]> {
+    const values = this.#journal.records().filter((record): record is ContentRecord => record.kind === "content-cas-v0" && record.namespace === "artifact-authorities" && record.key === key);
+    if (values.length > 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate artifact authority blob");
+    return values.length === 0 ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PRESENT", value: values[0]!.value });
+  }
+  #readerStates(records: readonly AuthorityRecord[]): Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }> {
+    const states = new Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }>();
+    for (const record of records) {
+      if (record.kind === "reader-state-base-v0") {
+        if (states.has(record.key)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate reader-state base authority");
+        states.set(record.key, { revision: record.value.revision, value: record.value.state });
+      } else if (record.kind === "artifact-commit-v0") {
+        for (const transition of record.value.payload.readerStateTransitions) {
+          const current = states.get(transition.factId);
+          if (current === undefined || canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) {
+            throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed reader-state chain is non-contiguous");
+          }
+          states.set(transition.factId, { revision: transition.nextRevision, value: transition.nextState });
+        }
+      }
+    }
+    return states;
+  }
+  compareAndSetPending(value: ArtifactPendingRecordV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const parsed = ArtifactPendingRecordV0Schema.parse(value);
+    const committed = this.#journal.records().find((record): record is ArtifactCommitJournalRecord => record.kind === "artifact-commit-v0" && record.key === parsed.artifactId);
+    if (committed !== undefined) return committed.value.payload.draftContentHash === parsed.draftContentHash ? "IDEMPOTENT" : "CONFLICT";
+    const record = validateAuthorityRecord({ kind: "artifact-pending-v0", key: parsed.artifactId, value: parsed }) as ArtifactPendingJournalRecord;
+    return this.#journal.appendUnique(record, (candidate) => candidate.kind === "artifact-pending-v0" && candidate.key === record.key);
+  }
+  atomicCommit(request: ArtifactCommitAtomicRequestV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const envelope = verifyArtifactCommitEnvelopeV0(request.envelope);
+    const validationBlob = this.readAuthorityBlob(envelope.payload.validationAuthorityHash);
+    const disclosureBlob = this.readAuthorityBlob(envelope.payload.disclosureAuthorityHash);
+    if (validationBlob.state !== "PRESENT" || disclosureBlob.state !== "PRESENT") return "CONFLICT";
+    verifyArtifactCommitAuthorityBlobsV0(envelope, validationBlob.value, disclosureBlob.value);
+    if (canonicalJsonStringify(request.transitions as unknown as JsonValue) !== canonicalJsonStringify(envelope.payload.readerStateTransitions as unknown as JsonValue)) return "CONFLICT";
+    const record = validateAuthorityRecord({ kind: "artifact-commit-v0", key: request.pending.artifactId, value: envelope }) as ArtifactCommitJournalRecord;
+    try {
+      return this.#journal.appendUnique(record, (candidate) => candidate.kind === "artifact-commit-v0" && candidate.key === record.key, (records) => {
+        const pending = records.filter((candidate): candidate is ArtifactPendingJournalRecord => candidate.kind === "artifact-pending-v0" && candidate.key === request.pending.artifactId);
+        if (pending.length !== 1 || canonicalJsonStringify(pending[0]!.value as unknown as JsonValue) !== canonicalJsonStringify(request.pending as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact commit lacks exact PENDING predecessor");
+        const states = this.#readerStates(records);
+        for (const key of [envelope.payload.validationAuthorityHash, envelope.payload.disclosureAuthorityHash]) {
+          const blobs = records.filter((candidate): candidate is ContentRecord => candidate.kind === "content-cas-v0" && candidate.namespace === "artifact-authorities" && candidate.key === key);
+          if (blobs.length !== 1 || `sha256:${sha256Hex(canonicalJsonStringify(blobs[0]!.value))}` !== key) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact commit attestation authority is missing or stale");
+        }
+        for (const transition of request.transitions) {
+          const current = states.get(transition.factId);
+          if (current === undefined || canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state CAS base is stale");
+        }
+      });
+    } catch (error) {
+      if (error instanceof FileSystemWriterContextStoreError && error.code === "CONTRACT_EDGE_MISMATCH") return "CONFLICT";
+      throw error;
+    }
+  }
+  readArtifact(artifactId: string): ReturnType<ArtifactCommitStoreV0["readArtifact"]> {
+    const records = this.#journal.records();
+    const commits = records.filter((record): record is ArtifactCommitJournalRecord => record.kind === "artifact-commit-v0" && record.key === artifactId);
+    if (commits.length > 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate artifact commit authority");
+    if (commits.length === 1) {
+      const commit = verifyArtifactCommitEnvelopeV0(commits[0]!.value);
+      for (const key of [commit.payload.validationAuthorityHash, commit.payload.disclosureAuthorityHash]) {
+        if (this.readAuthorityBlob(key).state !== "PRESENT") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "COMMITTED artifact has missing attestation authority");
+      }
+      return Object.freeze({ state: "COMMITTED", commit });
+    }
+    const pending = records.filter((record): record is ArtifactPendingJournalRecord => record.kind === "artifact-pending-v0" && record.key === artifactId);
+    if (pending.length > 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate artifact pending authority");
+    return pending.length === 0 ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PENDING", pending: pending[0]!.value });
+  }
+  readReaderState(factId: string): ReturnType<ArtifactCommitStoreV0["readReaderState"]> {
+    const state = this.#readerStates(this.#journal.records()).get(factId);
+    return state === undefined ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PRESENT", revision: state.revision, value: state.value });
   }
 }
 

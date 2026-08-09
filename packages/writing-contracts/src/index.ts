@@ -50,3 +50,4 @@ export * from "./milestone1-chapter-spec.js";
 export * from "./milestone1-surface-projection.js";
 export * from "./milestone1-context-compiler.js";
 export * from "./milestone1-materializer.js";
+export * from "./milestone1-artifact-commit.js";

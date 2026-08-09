@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ArtifactCommitEnvelopeV0Schema,
+  ArtifactCommitPayloadV0Schema,
+  ArtifactLifecycleStateV0Schema,
+  ArtifactPendingRecordV0Schema,
+  CommittedArtifactReceiptV0Schema,
+} from "./milestone1-artifact-commit.js";
+
+const HASH = `sha256:${"a".repeat(64)}`;
+const identity = {
+  artifactId: "draft-1", draftContentHash: HASH, executionContextId: HASH,
+  sourceBundleHash: HASH, sourceAgentContextId: HASH, producerContextHash: HASH,
+};
+
+describe("M1 artifact commit contracts", () => {
+  it("keeps lifecycle and structural receipts strict", () => {
+    expect(ArtifactLifecycleStateV0Schema.options).toEqual(["PENDING", "COMMITTED"]);
+    expect(ArtifactPendingRecordV0Schema.safeParse({
+      schemaVersion: "artifact-pending-v0", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
+      chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH, boundDraftIdentity: identity,
+    }).success).toBe(true);
+    expect(CommittedArtifactReceiptV0Schema.safeParse({
+      status: "COMMITTED", artifactId: "draft-1", artifactCommitHash: HASH,
+      draftContentHash: HASH, executionContextId: HASH, authority: "forbidden",
+    }).success).toBe(false);
+  });
+
+  it("requires a self-hash-free payload nested under one envelope hash", () => {
+    expect("artifactCommitHash" in ArtifactCommitPayloadV0Schema.shape).toBe(false);
+  });
+});

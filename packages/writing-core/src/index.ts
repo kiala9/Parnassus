@@ -21,12 +21,14 @@ export {
   FileSystemContentCasBackendV0,
   FileSystemAgentBundleStoreBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
+  FileSystemArtifactCommitStoreV0,
   FileSystemChapterSpecAuthorityReaderV0,
   type FileSystemContentCasOptionsV0,
   type FileSystemWriterContextFaultHooksV0,
   type ChapterSpecHeadRecordV0,
 } from "./context/filesystem-content-cas-v0.js";
 export * from "./context/materialize-writer-context-v0.js";
+export * from "./context/artifact-commit-v0.js";
 export * from "./context/minimal-writer-context-input-v0.js";
 export {
   ChapterSpecV0Error,
