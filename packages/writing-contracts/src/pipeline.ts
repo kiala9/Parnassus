@@ -108,6 +108,9 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   // Write: user-invoke (so user can adjust before kicking it off)
   { from: "awaiting_write", to: "writing", trigger: "user-invoke" },
   { from: "writing", to: "awaiting_review", trigger: "auto" },
+  // A formal Writer whose runtime-owned finalization BLOCKS may retry the
+  // exact frozen issuance without escaping the validated write boundary.
+  { from: "writing", to: "awaiting_write", trigger: "auto" },
   { from: "awaiting_review", to: "awaiting_write", trigger: "user-invoke" },
 
   // Review gate — user explicitly invokes next phase

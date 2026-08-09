@@ -67,6 +67,7 @@ function finalizationStubs() {
   return {
     finalizeWriterDraft: vi.fn(async () => receipt),
     verifyCommittedArtifact: vi.fn(async () => receipt),
+    requirePriorCommittedArtifact: vi.fn(async () => receipt),
   };
 }
 
@@ -265,6 +266,49 @@ describe("Pipeline formal Writer context runtime", () => {
       const afterListener = snapshot(1);
       expect(Object.values(afterListener.routes).every((route) => route.model === "listener-override-model")).toBe(true);
       expect(afterListener.routingPolicyVersion).not.toBe(captured.routingPolicyVersion);
+    } finally { h.dispose(); }
+  });
+
+  it("maps formal finalization BLOCKED to retryable awaiting_write and commits on exact retry", async () => {
+    const issued = frozenReady("issued");
+    const stubs = finalizationStubs();
+    let first = true;
+    const runtime: WriterContextRuntimeV0 = {
+      ...stubs,
+      materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
+      verifyReadyWriterContext: vi.fn(async () => issued),
+      finalizeWriterDraft: vi.fn(async () => {
+        if (first) { first = false; return { status: "BLOCKED", artifactId: "writer-artifact-1", code: "VALIDATOR_COMPLETION_MISMATCH" }; }
+        return stubs.finalizeWriterDraft();
+      }),
+    };
+    const h = harness(runtime);
+    try {
+      const composed = await h.pipeline.compose({ runId: "run-formal" });
+      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
+        .rejects.toMatchObject({ code: "VALIDATOR_COMPLETION_MISMATCH" });
+      expect(h.pipeline.phase()).toBe("awaiting_write");
+      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
+        .resolves.toHaveProperty("formalArtifactCommit.status", "COMMITTED");
+      expect(h.pipeline.phase()).toBe("awaiting_review");
+    } finally { h.dispose(); }
+  });
+
+  it("requires durable prior chapter COMMITTED authority before chapter-2 materialization", async () => {
+    const issued = frozenReady("issued");
+    const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
+      materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
+      verifyReadyWriterContext: vi.fn(async () => issued),
+      requirePriorCommittedArtifact: vi.fn(async () => { throw Object.assign(new Error("CONTEXT_HASH_MISMATCH: prior ABSENT"), { code: "CONTEXT_HASH_MISMATCH" }); }),
+    };
+    const h = harness(runtime);
+    try {
+      (h.pipeline as unknown as { sm: { setChapter(chapter: number): void } }).sm.setChapter(2);
+      Object.assign(h.pipeline, { pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-2", status: "APPLIED" }) });
+      await expect(h.pipeline.compose({ runId: "run-formal" })).rejects.toThrow(/prior ABSENT/);
+      expect(runtime.requirePriorCommittedArtifact).toHaveBeenCalledWith(1);
+      expect(runtime.materializeWriterContext).not.toHaveBeenCalled();
     } finally { h.dispose(); }
   });
 });

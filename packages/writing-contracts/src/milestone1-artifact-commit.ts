@@ -93,6 +93,8 @@ export const ArtifactPendingRecordV0Schema = z.object({
   lifecycle: z.literal("PENDING"),
   draftContentHash: Sha256Schema,
   boundDraftIdentity: BoundDraftIdentitySchema,
+  /** Exact self-hash-free commit-payload digest intended by this preparation. */
+  intendedArtifactCommitHash: Sha256Schema,
 }).strict();
 export type ArtifactPendingRecordV0 = z.infer<typeof ArtifactPendingRecordV0Schema>;
 

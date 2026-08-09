@@ -22,6 +22,7 @@ import {
   type ValidationContextEnvelopeV0,
   type ValidationPlanEnvelope,
   type CommittedArtifactReceiptV0,
+  type ArtifactCommitResultV0,
   type WriterContextBuildResultV0,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
@@ -71,8 +72,13 @@ import {
   type DisclosureDeltaAttestationAuthorityV0,
   type ValidationAttestationAuthorityV0,
 } from "./validation-v0.js";
-import { commitArtifactV0, type ArtifactCommitStoreV0 } from "./artifact-commit-v0.js";
+import {
+  artifactCommitStoreForRuntimeV0,
+  commitArtifactV0,
+  type RuntimeOwnedArtifactCommitPersistenceV0,
+} from "./artifact-commit-v0.js";
 import { countLength } from "../pipeline/length-contract.js";
+import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 
 const MAX_MATERIALIZER_BYTES = 32 * 1024 * 1024;
 const MAX_MATERIALIZER_NODES = 200_000;
@@ -200,7 +206,7 @@ export interface WriterContextMaterializerDependenciesV0 {
   readonly validationContextStore: ContentCasStoreV0<ValidationContextEnvelopeV0>;
   readonly validationPlanStore: ContentCasStoreV0<ValidationPlanEnvelope>;
   readonly executionManifestStore: ExecutionManifestStore;
-  readonly artifactCommitStore?: ArtifactCommitStoreV0;
+  readonly artifactCommitPersistence?: RuntimeOwnedArtifactCommitPersistenceV0;
   readonly recordBlocked?: (result: Immutable<WriterContextBuildResultV0>) => void | Promise<void>;
   readonly afterBoundary?: (boundary: WriterContextMaterializationBoundaryV0) => void | Promise<void>;
 }
@@ -225,8 +231,9 @@ export interface WriterContextRuntimeV0 {
   finalizeWriterDraft(input: {
     readonly ready: VerifiedReadyWriterContextV0;
     readonly draft: string;
-  }): Promise<CommittedArtifactReceiptV0>;
+  }): Promise<ArtifactCommitResultV0>;
   verifyCommittedArtifact(receipt: CommittedArtifactReceiptV0): Promise<CommittedArtifactReceiptV0>;
+  requirePriorCommittedArtifact(chapterNumber: number): Promise<CommittedArtifactReceiptV0>;
 }
 
 /** Opaque authority whose identity, rather than its public shape, binds a Writer to one materializer. */
@@ -386,6 +393,7 @@ function validationContextPayload(
       usage: item.usage,
       surface: item.surface,
       allowedHintIds: item.allowedHintIds,
+      forbiddenClaims: item.forbiddenClaims,
       claimMatcherRefs: item.claimMatcherRefs,
     })),
     beatProofValidationObligations: ready.validation.beatProofValidationObligations,
@@ -715,10 +723,33 @@ export class WriterContextMaterializerV0 {
   async finalizeWriterDraft(input: {
     readonly ready: VerifiedReadyWriterContextV0;
     readonly draft: string;
+  }): Promise<ArtifactCommitResultV0> {
+    const fallbackExecution = typeof input.ready?.result?.executionContextId === "string"
+      ? input.ready.result.executionContextId
+      : `sha256:${"0".repeat(64)}` as Sha256;
+    const fallbackArtifactId = `writer-artifact:${sha256CanonicalJson({
+      executionContextId: fallbackExecution,
+      draftContentHash: sha256Utf8(input.draft),
+      ...(typeof input.ready?.invocation?.authorityHash === "string" ? { producerContextHash: input.ready.invocation.authorityHash } : {}),
+    })}`;
+    try {
+      return await this.#finalizeWriterDraftOrThrow(input);
+    } catch (error) {
+      const code = error !== null && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+        ? (error as { code: WriterContextErrorCode }).code
+        : "CONTEXT_HASH_MISMATCH";
+      return deepFreeze({ status: "BLOCKED", artifactId: fallbackArtifactId, code });
+    }
+  }
+
+  async #finalizeWriterDraftOrThrow(input: {
+    readonly ready: VerifiedReadyWriterContextV0;
+    readonly draft: string;
   }): Promise<CommittedArtifactReceiptV0> {
-    if (this.dependencies.artifactCommitStore === undefined) {
+    if (this.dependencies.artifactCommitPersistence === undefined) {
       return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization store is unavailable");
     }
+    const artifactCommitStore = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence);
     const ready = await this.verifyReadyWriterContext(input.ready);
     const authority = this.#readyAuthorities.get(ready.result.executionContextId);
     if (authority === undefined) return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization authority is unavailable");
@@ -742,18 +773,50 @@ export class WriterContextMaterializerV0 {
       producerContextHash: ready.invocation.authorityHash,
     };
     const results = ready.validationPlan.payload.requiredValidators.map((validator) => {
-      if (validator.validatorId !== "length" || validator.validatorVersion !== "v0") {
+      let valid: boolean;
+      let violationCode: string;
+      if (validator.validatorId === "length" && validator.validatorVersion === "v0") {
+        const actual = countLength(input.draft, ready.validationContext.payload.lengthContract);
+        valid = actual >= ready.validationContext.payload.lengthContract.minAcceptable;
+        violationCode = "LENGTH_FAIL";
+      } else if (validator.validatorId === "beat-proof" && validator.validatorVersion === "beat-proof-v0") {
+        const obligations = ready.validationContext.payload.beatProofValidationObligations;
+        if (validator.immutableInputHash !== sha256CanonicalJson(obligations as unknown as JsonValue)) {
+          return fail("VALIDATION_PLAN_INCOMPLETE", "Beat-proof validator does not bind the exact obligation set");
+        }
+        const registry = surfaceProjectionRegistrySnapshotV0();
+        valid = obligations.every((obligation) => {
+          const matcher = ready.validationContext.payload.claimMatcherRegistry.find((candidate) =>
+            candidate.claimSchemaId === obligation.claimMatcherRef.claimSchemaId &&
+            candidate.claimSchemaVersion === obligation.claimMatcherRef.claimSchemaVersion &&
+            candidate.matcherVersion === obligation.claimMatcherRef.matcherVersion);
+          const registered = registry.entries.find((candidate) =>
+            candidate.claimSchemaId === obligation.claimMatcherRef.claimSchemaId &&
+            candidate.claimSchemaVersion === obligation.claimMatcherRef.claimSchemaVersion &&
+            candidate.matcherVersion === obligation.claimMatcherRef.matcherVersion);
+          if (
+            matcher === undefined || registered === undefined || matcher.matcherKind !== "TYPED_COMPARATOR" ||
+            !canonicalEqual(matcher.matcherPayload, {
+              predicateSchemaId: registered.predicateSchemaId,
+              predicateSchemaVersion: registered.predicateSchemaVersion,
+              comparatorVersion: registered.comparatorVersion,
+              behaviorManifestHash: registered.behaviorManifestHash,
+            })
+          ) return fail("UNVALIDATED_HARD_CLAIM", "Beat-proof matcher is not the exact code-owned registered authority");
+          const expectedToken = canonicalJsonStringify(obligation.expected as JsonValue);
+          return input.draft.includes(expectedToken);
+        });
+        violationCode = "BEAT_PROOF_FAIL";
+      } else {
         return fail("VALIDATION_PLAN_INCOMPLETE", "Formal Writer finalization encountered an unregistered validator");
       }
-      const actual = countLength(input.draft, ready.validationContext.payload.lengthContract);
-      const valid = actual >= ready.validationContext.payload.lengthContract.minAcceptable;
       return buildValidatorResultEnvelopeV0({
         validatorId: validator.validatorId,
         validatorVersion: validator.validatorVersion,
         policyVersion: validator.policyVersion,
         immutableInputHash: validator.immutableInputHash,
         valid,
-        blockingViolations: valid ? [] : [{ code: "LENGTH_FAIL", evidenceSpans: [], overridePolicy: "NEVER" }],
+        blockingViolations: valid ? [] : [{ code: violationCode, evidenceSpans: [], overridePolicy: "NEVER" }],
       });
     });
     const completions = ready.validationPlan.payload.requiredValidators.map((validator) => {
@@ -832,15 +895,30 @@ export class WriterContextMaterializerV0 {
       disclosureDeltaAttestation,
       disclosureAuthority,
       expectedCommitPolicyVersion: "artifact-commit-policy-v0",
-    }, this.dependencies.artifactCommitStore);
+    }, artifactCommitStore);
+  }
+
+  async requirePriorCommittedArtifact(chapterNumber: number): Promise<CommittedArtifactReceiptV0> {
+    if (this.dependencies.artifactCommitPersistence === undefined) return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal artifact commit store is unavailable");
+    const store = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence);
+    const prior = store.readChapterArtifact(chapterNumber);
+    if (prior.state !== "COMMITTED") return fail("CONTEXT_HASH_MISMATCH", `Prior chapter ${chapterNumber} is not exact COMMITTED authority`);
+    const receipt = {
+      status: "COMMITTED" as const,
+      artifactId: prior.commit.payload.artifactId,
+      artifactCommitHash: prior.commit.artifactCommitHash,
+      draftContentHash: prior.commit.payload.draftContentHash,
+      executionContextId: prior.commit.payload.writerExecutionContextId,
+    };
+    return this.verifyCommittedArtifact(receipt);
   }
 
   async verifyCommittedArtifact(receipt: CommittedArtifactReceiptV0): Promise<CommittedArtifactReceiptV0> {
-    if (this.dependencies.artifactCommitStore === undefined) {
+    if (this.dependencies.artifactCommitPersistence === undefined) {
       return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal artifact commit store is unavailable");
     }
     const parsed = canonicalClone<CommittedArtifactReceiptV0>(receipt, "committed artifact receipt");
-    const reread = this.dependencies.artifactCommitStore.readArtifact(parsed.artifactId);
+    const reread = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence).readArtifact(parsed.artifactId);
     if (
       reread.state !== "COMMITTED" ||
       reread.commit.artifactCommitHash !== parsed.artifactCommitHash ||

@@ -364,7 +364,7 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:6e3380e2a8f3486d6fdcaf6e613cbcae3bf453e836108f60bad171560618c438");
+    expect(first.registryHash).toBe("sha256:7e3c5effd58324d62ea35c124ca7d8e973b94dbda5d152e0a4581b3feed65a8b");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);

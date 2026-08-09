@@ -39,6 +39,11 @@ import {
   verifyValidationContextEnvelopeV0,
   verifyValidationPlanEnvelopeV0,
 } from "./validation-v0.js";
+import {
+  InMemoryArtifactCommitStoreV0,
+  createArtifactCommitPersistenceCapabilityV0,
+} from "./artifact-commit-v0.js";
+import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 
 const POLICY = sha256Utf8("policy");
 const SPAN = "span-v0";
@@ -72,7 +77,7 @@ function proseContext(): ProseGeneratorContextPayload {
         minAcceptable: 1_700,
         metric: "CJK_CONTENT_CHARS",
         includePunctuation: false,
-        countingPolicyVersion: "count-v0",
+        countingPolicyVersion: "cjk-content-chars-v1",
       },
     },
     canonicalConstraints: [],
@@ -107,7 +112,7 @@ function auditSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
     claimSchemaId: [],
     hintId: [],
     storyEventId: [],
-    countingPolicyVersion: ["count-v0"],
+    countingPolicyVersion: ["cjk-content-chars-v1"],
     taskProjectorVersion: [],
     bundleId: ["writer-bundle-v0"],
     promptTemplateVersion: ["writer-template-v0"],
@@ -124,11 +129,12 @@ function auditSnapshot(): AgentBundleProjectionAuditSnapshotV0 {
   };
 }
 
-function fixture() {
+function fixture(beatProof = false) {
+  const beatEntry = surfaceProjectionRegistrySnapshotV0().entries.find((entry) => entry.claimSchemaId === "claim.m1.scalar.number")!;
   const registry = buildValidationSupportRegistryEnvelopeV0({
     registryVersion: "validators-v0",
-    claimSchemas: [],
-    claimMatchers: [],
+    claimSchemas: beatProof ? [{ claimSchemaId: beatEntry.claimSchemaId, claimSchemaVersion: beatEntry.claimSchemaVersion }] : [],
+    claimMatchers: beatProof ? [{ claimSchemaId: beatEntry.claimSchemaId, claimSchemaVersion: beatEntry.claimSchemaVersion, matcherVersion: beatEntry.matcherVersion, matcherKinds: ["TYPED_COMPARATOR"] }] : [],
     expectedStateDeltaSchemas: [],
   });
   const orderedEvents: [] = [];
@@ -207,12 +213,12 @@ function fixture() {
     projectionAuditSnapshot: auditSnapshot(),
     machineTokenAuthorityHash: auditSnapshot().machineTokenAuthority.authorityHash,
     promptTemplateVersion: "writer-template-v0",
-    validators: [{ validatorId: "length", validatorVersion: "0" }],
+    validators: [{ validatorId: "length", validatorVersion: "v0" }],
   };
-  return { snapshot, registry, eventRevision };
+  return { snapshot, registry, eventRevision, beatEntry };
 }
 
-function readyResult(snapshot: FrozenWriterContextMaterializationInputV0): UnboundCompileResultV0 {
+function readyResult(snapshot: FrozenWriterContextMaterializationInputV0, beatEntry?: ReturnType<typeof surfaceProjectionRegistrySnapshotV0>["entries"][number]): UnboundCompileResultV0 {
   const handles = Object.freeze([Object.freeze({
     stableId: "chapter-spec-v0",
     authority: "chapter-spec",
@@ -225,10 +231,10 @@ function readyResult(snapshot: FrozenWriterContextMaterializationInputV0): Unbou
     blockers: [],
     contexts: { proseContext: proseContext(), auditorOnlyProjections: [] },
     validation: {
-      beats: [],
-      claimValidationObligations: [],
-      beatProofValidationObligations: [],
-      claimMatchers: [],
+      beats: beatEntry === undefined ? [] : [{ beatId: "beat-1", required: true, dependency: { kind: "BOUND", codexUseIds: ["use-1"] }, intent: "prove one", orderAfter: [], proofCriteria: [{ criterionId: "criterion-1", claimSchemaId: beatEntry.claimSchemaId, claimSchemaVersion: beatEntry.claimSchemaVersion, expected: 1 }], expectedStateDeltaIds: [], focalizationScopeId: "scope-1" }],
+      claimValidationObligations: beatEntry === undefined ? [] : [{ obligationId: "matcher-support-1", usage: "MAY_ENRICH", surface: "FORBIDDEN", allowedHintIds: [], forbiddenClaims: [], claimMatcherRefs: [{ claimSchemaId: beatEntry.claimSchemaId, claimSchemaVersion: beatEntry.claimSchemaVersion, matcherVersion: beatEntry.matcherVersion }] }],
+      beatProofValidationObligations: beatEntry === undefined ? [] : [{ obligationId: "beat-proof:beat-1:criterion-1", beatId: "beat-1", criterionId: "criterion-1", expected: 1, claimMatcherRef: { claimSchemaId: beatEntry.claimSchemaId, claimSchemaVersion: beatEntry.claimSchemaVersion, matcherVersion: beatEntry.matcherVersion } }],
+      claimMatchers: beatEntry === undefined ? [] : [{ claimSchemaId: beatEntry.claimSchemaId, claimSchemaVersion: beatEntry.claimSchemaVersion, matcherVersion: beatEntry.matcherVersion, matcherKind: "TYPED_COMPARATOR", matcherPayload: { predicateSchemaId: beatEntry.predicateSchemaId, predicateSchemaVersion: beatEntry.predicateSchemaVersion, comparatorVersion: beatEntry.comparatorVersion, behaviorManifestHash: beatEntry.behaviorManifestHash } }],
       surfaceEvidence: [],
       expectedStateDeltas: [],
       disclosurePolicies: [],
@@ -242,7 +248,7 @@ function readyResult(snapshot: FrozenWriterContextMaterializationInputV0): Unbou
       narrativeFunctions: [],
       riskFlags: [],
       codexUseProfiles: [],
-      requiredBeatCount: 0,
+      requiredBeatCount: beatEntry === undefined ? 0 : 1,
       disclosureOperationCount: 0,
       expectedStateDeltaCount: 0,
       forbiddenProjectionCount: 0,
@@ -285,9 +291,19 @@ function harness(options: {
   readonly pins?: () => void;
   readonly missingReadyBlob?: "bundle" | "validation-context" | "validation-plan";
   readonly onBoundary?: (boundary: string) => Promise<void> | void;
+  readonly beatProof?: boolean;
+  readonly artifactStore?: InMemoryArtifactCommitStoreV0;
+  readonly beatMutation?: "WRONG_MATCHER" | "MISSING_OBLIGATION" | "EXTRA_OBLIGATION" | "TAMPER_EXPECTED";
 } = {}) {
-  const { snapshot, registry, eventRevision } = fixture();
-  compilerState.result = readyResult(snapshot);
+  const { snapshot, registry, eventRevision, beatEntry } = fixture(options.beatProof);
+  const compiledResult = readyResult(snapshot, options.beatProof ? beatEntry : undefined);
+  if (compiledResult.status === "READY" && options.beatMutation !== undefined) {
+    if (options.beatMutation === "WRONG_MATCHER") compiledResult.validation.claimMatchers[0]!.matcherPayload = { forged: true };
+    if (options.beatMutation === "MISSING_OBLIGATION") compiledResult.validation.beatProofValidationObligations = [];
+    if (options.beatMutation === "EXTRA_OBLIGATION") compiledResult.validation.beatProofValidationObligations.push({ ...compiledResult.validation.beatProofValidationObligations[0]!, obligationId: "extra", criterionId: "extra" });
+    if (options.beatMutation === "TAMPER_EXPECTED") compiledResult.validation.beatProofValidationObligations[0]!.expected = 2;
+  }
+  compilerState.result = compiledResult;
   const bundleBackendValues = new Map<string, unknown>();
   const bundleBackend: AgentBundleStoreBackendV0 = {
     read: (key) => {
@@ -362,6 +378,7 @@ function harness(options: {
         return outcome;
       },
     },
+    artifactCommitPersistence: createArtifactCommitPersistenceCapabilityV0(options.artifactStore ?? new InMemoryArtifactCommitStoreV0()),
     afterBoundary: (boundary) => {
       boundaries.push(boundary);
       if (boundary === "AFTER_PENDING_MANIFEST" && options.missingReadyBlob !== undefined) {
@@ -537,5 +554,71 @@ describe("WriterContextMaterializerV0", () => {
     expect(h.bundleBackendValues.size).toBe(0);
     expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
     expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
+  });
+
+  it("executes the exact code-owned beat-proof validator and commits only matching prose", async () => {
+    const store = new InMemoryArtifactCommitStoreV0();
+    const h = harness({ beatProof: true, artifactStore: store });
+    const ready = await h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(ready.status).toBe("READY");
+    if (ready.status !== "READY") return;
+    const committed = await h.materializer.finalizeWriterDraft({ ready, draft: `${"字".repeat(3000)}1` });
+    expect(committed.status).toBe("COMMITTED");
+    expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED" });
+
+    const missingStore = new InMemoryArtifactCommitStoreV0();
+    const missingHarness = harness({ beatProof: true, artifactStore: missingStore });
+    const missingReady = await missingHarness.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(missingReady.status).toBe("READY");
+    if (missingReady.status !== "READY") return;
+    await expect(missingHarness.materializer.finalizeWriterDraft({ ready: missingReady, draft: "字".repeat(3000) }))
+      .resolves.toMatchObject({ status: "BLOCKED", code: "VALIDATOR_COMPLETION_MISMATCH" });
+    expect(missingStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+  });
+
+  it("blocks missing, extra, tampered, and wrong-matcher beat-proof authority with no commit", async () => {
+    for (const beatMutation of ["MISSING_OBLIGATION", "EXTRA_OBLIGATION", "TAMPER_EXPECTED"] as const) {
+      const store = new InMemoryArtifactCommitStoreV0();
+      const h = harness({ beatProof: true, beatMutation, artifactStore: store });
+      await expect(h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" })).rejects.toThrow();
+      expect(store.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+    }
+    const wrongStore = new InMemoryArtifactCommitStoreV0();
+    const wrong = harness({ beatProof: true, beatMutation: "WRONG_MATCHER", artifactStore: wrongStore });
+    const ready = await wrong.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(ready.status).toBe("READY");
+    if (ready.status !== "READY") return;
+    await expect(wrong.materializer.finalizeWriterDraft({ ready, draft: `${"字".repeat(3000)}1` }))
+      .resolves.toMatchObject({ status: "BLOCKED", code: "UNVALIDATED_HARD_CLAIM" });
+    expect(wrongStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+  });
+
+  it("returns BLOCKED for unknown validators and permits an exact store-failure retry", async () => {
+    const unknownStore = new InMemoryArtifactCommitStoreV0();
+    const unknown = harness({ artifactStore: unknownStore });
+    unknown.snapshot.validators = [{ validatorId: "caller-validator", validatorVersion: "v0" }];
+    const unknownReady = await unknown.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(unknownReady.status).toBe("READY");
+    if (unknownReady.status !== "READY") return;
+    await expect(unknown.materializer.finalizeWriterDraft({ ready: unknownReady, draft: "字".repeat(3000) }))
+      .resolves.toMatchObject({ status: "BLOCKED", code: "VALIDATION_PLAN_INCOMPLETE" });
+    expect(unknownStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+
+    const retryStore = new InMemoryArtifactCommitStoreV0();
+    const realAtomic = retryStore.atomicCommit.bind(retryStore);
+    let failOnce = true;
+    retryStore.atomicCommit = (request) => {
+      if (failOnce) { failOnce = false; return "CONFLICT"; }
+      return realAtomic(request);
+    };
+    const retry = harness({ artifactStore: retryStore });
+    const retryReady = await retry.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(retryReady.status).toBe("READY");
+    if (retryReady.status !== "READY") return;
+    const draft = "字".repeat(3000);
+    await expect(retry.materializer.finalizeWriterDraft({ ready: retryReady, draft }))
+      .resolves.toMatchObject({ status: "BLOCKED", code: "DELTA_ATTESTATION_STALE" });
+    await expect(retry.materializer.finalizeWriterDraft({ ready: retryReady, draft }))
+      .resolves.toMatchObject({ status: "COMMITTED" });
   });
 });

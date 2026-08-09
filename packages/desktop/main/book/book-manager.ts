@@ -32,7 +32,7 @@ import {
   FileSystemAgentBundleStoreBackendV0,
   FileSystemContentCasBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
-  FileSystemArtifactCommitStoreV0,
+  createFileSystemArtifactCommitPersistenceV0,
   FileSystemChapterSpecAuthorityReaderV0,
   frozenResolvedRouteTokenV0,
   validationContextStoreCodecV0,
@@ -586,11 +586,6 @@ function createWriterContextRuntimeFactory(input: {
       loadFrozenInput: ({ runId, chapterSpecId }) => {
         const accepted = loadAcceptedChapterSpec(chapterSpecId)
         const chapterNumber = accepted.artifact.spec.chapterNumber
-        if (chapterNumber !== 1) {
-          throw Object.assign(new Error('UNSUPPORTED_CANON_CONSTRAINT: nonempty manuscript authority is unavailable'), {
-            code: 'UNSUPPORTED_CANON_CONSTRAINT',
-          })
-        }
         const routeAuthority = snapshotWriterRoutes(chapterNumber)
         const routingPolicyVersion = routeAuthority.routingPolicyVersion
         const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
@@ -659,7 +654,7 @@ function createWriterContextRuntimeFactory(input: {
       validationContextStore: contextStore,
       validationPlanStore: planStore,
       executionManifestStore: manifestStore,
-      artifactCommitStore: new FileSystemArtifactCommitStoreV0(runtimeRoot),
+      artifactCommitPersistence: createFileSystemArtifactCommitPersistenceV0(runtimeRoot),
     })
     input.bindFormalWriterVerifier(materializer.writerVerifierCapability())
     return materializer

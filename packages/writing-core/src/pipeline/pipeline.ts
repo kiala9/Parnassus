@@ -2491,9 +2491,9 @@ export class Pipeline {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer materialization requires the active run and accepted ChapterSpec");
       }
       this.#chapterSpecRuntimeOwner?.assertAcceptedArtifact(chapterSpecId);
-      const priorReceipt = this.#committedWriterArtifacts.get(this.chapter() - 1);
-      if (priorReceipt !== undefined) {
-        await this.#writerContextRuntime.verifyCommittedArtifact(priorReceipt);
+      if (this.chapter() > 1) {
+        const priorReceipt = await this.#writerContextRuntime.requirePriorCommittedArtifact(this.chapter() - 1);
+        this.#committedWriterArtifacts.set(this.chapter() - 1, priorReceipt);
       }
       const materialized = await this.#writerContextRuntime.materializeWriterContext({ runId, chapterSpecId });
       if (materialized.status !== "READY") {
@@ -2850,6 +2850,13 @@ export class Pipeline {
         ready: this.#readyWriterContext,
         draft: String((result as { chapterText: unknown }).chapterText),
       });
+      if (formalCommit.status === "BLOCKED") {
+        this.sm.transitionTo("awaiting_write", "auto");
+        throw Object.assign(new Error(`${formalCommit.code}: formal Writer artifact finalization blocked`), {
+          code: formalCommit.code,
+          artifactCommit: formalCommit,
+        });
+      }
       this.#committedWriterArtifacts.set(this.chapter(), formalCommit);
       result = Object.freeze({ ...result, formalArtifactCommit: formalCommit });
     }

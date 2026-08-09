@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -51,7 +51,6 @@ import {
   type AgentHandler,
   type AgentRegistry,
   chapterSpecCandidateHashV0,
-  FileSystemArtifactCommitStoreV0,
   sha256Utf8,
 } from '@muses/writing-core'
 
@@ -170,12 +169,14 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(electronResult.electron).toMatch(/^33\./)
   })
 
-  it('keeps the production authority factory absent from the raw module namespace', () => {
+  it('keeps raw artifact publication authority absent from public module namespaces', async () => {
     expect(Object.prototype.hasOwnProperty.call(
       bookManagerModule,
       'createChapterSpecRuntimeDependencies',
     )).toBe(false)
     expect(Object.prototype.hasOwnProperty.call(bookManagerModule, 'createWriterContextRuntimeFactory')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(await import('@muses/writing-core'), 'commitArtifactV0')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(await import('@muses/writing-core'), 'FileSystemArtifactCommitStoreV0')).toBe(false)
   })
 
   it('runs an accepted empty-universe ChapterSpec through the durable formal Writer runtime', async () => {
@@ -272,8 +273,6 @@ describe('BookManager ChapterSpec production composition', () => {
     const written = await reopened.pipeline.write({ context: recoveredComposed, memo: 'legacy must be ignored', targetWords: 2000 })
     const formalReceipt = (written as { formalArtifactCommit: { artifactId: string; status: string } }).formalArtifactCommit
     expect(formalReceipt).toMatchObject({ status: 'COMMITTED' })
-    const commitReader = new FileSystemArtifactCommitStoreV0(path.join(created.path, '.muses', 'runtime', 'writer-context-v0'))
-    expect(commitReader.readArtifact(formalReceipt.artifactId)).toMatchObject({ state: 'COMMITTED' })
     expect(replanner).not.toHaveBeenCalled()
     expect(formalDispatch).toHaveBeenCalledTimes(1)
     expect(formalDispatch.mock.calls[0]![0]).toHaveProperty('formalWriterContext.invocation.payload.payload.frozenToolCatalog', [])
@@ -287,7 +286,47 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(host.runtime.execute).not.toHaveBeenCalled()
     expect(reopened.pipeline.pendingChapterSpecReceiptView()?.artifactId).not.toBe('chapter-empty')
 
-  })
+    bookManager.close()
+    await bookManager.open(created.path)
+    const chapter2 = bookManager.getCurrent()!
+    const chapter2Registry = (chapter2.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const chapter2Handlers = (chapter2Registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    chapter2Handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+        const candidate: ChapterSpecCandidateV0 = {
+          schemaVersion: 0, chapterId: 'chapter-empty-2', chapterNumber: 2, planningCatalogSnapshotId,
+          objective: 'Prove prior durable commit hydration', narrativeFunctions: ['SETUP'], riskFlags: [],
+          beats: [], codexUses: [], focalization: { mode: 'OMNISCIENT', scopeIds: ['narrator'] },
+          length: { target: 2000, minAcceptable: 1700, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'cjk-content-chars-v1' },
+          expectedStateDeltas: [],
+        }
+        const memoText = 'formal chapter two durable gate'
+        return { chapterSpecCandidate: candidate, plannerMemoArtifact: {
+          schemaVersion: 0, parserVersion: 'planner-chapter-spec-v2', chapterNumber: 2,
+          memoText, memoUtf8Hash: sha256Utf8(memoText), memoByteLength: new TextEncoder().encode(memoText).byteLength,
+          candidateHash: chapterSpecCandidateHashV0(candidate),
+        } }
+      },
+    })
+    chapter2Handlers.set('composer', { name: 'composer', invoke: async () => { throw new Error('legacy Composer invoked for chapter 2') } })
+    chapter2Handlers.set('writer', { name: 'writer', invoke: async () => ({ chapterTitle: 'Formal 2', chapterText: '字'.repeat(2000), rawResponse: 'formal 2' }) })
+    chapter2.pipeline.setActiveRunId('run-production-formal-2')
+    chapter2.pipeline.beginChapter(2)
+    await chapter2.pipeline.plan({ chapterNumber: 2 })
+    chapter2.pipeline.approvePlanMemo()
+    await expect(chapter2.pipeline.compose({})).resolves.toHaveProperty('formalWriterContextBuild.status', 'READY')
+
+    bookManager.close()
+    const journalPath = path.join(created.path, '.muses', 'runtime', 'writer-context-v0', 'writer-context.authority.journal')
+    const journal = await readFile(journalPath)
+    const tamperIndex = Math.floor(journal.length / 2)
+    journal[tamperIndex] = journal[tamperIndex]! ^ 0x01
+    await writeFile(journalPath, journal)
+    await expect(bookManager.open(created.path)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/)
+
+  }, 60_000)
 
   it('blocks unsupported nonempty Codex without invoking legacy Composer or Writer', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-context-blocked-'))

@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Sha256, ValidationContextPayload, ValidatorCompletion } from "@muses/writing-contracts";
 
 import {
-  ArtifactCommitV0Error,
-  InMemoryArtifactCommitStoreV0,
-  FileSystemArtifactCommitStoreV0,
-  buildArtifactPendingRecordV0,
-  buildArtifactCommitEnvelopeV0,
   buildDisclosureCandidateFactSetEnvelopeV0,
   buildDisclosureDeltaAttestationV0,
   buildDisclosureDeltaSetEnvelopeV0,
@@ -20,12 +15,22 @@ import {
   buildValidationPlanEnvelopeV0,
   buildValidationSupportRegistryEnvelopeV0,
   buildValidatorResultEnvelopeV0,
-  commitArtifactV0,
   sha256CanonicalJson,
   sha256Utf8,
-  verifyArtifactCommitEnvelopeV0,
   WriterContextMaterializerV0,
 } from "../index.js";
+import {
+  ArtifactCommitV0Error,
+  InMemoryArtifactCommitStoreV0,
+  buildArtifactPendingRecordV0,
+  createArtifactCommitPersistenceCapabilityV0,
+  buildArtifactCommitEnvelopeV0,
+  commitArtifactV0,
+  verifyArtifactCommitEnvelopeV0,
+  artifactCommitStoreForRuntimeV0,
+} from "./artifact-commit-v0.js";
+import { FileSystemArtifactCommitStoreV0 } from "./filesystem-content-cas-v0.js";
+import * as publicCore from "../index.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
 const HASH_B = `sha256:${"b".repeat(64)}` as Sha256;
@@ -44,7 +49,11 @@ function expectCode(action: () => unknown, code: string): void {
   }
 }
 
-function fixture(blocking = false, nonempty = false) {
+function fixture(blocking = false, nonempty = false, options: {
+  readonly preRevealModes?: readonly ("NONE" | "HINT")[];
+  readonly earliestExplicitChapter?: number;
+  readonly deltaMode?: "HINT" | "EXPLICIT";
+} = {}) {
   const registry = buildValidationSupportRegistryEnvelopeV0({
     registryVersion: "validators-v0",
     claimSchemas: [], claimMatchers: [], expectedStateDeltaSchemas: [],
@@ -66,7 +75,11 @@ function fixture(blocking = false, nonempty = false) {
     surfaceEvidence: [], expectedStateDeltas: [],
     lengthContract: { target: 5, minAcceptable: 5, metric: "CJK_CONTENT_CHARS", includePunctuation: true, countingPolicyVersion: "count-v0" },
     characterKnowledgeInputs: [],
-    disclosurePolicies: nonempty ? [{ factId: "fact-1", preRevealModes: ["HINT"], allowedHintRefs: [], forbiddenAliases: [], authorityRevision: revision("policy-1") }] : [],
+    disclosurePolicies: nonempty ? [{
+      factId: "fact-1",
+      ...(options.earliestExplicitChapter === undefined ? {} : { earliestExplicitAt: { kind: "CHAPTER" as const, chapterNumber: options.earliestExplicitChapter } }),
+      preRevealModes: [...(options.preRevealModes ?? ["HINT"])], allowedHintRefs: [], forbiddenAliases: [], authorityRevision: revision("policy-1"),
+    }] : [],
     readerDisclosureStates: nonempty ? [readerState] : [],
     eventOrderSnapshotRevision: events.revision,
   };
@@ -108,7 +121,7 @@ function fixture(blocking = false, nonempty = false) {
   const deltaSet = buildDisclosureDeltaSetEnvelopeV0({
     artifactId: identity.artifactId, draftContentHash: identity.draftContentHash,
     manuscriptSnapshotRevision: candidateSet.payload.manuscriptSnapshotRevision,
-    deltas: nonempty ? [{ factId: "fact-1", mode: "HINT", evidenceSpanRefs: [evidenceRef], baseReaderStateRevision: readerStateRevision, nextState: "HINTED" }] : [],
+    deltas: nonempty ? [{ factId: "fact-1", mode: options.deltaMode ?? "HINT", evidenceSpanRefs: [evidenceRef], baseReaderStateRevision: readerStateRevision, nextState: options.deltaMode === "EXPLICIT" ? "EXPLICIT" : "HINTED" }] : [],
     candidateFactSetHash: candidateSet.candidateFactSetHash, evidenceSetHash: evidenceSet.evidenceSetHash,
     extractionPolicyVersion: "empty-extractor-v0",
   }, candidateSet, evidenceSet, candidateSet.candidateFactSetHash, evidenceSet.evidenceSetHash);
@@ -131,6 +144,20 @@ function fixture(blocking = false, nonempty = false) {
 }
 
 describe("M1 artifact commit", () => {
+  it("gives public, legacy, Reviser, and Auditor callers no durable publication authority", async () => {
+    const root = await mkdtemp(join(tmpdir(), "muses-public-artifact-forgery-"));
+    try {
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "commitArtifactV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "FileSystemArtifactCommitStoreV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "InMemoryArtifactCommitStoreV0")).toBe(false);
+      for (const caller of ["legacy-writer", "reviser", "auditor", "public-caller"]) {
+        const forged = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0", caller });
+        expectCode(() => artifactCommitStoreForRuntimeV0(forged as never), "CONTEXT_HASH_MISMATCH");
+      }
+      expect(await readdir(root)).toEqual([]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it("commits an explicit empty candidate/evidence/delta proof atomically and idempotently", () => {
     const { authority } = fixture();
     const store = new InMemoryArtifactCommitStoreV0();
@@ -146,6 +173,49 @@ describe("M1 artifact commit", () => {
     const receipt = commitArtifactV0(authority, store);
     expect(store.readArtifact(receipt.artifactId)).toMatchObject({ state: "COMMITTED" });
     expect(store.readReaderState("fact-1")).toMatchObject({ state: "PRESENT", value: { state: "HINTED" } });
+  });
+
+  it("enforces frozen disclosure mode and earliest chapter authority with zero writes", () => {
+    const none = fixture(false, true, { preRevealModes: ["NONE"] });
+    const noneStore = new InMemoryArtifactCommitStoreV0([{ revision: none.readerStateRevision, value: none.readerState }]);
+    expectCode(() => commitArtifactV0(none.authority, noneStore), "DELTA_ATTESTATION_STALE");
+    expect(noneStore.readArtifact(none.authority.artifactId)).toEqual({ state: "ABSENT" });
+    const early = fixture(false, true, { deltaMode: "EXPLICIT", earliestExplicitChapter: 2 });
+    const earlyStore = new InMemoryArtifactCommitStoreV0([{ revision: early.readerStateRevision, value: early.readerState }]);
+    expectCode(() => commitArtifactV0(early.authority, earlyStore), "DELTA_ATTESTATION_STALE");
+    expect(earlyStore.readArtifact(early.authority.artifactId)).toEqual({ state: "ABSENT" });
+    const permitted = fixture(false, true, { deltaMode: "EXPLICIT", earliestExplicitChapter: 1 });
+    const permittedStore = new InMemoryArtifactCommitStoreV0([{ revision: permitted.readerStateRevision, value: permitted.readerState }]);
+    expect(commitArtifactV0(permitted.authority, permittedStore).status).toBe("COMMITTED");
+    expect(permittedStore.readReaderState("fact-1")).toMatchObject({ value: { state: "EXPLICIT" } });
+  });
+
+  it("pins exact intended authority before blobs so A-crash-B fails and exact A retry converges", () => {
+    const { authority } = fixture();
+    const backing = new InMemoryArtifactCommitStoreV0();
+    let crashed = false;
+    const crashAfterPending = {
+      compareAndSetPending: (pending: Parameters<typeof backing.compareAndSetPending>[0]) => {
+        const result = backing.compareAndSetPending(pending);
+        if (!crashed) { crashed = true; throw new Error("crash:after-pending"); }
+        return result;
+      },
+      compareAndSetAuthorityBlob: backing.compareAndSetAuthorityBlob.bind(backing),
+      readAuthorityBlob: backing.readAuthorityBlob.bind(backing),
+      atomicCommit: backing.atomicCommit.bind(backing),
+      readArtifact: backing.readArtifact.bind(backing),
+      readReaderState: backing.readReaderState.bind(backing),
+      readChapterArtifact: backing.readChapterArtifact.bind(backing),
+    };
+    expect(() => commitArtifactV0(authority, crashAfterPending)).toThrow(/crash:after-pending/);
+    const aEnvelope = buildArtifactCommitEnvelopeV0(authority);
+    expect(backing.readArtifact(authority.artifactId)).toMatchObject({ state: "PENDING", pending: { intendedArtifactCommitHash: aEnvelope.artifactCommitHash } });
+    expect(backing.readAuthorityBlob(aEnvelope.payload.validationAuthorityHash)).toEqual({ state: "ABSENT" });
+    const divergent = clone(authority);
+    divergent.expectedCommitPolicyVersion = "other-commit-policy-v0";
+    expectCode(() => commitArtifactV0(divergent, backing), "CONTEXT_HASH_MISMATCH");
+    expect(backing.readAuthorityBlob(aEnvelope.payload.validationAuthorityHash)).toEqual({ state: "ABSENT" });
+    expect(commitArtifactV0(authority, backing).status).toBe("COMMITTED");
   });
 
   it("rejects stale bases and wrong evidence without partial reader-state writes", () => {
@@ -215,6 +285,19 @@ describe("M1 artifact commit", () => {
     const divergent = clone(authority);
     divergent.boundDraftIdentity = { ...divergent.boundDraftIdentity, draftContentHash: HASH_C };
     expect(() => commitArtifactV0(divergent, store)).toThrow();
+    const pending = buildArtifactPendingRecordV0({
+      artifactId: envelope.payload.artifactId, chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
+      chapterNumber: envelope.payload.chapterNumber, draftContentHash: envelope.payload.draftContentHash,
+      boundDraftIdentity: envelope.payload.boundDraftIdentity, intendedArtifactCommitHash: envelope.artifactCommitHash,
+    });
+    let pendingGetterCalls = 0;
+    const getterPending = Object.defineProperty({}, "artifactId", { enumerable: true, get() { pendingGetterCalls += 1; return pending.artifactId; } });
+    expectCode(() => buildArtifactPendingRecordV0(getterPending as never), "CONTEXT_WORK_LIMIT");
+    expect(pendingGetterCalls).toBe(0);
+    const sparse = clone(pending) as unknown as { boundDraftIdentity: unknown[] };
+    sparse.boundDraftIdentity = new Array(2);
+    expectCode(() => buildArtifactPendingRecordV0(sparse as never), "CONTEXT_WORK_LIMIT");
+    expectCode(() => buildArtifactPendingRecordV0({ ...pending, artifactId: "x".repeat(20_000) }), "CONTEXT_WORK_LIMIT");
   });
 
   it("rejects a structurally valid envelope whose inner validation authority blob is forged", () => {
@@ -236,6 +319,7 @@ describe("M1 artifact commit", () => {
       artifactId: envelope.payload.artifactId, chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
       chapterNumber: envelope.payload.chapterNumber, draftContentHash: envelope.payload.draftContentHash,
       boundDraftIdentity: envelope.payload.boundDraftIdentity,
+      intendedArtifactCommitHash: forgedEnvelope.artifactCommitHash,
     });
     store.compareAndSetPending(pending);
     expect(() => store.atomicCommit({ pending, envelope: forgedEnvelope, transitions: forgedPayload.readerStateTransitions })).toThrow();
@@ -253,12 +337,17 @@ describe("M1 artifact commit", () => {
         chapterNumber: envelope.payload.chapterNumber,
         draftContentHash: envelope.payload.draftContentHash,
         boundDraftIdentity: envelope.payload.boundDraftIdentity,
+        intendedArtifactCommitHash: envelope.artifactCommitHash,
       });
       const first = new FileSystemArtifactCommitStoreV0(root, [{ revision: readerStateRevision, value: readerState }]);
       expect(first.compareAndSetPending(pending)).toBe("APPLIED");
       expect(first.readArtifact(pending.artifactId).state).toBe("PENDING");
 
       const reopened = new FileSystemArtifactCommitStoreV0(root, [{ revision: readerStateRevision, value: readerState }]);
+      const divergentAuthority = clone(authority);
+      divergentAuthority.expectedCommitPolicyVersion = "divergent-policy-v0";
+      expectCode(() => commitArtifactV0(divergentAuthority, reopened), "CONTEXT_HASH_MISMATCH");
+      expect(reopened.readAuthorityBlob(envelope.payload.validationAuthorityHash)).toEqual({ state: "ABSENT" });
       expect(commitArtifactV0(authority, reopened).status).toBe("COMMITTED");
       expect(commitArtifactV0(authority, first).status).toBe("COMMITTED");
       expect(reopened.readReaderState("fact-1")).toMatchObject({ value: { state: "HINTED" } });
@@ -275,7 +364,7 @@ describe("M1 artifact commit", () => {
   it("gates later work on an exact COMMITTED reread, rejecting ABSENT, PENDING, and tampered receipts", async () => {
     const { authority } = fixture();
     const store = new InMemoryArtifactCommitStoreV0();
-    const materializer = new WriterContextMaterializerV0({ artifactCommitStore: store } as never);
+    const materializer = new WriterContextMaterializerV0({ artifactCommitPersistence: createArtifactCommitPersistenceCapabilityV0(store) } as never);
     const absent = {
       status: "COMMITTED" as const, artifactId: authority.artifactId,
       artifactCommitHash: HASH_A, draftContentHash: sha256Utf8(DRAFT), executionContextId: HASH_A,
@@ -286,6 +375,7 @@ describe("M1 artifact commit", () => {
       artifactId: envelope.payload.artifactId, chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
       chapterNumber: envelope.payload.chapterNumber, draftContentHash: envelope.payload.draftContentHash,
       boundDraftIdentity: envelope.payload.boundDraftIdentity,
+      intendedArtifactCommitHash: envelope.artifactCommitHash,
     }));
     await expect(materializer.verifyCommittedArtifact(absent)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/);
     const receipt = commitArtifactV0(authority, store);

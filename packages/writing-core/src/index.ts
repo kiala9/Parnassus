@@ -21,14 +21,23 @@ export {
   FileSystemContentCasBackendV0,
   FileSystemAgentBundleStoreBackendV0,
   FileSystemExecutionManifestStoreBackendV0,
-  FileSystemArtifactCommitStoreV0,
+  createFileSystemArtifactCommitPersistenceV0,
   FileSystemChapterSpecAuthorityReaderV0,
   type FileSystemContentCasOptionsV0,
   type FileSystemWriterContextFaultHooksV0,
   type ChapterSpecHeadRecordV0,
 } from "./context/filesystem-content-cas-v0.js";
 export * from "./context/materialize-writer-context-v0.js";
-export * from "./context/artifact-commit-v0.js";
+export {
+  ArtifactCommitV0Error,
+  buildArtifactPendingRecordV0,
+  buildArtifactCommitEnvelopeV0,
+  verifyArtifactCommitEnvelopeV0,
+  verifyArtifactCommitAuthorityBlobsV0,
+  type FormalWriterInvocationIdentityV0,
+  type ArtifactCommitAuthorityV0,
+  type RuntimeOwnedArtifactCommitPersistenceV0,
+} from "./context/artifact-commit-v0.js";
 export * from "./context/minimal-writer-context-input-v0.js";
 export {
   ChapterSpecV0Error,
