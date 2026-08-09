@@ -82,6 +82,17 @@ function supportRegistry() {
   });
 }
 
+function eventOrderAuthority(eventIds: readonly string[] = ["event-1"]) {
+  const orderedEvents = eventIds.map((eventId, index) => ({ eventId, index }));
+  return {
+    revision: {
+      ...revision("snapshot-1"),
+      contentHash: sha256CanonicalJson(orderedEvents),
+    },
+    orderedEvents,
+  };
+}
+
 function validationContext(): ValidationContextPayload {
   return {
     schemaVersion: "m1-v0",
@@ -105,17 +116,29 @@ function validationContext(): ValidationContextPayload {
     characterKnowledgeInputs: [],
     disclosurePolicies: [],
     readerDisclosureStates: [],
-    eventOrderSnapshotRevision: revision("snapshot-1"),
+    eventOrderSnapshotRevision: eventOrderAuthority().revision,
   };
+}
+
+function buildContext(
+  payload: ValidationContextPayload,
+  registry = supportRegistry(),
+  expectedRegistryHash = registry.registryHash,
+  events = eventOrderAuthority(),
+) {
+  return buildValidationContextEnvelopeV0(
+    payload,
+    registry,
+    expectedRegistryHash,
+    events,
+    events.revision,
+  );
 }
 
 function validationFixture(blocking = false, contextPayload = validationContext()) {
   const registry = supportRegistry();
-  const context = buildValidationContextEnvelopeV0(
-    contextPayload,
-    registry,
-    registry.registryHash,
-  );
+  const events = eventOrderAuthority();
+  const context = buildContext(contextPayload, registry, registry.registryHash, events);
   const plan = buildValidationPlanEnvelopeV0({
     validatorSetVersion: "validators-v1",
     validationSubjectHash: context.validationSubjectHash,
@@ -179,6 +202,8 @@ function validationFixture(blocking = false, contextPayload = validationContext(
     validationContext: context,
     supportRegistry: registry,
     expectedSupportRegistryHash: registry.registryHash,
+    eventOrderAuthority: events,
+    expectedEventOrderRevision: events.revision,
     validationPlan: plan,
     boundDraftIdentity: identity,
     completions,
@@ -226,25 +251,27 @@ describe("M1 frozen validation", () => {
         matcherVersion: "matcher-v0",
       }],
     }];
-    expect(buildValidationContextEnvelopeV0(context, registry, registry.registryHash).payload.beats).toHaveLength(1);
+    expect(buildContext(context, registry).payload.beats).toHaveLength(1);
 
     const unknown = clone(context);
     unknown.beats[0]!.proofCriteria[0]!.claimSchemaId = "claim.unknown";
     expectCode(
-      () => buildValidationContextEnvelopeV0(unknown, registry, registry.registryHash),
+      () => buildContext(unknown, registry),
       "UNSUPPORTED_CANON_CONSTRAINT",
     );
     const noObligation = clone(context);
     noObligation.claimValidationObligations = [];
     expectCode(
-      () => buildValidationContextEnvelopeV0(noObligation, registry, registry.registryHash),
+      () => buildContext(noObligation, registry),
       "UNSUPPORTED_CANON_CONSTRAINT",
     );
   });
 
   it("resolves canonical, rule, beat, knowledge, hint, obligation, and surface references", () => {
     const registry = supportRegistry();
+    const events = eventOrderAuthority(["event-1", "event-2", "event-3"]);
     const context = validationContext();
+    context.eventOrderSnapshotRevision = events.revision;
     context.canonicalAtoms = [
       {
         factId: "fact-1", entityId: "entity-1", predicateSchemaId: "predicate.scalar",
@@ -264,6 +291,7 @@ describe("M1 frozen validation", () => {
           },
         },
         sourceSpanId: "source-2", editorialRevision: 0, enforcement: "CONSTRAINT",
+        validFromEventId: "event-2", validToEventId: "event-3",
       },
     ];
     context.beats = [{
@@ -293,14 +321,14 @@ describe("M1 frozen validation", () => {
     }];
     context.ruleEvaluationBindings = [{
       ruleRef: { kind: "RULE", ruleId: "rule-1", revision: 0 }, beatId: "beat-1",
-      atStoryEventId: "event-1", eventOrderSnapshotRevision: context.eventOrderSnapshotRevision,
+      atStoryEventId: "event-2", eventOrderSnapshotRevision: context.eventOrderSnapshotRevision,
       roleBindings: { hero: "entity-1" }, bindingSchemaVersion: "binding-v1",
     }];
     context.characterKnowledgeInputs = [{
       focalizerId: "entity-1", factId: "fact-1", beatIds: ["beat-1"], state: "KNOWS",
       authorityRevision: revision("knowledge-1"),
     }];
-    expect(buildValidationContextEnvelopeV0(context, registry, registry.registryHash).payload.ruleEvaluationBindings).toHaveLength(1);
+    expect(buildContext(context, registry, registry.registryHash, events).payload.ruleEvaluationBindings).toHaveLength(1);
 
     const mutations: Array<(candidate: ValidationContextPayload) => void> = [
       (candidate) => { candidate.ruleEvaluationBindings[0]!.ruleRef.revision = 1; },
@@ -310,20 +338,102 @@ describe("M1 frozen validation", () => {
       (candidate) => { candidate.characterKnowledgeInputs[0]!.beatIds = ["missing"]; },
       (candidate) => { candidate.safeHints[0]!.revision = 1; },
       (candidate) => { candidate.surfaceEvidence[0]!.requirementId = "missing"; },
+      (candidate) => { candidate.surfaceEvidence[0]!.atomRef = { kind: "RULE", ruleId: "rule-1", revision: 0 }; },
     ];
     for (const mutate of mutations) {
       const candidate = clone(context);
       mutate(candidate);
       expectCode(
-        () => buildValidationContextEnvelopeV0(candidate, registry, registry.registryHash),
+        () => buildContext(candidate, registry, registry.registryHash, events),
         "UNRESOLVED_REF",
       );
     }
     const unsupportedBinding = clone(context);
     unsupportedBinding.ruleEvaluationBindings[0]!.bindingSchemaVersion = "unknown";
     expectCode(
-      () => buildValidationContextEnvelopeV0(unsupportedBinding, registry, registry.registryHash),
+      () => buildContext(unsupportedBinding, registry, registry.registryHash, events),
       "UNSUPPORTED_CANON_CONSTRAINT",
+    );
+
+    for (const mutate of [
+      (candidate: ValidationContextPayload) => { candidate.ruleEvaluationBindings[0]!.atStoryEventId = "missing"; },
+      (candidate: ValidationContextPayload) => { candidate.ruleEvaluationBindings[0]!.atStoryEventId = "event-1"; },
+      (candidate: ValidationContextPayload) => { candidate.canonicalAtoms[1]!.validFromEventId = "missing"; },
+      (candidate: ValidationContextPayload) => {
+        candidate.canonicalAtoms[1]!.validFromEventId = "event-3";
+        candidate.canonicalAtoms[1]!.validToEventId = "event-2";
+      },
+    ]) {
+      const candidate = clone(context);
+      mutate(candidate);
+      expectCode(
+        () => buildContext(candidate, registry, registry.registryHash, events),
+        "UNSUPPORTED_CANON_CONSTRAINT",
+      );
+    }
+
+    const hintEvidence = clone(context);
+    hintEvidence.claimValidationObligations[0]!.usage = "MUST_SURFACE";
+    hintEvidence.claimValidationObligations[0]!.surface = "HINT_ONLY";
+    hintEvidence.surfaceEvidence[0]!.requirement = {
+      kind: "APPROVED_HINT",
+      allowedHintIds: ["hint-1"],
+    };
+    expect(buildContext(hintEvidence, registry, registry.registryHash, events).payload.surfaceEvidence).toHaveLength(1);
+    const foreignHint = clone(hintEvidence);
+    foreignHint.surfaceEvidence[0]!.requirement = {
+      kind: "APPROVED_HINT",
+      allowedHintIds: ["hint-foreign"],
+    };
+    expectCode(
+      () => buildContext(foreignHint, registry, registry.registryHash, events),
+      "UNRESOLVED_REF",
+    );
+
+    const explicitEvidence = clone(context);
+    explicitEvidence.claimValidationObligations[0]!.usage = "MUST_SURFACE";
+    explicitEvidence.surfaceEvidence[0]!.requirement = {
+      kind: "EXPLICIT_CLAIM",
+      claimSchemaId: "claim.scalar",
+    };
+    expect(buildContext(explicitEvidence, registry, registry.registryHash, events).payload.surfaceEvidence).toHaveLength(1);
+    const foreignClaim = clone(explicitEvidence);
+    foreignClaim.surfaceEvidence[0]!.requirement = {
+      kind: "EXPLICIT_CLAIM",
+      claimSchemaId: "claim.foreign",
+    };
+    expectCode(
+      () => buildContext(foreignClaim, registry, registry.registryHash, events),
+      "UNSUPPORTED_CANON_CONSTRAINT",
+    );
+    const missingRequiredEvidence = clone(context);
+    missingRequiredEvidence.claimValidationObligations[0]!.usage = "MUST_SURFACE";
+    expectCode(
+      () => buildContext(missingRequiredEvidence, registry, registry.registryHash, events),
+      "UNSUPPORTED_CANON_CONSTRAINT",
+    );
+
+    const tamperedEvents = clone(events);
+    tamperedEvents.orderedEvents[1]!.eventId = "forged-event";
+    expectCode(
+      () => buildContext(context, registry, registry.registryHash, tamperedEvents),
+      "STALE_CONTEXT",
+    );
+    const staleContext = clone(context);
+    staleContext.eventOrderSnapshotRevision = revision("foreign-event-order");
+    expectCode(
+      () => buildContext(staleContext, registry, registry.registryHash, events),
+      "STALE_CONTEXT",
+    );
+    expectCode(
+      () => buildValidationContextEnvelopeV0(
+        context,
+        registry,
+        registry.registryHash,
+        events,
+        revision("foreign-event-order"),
+      ),
+      "STALE_CONTEXT",
     );
   });
 
@@ -338,7 +448,7 @@ describe("M1 frozen validation", () => {
       matcherPayload: {},
     }];
     expectCode(
-      () => buildValidationContextEnvelopeV0(unknownClaim, registry, registry.registryHash),
+      () => buildContext(unknownClaim, registry),
       "UNVALIDATED_HARD_CLAIM",
     );
 
@@ -351,7 +461,7 @@ describe("M1 frozen validation", () => {
       matcherPayload: {},
     }];
     expectCode(
-      () => buildValidationContextEnvelopeV0(unknownMatcher, registry, registry.registryHash),
+      () => buildContext(unknownMatcher, registry),
       "UNVALIDATED_HARD_CLAIM",
     );
 
@@ -377,7 +487,7 @@ describe("M1 frozen validation", () => {
       payload: {},
     }];
     expectCode(
-      () => buildValidationContextEnvelopeV0(unknownDelta, registry, registry.registryHash),
+      () => buildContext(unknownDelta, registry),
       "UNSUPPORTED_CANON_CONSTRAINT",
     );
   });
@@ -385,7 +495,7 @@ describe("M1 frozen validation", () => {
   it("requires the exact externally pinned support registry and complete deltas", () => {
     const registry = supportRegistry();
     expectCode(
-      () => buildValidationContextEnvelopeV0(validationContext(), registry, HASH_C),
+      () => buildContext(validationContext(), registry, HASH_C),
       "STALE_CONTEXT",
     );
     const incomplete = validationContext();
@@ -396,7 +506,7 @@ describe("M1 frozen validation", () => {
       payload: {},
     }];
     expectCode(
-      () => buildValidationContextEnvelopeV0(incomplete, registry, registry.registryHash),
+      () => buildContext(incomplete, registry),
       "INCOMPLETE_CONTEXT_CONTRACT",
     );
   });
@@ -577,19 +687,25 @@ describe("M1 frozen validation", () => {
     const accessor = validationContext() as ValidationContextPayload & { trap?: string };
     Object.defineProperty(accessor, "trap", { enumerable: true, get: () => "boom" });
     expectCode(
-      () => buildValidationContextEnvelopeV0(accessor, registry, registry.registryHash),
+      () => buildContext(accessor, registry),
       "INCOMPLETE_CONTEXT_CONTRACT",
     );
     const repaired = validationContext();
     repaired.schemaVersion = " m1-v0 ";
     expectCode(
-      () => buildValidationContextEnvelopeV0(repaired, registry, registry.registryHash),
+      () => buildContext(repaired, registry),
       "INCOMPLETE_CONTEXT_CONTRACT",
     );
     const wide = validationContext();
     wide.safeHints = new Array(10_001).fill(null);
     expectCode(
-      () => buildValidationContextEnvelopeV0(wide, registry, registry.registryHash),
+      () => buildContext(wide, registry),
+      "INCOMPLETE_CONTEXT_CONTRACT",
+    );
+    const longKey = validationContext() as ValidationContextPayload & Record<string, unknown>;
+    longKey["k".repeat(20_000)] = true;
+    expectCode(
+      () => buildContext(longKey, registry),
       "INCOMPLETE_CONTEXT_CONTRACT",
     );
   });

@@ -4,6 +4,7 @@ import {
   ClaimValidationObligationSchema,
   DisclosureDeltaSetPayloadV0Schema,
   DisclosureDeltaV0Schema,
+  EventOrderAuthorityV0Schema,
   ExpectedStateDeltaV0Schema,
   FrozenClaimMatcherSchema,
   ValidationAttestationSchema,
@@ -131,6 +132,37 @@ describe("Milestone 1 validation contracts", () => {
     expect(ValidationSupportRegistryPayloadV0Schema.safeParse({
       ...registry,
       supportedBindingSchemaVersions: ["binding-v1", "binding-v1"],
+    }).success).toBe(false);
+    expect(ValidationSupportRegistryPayloadV0Schema.safeParse({
+      ...registry,
+      supportedRuleSubjectKinds: ["ENTITY", "ENTITY"],
+    }).success).toBe(false);
+    expect(ValidationSupportRegistryPayloadV0Schema.safeParse({
+      ...registry,
+      supportedRuleSubjectKinds: ["ROLE", "ENTITY"],
+    }).success).toBe(false);
+    expect(ValidationSupportRegistryPayloadV0Schema.safeParse({
+      ...registry,
+      supportedRuleSubjectKinds: [],
+    }).success).toBe(false);
+  });
+
+  it("defines a strict contiguous frozen event-order authority", () => {
+    const authority = {
+      revision: REVISION,
+      orderedEvents: [
+        { eventId: "event-1", index: 0 },
+        { eventId: "event-2", index: 1 },
+      ],
+    };
+    expect(EventOrderAuthorityV0Schema.safeParse(authority).success).toBe(true);
+    expect(EventOrderAuthorityV0Schema.safeParse({
+      ...authority,
+      orderedEvents: [{ eventId: "event-1", index: 1 }],
+    }).success).toBe(false);
+    expect(EventOrderAuthorityV0Schema.safeParse({
+      ...authority,
+      orderedEvents: [authority.orderedEvents[0], authority.orderedEvents[0]],
     }).success).toBe(false);
   });
 

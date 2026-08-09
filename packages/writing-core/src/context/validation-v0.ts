@@ -7,6 +7,7 @@ import {
   DisclosureDeltaSetPayloadV0Schema,
   DisclosureEvidenceSetEnvelopeV0Schema,
   DisclosureEvidenceSetPayloadV0Schema,
+  EventOrderAuthorityV0Schema,
   ValidationAttestationSchema,
   ValidationContextEnvelopeV0Schema,
   ValidationContextPayloadSchema,
@@ -24,6 +25,7 @@ import {
   type DisclosureDeltaSetPayloadV0,
   type DisclosureEvidenceSetEnvelopeV0,
   type DisclosureEvidenceSetPayloadV0,
+  type EventOrderAuthorityV0,
   type RevisionRef,
   type Sha256,
   type ValidationAttestation,
@@ -140,6 +142,7 @@ function isSafePlainData(input: unknown): boolean {
       }
       for (const key of keys) {
         if (typeof key !== "string") return false;
+        if (Buffer.byteLength(key, "utf8") > MAX_STRING_UTF8_BYTES) return false;
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
         if (
           descriptor === undefined ||
@@ -322,6 +325,7 @@ function verifySupportRegistry(
 function validateContextCompleteness(
   context: ValidationContextPayload,
   registry: ValidationImmutable<ValidationSupportRegistryEnvelopeV0>,
+  eventOrderAuthority: ValidationImmutable<EventOrderAuthorityV0>,
 ): void {
   assertUnique(context.beats.map((beat) => beat.beatId), "INCOMPLETE_CONTEXT_CONTRACT", "beat IDs");
   assertUnique(
@@ -485,10 +489,54 @@ function validateContextCompleteness(
       fail("UNRESOLVED_REF", "SafeHint references an unknown canonical fact revision");
     }
   }
-  const obligationIds = new Set(context.claimValidationObligations.map((item) => item.obligationId));
+  const obligationsById = new Map(
+    context.claimValidationObligations.map((item) => [item.obligationId, item]),
+  );
+  const hintsById = new Map(context.safeHints.map((hint) => [hint.hintId, hint]));
   for (const evidence of context.surfaceEvidence) {
-    if (!canonicalAtomKeys.has(atomRefKey(evidence.atomRef)) || !obligationIds.has(evidence.requirementId)) {
+    const obligation = obligationsById.get(evidence.requirementId);
+    if (
+      !canonicalAtomKeys.has(atomRefKey(evidence.atomRef)) ||
+      obligation === undefined ||
+      obligation.atomRef === undefined ||
+      atomRefKey(obligation.atomRef) !== atomRefKey(evidence.atomRef)
+    ) {
       fail("UNRESOLVED_REF", "Surface evidence references an unknown atom or obligation");
+    }
+    if (evidence.requirement.kind === "APPROVED_HINT") {
+      const expectedIds = obligation.allowedHintIds;
+      if (
+        obligation.surface !== "HINT_ONLY" ||
+        evidence.requirement.allowedHintIds.length !== expectedIds.length ||
+        evidence.requirement.allowedHintIds.some((id) => !expectedIds.includes(id)) ||
+        evidence.requirement.allowedHintIds.some((id) => {
+          const hint = hintsById.get(id);
+          return hint === undefined ||
+            evidence.atomRef.kind !== "FACT" ||
+            hint.factId !== evidence.atomRef.factId ||
+            hint.revision !== evidence.atomRef.revision;
+        })
+      ) {
+        fail("UNRESOLVED_REF", "APPROVED_HINT evidence does not match exact obligation SafeHints");
+      }
+    } else if (evidence.requirement.kind === "EXPLICIT_CLAIM") {
+      const claimSchemaId = evidence.requirement.claimSchemaId;
+      const matchingRefs = obligation.claimMatcherRefs.filter(
+        (ref) => ref.claimSchemaId === claimSchemaId,
+      );
+      if (
+        obligation.surface !== "EXPLICIT_ALLOWED" ||
+        matchingRefs.length === 0 ||
+        matchingRefs.some((ref) => !matcherByKey.has(JSON.stringify([
+          ref.claimSchemaId,
+          ref.claimSchemaVersion,
+          ref.matcherVersion,
+        ])))
+      ) {
+        fail("UNSUPPORTED_CANON_CONSTRAINT", "EXPLICIT_CLAIM evidence lacks linked executable matcher support");
+      }
+    } else if (obligation.usage === "MUST_SURFACE") {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "NONE evidence cannot satisfy a MUST_SURFACE obligation");
     }
   }
   for (const knowledge of context.characterKnowledgeInputs) {
@@ -510,6 +558,27 @@ function validateContextCompleteness(
   }
   const supportedBindingVersions = new Set(registry.payload.supportedBindingSchemaVersions ?? []);
   const supportedSubjectKinds = new Set(registry.payload.supportedRuleSubjectKinds ?? []);
+  const eventIndexById = new Map(
+    eventOrderAuthority.orderedEvents.map((event) => [event.eventId, event.index]),
+  );
+  const ruleWindows = new Map<string, { from?: number; to?: number }>();
+  for (const atom of context.canonicalAtoms) {
+    if (!("ruleId" in atom)) continue;
+    const from = atom.validFromEventId === undefined
+      ? undefined
+      : eventIndexById.get(atom.validFromEventId);
+    const to = atom.validToEventId === undefined
+      ? undefined
+      : eventIndexById.get(atom.validToEventId);
+    if (
+      (atom.validFromEventId !== undefined && from === undefined) ||
+      (atom.validToEventId !== undefined && to === undefined) ||
+      (from !== undefined && to !== undefined && from > to)
+    ) {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule validity window is not covered by frozen event order");
+    }
+    ruleWindows.set(atomKey(atom), { ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }) });
+  }
   for (const binding of context.ruleEvaluationBindings) {
     if (!sameCanonical(binding.eventOrderSnapshotRevision, context.eventOrderSnapshotRevision)) {
       fail("STALE_CONTEXT", "Rule binding uses a different event-order revision");
@@ -519,6 +588,16 @@ function validateContextCompleteness(
     );
     if (rule === undefined || !("ruleId" in rule) || !beatIds.has(binding.beatId)) {
       fail("UNRESOLVED_REF", "Rule binding references an unknown rule revision or beat");
+    }
+    const at = eventIndexById.get(binding.atStoryEventId);
+    const window = ruleWindows.get(atomKey(rule));
+    if (
+      at === undefined ||
+      window === undefined ||
+      (window.from !== undefined && at < window.from) ||
+      (window.to !== undefined && at > window.to)
+    ) {
+      fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule binding event is outside its frozen validity window");
     }
     if (!supportedBindingVersions.has(binding.bindingSchemaVersion)) {
       fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule binding schema version is not supported");
@@ -542,6 +621,20 @@ function validateContextCompleteness(
   }
 }
 
+function verifyEventOrderAuthority(
+  candidate: unknown,
+  expectedRevision: RevisionRef,
+): ValidationImmutable<EventOrderAuthorityV0> {
+  const authority = parseExact(candidate, EventOrderAuthorityV0Schema, "event-order authority");
+  if (
+    !sameCanonical(authority.revision, expectedRevision) ||
+    authority.revision.contentHash !== hashJson(authority.orderedEvents)
+  ) {
+    fail("STALE_CONTEXT", "Event-order authority is not the externally pinned revision");
+  }
+  return deepFreeze(authority);
+}
+
 export function buildValidationSupportRegistryEnvelopeV0(
   payloadCandidate: unknown,
 ): ValidationImmutable<ValidationSupportRegistryEnvelopeV0> {
@@ -558,6 +651,8 @@ export function buildValidationContextEnvelopeV0(
   payloadCandidate: unknown,
   registryCandidate: unknown,
   expectedRegistryHash: Sha256,
+  eventOrderAuthorityCandidate: unknown,
+  expectedEventOrderRevision: RevisionRef,
 ): ValidationImmutable<ValidationContextEnvelopeV0> {
   const payload = parseExact(
     payloadCandidate,
@@ -565,15 +660,27 @@ export function buildValidationContextEnvelopeV0(
     "validation context payload",
   );
   const envelope = { validationSubjectHash: hashJson(payload), payload };
-  return verifyValidationContextEnvelopeV0(envelope, registryCandidate, expectedRegistryHash);
+  return verifyValidationContextEnvelopeV0(
+    envelope,
+    registryCandidate,
+    expectedRegistryHash,
+    eventOrderAuthorityCandidate,
+    expectedEventOrderRevision,
+  );
 }
 
 export function verifyValidationContextEnvelopeV0(
   candidate: unknown,
   registryCandidate: unknown,
   expectedRegistryHash: Sha256,
+  eventOrderAuthorityCandidate: unknown,
+  expectedEventOrderRevision: RevisionRef,
 ): ValidationImmutable<ValidationContextEnvelopeV0> {
   const registry = verifySupportRegistry(registryCandidate, expectedRegistryHash);
+  const eventOrderAuthority = verifyEventOrderAuthority(
+    eventOrderAuthorityCandidate,
+    expectedEventOrderRevision,
+  );
   const envelope = parseExact(
     candidate,
     ValidationContextEnvelopeV0Schema,
@@ -582,7 +689,10 @@ export function verifyValidationContextEnvelopeV0(
   if (envelope.validationSubjectHash !== hashJson(envelope.payload)) {
     fail("CONTEXT_HASH_MISMATCH", "Validation subject hash does not bind the full context payload");
   }
-  validateContextCompleteness(envelope.payload, registry);
+  if (!sameCanonical(envelope.payload.eventOrderSnapshotRevision, eventOrderAuthority.revision)) {
+    fail("STALE_CONTEXT", "Validation context uses a different event-order revision");
+  }
+  validateContextCompleteness(envelope.payload, registry, eventOrderAuthority);
   return deepFreeze(envelope);
 }
 
@@ -651,6 +761,8 @@ export interface ValidationAttestationAuthorityV0 {
   readonly validationContext: ValidationContextEnvelopeV0;
   readonly supportRegistry: ValidationSupportRegistryEnvelopeV0;
   readonly expectedSupportRegistryHash: Sha256;
+  readonly eventOrderAuthority: EventOrderAuthorityV0;
+  readonly expectedEventOrderRevision: RevisionRef;
   readonly validationPlan: ValidationPlanEnvelope;
   readonly boundDraftIdentity: BoundDraftIdentity;
   readonly completions: readonly ValidatorCompletion[];
@@ -673,6 +785,8 @@ function deriveValidationAttestationFields(
     authority.validationContext,
     authority.supportRegistry,
     authority.expectedSupportRegistryHash,
+    authority.eventOrderAuthority,
+    authority.expectedEventOrderRevision,
   );
   const plan = verifyValidationPlanEnvelopeV0(authority.validationPlan, context);
   const boundDraftIdentity = parseExact(
@@ -765,6 +879,15 @@ function deriveValidationAttestationFields(
         authority.expectedSupportRegistryHash,
       ),
       expectedSupportRegistryHash: authority.expectedSupportRegistryHash,
+      eventOrderAuthority: verifyEventOrderAuthority(
+        authority.eventOrderAuthority,
+        authority.expectedEventOrderRevision,
+      ),
+      expectedEventOrderRevision: parseExact(
+        authority.expectedEventOrderRevision,
+        EventOrderAuthorityV0Schema.shape.revision,
+        "expected event-order revision",
+      ),
       validationPlan: plan,
       boundDraftIdentity,
       completions: sortedCompletions,
@@ -1147,6 +1270,8 @@ export function verifyDisclosureDeltaAttestationV0(
     authority.validationAuthority.validationContext,
     authority.validationAuthority.supportRegistry,
     authority.validationAuthority.expectedSupportRegistryHash,
+    authority.validationAuthority.eventOrderAuthority,
+    authority.validationAuthority.expectedEventOrderRevision,
   );
   if (validation.blockingViolationCount !== 0) {
     fail("VALIDATOR_COMPLETION_MISMATCH", "Blocking validation results cannot authorize disclosure commit");

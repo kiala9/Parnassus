@@ -135,6 +135,41 @@ export type SurfaceEvidenceBindingV0 = z.infer<
   typeof SurfaceEvidenceBindingV0Schema
 >;
 
+export const EventOrderEntryV0Schema = z
+  .object({
+    eventId: NonBlankStringSchema,
+    index: NonnegativeIntegerSchema,
+  })
+  .strict();
+export type EventOrderEntryV0 = z.infer<typeof EventOrderEntryV0Schema>;
+
+/** Frozen event order supplied by the execution authority, never read from live state. */
+export const EventOrderAuthorityV0Schema = z
+  .object({
+    revision: RevisionRefSchema,
+    orderedEvents: BoundedArray(EventOrderEntryV0Schema),
+  })
+  .strict()
+  .superRefine((authority, ctx) => {
+    for (const index of duplicateIndexes(authority.orderedEvents.map((event) => event.eventId))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "eventId values must be unique",
+        path: ["orderedEvents", index, "eventId"],
+      });
+    }
+    authority.orderedEvents.forEach((event, index) => {
+      if (event.index !== index) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "event indices must be contiguous and agree with array order",
+          path: ["orderedEvents", index, "index"],
+        });
+      }
+    });
+  });
+export type EventOrderAuthorityV0 = z.infer<typeof EventOrderAuthorityV0Schema>;
+
 export const ValidationContextPayloadSchema = z
   .object({
     schemaVersion: NonBlankStringSchema,
@@ -318,6 +353,28 @@ const ExpectedStateDeltaSchemaSupportV0Schema = z
   })
   .strict();
 
+const SupportedRuleSubjectKindsSchema = BoundedArray(
+  z.enum(["ENTITY", "ROLE"]),
+).min(1).superRefine((values, ctx) => {
+  for (const index of duplicateIndexes(values)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "supportedRuleSubjectKinds must be unique",
+      path: [index],
+    });
+  }
+  const order = { ENTITY: 0, ROLE: 1 } as const;
+  values.forEach((value, index) => {
+    if (index > 0 && order[values[index - 1]!] > order[value]) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "supportedRuleSubjectKinds must use canonical ENTITY, ROLE order",
+        path: [index],
+      });
+    }
+  });
+});
+
 /** Minimal executable-support registry. Its envelope hash must be pinned externally. */
 export const ValidationSupportRegistryPayloadV0Schema = z
   .object({
@@ -330,7 +387,7 @@ export const ValidationSupportRegistryPayloadV0Schema = z
     supportedBindingSchemaVersions: uniqueStringArray(
       "supportedBindingSchemaVersions must be unique",
     ).optional(),
-    supportedRuleSubjectKinds: BoundedArray(z.enum(["ENTITY", "ROLE"])).optional(),
+    supportedRuleSubjectKinds: SupportedRuleSubjectKindsSchema.optional(),
   })
   .strict();
 export type ValidationSupportRegistryPayloadV0 = z.infer<
