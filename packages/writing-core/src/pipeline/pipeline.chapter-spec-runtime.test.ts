@@ -206,6 +206,7 @@ function makePipeline(
     const spies = [
       vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyForWriterInvocation").mockImplementation((input) => runtime.verifyReadyForWriterInvocation(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
     ];
     disposals.push(() => {
@@ -224,7 +225,10 @@ function makePipeline(
     ...(runtimeDependencies === null ? {} : { chapterSpecRuntimeDependencies: runtimeDependencies }),
     ...(writerContext === undefined ? {} : {
       writerContextRuntimeRootDir: writerRoot,
-      writerContextRuntimeFactory: () => ({ dependencies: {} as never, bindFormalWriterVerifier: () => undefined }),
+      writerContextRuntimeFactory: () => ({
+        dependencies: { assertPinsCurrent: () => undefined } as never,
+        bindFormalWriterVerifier: () => undefined,
+      }),
     }),
   });
   pipeline.beginChapter(1);
@@ -313,6 +317,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     const materialized = Object.freeze({ status: "READY" as const, ...issued });
     const materializeWriterContext = vi.fn(async () => materialized);
     const verifyReadyWriterContext = vi.fn(async (value: VerifiedReadyWriterContextV0) => value);
+    const verifyReadyForWriterInvocation = vi.fn(async (value: VerifiedReadyWriterContextV0) => value);
     const onWriter = vi.fn();
     const emptyCandidate = candidate();
     emptyCandidate.beats = [];
@@ -322,6 +327,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       runtime: {
         materializeWriterContext,
         verifyReadyWriterContext,
+        verifyReadyForWriterInvocation,
         finalizeWriterDraft: vi.fn(async () => ({
           status: "COMMITTED", artifactId: "writer-artifact-1",
           artifactCommitHash: `sha256:${"d".repeat(64)}`,
@@ -344,6 +350,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     await expect(pipeline.write({ context: composed, memo: "legacy", targetWords: 2500 }))
       .rejects.toThrow("CONTEXT_HASH_MISMATCH");
     expect(verifyReadyWriterContext).toHaveBeenCalledTimes(1);
+    expect(verifyReadyForWriterInvocation).toHaveBeenCalledTimes(1);
     expect(onWriter).toHaveBeenCalledTimes(1);
     expect((onWriter.mock.calls[0]![0] as { formalWriterContext: unknown }).formalWriterContext)
       .toBe(materialized);

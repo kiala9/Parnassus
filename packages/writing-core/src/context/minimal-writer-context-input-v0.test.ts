@@ -141,7 +141,7 @@ describe("minimal production Writer context input", () => {
     expect(built.compileInput.readerDisclosureStates).toMatchObject([{
       payload: {
         factId: "fact:codex:cheat:scalar:data.maxLevel",
-        state: "EXPLICIT",
+        state: "UNREVEALED",
         manuscriptSnapshotRevision: value.artifact.planningInputSnapshot,
       },
     }]);
@@ -325,6 +325,12 @@ describe("minimal production Writer context input", () => {
       validationSupportRegistry: value.support, codexEntry: metadata,
       bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
     })).not.toThrow();
+    expect(() => buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support,
+      codexEntry: { ...value.codexEntry, data: { ...value.codexEntry.data, sideEffects: [] } },
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+    })).not.toThrow();
     for (const extra of [
       { currentLevel: 1 }, { progress: "正在升级" }, { abilities: ["越界能力"] },
       { usageConstraints: ["每天一次"] }, { sideEffects: ["反噬"] },
@@ -345,6 +351,38 @@ describe("minimal production Writer context input", () => {
     }
   });
 
+  it("hydrates a retained EXPLICIT scalar reader state without laundering its evidence", () => {
+    const value = scalarAccepted();
+    const first = buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support, codexEntry: value.codexEntry,
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+    });
+    const genesis = first.compileInput.readerDisclosureStates[0]!;
+    const payload = { ...genesis.payload, state: "EXPLICIT" as const, evidenceSpanRefs: [{
+      authority: "writer-draft-scalar-claim-v0", artifactId: "artifact:one:scalar-claim",
+      revision: "cu:0-10:b:0-20", contentHash: hash("claim"),
+    }] };
+    const retained = { readerStateRevision: {
+      authority: genesis.readerStateRevision.authority,
+      artifactId: genesis.readerStateRevision.artifactId,
+      revision: `commit:${hash(payload).slice("sha256:".length)}`,
+      contentHash: hash(payload),
+    }, payload };
+    value.artifact.spec.chapterNumber = 2;
+    value.artifact.spec.chapterId = "chapter-scalar-2";
+    value.artifact.spec.beats[0]!.beatId = "beat-scalar-2";
+    value.artifact.spec.beats[0]!.proofCriteria[0]!.criterionId = "proof-scalar-2";
+    const second = buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support, codexEntry: value.codexEntry,
+      readerDisclosureState: retained,
+      bundleId: "b2", promptTemplateVersion: "p", modelRoute: "r",
+    });
+    expect(second.compileInput.readerDisclosureStates).toEqual([retained]);
+    expect(second.compileInput.proseProjectionAuthority.readerDisclosureStates).toEqual([retained]);
+  });
+
   it("maps missing refs and rejects inactive/profile/surface/topology variants before Writer context publication", () => {
     const invoke = (value: ReturnType<typeof scalarAccepted>, codexEntry: unknown = value.codexEntry) =>
       buildMinimalWriterContextInputV0({
@@ -353,9 +391,13 @@ describe("minimal production Writer context input", () => {
         bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
       });
     expect(() => invoke(scalarAccepted(), null)).toThrow(expect.objectContaining({ code: "UNRESOLVED_REF" }));
-    for (const status of ["draft", "archived"] as const) {
+    for (const status of ["draft"] as const) {
       const value = scalarAccepted();
       expect(() => invoke(value, { ...value.codexEntry, status })).toThrow(expect.objectContaining({ code: "UNSUPPORTED_CANON_CONSTRAINT" }));
+    }
+    {
+      const value = scalarAccepted();
+      expect(() => invoke(value, { ...value.codexEntry, status: "archived" })).toThrow(expect.objectContaining({ code: "UNRESOLVED_REF" }));
     }
     for (const mutate of [
       (value: ReturnType<typeof scalarAccepted>) => { value.artifact.spec.codexUses[0]!.profile = "MENTION"; },

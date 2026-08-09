@@ -540,7 +540,7 @@ function createWriterContextRuntimeFactory(input: {
   ) => void
 }): PipelineWriterContextRuntimeFactoryV0 {
   const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
-  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes }) => {
+  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes, loadReaderDisclosureState }) => {
     const bundleStore = new AgentBundleStoreBoundaryV0(
       new FileSystemAgentBundleStoreBackendV0(runtimeRoot),
     )
@@ -589,14 +589,21 @@ function createWriterContextRuntimeFactory(input: {
         const routeAuthority = snapshotWriterRoutes(chapterNumber)
         const routingPolicyVersion = routeAuthority.routingPolicyVersion
         const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
+        const codexEntry = accepted.artifact.spec.codexUses.length === 1
+          ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
+          : undefined
+        const readerState = codexEntry === undefined || codexEntry === null
+          ? undefined
+          : loadReaderDisclosureState(`fact:${codexEntry.id}:data.maxLevel`)
         const built = buildMinimalWriterContextInputV0({
           ...accepted,
           bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
           promptTemplateVersion: 'writer-template-v0',
           modelRoute: writerRoute,
-          codexEntry: accepted.artifact.spec.codexUses.length === 1
-            ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
-            : undefined,
+          codexEntry,
+          ...(readerState?.state === 'PRESENT'
+            ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
+            : {}),
         })
         const repeatableReadBases = Object.freeze({
           ...initialLedgerBases,
@@ -624,6 +631,7 @@ function createWriterContextRuntimeFactory(input: {
           machineTokenAuthorityHash: built.machineTokenAuthorityHash,
           promptTemplateVersion: 'writer-template-v0',
           validators: built.validators,
+          ...(built.codexEntryPin === undefined ? {} : { codexEntryPin: built.codexEntryPin }),
         })
       },
       assertPinsCurrent: (snapshot) => {
@@ -632,20 +640,31 @@ function createWriterContextRuntimeFactory(input: {
         const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
         let rebuilt
         try {
+          const currentCodexEntry = snapshot.codexEntryPin === undefined
+            ? undefined
+            : input.codexStore.assertEntryCurrent({
+                id: snapshot.codexEntryPin.entryId,
+                version: snapshot.codexEntryPin.version,
+                contentHash: snapshot.codexEntryPin.entryHash,
+              })
           rebuilt = buildMinimalWriterContextInputV0({
             ...accepted,
             bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
             promptTemplateVersion: 'writer-template-v0',
             modelRoute: writerRoute,
-            codexEntry: accepted.artifact.spec.codexUses.length === 1
-              ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
-              : undefined,
+            codexEntry: currentCodexEntry,
+            ...(currentCodexEntry === undefined ? {} : (() => {
+              const readerState = loadReaderDisclosureState(`fact:${currentCodexEntry.id}:data.maxLevel`)
+              return readerState.state === 'PRESENT'
+                ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
+                : {}
+            })()),
           })
         } catch (error) {
           const code = error !== null && typeof error === 'object'
             ? (error as { readonly code?: unknown }).code
             : undefined
-          if (code === 'UNRESOLVED_REF' || code === 'UNSUPPORTED_CANON_CONSTRAINT' || code === 'CONTEXT_HASH_MISMATCH') {
+          if (code === 'CONTEXT_HASH_MISMATCH') {
             throw error
           }
           throw Object.assign(new Error('STALE_CONTEXT: pinned Codex scalar is no longer executable'), { code: 'STALE_CONTEXT' })
@@ -662,6 +681,14 @@ function createWriterContextRuntimeFactory(input: {
           || snapshot.machineTokenAuthorityHash !== rebuilt.machineTokenAuthorityHash
           || chapterSpecRuntimeHash(snapshot.validators) !== chapterSpecRuntimeHash(rebuilt.validators)
         ) throw Object.assign(new Error('STALE_CONTEXT: Writer materialization pins changed'), { code: 'STALE_CONTEXT' })
+      },
+      commitUnderSourcePublicationFence: (snapshot, publish) => {
+        if (snapshot.codexEntryPin === undefined) return publish()
+        return input.codexStore.publishIfEntryCurrent({
+          id: snapshot.codexEntryPin.entryId,
+          version: snapshot.codexEntryPin.version,
+          contentHash: snapshot.codexEntryPin.entryHash,
+        }, publish)
       },
       derivePostPlanRoutePlan: (signals, fence) => {
         const routeAuthority = snapshotWriterRoutes(signals.chapterNumber)

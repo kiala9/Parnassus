@@ -957,7 +957,10 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   const reader = readerPinned?.payload;
   const fact = "factId" in atom ? atom : undefined;
   const revealRequested = request.profile === "REVEAL";
-  const revealAuthorized = revealRequested && policyEntry !== undefined && revealTimingIsSatisfied(request, policyEntry, index.events);
+  const scalarExplicitRequested = request.profile === "CONSTRAIN" && request.usage === "MUST_CONSTRAIN" &&
+    request.surface === "EXPLICIT_ALLOWED" && entry.metadata.semanticRole === "SCALAR_MEASURE";
+  const revealAuthorized = (revealRequested || scalarExplicitRequested) && policyEntry !== undefined &&
+    revealTimingIsSatisfied(request, policyEntry, index.events);
   if (revealRequested && !revealAuthorized) fail("DISCLOSURE_CONFLICT", "REVEAL is earlier than the pinned disclosure policy permits");
   const future = reader !== undefined && reader.state !== "EXPLICIT" && !revealAuthorized;
   const falseBelief = knowledge?.state === "BELIEVES_FALSE";
@@ -1118,7 +1121,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   chargeCanonicalWork(index.meter, auditResultCost.workUnits, "projection audit result", "MEASURE");
   chargeCanonicalWork(index.meter, index.perimeterWork.auditUnits - auditUnitsBefore, "Task8 projection audit", "AUDIT");
   if (!audit.valid) fail(audit.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", audit.issues[0]?.message ?? "Projection audit failed");
-  const disclosureObligation = revealRequested && fact !== undefined && reader !== undefined ? {
+  const disclosureObligation = (revealRequested || scalarExplicitRequested) && fact !== undefined && reader !== undefined ? {
     obligationId: `disclosure:${fact.factId}@${fact.editorialRevision}:${request.atStoryEventId}`,
     atomRef: { kind: "FACT" as const, factId: fact.factId, revision: fact.editorialRevision },
     factId: fact.factId,

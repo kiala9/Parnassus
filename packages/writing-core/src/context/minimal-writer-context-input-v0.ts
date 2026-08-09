@@ -10,6 +10,7 @@ import {
   type FactAtom,
   type FrozenCandidateSetV0,
   type ProfileClosureProofV0,
+  PinnedReaderDisclosureStateV0Schema,
   type RevisionRef,
   type Sha256,
   type SurfaceProjectionAuthorityV0,
@@ -104,6 +105,7 @@ export function buildMinimalWriterContextInputV0(input: {
   readonly promptTemplateVersion: string;
   readonly modelRoute: string;
   readonly codexEntry?: unknown;
+  readonly readerDisclosureState?: unknown;
 }): MinimalWriterContextInputV0 {
   if (input.artifact.spec.codexUses.length !== 0 || input.artifact.spec.beats.length !== 0) {
     return buildScalarWriterContextInputV0(input);
@@ -254,6 +256,7 @@ function buildScalarWriterContextInputV0(input: {
   readonly promptTemplateVersion: string;
   readonly modelRoute: string;
   readonly codexEntry?: unknown;
+  readonly readerDisclosureState?: unknown;
 }): MinimalWriterContextInputV0 {
   const spec = input.artifact.spec;
   if (spec.beats.length !== 1 || spec.codexUses.length !== 1 || spec.expectedStateDeltas.length !== 0) {
@@ -271,7 +274,16 @@ function buildScalarWriterContextInputV0(input: {
     unresolved("The sole bound CodexUse has no current Codex entry");
   }
   const parsedEntry = CodexEntrySchema.safeParse(input.codexEntry);
-  if (!parsedEntry.success || parsedEntry.data.id !== use.entityId || parsedEntry.data.status !== "active" || parsedEntry.data.kind !== "cheat") {
+  if (!parsedEntry.success || parsedEntry.data.id !== use.entityId) {
+    unresolved("CodexUse does not resolve to its exact current entry");
+  }
+  if (parsedEntry.data.status === "archived") {
+    unresolved("The sole bound CodexUse resolves only to an archived entry");
+  }
+  if (parsedEntry.data.status !== "active") {
+    unsupported("CodexUse must resolve to one current active structured cheat entry");
+  }
+  if (parsedEntry.data.kind !== "cheat") {
     unsupported("CodexUse must resolve to one current active structured cheat entry");
   }
   const entry = parsedEntry.data;
@@ -282,7 +294,7 @@ function buildScalarWriterContextInputV0(input: {
     || entry.data.progress !== undefined
     || entry.data.abilities.length !== 0
     || entry.data.usageConstraints.length !== 0
-    || entry.data.sideEffects !== undefined
+    || (entry.data.sideEffects !== undefined && entry.data.sideEffects.length !== 0)
   ) unsupported("The maxLevel adapter rejects every populated Codex semantic outside its exact closed-world slice");
   const registry = JSON.parse(canonicalJsonStringify(surfaceProjectionRegistrySnapshotV0() as unknown as JsonValue)) as SurfaceProjectionAuthorityV0["registry"];
   const scalarRegistry = registry.entries.find((candidate) =>
@@ -309,6 +321,7 @@ function buildScalarWriterContextInputV0(input: {
     sourceSpanId: valueSpan,
   };
   const atomHash = hash(fact);
+  const codexEntryHash = hash(entry);
   const atomEnvelope = { atomHash, atom: fact };
   const sourceHandle = {
     stableId: factId,
@@ -351,18 +364,25 @@ function buildScalarWriterContextInputV0(input: {
     forbiddenAliases: [],
     authorityRevision: disclosurePolicyAuthorityRevision,
   }];
-  const readerPayload = {
+  const retainedReader = input.readerDisclosureState === undefined
+    ? undefined
+    : PinnedReaderDisclosureStateV0Schema.safeParse(input.readerDisclosureState);
+  if (retainedReader !== undefined && (!retainedReader.success || retainedReader.data.payload.factId !== factId)) {
+    unsupported("Retained reader disclosure state is not the exact scalar fact authority");
+  }
+  const readerPayload = retainedReader?.success ? retainedReader.data.payload : {
     manuscriptSnapshotRevision: input.artifact.planningInputSnapshot,
     factId,
-    state: "EXPLICIT" as const,
-    evidenceSpanRefs: [disclosurePolicyAuthorityRevision],
+    state: "UNREVEALED" as const,
+    evidenceSpanRefs: [],
   };
-  const readerDisclosureStates = [{
-    readerStateRevision: revision(
-      "writer-context-public-disclosure-v0",
-      `reader-disclosure:${factId}`,
-      readerPayload,
-    ),
+  const readerDisclosureStates = retainedReader?.success ? [retainedReader.data] : [{
+    readerStateRevision: {
+      authority: "writer-context-scalar-genesis-v0",
+      artifactId: `reader-disclosure:${factId}`,
+      revision: `source:${sourceHandle.revision}:${codexEntryHash}`,
+      contentHash: hash(readerPayload),
+    },
     payload: readerPayload,
   }];
   const focalizerId = spec.focalization.mode === "OMNISCIENT"
@@ -487,7 +507,6 @@ function buildScalarWriterContextInputV0(input: {
     records,
   };
   const chapterFieldProjectionAuthority = { ...fieldPayload, contentHash: hash(fieldPayload) };
-  const codexEntryHash = hash(entry);
   const closureAuthorityPayload = {
     schemaVersion: "codex-use-closure-authority-v0" as const,
     authorityId: `codex-closure:${input.artifact.artifactId}`,

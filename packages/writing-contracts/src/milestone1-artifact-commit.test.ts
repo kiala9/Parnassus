@@ -21,6 +21,7 @@ describe("M1 artifact commit contracts", () => {
       schemaVersion: "artifact-pending-v0", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
       chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH, boundDraftIdentity: identity,
       intendedArtifactCommitHash: HASH,
+      sourceDependency: null,
       expectedChapterHead: null,
     }).success).toBe(true);
     expect(CommittedArtifactReceiptV0Schema.safeParse({

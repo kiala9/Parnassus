@@ -1,9 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { assertCodexReadyForGeneration, CodexStore } from "./fs-codex-store.js";
 import { codexEntryFilename } from "./codex-id.js";
+import { canonicalJsonStringify } from "../context/canonical-json.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -246,4 +248,84 @@ describe("CodexStore OCC batch (REOPEN-2)", () => {
     expect(again.isReadyForGeneration()).toBe(true);
     expect(CodexStore.load(root).isReadyForGeneration()).toBe(true);
   });
+
+  it("shares one immutable epoch owner across same-process same-root stores", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-owner-shared-"));
+    dirs.push(root);
+    const first = CodexStore.load(root);
+    const second = CodexStore.load(root);
+    first.create({ kind: "glossary", id: "codex:glossary:shared", name: "shared", data: { fields: {} } });
+    second.reloadFromDisk();
+    expect(second.get("codex:glossary:shared")).toMatchObject({ version: 1 });
+    expect(readdirSync(join(root, ".swarm", "codex")).filter((name) => name.includes("publication-owner-v0-epoch"))).toHaveLength(1);
+  });
+
+  it("permanently fences an old Codex owner before byte mutation after a higher epoch appears", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-owner-fenced-"));
+    dirs.push(root);
+    const store = CodexStore.load(root);
+    const created = store.create({ kind: "glossary", id: "codex:glossary:fenced", name: "before", data: { fields: {} } });
+    const file = join(root, ".swarm", "codex", codexEntryFilename(created.id));
+    const before = readFileSync(file);
+    const codexDir = join(root, ".swarm", "codex");
+    const firstClaimName = readdirSync(codexDir).find((name) => name.endsWith("publication-owner-v0-epoch-000001"))!;
+    const firstClaim = JSON.parse(readFileSync(join(codexDir, firstClaimName), "utf8")) as { token: string };
+    writeFileSync(join(codexDir, firstClaimName.replace("000001", "000002")), canonicalJsonStringify({
+      epoch: 2, state: "ACTIVE", pid: 2_147_483_647,
+      token: "forced-higher-codex-owner-token", previousToken: firstClaim.token,
+    }), "utf8");
+    expect(() => store.update(created.id, created.version, { kind: "glossary", ops: [{ op: "set", field: "name", value: "after" }] }))
+      .toThrow(/ownership fence was lost/);
+    expect(readFileSync(file)).toEqual(before);
+  });
+
+  it("serializes three CodexStore processes after a killed immutable epoch owner", async () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-owner-process-race-"));
+    dirs.push(root);
+    const moduleUrl = new URL("../../dist/codex/fs-codex-store.js", import.meta.url).href;
+    const paused = join(root, "owner-paused");
+    const ownerScript = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});m.CodexStore.load(${JSON.stringify(root)});fs.writeFileSync(${JSON.stringify(paused)},'1');const wait=new Int32Array(new SharedArrayBuffer(4));for(;;)Atomics.wait(wait,0,0,1000);`;
+    const owner = spawn(process.execPath, ["--input-type=module", "--eval", ownerScript], { stdio: ["ignore", "pipe", "pipe"] });
+    for (let attempt = 0; attempt < 400 && !readFileIfPresent(paused); attempt += 1) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    }
+    expect(readFileIfPresent(paused)).toBe("1");
+    owner.kill();
+    await new Promise<void>((resolveExit) => owner.once("exit", () => resolveExit()));
+
+    const resume = join(root, "resume-contenders");
+    const launch = (contenderId: string) => {
+      const marker = join(root, `contender-${contenderId}`);
+      const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const s=m.CodexStore.load(${JSON.stringify(root)});const id='codex:glossary:process-race';let result='PRESENT';if(s.get(id)===null){s.create({kind:'glossary',id,name:'winner',data:{fields:{}}});result='APPLIED'}fs.writeFileSync(${JSON.stringify(marker)},result);const wait=new Int32Array(new SharedArrayBuffer(4));while(!fs.existsSync(${JSON.stringify(resume)}))Atomics.wait(wait,0,0,5);process.stdout.write(result);`;
+      return spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
+    };
+    const contenders = [launch("a"), launch("b"), launch("c")];
+    for (let attempt = 0; attempt < 400 && readdirSync(root).filter((name) => name.startsWith("contender-")).length === 0; attempt += 1) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+    }
+    expect(readdirSync(root).filter((name) => name.startsWith("contender-"))).toHaveLength(1);
+    expect(contenders.every((child) => child.exitCode === null)).toBe(true);
+    writeFileSync(resume, "1", "utf8");
+    const outputs = await Promise.all(contenders.map((child) => new Promise<string>((resolveExit, rejectExit) => {
+      let output = "";
+      let error = "";
+      child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+      child.stderr.on("data", (chunk: Buffer) => { error += chunk.toString("utf8"); });
+      child.once("error", rejectExit);
+      child.once("exit", (code) => code === 0 ? resolveExit(output) : rejectExit(new Error(error || `contender ${code}`)));
+    })));
+    expect(outputs.sort()).toEqual(["APPLIED", "PRESENT", "PRESENT"]);
+    const claims = readdirSync(join(root, ".swarm", "codex"))
+      .filter((name) => name.includes("publication-owner-v0-epoch"));
+    expect(claims).toHaveLength(4);
+    expect(CodexStore.load(root).get("codex:glossary:process-race")).toMatchObject({ version: 1, name: "winner" });
+  }, 20_000);
 });
+
+function readFileIfPresent(path: string): string | undefined {
+  try { return readFileSync(path, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}

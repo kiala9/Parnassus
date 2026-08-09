@@ -41,6 +41,7 @@ import {
   verifyArtifactCommitEnvelopeV0,
   verifyArtifactCommitAuthorityBlobsV0,
   verifyArtifactChapterHeadV0,
+  isScalarReaderGenesisTransitionV0,
   type ArtifactCommitAtomicRequestV0,
   type ArtifactCommitStoreV0,
   type RuntimeOwnedArtifactCommitPersistenceV0,
@@ -258,7 +259,8 @@ function parseLockEpochClaim(value: unknown, expectedEpoch: number): LockEpochCl
   return claim as LockEpochClaim;
 }
 function processIsAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code !== "ESRCH"; } }
-type LockGuard = { readonly assertOwned: () => void; readonly release: () => void };
+export type FileSystemEpochLockGuardV0 = { readonly assertOwned: () => void; readonly release: () => void };
+type LockGuard = FileSystemEpochLockGuardV0;
 function lockEpochPath(prefix: string, epoch: number): string { return `${prefix}-epoch-${epoch.toString().padStart(6, "0")}`; }
 function readLockEpochs(prefix: string): readonly LockEpochClaim[] {
   const directory = dirname(prefix);
@@ -292,7 +294,7 @@ function readLockEpochs(prefix: string): readonly LockEpochClaim[] {
   }
   return ordered.map(([, claim]) => claim);
 }
-function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0): LockGuard {
+function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0): FileSystemEpochLockGuardV0 {
   fsCall("journal lock directory create failed", () => mkdirSync(dirname(prefix), { recursive: true }));
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const claims = readLockEpochs(prefix);
@@ -323,6 +325,11 @@ function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0
     }
   }
   throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
+}
+
+/** Shared immutable contiguous-epoch authority fence for other same-package stores. */
+export function acquireFileSystemEpochLockV0(prefix: string): FileSystemEpochLockGuardV0 {
+  return acquireLock(prefix);
 }
 
 type ContentRecord = { readonly kind: "content-cas-v0"; readonly namespace: string; readonly key: Sha256; readonly value: JsonValue };
@@ -833,7 +840,8 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       } else if (record.kind === "artifact-commit-v0") {
         for (const transition of record.value.payload.readerStateTransitions) {
           const current = states.get(transition.factId);
-          if (current === undefined || canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) {
+          if (current === undefined ? !isScalarReaderGenesisTransitionV0(transition) :
+            canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) {
             throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed reader-state chain is non-contiguous");
           }
           states.set(transition.factId, { revision: transition.nextRevision, value: transition.nextState });
@@ -888,7 +896,8 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
         verifyArtifactCommitAuthorityBlobsV0(envelope, authorityValues[0], authorityValues[1]);
         for (const transition of request.transitions) {
           const current = states.get(transition.factId);
-          if (current === undefined || canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state CAS base is stale");
+          if (current === undefined ? !isScalarReaderGenesisTransitionV0(transition) :
+            canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state CAS base is stale");
         }
       });
     } catch (error) {

@@ -391,11 +391,20 @@ function isScalarClaimTerminatorV0(value: string): boolean {
   return value === "" || /[\s，,。！？!?；;：:“”"'（）()\[\]{}]/u.test(value);
 }
 
+export interface ScalarDraftClaimEvidenceV0 {
+  readonly startCodeUnit: number;
+  readonly endCodeUnit: number;
+  readonly startUtf8Byte: number;
+  readonly endUtf8Byte: number;
+  readonly textHash: Sha256;
+}
+
 function scalarDraftEvidenceV0(draft: string, entityLabel: string, expected: number) {
   const canonical = String(expected);
   let boundClaims = 0;
   let canonicalClaims = 0;
   let conflictingClaims = 0;
+  let accepted: ScalarDraftClaimEvidenceV0 | undefined;
   let cursor = 0;
   while (cursor <= draft.length - entityLabel.length) {
     const index = draft.indexOf(entityLabel, cursor);
@@ -411,7 +420,17 @@ function scalarDraftEvidenceV0(draft: string, entityLabel: string, expected: num
         while (valueEnd < clauseEnd && !isScalarClaimTerminatorV0(draft[valueEnd]!)) valueEnd += 1;
         const token = draft.slice(valueStart, valueEnd);
         boundClaims += 1;
-        if (/^-?(?:0|[1-9]\d*)$/u.test(token) && token === canonical) canonicalClaims += 1;
+        if (/^-?(?:0|[1-9]\d*)$/u.test(token) && token === canonical) {
+          canonicalClaims += 1;
+          const claimEnd = valueEnd;
+          accepted = {
+            startCodeUnit: index,
+            endCodeUnit: claimEnd,
+            startUtf8Byte: Buffer.byteLength(draft.slice(0, index), "utf8"),
+            endUtf8Byte: Buffer.byteLength(draft.slice(0, claimEnd), "utf8"),
+            textHash: sha256Utf8(draft.slice(index, claimEnd)),
+          };
+        }
         else conflictingClaims += 1;
       }
     }
@@ -420,7 +439,18 @@ function scalarDraftEvidenceV0(draft: string, entityLabel: string, expected: num
   return {
     expectedFound: boundClaims === 1 && canonicalClaims === 1 && conflictingClaims === 0,
     contradictoryFound: conflictingClaims !== 0 || boundClaims > 1,
+    claim: boundClaims === 1 && canonicalClaims === 1 && conflictingClaims === 0 ? accepted : undefined,
   };
+}
+
+export function extractScalarDraftClaimEvidenceV0(
+  context: ValidationImmutable<ValidationContextPayload>,
+  draft: string,
+): ScalarDraftClaimEvidenceV0 {
+  const binding = scalarValidationBindingV0(context);
+  const evidence = scalarDraftEvidenceV0(draft, binding.projection.modelPayload.entityLabel.text, binding.atom.value);
+  if (!evidence.expectedFound || evidence.claim === undefined) fail("BEAT_MISSING", "Draft lacks one exact scalar disclosure claim");
+  return deepFreeze(evidence.claim);
 }
 
 export function executeImmutableValidatorV0(

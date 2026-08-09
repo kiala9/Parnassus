@@ -123,6 +123,7 @@ export interface ArtifactCommitAuthorityV0 {
   readonly artifactId: string;
   readonly chapterSpecArtifactId: string;
   readonly chapterNumber: number;
+  readonly sourceDependency?: RevisionRef | null;
   readonly expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
   readonly draft: string;
   readonly boundDraftIdentity: BoundDraftIdentity;
@@ -196,6 +197,7 @@ export interface ArtifactCommitPublicationAuthorityV0 {
   readonly executionContextId: Sha256;
   readonly invocationAuthorityHash: Sha256;
   readonly draftContentHash: Sha256;
+  readonly sourceDependency?: RevisionRef;
 }
 
 const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitPersistenceV0, {
@@ -227,6 +229,16 @@ export function bindArtifactCommitPersistenceOwnerV0(capability: RuntimeOwnedArt
   const entry = runtimeOwnedArtifactCommitStores.get(capability);
   if (entry === undefined || (entry.owner !== undefined && entry.owner !== owner)) fail("CONTEXT_HASH_MISMATCH", "artifact persistence cannot be rebound");
   entry.owner = owner;
+}
+
+/** Composition-only read seam. It exposes one pinned state, never the store/capability. */
+export function loadReaderDisclosureStateV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  factId: string,
+): ReturnType<ArtifactCommitStoreV0["readReaderState"]> {
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || factId.trim().length === 0) fail("CONTEXT_HASH_MISMATCH", "reader-state composition authority is unavailable");
+  return entry.store.readReaderState(factId);
 }
 
 /** Installed exactly once by Pipeline before any caller callback can run. */
@@ -274,7 +286,8 @@ function assertEnvelopePublicationAuthorityV0(
     envelope.payload.artifactId !== publicationArtifactIdV0(authority) ||
     envelope.payload.writerExecutionContextId !== authority.executionContextId ||
     envelope.payload.writerProducerContextHash !== authority.invocationAuthorityHash ||
-    envelope.payload.draftContentHash !== authority.draftContentHash
+    envelope.payload.draftContentHash !== authority.draftContentHash ||
+    !same(envelope.payload.sourceDependency, authority.sourceDependency ?? null)
   ) fail("CONTEXT_HASH_MISMATCH", "artifact commit envelope is outside the active publication tuple");
   return envelope;
 }
@@ -286,7 +299,8 @@ function assertPendingPublicationAuthorityV0(
   assertBoundDraftPublicationAuthorityV0(candidate.boundDraftIdentity, authority);
   if (
     candidate.artifactId !== publicationArtifactIdV0(authority) ||
-    candidate.draftContentHash !== authority.draftContentHash
+    candidate.draftContentHash !== authority.draftContentHash ||
+    !same(candidate.sourceDependency, authority.sourceDependency ?? null)
   ) fail("CONTEXT_HASH_MISMATCH", "PENDING artifact record is outside the active publication tuple");
 }
 
@@ -377,12 +391,14 @@ export function buildArtifactPendingRecordV0(input: {
   readonly artifactId: string;
   readonly chapterSpecArtifactId: string;
   readonly chapterNumber: number;
+  readonly sourceDependency?: RevisionRef | null;
   readonly draftContentHash: Sha256;
   readonly boundDraftIdentity: BoundDraftIdentity;
   readonly intendedArtifactCommitHash: Sha256;
   readonly expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
 }): Readonly<ArtifactPendingRecordV0> {
-  const safeInput = cloneFreeze(input);
+  const clonedInput = cloneFreeze(input);
+  const safeInput = cloneFreeze({ ...clonedInput, sourceDependency: clonedInput.sourceDependency ?? null });
   const parsed = ArtifactPendingRecordV0Schema.safeParse({
     schemaVersion: "artifact-pending-v0",
     ...safeInput,
@@ -441,6 +457,17 @@ function deriveTransitions(authority: ArtifactCommitAuthorityV0): ReaderDisclosu
   });
 }
 
+export function isScalarReaderGenesisTransitionV0(transition: ReaderDisclosureStateTransitionV0): boolean {
+  return transition.baseRevision.authority === "writer-context-scalar-genesis-v0" &&
+    transition.baseRevision.artifactId === `reader-disclosure:${transition.factId}` &&
+    /^source:v\d+:sha256:[a-f0-9]{64}$/u.test(transition.baseRevision.revision) &&
+    transition.baseRevision.contentHash === sha256CanonicalJson(transition.baseState as unknown as JsonValue) &&
+    transition.baseState.factId === transition.factId &&
+    transition.baseState.state === "UNREVEALED" &&
+    transition.baseState.evidenceSpanRefs.length === 0 &&
+    transition.nextState.state === "EXPLICIT";
+}
+
 export function buildArtifactCommitEnvelopeV0(
   authorityCandidate: ArtifactCommitAuthorityV0,
 ): Readonly<ArtifactCommitEnvelopeV0> {
@@ -484,6 +511,7 @@ export function buildArtifactCommitEnvelopeV0(
     artifactId: authority.artifactId,
     chapterSpecArtifactId: authority.chapterSpecArtifactId,
     chapterNumber: authority.chapterNumber,
+    sourceDependency: authority.sourceDependency ?? null,
     expectedChapterHead: authority.expectedChapterHead,
     expectedLifecycle: "PENDING" as const,
     nextLifecycle: "COMMITTED" as const,
@@ -557,6 +585,7 @@ export function verifyArtifactCommitAuthorityBlobsV0(
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
     chapterNumber: envelope.payload.chapterNumber,
+    ...(envelope.payload.sourceDependency === null ? {} : { sourceDependency: envelope.payload.sourceDependency }),
     expectedChapterHead: envelope.payload.expectedChapterHead,
     draft: Buffer.from(envelope.payload.draftUtf8Base64, "base64url").toString("utf8"),
     boundDraftIdentity: envelope.payload.boundDraftIdentity,
@@ -624,6 +653,7 @@ export function commitArtifactV0(
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
     chapterNumber: envelope.payload.chapterNumber,
+    ...(envelope.payload.sourceDependency === null ? {} : { sourceDependency: envelope.payload.sourceDependency }),
     draftContentHash: envelope.payload.draftContentHash,
     boundDraftIdentity: envelope.payload.boundDraftIdentity,
     intendedArtifactCommitHash: envelope.artifactCommitHash,
@@ -845,7 +875,8 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     ) return "CONFLICT";
     for (const transition of request.transitions) {
       const state = this.#readerStates.get(transition.factId);
-      if (state === undefined || !same(state.revision, transition.baseRevision) || !same(state.value, transition.baseState)) return "CONFLICT";
+      if (state === undefined ? !isScalarReaderGenesisTransitionV0(transition) :
+        !same(state.revision, transition.baseRevision) || !same(state.value, transition.baseState)) return "CONFLICT";
     }
     for (const transition of request.transitions) this.#readerStates.set(transition.factId, cloneFreeze({ revision: transition.nextRevision, value: transition.nextState }));
     this.#artifacts.set(request.pending.artifactId, envelope);

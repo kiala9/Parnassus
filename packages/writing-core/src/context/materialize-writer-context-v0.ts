@@ -20,6 +20,7 @@ import {
   type RoutePlan,
   type RunProtocolFence,
   type Sha256,
+  type RevisionRef,
   type TypedRouteSignalsV0,
   type ValidationContextEnvelopeV0,
   type ValidationPlanEnvelope,
@@ -71,6 +72,7 @@ import {
   buildValidationPlanEnvelopeV0,
   buildValidatorResultEnvelopeV0,
   executeImmutableValidatorV0,
+  extractScalarDraftClaimEvidenceV0,
   validationImmutableInputHashV0,
   verifyValidationContextEnvelopeV0,
   verifyValidationPlanEnvelopeV0,
@@ -280,6 +282,11 @@ export interface FrozenWriterContextMaterializationInputV0 {
   readonly machineTokenAuthorityHash: Sha256;
   readonly promptTemplateVersion: string;
   readonly validators: readonly WriterContextValidatorDescriptorV0[];
+  readonly codexEntryPin?: {
+    readonly entryId: string;
+    readonly version: number;
+    readonly entryHash: Sha256;
+  };
 }
 
 export type WriterContextMaterializationBoundaryV0 =
@@ -295,8 +302,12 @@ export interface WriterContextMaterializerDependenciesV0 {
   }) => FrozenWriterContextMaterializationInputV0 | Promise<FrozenWriterContextMaterializationInputV0>;
   readonly assertPinsCurrent: (
     snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
-    stage: "AFTER_LOAD" | "BEFORE_PUBLICATION" | "BEFORE_ARTIFACT_PUBLICATION",
+    stage: "AFTER_LOAD" | "BEFORE_PUBLICATION" | "BEFORE_WRITER_INVOCATION",
   ) => void | Promise<void>;
+  readonly commitUnderSourcePublicationFence: <T>(
+    snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
+    publish: () => T,
+  ) => T;
   readonly derivePostPlanRoutePlan: (
     signals: Immutable<TypedRouteSignalsV0>,
     fence: Immutable<RunProtocolFence>,
@@ -316,6 +327,7 @@ export interface VerifiedReadyWriterContextV0 {
   readonly validationContext: Immutable<ValidationContextEnvelopeV0>;
   readonly validationPlan: Immutable<ValidationPlanEnvelope>;
   readonly invocation: Readonly<BuiltAgentInvocationV0>;
+  readonly sourceDependency?: RevisionRef;
 }
 
 export interface WriterContextRuntimeV0 {
@@ -324,6 +336,9 @@ export interface WriterContextRuntimeV0 {
     readonly chapterSpecId: string;
   }): Promise<MaterializedWriterContextV0>;
   verifyReadyWriterContext(
+    candidate: VerifiedReadyWriterContextV0,
+  ): Promise<VerifiedReadyWriterContextV0>;
+  verifyReadyForWriterInvocation(
     candidate: VerifiedReadyWriterContextV0,
   ): Promise<VerifiedReadyWriterContextV0>;
   finalizeWriterDraft(input: {
@@ -549,7 +564,7 @@ export class WriterContextMaterializerV0 {
     });
     runtimeOwnedWriterVerifiers.set(
       this.#writerVerifierCapability,
-      (candidate) => this.verifyReadyWriterContext(candidate),
+      (candidate) => this.verifyReadyForWriterInvocation(candidate),
     );
   }
 
@@ -849,7 +864,7 @@ export class WriterContextMaterializerV0 {
     const verified = await this.verifyReadyArtifacts(authority);
     const candidateRecord = candidate as unknown as Record<string, unknown>;
     const keys = Object.keys(candidateRecord).sort().join("|");
-    const expectedKeys = "agentContextKey|bundleEnvelope|invocation|result|validationContext|validationPlan";
+    const expectedKeys = `agentContextKey|bundleEnvelope|invocation|result${authority.snapshot.codexEntryPin === undefined ? "" : "|sourceDependency"}|validationContext|validationPlan`;
     const issuedKeys = `${expectedKeys}|status`.split("|").sort().join("|");
     if (keys !== expectedKeys && keys !== issuedKeys) {
       return fail("CONTEXT_HASH_MISMATCH", "READY Writer context candidate has an invalid exact shape");
@@ -858,6 +873,16 @@ export class WriterContextMaterializerV0 {
     if ((status !== undefined && status !== "READY") || !canonicalEqual(candidateIssuance, verified)) {
       return fail("CONTEXT_HASH_MISMATCH", "READY Writer context candidate differs from the reverified issuance");
     }
+    return verified;
+  }
+
+  async verifyReadyForWriterInvocation(
+    candidate: VerifiedReadyWriterContextV0,
+  ): Promise<VerifiedReadyWriterContextV0> {
+    const verified = await this.verifyReadyWriterContext(candidate);
+    const authority = this.#readyAuthorities.get(verified.result.executionContextId);
+    if (authority === undefined) fail("CONTEXT_HASH_MISMATCH", "formal Writer source authority is unavailable");
+    await this.#dependencies.assertPinsCurrent(authority.snapshot, "BEFORE_WRITER_INVOCATION");
     return verified;
   }
 
@@ -930,6 +955,7 @@ export class WriterContextMaterializerV0 {
       executionContextId: input.ready.result.executionContextId,
       invocationAuthorityHash: input.ready.invocation.authorityHash,
       draftContentHash: sha256Utf8(input.draft),
+      ...(input.ready.sourceDependency === undefined ? {} : { sourceDependency: input.ready.sourceDependency }),
     });
     const ready = await this.verifyReadyWriterContext(input.ready);
     const authority = this.#readyAuthorities.get(ready.result.executionContextId);
@@ -1004,21 +1030,44 @@ export class WriterContextMaterializerV0 {
       }
       return { factId: policy.factId, readerState };
     });
+    const disclosureManuscriptRevision = disclosureCandidates[0]?.readerState.payload.manuscriptSnapshotRevision
+      ?? authority.snapshot.repeatableReadBases.manuscriptSnapshotRevision;
+    if (disclosureCandidates.some((candidate) =>
+      !canonicalEqual(candidate.readerState.payload.manuscriptSnapshotRevision, disclosureManuscriptRevision))) {
+      return fail("DELTA_ATTESTATION_STALE", "Scalar disclosure candidates do not share one retained manuscript base");
+    }
     const candidateSet = buildDisclosureCandidateFactSetEnvelopeV0({
-      manuscriptSnapshotRevision: authority.snapshot.repeatableReadBases.manuscriptSnapshotRevision,
+      manuscriptSnapshotRevision: disclosureManuscriptRevision,
       candidates: disclosureCandidates,
     });
-    const evidenceSet = buildDisclosureEvidenceSetEnvelopeV0({ artifactId, draftContentHash: draftHash, evidenceSpanRefs: [] });
+    const claimEvidence = disclosureCandidates.length === 0
+      ? undefined
+      : extractScalarDraftClaimEvidenceV0(ready.validationContext.payload, input.draft);
+    const evidenceSpanRefs = claimEvidence === undefined ? [] : [{
+      authority: "writer-draft-scalar-claim-v0",
+      artifactId: `${artifactId}:scalar-claim`,
+      revision: `cu:${claimEvidence.startCodeUnit}-${claimEvidence.endCodeUnit}:b:${claimEvidence.startUtf8Byte}-${claimEvidence.endUtf8Byte}`,
+      contentHash: sha256CanonicalJson({ draftContentHash: draftHash, ...claimEvidence } as unknown as JsonValue),
+    }];
+    const evidenceSet = buildDisclosureEvidenceSetEnvelopeV0({ artifactId, draftContentHash: draftHash, evidenceSpanRefs });
+    const deltas = disclosureCandidates.flatMap((candidate) =>
+      candidate.readerState.payload.state === "EXPLICIT" ? [] : [{
+        factId: candidate.factId,
+        mode: "EXPLICIT" as const,
+        evidenceSpanRefs,
+        baseReaderStateRevision: candidate.readerState.readerStateRevision,
+        nextState: "EXPLICIT" as const,
+      }]);
     const deltaSet = buildDisclosureDeltaSetEnvelopeV0({
       artifactId,
       draftContentHash: draftHash,
-      manuscriptSnapshotRevision: authority.snapshot.repeatableReadBases.manuscriptSnapshotRevision,
-      deltas: [],
+      manuscriptSnapshotRevision: disclosureManuscriptRevision,
+      deltas,
       candidateFactSetHash: candidateSet.candidateFactSetHash,
       evidenceSetHash: evidenceSet.evidenceSetHash,
       extractionPolicyVersion: disclosureCandidates.length === 0
         ? "empty-disclosure-extractor-v0"
-        : "explicit-stable-disclosure-extractor-v0",
+        : "scalar-claim-disclosure-extractor-v0",
     }, candidateSet, evidenceSet, candidateSet.candidateFactSetHash, evidenceSet.evidenceSetHash);
     const disclosureAuthority = mutableTypedClone<DisclosureDeltaAttestationAuthorityV0>({
       validationAttestation,
@@ -1031,22 +1080,28 @@ export class WriterContextMaterializerV0 {
       executionContextId: ready.result.executionContextId,
       expectedExtractorVersion: disclosureCandidates.length === 0
         ? "empty-disclosure-extractor-v0"
-        : "explicit-stable-disclosure-extractor-v0",
+        : "scalar-claim-disclosure-extractor-v0",
       expectedDisclosureReducerVersion: "disclosure-reducer-v0",
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
     // The validators above are deliberately pure over the frozen context/plan.
     // Current-source freshness is fenced separately at the narrow last boundary
     // supported by CodexStore, immediately before artifact PENDING/COMMITTED CAS.
-    await this.#dependencies.assertPinsCurrent(authority.snapshot, "BEFORE_ARTIFACT_PUBLICATION");
-    return commitArtifactForRuntimeV0(
-      this.#artifactCommitPersistence,
-      this,
-      publicationAuthority,
-      {
+    return this.#dependencies.commitUnderSourcePublicationFence(authority.snapshot, () =>
+      commitArtifactForRuntimeV0(
+        this.#artifactCommitPersistence!,
+        this,
+        publicationAuthority,
+        {
       artifactId,
       chapterSpecArtifactId: authority.snapshot.compileInput.chapterSpec.artifactId,
       chapterNumber: authority.compiled.routeSignals.chapterNumber,
+      ...(authority.snapshot.codexEntryPin === undefined ? {} : { sourceDependency: {
+        authority: "codex-store-entry-v0",
+        artifactId: authority.snapshot.codexEntryPin.entryId,
+        revision: `v${authority.snapshot.codexEntryPin.version}`,
+        contentHash: authority.snapshot.codexEntryPin.entryHash,
+      } }),
       draft: input.draft,
       boundDraftIdentity,
       writerInvocation: {
@@ -1065,7 +1120,8 @@ export class WriterContextMaterializerV0 {
       disclosureDeltaAttestation,
       disclosureAuthority,
       expectedCommitPolicyVersion: "artifact-commit-policy-v0",
-      },
+        },
+      ),
     );
   }
 
@@ -1158,6 +1214,12 @@ export class WriterContextMaterializerV0 {
       validationContext: verifiedContext,
       validationPlan: verifiedPlan,
       invocation,
+      ...(input.snapshot.codexEntryPin === undefined ? {} : { sourceDependency: {
+        authority: "codex-store-entry-v0",
+        artifactId: input.snapshot.codexEntryPin.entryId,
+        revision: `v${input.snapshot.codexEntryPin.version}`,
+        contentHash: input.snapshot.codexEntryPin.entryHash,
+      } }),
     });
   }
 }

@@ -289,6 +289,7 @@ function readyResult(snapshot: FrozenWriterContextMaterializationInputV0, beatEn
 function harness(options: {
   readonly boundaryCrash?: string;
   readonly pins?: (stage: Parameters<WriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[1]) => void;
+  readonly commitFence?: <T>(publish: () => T) => T;
   readonly missingReadyBlob?: "bundle" | "validation-context" | "validation-plan";
   readonly onBoundary?: (boundary: string) => Promise<void> | void;
   readonly beatProof?: boolean;
@@ -349,6 +350,7 @@ function harness(options: {
   const deps: WriterContextMaterializerDependenciesV0 = {
     loadFrozenInput: () => snapshot,
     assertPinsCurrent: (_snapshot, stage) => options.pins?.(stage),
+    commitUnderSourcePublicationFence: (_snapshot, publish) => options.commitFence?.(publish) ?? publish(),
     derivePostPlanRoutePlan: (_signals, fence) => ({
       stage: "POST_PLAN",
       ruleSetVersion: fence.routingPolicyVersion,
@@ -627,24 +629,20 @@ describe("WriterContextMaterializerV0", () => {
     expect(failOnce).toBe(true);
   });
 
-  it("executes frozen validators before a separate final source fence and publishes no artifact when stale", async () => {
+  it("executes frozen validators before the synchronous source publication fence and publishes no artifact when stale", async () => {
     const artifactStore = new InMemoryArtifactCommitStoreV0();
     const stages: string[] = [];
     const h = harness({
       artifactStore,
-      pins: (stage) => {
-        stages.push(stage);
-        if (stage === "BEFORE_ARTIFACT_PUBLICATION") {
-          throw Object.assign(new Error("STALE_CONTEXT: source changed"), { code: "STALE_CONTEXT" });
-        }
-      },
+      pins: (stage) => { stages.push(stage); },
+      commitFence: () => { throw Object.assign(new Error("STALE_CONTEXT: source changed"), { code: "STALE_CONTEXT" }); },
     });
     const ready = await h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
     expect(ready.status).toBe("READY");
     if (ready.status !== "READY") return;
     await expect(h.materializer.finalizeWriterDraft({ ready, draft: "字".repeat(3000) }))
       .resolves.toMatchObject({ status: "BLOCKED", code: "STALE_CONTEXT" });
-    expect(stages.at(-1)).toBe("BEFORE_ARTIFACT_PUBLICATION");
+    expect(stages).toEqual(["AFTER_LOAD", "BEFORE_PUBLICATION"]);
     expect(artifactStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
   });
 

@@ -64,6 +64,7 @@ function blocked(): MaterializedWriterContextV0 {
 
 function finalizationStubs() {
   return {
+    verifyReadyForWriterInvocation: vi.fn(async (input: VerifiedReadyWriterContextV0) => input),
     finalizeWriterDraft: vi.fn(async (input: { readonly ready: VerifiedReadyWriterContextV0; readonly draft: string }) => {
       const executionContextId = input.ready.result.executionContextId;
       const invocationAuthorityHash = input.ready.invocation.authorityHash;
@@ -101,6 +102,7 @@ function harness(
   const spies = [
     vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
     vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyForWriterInvocation").mockImplementation((input) => runtime.verifyReadyForWriterInvocation(input)),
     vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation(function (input) {
       onFinalizerOwner?.(this, input);
       return runtime.finalizeWriterDraft(input);
@@ -123,7 +125,7 @@ function harness(
     writerContextRuntimeFactory: (authority) => {
       observeRouteAuthority?.(authority.snapshotWriterRoutes);
       return {
-        dependencies: {} as never,
+        dependencies: { assertPinsCurrent: () => undefined } as never,
         bindFormalWriterVerifier: () => undefined,
       };
     },
@@ -277,7 +279,7 @@ describe("Pipeline formal Writer context runtime", () => {
       ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => materialized),
       verifyReadyWriterContext: vi.fn(async (candidate) => {
-        expect(candidate).toBe(materialized);
+        expect([materialized, reverified]).toContain(candidate);
         return reverified;
       }),
     };
@@ -303,6 +305,7 @@ describe("Pipeline formal Writer context runtime", () => {
         targetWords: 2500,
       })).rejects.toThrow("CONTEXT_HASH_MISMATCH");
       expect(runtime.verifyReadyWriterContext).toHaveBeenCalledTimes(1);
+      expect(runtime.verifyReadyForWriterInvocation).toHaveBeenCalledTimes(1);
       expect(h.writer).toHaveBeenCalledTimes(1);
       const [input, ctx] = h.writer.mock.calls[0]!;
       expect((input as { formalWriterContext: unknown }).formalWriterContext).toBe(reverified);

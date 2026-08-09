@@ -142,6 +142,10 @@ function isolatedVerifierCapability() {
     override async verifyReadyWriterContext(candidate: VerifiedReadyWriterContextV0) {
       return candidate;
     }
+
+    override async verifyReadyForWriterInvocation(candidate: VerifiedReadyWriterContextV0) {
+      return candidate;
+    }
   }
   return new IsolatedTestMaterializer({} as never).writerVerifierCapability();
 }

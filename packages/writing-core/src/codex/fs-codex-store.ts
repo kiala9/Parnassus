@@ -16,6 +16,10 @@ import {
 import { applyCodexEntryPatch } from "./apply-codex-entry-patch.js";
 import { isCodexMigrationMetaBasename } from "./codex-migration-meta.js";
 import { codexEntryFilename, makeCodexId } from "./codex-id.js";
+import { sha256CanonicalJson, type JsonValue } from "../context/canonical-json.js";
+import { acquireFileSystemEpochLockV0, type FileSystemEpochLockGuardV0 } from "../context/filesystem-content-cas-v0.js";
+
+const processCodexOwnersV0 = new Map<string, FileSystemEpochLockGuardV0>();
 
 export interface CodexIndexEntry {
   id: string;
@@ -500,7 +504,55 @@ export class CodexStore {
    */
   private readonly activeForensics = new Map<string, string>();
 
-  private constructor(private readonly bookRoot: string) {}
+  private readonly owner: FileSystemEpochLockGuardV0;
+
+  private constructor(private readonly bookRoot: string) {
+    this.owner = CodexStore.acquireProcessOwner(bookRoot);
+  }
+
+  private static acquireProcessOwner(bookRoot: string): FileSystemEpochLockGuardV0 {
+    const root = resolve(bookRoot);
+    const shared = processCodexOwnersV0.get(root);
+    if (shared !== undefined) return shared;
+    const dir = join(root, ".swarm", "codex");
+    mkdirSync(dir, { recursive: true });
+    const owner = acquireFileSystemEpochLockV0(join(dir, ".publication-owner-v0"));
+    processCodexOwnersV0.set(root, owner);
+    return owner;
+  }
+
+  private assertProcessOwner(): void {
+    this.owner.assertOwned();
+  }
+
+  private readCanonicalEntryFromDisk(id: string): CodexEntry | null {
+    const path = join(this.codexDir(), codexEntryFilename(id));
+    if (!existsSync(path)) return null;
+    try {
+      const parsed = CodexEntrySchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+      return parsed.success && parsed.data.id === id ? parsed.data : null;
+    } catch { return null; }
+  }
+
+  assertEntryCurrent(expected: Readonly<{ id: string; version: number; contentHash: string }>): CodexEntry {
+    this.assertProcessOwner();
+    const current = this.readCanonicalEntryFromDisk(expected.id);
+    if (current === null || current.version !== expected.version || sha256CanonicalJson(current as unknown as JsonValue) !== expected.contentHash) {
+      throw Object.assign(new Error(`stale Codex source ${expected.id}`), { code: "STALE_CONTEXT" as const });
+    }
+    return structuredClone(current);
+  }
+
+  publishIfEntryCurrent<T>(
+    expected: Readonly<{ id: string; version: number; contentHash: string }>,
+    publish: () => T,
+  ): T {
+    this.assertEntryCurrent(expected);
+    // No await is permitted here: the lifetime owner excludes supported
+    // cross-process stores, and one JS turn spans the fresh read through CAS.
+    this.assertProcessOwner();
+    return publish();
+  }
 
   private forensicMetaPath(): string {
     return join(this.codexDir(), ".forensic-active.json");
@@ -592,6 +644,7 @@ export class CodexStore {
   }
 
   private persistForensicMeta(): void {
+    this.assertProcessOwner();
     const dir = this.codexDir();
     mkdirSync(dir, { recursive: true });
     const record: Record<string, string> = {};
@@ -603,6 +656,7 @@ export class CodexStore {
         ? abs.slice(this.corruptDir().length).replace(/^[/\\]/, "")
         : abs;
     }
+    this.assertProcessOwner();
     writeFileSync(this.forensicMetaPath(), JSON.stringify(record, null, 2), "utf8");
   }
 
@@ -641,6 +695,7 @@ export class CodexStore {
    * same as `load`).
    */
   reloadFromDisk(): void {
+    this.assertProcessOwner();
     const temp = new CodexStore(this.bookRoot);
     temp.hydrateFromDisk();
     this.replaceMemoryFrom(temp);
@@ -652,6 +707,7 @@ export class CodexStore {
    * callers that need a clean slate use a fresh instance or reloadFromDisk.
    */
   private hydrateFromDisk(): void {
+    this.assertProcessOwner();
     const dir = this.codexDir();
     this.loadForensicMeta();
     if (!existsSync(dir)) return;
@@ -669,6 +725,7 @@ export class CodexStore {
             this.quarantine(name);
             continue;
           }
+          this.assertProcessOwner();
           this.put(parsed.data);
           // Successful load of a previously corrupt canonical filename repairs it.
           this.clearForensicIfRepaired(name);
@@ -683,12 +740,14 @@ export class CodexStore {
 
   /** Atomic in-memory takeover from a fully hydrated peer (same bookRoot). */
   private replaceMemoryFrom(source: CodexStore): void {
+    this.assertProcessOwner();
     this.entries.clear();
     this.index.byId.clear();
     this.index.byKind.clear();
     this.index.byName.clear();
     this.activeForensics.clear();
     for (const entry of source.entries.values()) {
+      this.assertProcessOwner();
       this.put(entry);
     }
     for (const [basename, abs] of source.activeForensics) {
@@ -698,13 +757,17 @@ export class CodexStore {
 
   /** Collision-safe forensic retention; original basename stays active across restarts. */
   private quarantine(filename: string): void {
+    this.assertProcessOwner();
     const corrupt = this.corruptDir();
     mkdirSync(corrupt, { recursive: true });
     const src = join(this.codexDir(), filename);
     const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const destName = `${filename}.${stamp}.corrupt`;
     const destPath = join(corrupt, destName);
-    if (existsSync(src)) renameSync(src, destPath);
+    if (existsSync(src)) {
+      this.assertProcessOwner();
+      renameSync(src, destPath);
+    }
     // Map original basename → actual stamped artifact path (exists on disk).
     this.activeForensics.set(filename, destPath);
     this.persistForensicMeta();
@@ -764,21 +827,26 @@ export class CodexStore {
   }
 
   private writeAtomic(entry: CodexEntry, tmpTrack?: string[]): void {
+    this.assertProcessOwner();
     const dir = this.codexDir();
     mkdirSync(dir, { recursive: true });
     const filename = codexEntryFilename(entry.id);
     const file = join(dir, filename);
     const tmp = `${file}.tmp`;
     tmpTrack?.push(tmp);
+    this.assertProcessOwner();
     writeFileSync(tmp, JSON.stringify(entry, null, 2), "utf8");
+    this.assertProcessOwner();
     renameSync(tmp, file);
     // Valid canonical write repairs forensic for this filename.
     this.clearForensicIfRepaired(filename);
   }
 
   private snapshotHistory(prev: CodexEntry): void {
+    this.assertProcessOwner();
     const dir = join(this.historyDir(), codexEntryFilename(prev.id).replace(/\.json$/, ""));
     mkdirSync(dir, { recursive: true });
+    this.assertProcessOwner();
     writeFileSync(join(dir, `${prev.version}.json`), JSON.stringify(prev, null, 2), "utf8");
   }
 
@@ -999,12 +1067,24 @@ export class CodexStore {
   private applyPreparedTransitions(
     transitions: readonly CodexMutationTransition[],
   ): { entries: CodexEntry[]; undo: () => void } {
+    this.assertProcessOwner();
     const prepared = transitions.map(({ before, after }) => ({
       prev: before ? structuredClone(before) : null,
       next: structuredClone(after),
     }));
     if (prepared.length === 0) {
       return { entries: [], undo: () => undefined };
+    }
+    const diskView = new Map<string, CodexEntry | null>();
+    for (const item of prepared) {
+      const disk = diskView.has(item.next.id) ? diskView.get(item.next.id)! : this.readCanonicalEntryFromDisk(item.next.id);
+      const exactBefore = item.prev === null
+        ? disk === null
+        : disk !== null && sha256CanonicalJson(disk as unknown as JsonValue) === sha256CanonicalJson(item.prev as unknown as JsonValue);
+      if (!exactBefore) {
+        throw Object.assign(new Error(`version_mismatch: disk source changed for ${item.next.id}`), { code: "version_mismatch" as const });
+      }
+      diskView.set(item.next.id, item.next);
     }
 
     type FileSnap = { path: string; prevBytes: Buffer | null };
@@ -1021,6 +1101,7 @@ export class CodexStore {
     const metaBytes = existsSync(metaPath) ? readFileSync(metaPath) : null;
 
     const ensureDir = (dir: string): void => {
+      this.assertProcessOwner();
       if (!existsSync(dir)) {
         mkdirSync(dir, { recursive: true });
         createdDirs.push(dir);
@@ -1030,6 +1111,7 @@ export class CodexStore {
     };
 
     const restoreOneMemory = (p: { next: CodexEntry; prev: CodexEntry | null }): void => {
+      this.assertProcessOwner();
       if (p.prev) this.put(p.prev);
       else if (this.entries.has(p.next.id)) {
         this.unindex(p.next);
@@ -1053,6 +1135,7 @@ export class CodexStore {
       };
       for (const snap of [...fileSnaps].reverse()) {
         attempt(`restore ${snap.path}`, () => {
+          this.assertProcessOwner();
           if (snap.prevBytes === null) {
             if (existsSync(snap.path)) rmSync(snap.path);
           } else {
@@ -1062,6 +1145,7 @@ export class CodexStore {
       }
       for (const h of [...historySnaps].reverse()) {
         attempt(`history ${h.path}`, () => {
+          this.assertProcessOwner();
           if (h.prevBytes === null) {
             if (existsSync(h.path)) rmSync(h.path);
           } else {
@@ -1071,12 +1155,14 @@ export class CodexStore {
       }
       for (const tmp of tmpPaths) {
         attempt(`tmp ${tmp}`, () => {
+          this.assertProcessOwner();
           if (existsSync(tmp)) rmSync(tmp);
         });
       }
       // Remove dirs we created if now empty (deepest first). Skip if residue remains.
       for (const dir of [...createdDirs].reverse()) {
         attempt(`rmdir ${dir}`, () => {
+          this.assertProcessOwner();
           if (!existsSync(dir)) return;
           if (readdirSync(dir).length === 0) {
             rmSync(dir, { recursive: true, force: true });
@@ -1089,6 +1175,7 @@ export class CodexStore {
     };
 
     const restoreForensics = (): void => {
+      this.assertProcessOwner();
       this.activeForensics.clear();
       for (const [k, v] of forensicSnap) this.activeForensics.set(k, v);
       if (metaBytes === null) {
@@ -1100,6 +1187,7 @@ export class CodexStore {
     };
 
     const undo = (): void => {
+      this.assertProcessOwner();
       // Always attempt restoreMemory even if rollbackDisk fails (#104783).
       let diskErr: unknown;
       try {
@@ -1131,6 +1219,7 @@ export class CodexStore {
     try {
       ensureDir(this.codexDir());
       for (const p of prepared) {
+        this.assertProcessOwner();
         if (p.prev) {
           const histDir = join(
             this.historyDir(),
@@ -1140,6 +1229,7 @@ export class CodexStore {
           const histPath = join(histDir, `${p.prev.version}.json`);
           const prevHist = existsSync(histPath) ? readFileSync(histPath) : null;
           historySnaps.push({ path: histPath, prevBytes: prevHist });
+          this.assertProcessOwner();
           writeFileSync(histPath, JSON.stringify(p.prev, null, 2), "utf8");
         }
         const file = join(this.codexDir(), codexEntryFilename(p.next.id));
@@ -1149,6 +1239,7 @@ export class CodexStore {
       }
       // Memory put after disk — track each put for mid-put failure
       for (const p of prepared) {
+        this.assertProcessOwner();
         this.put(p.next);
         putApplied.push(p);
       }

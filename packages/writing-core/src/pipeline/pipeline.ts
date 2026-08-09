@@ -67,9 +67,11 @@ import {
 } from "../context/filesystem-content-cas-v0.js";
 import {
   bindArtifactCommitPublicationGuardV0,
+  loadReaderDisclosureStateV0,
   requirePriorCommittedArtifactForRuntimeV0,
   verifyPipelineCommittedArtifactV0,
   type ArtifactCommitPublicationAuthorityV0,
+  type ArtifactCommitStoreV0,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "../context/artifact-commit-v0.js";
 
@@ -463,6 +465,7 @@ export interface PipelineWriterRouteAuthoritySnapshotV0 {
 export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
   readonly loadAcceptedChapterSpec: (artifactId: string) => PipelineAcceptedChapterSpecV0;
   readonly snapshotWriterRoutes: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
+  readonly loadReaderDisclosureState: (factId: string) => ReturnType<ArtifactCommitStoreV0["readReaderState"]>;
 }) => { readonly dependencies: WriterContextMaterializerDependenciesV0; readonly bindFormalWriterVerifier: (capability: RuntimeOwnedWriterVerifierCapabilityV0) => void };
 export type PipelineRouteOverride = Pick<
   ResolvedRoute,
@@ -734,6 +737,11 @@ export class Pipeline {
     this.#chapterSpecRuntimeOwner = options.chapterSpecRuntimeDependencies === undefined
       ? undefined
       : createPipelineChapterSpecRuntimeOwner(this.bookId, options.chapterSpecRuntimeDependencies);
+    const artifactCommitPersistence = options.writerContextRuntimeFactory === undefined
+      ? undefined
+      : options.writerContextRuntimeRootDir === undefined
+        ? (() => { throw new TypeError("Formal Writer runtime composition requires a durable Pipeline-owned root"); })()
+        : createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir);
     const writerComposition = options.writerContextRuntimeFactory?.(Object.freeze({
       loadAcceptedChapterSpec: (artifactId: string) => {
         if (this.#chapterSpecRuntimeOwner === undefined) {
@@ -768,15 +776,14 @@ export class Pipeline {
         router.emitCaptured(captured);
         return authority;
       },
+      loadReaderDisclosureState: (factId: string) => loadReaderDisclosureStateV0(artifactCommitPersistence!, factId),
     }));
     if (writerComposition !== undefined) {
-      if (options.writerContextRuntimeRootDir === undefined) throw new TypeError("Formal Writer runtime composition requires a durable Pipeline-owned root");
-      const artifactCommitPersistence = createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir);
-      const materializer = new WriterContextMaterializerV0(writerComposition.dependencies, artifactCommitPersistence);
-      bindArtifactCommitPublicationGuardV0(artifactCommitPersistence, materializer, (authority) => exactPipelineWriterPublicationAuthorityV0(materializer, authority));
+      const materializer = new WriterContextMaterializerV0(writerComposition.dependencies, artifactCommitPersistence!);
+      bindArtifactCommitPublicationGuardV0(artifactCommitPersistence!, materializer, (authority) => exactPipelineWriterPublicationAuthorityV0(materializer, authority));
       writerComposition.bindFormalWriterVerifier(materializer.writerVerifierCapability());
       this.#writerContextRuntime = materializer;
-      this.#writerContextArtifactPersistence = artifactCommitPersistence;
+      this.#writerContextArtifactPersistence = artifactCommitPersistence!;
     } else { this.#writerContextRuntime = undefined; this.#writerContextArtifactPersistence = undefined; }
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
@@ -2782,6 +2789,9 @@ export class Pipeline {
     });
     let result: unknown;
     try {
+      if (this.#writerContextRuntime !== undefined && this.#readyWriterContext !== undefined) {
+        this.#readyWriterContext = await this.#writerContextRuntime.verifyReadyForWriterInvocation(this.#readyWriterContext);
+      }
       result = await this.invokeAgent(
         "writer",
         "writing",
@@ -8297,6 +8307,7 @@ async function finalizePipelineWriterArtifactV0(
     executionContextId: ready.result.executionContextId,
     invocationAuthorityHash: ready.invocation.authorityHash,
     draftContentHash: sha256Utf8(draft),
+    ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
   });
   return pipelineWriterCommitAuthorityV0.run(
     { runtime, ...publicationAuthority },

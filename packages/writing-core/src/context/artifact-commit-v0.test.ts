@@ -58,6 +58,7 @@ function fixture(blocking = false, nonempty = false, options: {
   readonly draft?: string;
   readonly artifactId?: string;
   readonly chapterNumber?: number;
+  readonly scalarGenesis?: boolean;
 } = {}) {
   const draft = options.draft ?? DRAFT;
   const registry = buildValidationSupportRegistryEnvelopeV0({
@@ -73,7 +74,12 @@ function fixture(blocking = false, nonempty = false, options: {
     state: "UNREVEALED" as const,
     evidenceSpanRefs: [],
   };
-  const readerStateRevision = revision("reader-state-fact-1", sha256CanonicalJson(readerState));
+  const readerStateRevision = options.scalarGenesis ? {
+    authority: "writer-context-scalar-genesis-v0",
+    artifactId: "reader-disclosure:fact-1",
+    revision: `source:v1:${HASH_C}`,
+    contentHash: sha256CanonicalJson(readerState),
+  } : revision("reader-state-fact-1", sha256CanonicalJson(readerState));
   const contextPayload: ValidationContextPayload = {
     schemaVersion: "m1-v0", executionContextId: HASH_A, beats: [], canonicalAtoms: [],
     ruleEvaluationBindings: [], effectiveProseConstraints: [], safeHints: [],
@@ -202,6 +208,23 @@ describe("M1 artifact commit", () => {
     const receipt = commitArtifactV0(authority, store);
     expect(store.readArtifact(receipt.artifactId)).toMatchObject({ state: "COMMITTED" });
     expect(store.readReaderState("fact-1")).toMatchObject({ state: "PRESENT", value: { state: "HINTED" } });
+  });
+
+  it("atomically materializes exact scalar genesis and makes the same artifact retry byte-idempotent", () => {
+    const { authority } = fixture(false, true, {
+      deltaMode: "EXPLICIT",
+      earliestExplicitChapter: 1,
+      scalarGenesis: true,
+    });
+    const store = new InMemoryArtifactCommitStoreV0();
+    const first = commitArtifactV0(authority, store);
+    const committed = clone(store.readArtifact(authority.artifactId));
+    const reader = clone(store.readReaderState("fact-1"));
+    const second = commitArtifactV0(authority, store);
+    expect(second).toEqual(first);
+    expect(store.readArtifact(authority.artifactId)).toEqual(committed);
+    expect(store.readReaderState("fact-1")).toEqual(reader);
+    expect(reader).toMatchObject({ state: "PRESENT", value: { state: "EXPLICIT" } });
   });
 
   it("enforces frozen disclosure mode and earliest chapter authority with zero writes", () => {
