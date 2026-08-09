@@ -362,7 +362,8 @@ vi.mock('@muses/writing-contracts', async (importOriginal) => {
   }
 })
 
-vi.mock('@muses/writing-core', () => {
+vi.mock('@muses/writing-core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@muses/writing-core')>()
   class BookTransactionManifestStore {
     readonly bookRoot: string
     readonly expectedBookId: string
@@ -874,6 +875,7 @@ vi.mock('@muses/writing-core', () => {
   }
 
   return {
+    ...actual,
     AgentRegistry,
     buildValidationSupportRegistryEnvelopeV0,
     BookTransactionCoordinator,
@@ -1307,7 +1309,6 @@ describe('bookManager', () => {
       'synopsis',
       'planner',
       'composer',
-      'writer',
       'extractor',
       'reconciler',
       'auditor',
@@ -1316,6 +1317,7 @@ describe('bookManager', () => {
       'consolidator',
       'marker',
     ])
+    expect(testState.registryInstances.at(-1)?.registeredNames).not.toContain('writer')
   })
 
   it('opens book.json synopsis into BookSummary without requiring brief', async () => {

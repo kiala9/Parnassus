@@ -1043,6 +1043,7 @@ export class CodexStore {
     }
 
     if (effective.length === 0) {
+      this.assertFreshNoOpEntries(noOpEntries);
       return { entries: noOpEntries, undo: () => undefined, changedIds: [] };
     }
 
@@ -1061,6 +1062,20 @@ export class CodexStore {
     return this.applyPreparedTransitions(
       prepared.map(({ prev, next }) => ({ before: prev, after: next })),
     );
+  }
+
+  /** A semantic no-op still participates in OCC against the canonical disk authority. */
+  private assertFreshNoOpEntries(entries: readonly CodexEntry[]): void {
+    this.assertProcessOwner();
+    const checked = new Set<string>();
+    for (const expected of entries) {
+      if (checked.has(expected.id)) continue;
+      checked.add(expected.id);
+      const disk = this.readCanonicalEntryFromDisk(expected.id);
+      if (disk === null || sha256CanonicalJson(disk as unknown as JsonValue) !== sha256CanonicalJson(expected as unknown as JsonValue)) {
+        throw Object.assign(new Error(`version_mismatch: disk source changed for ${expected.id}`), { code: "version_mismatch" as const });
+      }
+    }
   }
 
   /** Persist precomputed canonical transitions without re-running schema/id/time planning. */
@@ -1434,6 +1449,7 @@ export class CodexStore {
       });
     }
     if (plan.transitions.length === 0) {
+      this.assertFreshNoOpEntries(plan.entries);
       return {
         entries: plan.entries.map((e) => structuredClone(e)),
         changedIds: [...plan.changedIds],
@@ -1477,6 +1493,17 @@ export class CodexStore {
     );
     if (!plan.ok) return plan;
     if (plan.transitions.length === 0) {
+      try {
+        this.assertFreshNoOpEntries(plan.entries);
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: "version_mismatch",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
       return {
         ok: true,
         changedIds: [...plan.changedIds],

@@ -177,6 +177,66 @@ describe("CodexStore OCC batch (REOPEN-2)", () => {
     expect(store.get("codex:character:a")?.version).toBe(2);
   });
 
+  it("fresh-checks every semantic no-op surface against another same-process store", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-noop-occ-"));
+    dirs.push(root);
+    const first = CodexStore.load(root);
+    const created = first.create({ kind: "glossary", id: "codex:glossary:noop", name: "old", data: { fields: {} } });
+    const staleOps = CodexStore.load(root);
+    const staleMutation = CodexStore.load(root);
+    const staleSeed = CodexStore.load(root);
+    first.update(created.id, created.version, { kind: "glossary", ops: [{ op: "set", field: "name", value: "new" }] });
+
+    let opsError: unknown;
+    try {
+      staleOps.applyOps([{
+        type: "patch", id: created.id, expectedVersion: 1,
+        patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "old" }] },
+      }]);
+    } catch (error) { opsError = error; }
+    expect(opsError).toMatchObject({ code: "version_mismatch" });
+    const mutation = staleMutation.applyMutationBatch([{
+      action: "update", id: created.id, kind: "glossary", expectedVersion: 1, baseVersion: 1,
+      patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "old" }] }, ...ev,
+    }]);
+    expect(mutation).toMatchObject({ ok: false, error: { code: "version_mismatch" } });
+    let seedError: unknown;
+    try {
+      staleSeed.applyBatchForSeed([{
+        input: { ...created, name: "old" }, expectedVersion: 1, source: "manual",
+      }]);
+    } catch (error) { seedError = error; }
+    expect(seedError).toMatchObject({ code: "version_mismatch" });
+    expect(first.get(created.id)).toMatchObject({ version: 2, name: "new" });
+
+    const current = CodexStore.load(root);
+    expect(current.applyOps([{
+      type: "patch", id: created.id, expectedVersion: 2,
+      patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "new" }] },
+    }])).toMatchObject({ changedIds: [] });
+    expect(current.applyMutationBatch([{
+      action: "update", id: created.id, kind: "glossary", expectedVersion: 2, baseVersion: 2,
+      patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "new" }] }, ...ev,
+    }])).toMatchObject({ ok: true, changedIds: [] });
+    expect(current.applyBatchForSeed([{
+      input: current.get(created.id)!, expectedVersion: 2, source: "manual",
+    }]).changedIds).toEqual([]);
+    expect(current.get(created.id)?.version).toBe(2);
+  });
+
+  it("rejects a semantic no-op after canonical disk bytes drift outside the stale memory view", () => {
+    const store = tmpStore();
+    const created = store.create({ kind: "glossary", id: "codex:glossary:disk-drift", name: "old", data: { fields: {} } });
+    const root = dirs[dirs.length - 1]!;
+    const canonicalFile = join(root, ".swarm", "codex", codexEntryFilename(created.id));
+    writeFileSync(canonicalFile, JSON.stringify({ ...created, version: 2, name: "external", updatedAt: new Date().toISOString() }, null, 2), "utf8");
+    const result = store.applyMutationBatch([{
+      action: "update", id: created.id, kind: "glossary", expectedVersion: 1, baseVersion: 1,
+      patch: { kind: "glossary", ops: [{ op: "set", field: "name", value: "old" }] }, ...ev,
+    }]);
+    expect(result).toMatchObject({ ok: false, error: { code: "version_mismatch" } });
+  });
+
   it("applyOps rejects existing-id upsert and returns changedIds", () => {
     const store = tmpStore();
     store.create({ kind: "character", id: "codex:character:x", name: "X", data: { role: "minor" } });

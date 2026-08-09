@@ -457,10 +457,65 @@ function deriveTransitions(authority: ArtifactCommitAuthorityV0): ReaderDisclosu
   });
 }
 
-export function isScalarReaderGenesisTransitionV0(transition: ReaderDisclosureStateTransitionV0): boolean {
-  return transition.baseRevision.authority === "writer-context-scalar-genesis-v0" &&
+export function isScalarReaderGenesisTransitionV0(
+  transition: ReaderDisclosureStateTransitionV0,
+  envelope: ArtifactCommitEnvelopeV0,
+  validationAuthority: ValidationAttestationAuthorityV0,
+  disclosureAuthority: DisclosureDeltaAttestationAuthorityV0,
+): boolean {
+  const source = envelope.payload.sourceDependency;
+  const atoms = validationAuthority.validationContext.payload.canonicalAtoms;
+  const atom = atoms.length === 1 && "factId" in atoms[0]! ? atoms[0] : undefined;
+  const candidates = disclosureAuthority.candidateSet.payload.candidates;
+  const candidate = candidates.length === 1 ? candidates[0] : undefined;
+  const policies = validationAuthority.validationContext.payload.disclosurePolicies;
+  const policy = policies.length === 1 ? policies[0] : undefined;
+  const manuscript = transition.baseState.manuscriptSnapshotRevision;
+  const manuscriptBookId = manuscript.artifactId.startsWith("planning-input:")
+    ? manuscript.artifactId.slice("planning-input:".length)
+    : "";
+  if (
+    source === null || source.authority !== "codex-store-entry-v0" || !/^v\d+$/u.test(source.revision) ||
+    atom === undefined || atom.predicateSchemaId !== "m1.scalar.number" || atom.predicateSchemaVersion !== 0 ||
+    atom.entityId !== source.artifactId || atom.factId !== transition.factId || source.revision !== `v${atom.editorialRevision}` ||
+    manuscriptBookId.length === 0 ||
+    manuscript.authority !== `book-manager:${manuscriptBookId}:chapter-spec:planning-input` ||
+    manuscript.revision !== `chapter:0:${manuscript.contentHash}` ||
+    !envelope.payload.chapterSpecArtifactId.startsWith(`chapter-spec:${manuscriptBookId}:`) ||
+    candidate === undefined || candidate.factId !== transition.factId ||
+    !same(candidate.readerState.readerStateRevision, transition.baseRevision) ||
+    !same(candidate.readerState.payload, transition.baseState) ||
+    !same(candidate.readerState.payload.manuscriptSnapshotRevision, disclosureAuthority.candidateSet.payload.manuscriptSnapshotRevision) ||
+    policy === undefined || policy.factId !== transition.factId ||
+    policy.earliestExplicitAt?.kind !== "CHAPTER" || policy.earliestExplicitAt.chapterNumber !== envelope.payload.chapterNumber ||
+    policy.preRevealModes.length !== 1 || policy.preRevealModes[0] !== "NONE" ||
+    policy.allowedHintRefs.length !== 0 || policy.forbiddenAliases.length !== 0
+  ) return false;
+  const atomHash = sha256CanonicalJson(atom as unknown as JsonValue);
+  const sourceHandle = {
+    stableId: atom.factId,
+    authority: `codex-store:${source.artifactId}`,
+    revision: source.revision,
+    contentHash: atomHash,
+  };
+  const policyPayload = {
+    factId: atom.factId,
+    atomHash,
+    sourceHandle,
+    eventOrderRevision: validationAuthority.eventOrderAuthority.revision,
+    manuscriptSnapshotRevision: transition.baseState.manuscriptSnapshotRevision,
+  };
+  const policyHash = sha256CanonicalJson(policyPayload as unknown as JsonValue);
+  const expectedPolicyRevision: RevisionRef = {
+    authority: "writer-context-public-disclosure-v0",
+    artifactId: `disclosure-policy:${atom.factId}`,
+    revision: policyHash,
+    contentHash: policyHash,
+  };
+  return same(policy.authorityRevision, expectedPolicyRevision) &&
+    transition.baseRevision.authority === "writer-context-scalar-genesis-v0" &&
     transition.baseRevision.artifactId === `reader-disclosure:${transition.factId}` &&
-    /^source:v\d+:sha256:[a-f0-9]{64}$/u.test(transition.baseRevision.revision) &&
+    transition.baseRevision.revision === `source:${source.revision}:${source.contentHash}` &&
     transition.baseRevision.contentHash === sha256CanonicalJson(transition.baseState as unknown as JsonValue) &&
     transition.baseState.factId === transition.factId &&
     transition.baseState.state === "UNREVEALED" &&
@@ -865,6 +920,8 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     const disclosureBlob = this.#authorityBlobs.get(envelope.payload.disclosureAuthorityHash);
     if (validationBlob === undefined || disclosureBlob === undefined) return "CONFLICT";
     verifyArtifactCommitAuthorityBlobsV0(envelope, validationBlob, disclosureBlob);
+    const validationAuthority = validationBlob as unknown as ValidationAttestationAuthorityV0;
+    const disclosureAuthority = disclosureBlob as unknown as DisclosureDeltaAttestationAuthorityV0;
     const proposedHead = verifyArtifactChapterHeadV0(request.chapterHead);
     const currentHead = this.#chapterHeads.get(envelope.payload.chapterNumber);
     const currentHeadHash = currentHead?.headHash ?? null;
@@ -875,7 +932,7 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     ) return "CONFLICT";
     for (const transition of request.transitions) {
       const state = this.#readerStates.get(transition.factId);
-      if (state === undefined ? !isScalarReaderGenesisTransitionV0(transition) :
+      if (state === undefined ? !isScalarReaderGenesisTransitionV0(transition, envelope, validationAuthority, disclosureAuthority) :
         !same(state.revision, transition.baseRevision) || !same(state.value, transition.baseState)) return "CONFLICT";
     }
     for (const transition of request.transitions) this.#readerStates.set(transition.factId, cloneFreeze({ revision: transition.nextRevision, value: transition.nextState }));

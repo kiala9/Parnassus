@@ -504,6 +504,7 @@ describe('BookManager ChapterSpec production composition', () => {
     current.pipeline.approvePlanMemo()
     const composed = await current.pipeline.compose({})
     expect(composed).toHaveProperty('formalWriterContextBuild.status', 'READY')
+    const telemetryBeforeWrite = current.pipeline.latestPhase1GuardrailSnapshot()
     const sourceBeforeDrift = current.codexStore.get('codex:cheat:scalar-stale')!
     current.codexStore.update(sourceBeforeDrift.id, sourceBeforeDrift.version, {
       kind: 'cheat', ops: [{ op: 'set', field: 'notes', value: 'revision-pinned metadata drift' }],
@@ -511,6 +512,8 @@ describe('BookManager ChapterSpec production composition', () => {
     const pinSpy = vi.spyOn(current.codexStore, 'assertEntryCurrent')
     await expect(current.pipeline.write({ context: composed, memo: 'ignored', targetWords: 2000 }))
       .rejects.toMatchObject({ code: 'STALE_CONTEXT' })
+    expect(current.pipeline.phase()).toBe('awaiting_write')
+    expect(current.pipeline.latestPhase1GuardrailSnapshot()).toEqual(telemetryBeforeWrite)
     expect(writer).not.toHaveBeenCalled()
     expect(pinSpy).toHaveBeenCalledTimes(1)
     expect(composer).not.toHaveBeenCalled()

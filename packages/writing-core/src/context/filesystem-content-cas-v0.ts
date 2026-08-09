@@ -35,6 +35,7 @@ import {
 import type { AgentBundleBlob, AgentBundleStoreBackendV0, ExecutionManifestCasRequest } from "./execution-context-v0.js";
 import type { ContentCasBackendV0, ExecutionManifestStoreBackendV0 } from "./content-cas-v0.js";
 import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
+import type { DisclosureDeltaAttestationAuthorityV0, ValidationAttestationAuthorityV0 } from "./validation-v0.js";
 import {
   createArtifactCommitPersistenceCapabilityV0,
   buildArtifactPendingRecordV0,
@@ -838,9 +839,18 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
         if (states.has(record.key)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate reader-state base authority");
         states.set(record.key, { revision: record.value.revision, value: record.value.state });
       } else if (record.kind === "artifact-commit-v0") {
+        const validation = records.filter((candidate): candidate is ContentRecord => candidate.kind === "content-cas-v0" && candidate.namespace === "artifact-authorities" && candidate.key === record.value.payload.validationAuthorityHash);
+        const disclosure = records.filter((candidate): candidate is ContentRecord => candidate.kind === "content-cas-v0" && candidate.namespace === "artifact-authorities" && candidate.key === record.value.payload.disclosureAuthorityHash);
+        if (validation.length !== 1 || disclosure.length !== 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed reader-state genesis lacks exact retained authority");
+        verifyArtifactCommitAuthorityBlobsV0(record.value, validation[0]!.value, disclosure[0]!.value);
         for (const transition of record.value.payload.readerStateTransitions) {
           const current = states.get(transition.factId);
-          if (current === undefined ? !isScalarReaderGenesisTransitionV0(transition) :
+          if (current === undefined ? !isScalarReaderGenesisTransitionV0(
+            transition,
+            record.value,
+            validation[0]!.value as unknown as ValidationAttestationAuthorityV0,
+            disclosure[0]!.value as unknown as DisclosureDeltaAttestationAuthorityV0,
+          ) :
             canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) {
             throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed reader-state chain is non-contiguous");
           }
@@ -896,7 +906,12 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
         verifyArtifactCommitAuthorityBlobsV0(envelope, authorityValues[0], authorityValues[1]);
         for (const transition of request.transitions) {
           const current = states.get(transition.factId);
-          if (current === undefined ? !isScalarReaderGenesisTransitionV0(transition) :
+          if (current === undefined ? !isScalarReaderGenesisTransitionV0(
+            transition,
+            envelope,
+            authorityValues[0] as unknown as ValidationAttestationAuthorityV0,
+            authorityValues[1] as unknown as DisclosureDeltaAttestationAuthorityV0,
+          ) :
             canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state CAS base is stale");
         }
       });

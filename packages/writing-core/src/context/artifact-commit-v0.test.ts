@@ -22,12 +22,15 @@ import {
 import {
   ArtifactCommitV0Error,
   InMemoryArtifactCommitStoreV0,
+  bindArtifactCommitPersistenceOwnerV0,
+  bindArtifactCommitPublicationGuardV0,
   buildArtifactChapterHeadV0,
   buildArtifactPendingRecordV0,
   createArtifactCommitPersistenceCapabilityV0,
   buildArtifactCommitEnvelopeV0,
   commitArtifactForRuntimeV0,
   commitArtifactV0,
+  loadReaderDisclosureStateV0,
   requirePriorCommittedArtifactForRuntimeV0,
   verifyArtifactCommitEnvelopeV0,
 } from "./artifact-commit-v0.js";
@@ -59,6 +62,8 @@ function fixture(blocking = false, nonempty = false, options: {
   readonly artifactId?: string;
   readonly chapterNumber?: number;
   readonly scalarGenesis?: boolean;
+  readonly scalarSourceRevision?: `v${number}`;
+  readonly scalarManuscriptChapter?: number;
 } = {}) {
   const draft = options.draft ?? DRAFT;
   const registry = buildValidationSupportRegistryEnvelopeV0({
@@ -67,7 +72,33 @@ function fixture(blocking = false, nonempty = false, options: {
   });
   const orderedEvents: never[] = [];
   const events = { revision: revision("events", sha256CanonicalJson(orderedEvents)), orderedEvents };
-  const manuscriptSnapshotRevision = revision("manuscript");
+  const manuscriptSnapshotRevision = options.scalarGenesis ? {
+    authority: "book-manager:test-book:chapter-spec:planning-input",
+    artifactId: "planning-input:test-book",
+    revision: `chapter:${options.scalarManuscriptChapter ?? 0}:${HASH_A}`,
+    contentHash: HASH_A,
+  } : revision("manuscript");
+  const scalarAtom = {
+    factId: "fact-1", entityId: "entity-1", predicateSchemaId: "m1.scalar.number",
+    predicateSchemaVersion: 0 as const, value: 10, editorialRevision: 1,
+    enforcement: "CONSTRAINT" as const, sourceSpanId: "source-1",
+  };
+  const scalarSourceDependency = {
+    authority: "codex-store-entry-v0", artifactId: scalarAtom.entityId,
+    revision: options.scalarSourceRevision ?? "v1", contentHash: HASH_C,
+  };
+  const scalarSourceHandle = {
+    stableId: scalarAtom.factId, authority: `codex-store:${scalarAtom.entityId}`,
+    revision: scalarSourceDependency.revision, contentHash: sha256CanonicalJson(scalarAtom),
+  };
+  const scalarPolicyPayload = {
+    factId: scalarAtom.factId,
+    atomHash: sha256CanonicalJson(scalarAtom),
+    sourceHandle: scalarSourceHandle,
+    eventOrderRevision: events.revision,
+    manuscriptSnapshotRevision,
+  };
+  const scalarPolicyHash = sha256CanonicalJson(scalarPolicyPayload);
   const readerState = {
     manuscriptSnapshotRevision,
     factId: "fact-1",
@@ -77,7 +108,7 @@ function fixture(blocking = false, nonempty = false, options: {
   const readerStateRevision = options.scalarGenesis ? {
     authority: "writer-context-scalar-genesis-v0",
     artifactId: "reader-disclosure:fact-1",
-    revision: `source:v1:${HASH_C}`,
+    revision: `source:${scalarSourceDependency.revision}:${HASH_C}`,
     contentHash: sha256CanonicalJson(readerState),
   } : revision("reader-state-fact-1", sha256CanonicalJson(readerState));
   const contextPayload: ValidationContextPayload = {
@@ -90,12 +121,17 @@ function fixture(blocking = false, nonempty = false, options: {
     disclosurePolicies: nonempty ? [{
       factId: "fact-1",
       ...(options.earliestExplicitChapter === undefined ? {} : { earliestExplicitAt: { kind: "CHAPTER" as const, chapterNumber: options.earliestExplicitChapter } }),
-      preRevealModes: [...(options.preRevealModes ?? ["HINT"])], allowedHintRefs: [], forbiddenAliases: [], authorityRevision: revision("policy-1"),
+      preRevealModes: [...(options.preRevealModes ?? (options.scalarGenesis ? ["NONE"] : ["HINT"]))], allowedHintRefs: [], forbiddenAliases: [], authorityRevision: options.scalarGenesis ? {
+        authority: "writer-context-public-disclosure-v0",
+        artifactId: "disclosure-policy:fact-1",
+        revision: scalarPolicyHash,
+        contentHash: scalarPolicyHash,
+      } : revision("policy-1"),
     }] : [],
     readerDisclosureStates: nonempty ? [readerState] : [],
     eventOrderSnapshotRevision: events.revision,
   };
-  if (nonempty) contextPayload.canonicalAtoms = [{
+  if (nonempty) contextPayload.canonicalAtoms = [options.scalarGenesis ? scalarAtom : {
     factId: "fact-1", entityId: "entity-1", predicateSchemaId: "predicate.scalar",
     predicateSchemaVersion: 0, value: true, editorialRevision: 0,
     enforcement: "CONSTRAINT", sourceSpanId: "source-1",
@@ -145,7 +181,8 @@ function fixture(blocking = false, nonempty = false, options: {
   };
   const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
   const authority = {
-    artifactId: identity.artifactId, chapterSpecArtifactId: "chapter-spec-1", chapterNumber: options.chapterNumber ?? 1,
+    artifactId: identity.artifactId, chapterSpecArtifactId: options.scalarGenesis ? "chapter-spec:test-book:chapter-1" : "chapter-spec-1", chapterNumber: options.chapterNumber ?? 1,
+    ...(options.scalarGenesis ? { sourceDependency: scalarSourceDependency } : {}),
     expectedChapterHead: null,
     draft, boundDraftIdentity: identity,
     writerInvocation: { invocationHash: HASH_A, authorityHash: HASH_B, bundleHash: HASH_C, agentContextId: HASH_A, executionContextId: HASH_A, targetAgent: "WRITER" as const, frozenToolCount: 0 as const },
@@ -225,6 +262,52 @@ describe("M1 artifact commit", () => {
     expect(store.readArtifact(authority.artifactId)).toEqual(committed);
     expect(store.readReaderState("fact-1")).toEqual(reader);
     expect(reader).toMatchObject({ state: "PRESENT", value: { state: "EXPLICIT" } });
+  });
+
+  it("rejects internally self-consistent scalar genesis with a forged source version or manuscript base in memory and on disk", async () => {
+    const cases = [
+      { scalarSourceRevision: "v999" as const },
+      { scalarManuscriptChapter: 9 },
+    ];
+    for (const option of cases) {
+      const forged = fixture(false, true, {
+        deltaMode: "EXPLICIT", earliestExplicitChapter: 1, scalarGenesis: true, ...option,
+      });
+      const store = new InMemoryArtifactCommitStoreV0();
+      expectCode(() => commitArtifactV0(forged.authority, store), "DELTA_ATTESTATION_STALE");
+      expect(store.readArtifact(forged.authority.artifactId)).toMatchObject({ state: "PENDING" });
+      expect(store.readReaderState("fact-1")).toEqual({ state: "ABSENT" });
+
+      const artifactId = `writer-artifact:${sha256CanonicalJson({
+        executionContextId: HASH_A,
+        draftContentHash: sha256Utf8(DRAFT),
+        producerContextHash: HASH_B,
+      })}`;
+      const diskForged = fixture(false, true, {
+        deltaMode: "EXPLICIT", earliestExplicitChapter: 1, scalarGenesis: true,
+        artifactId,
+        ...option,
+      });
+      const root = await mkdtemp(join(tmpdir(), "muses-scalar-genesis-forge-"));
+      try {
+        const capability = createFileSystemArtifactCommitPersistenceV0(root);
+        const owner = {};
+        const publication = {
+          executionContextId: HASH_A,
+          invocationAuthorityHash: HASH_B,
+          draftContentHash: sha256Utf8(DRAFT),
+          sourceDependency: diskForged.authority.sourceDependency!,
+        };
+        bindArtifactCommitPersistenceOwnerV0(capability, owner);
+        bindArtifactCommitPublicationGuardV0(capability, owner, (candidate) =>
+          JSON.stringify(candidate) === JSON.stringify(publication));
+        const { expectedChapterHead: _head, ...runtimeAuthority } = diskForged.authority;
+        expectCode(() => commitArtifactForRuntimeV0(capability, owner, publication, runtimeAuthority), "DELTA_ATTESTATION_STALE");
+        expect(loadReaderDisclosureStateV0(capability, "fact-1")).toEqual({ state: "ABSENT" });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
   });
 
   it("enforces frozen disclosure mode and earliest chapter authority with zero writes", () => {

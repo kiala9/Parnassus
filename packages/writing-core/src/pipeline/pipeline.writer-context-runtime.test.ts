@@ -321,6 +321,40 @@ describe("Pipeline formal Writer context runtime", () => {
     }
   });
 
+  it("rejects stale invocation authority before writing state or telemetry and permits an exact retry", async () => {
+    const issued = frozenReady("issued");
+    let stale = true;
+    const verifyReadyForWriterInvocation = vi.fn(async (candidate: VerifiedReadyWriterContextV0) => {
+      if (stale) throw Object.assign(new Error("STALE_CONTEXT: source pin changed"), { code: "STALE_CONTEXT" });
+      return candidate;
+    });
+    const runtime: WriterContextRuntimeV0 = {
+      ...finalizationStubs(),
+      materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
+      verifyReadyWriterContext: vi.fn(async () => issued),
+      verifyReadyForWriterInvocation,
+    };
+    const h = harness(runtime);
+    try {
+      const composed = await h.pipeline.compose({ runId: "run-formal" });
+      const telemetryBefore = h.pipeline.latestPhase1GuardrailSnapshot();
+      await expect(h.pipeline.write({ context: composed, targetWords: 2500 }))
+        .rejects.toMatchObject({ code: "STALE_CONTEXT" });
+      expect(h.pipeline.phase()).toBe("awaiting_write");
+      expect(h.pipeline.latestPhase1GuardrailSnapshot()).toEqual(telemetryBefore);
+      expect(h.writer).not.toHaveBeenCalled();
+      expect(verifyReadyForWriterInvocation).toHaveBeenCalledTimes(1);
+
+      stale = false;
+      await expect(h.pipeline.write({ context: composed, targetWords: 2500 }))
+        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
+      expect(h.writer).toHaveBeenCalledTimes(1);
+      expect(verifyReadyForWriterInvocation).toHaveBeenCalledTimes(2);
+    } finally {
+      h.dispose();
+    }
+  });
+
   it("rejects a conflicting caller target before Writer and cannot lower the frozen minimum", async () => {
     const issued = frozenReady("issued");
     const runtime: WriterContextRuntimeV0 = {

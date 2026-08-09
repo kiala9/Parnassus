@@ -2753,6 +2753,11 @@ export class Pipeline {
       this.latestExtractorCandidates = undefined;
       this.sm.transitionTo("awaiting_write", "user-invoke");
     }
+    if (this.#writerContextRuntime !== undefined && this.#readyWriterContext !== undefined) {
+      const invocationReady = await this.#writerContextRuntime.verifyReadyForWriterInvocation(this.#readyWriterContext);
+      this.#readyWriterContext = invocationReady;
+      writerInput = { ...(writerInput as Record<string, unknown>), formalWriterContext: invocationReady };
+    }
     this.sm.transitionTo("writing", "user-invoke");
     if (this.phase1Guardrail !== undefined) {
       const {
@@ -2789,9 +2794,6 @@ export class Pipeline {
     });
     let result: unknown;
     try {
-      if (this.#writerContextRuntime !== undefined && this.#readyWriterContext !== undefined) {
-        this.#readyWriterContext = await this.#writerContextRuntime.verifyReadyForWriterInvocation(this.#readyWriterContext);
-      }
       result = await this.invokeAgent(
         "writer",
         "writing",

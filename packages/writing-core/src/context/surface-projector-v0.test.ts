@@ -388,7 +388,7 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:ada2dcf490e4cc190e2abc9f9f0b674234f1d20cce33355010b12e68da4dd968");
+    expect(first.registryHash).toBe("sha256:7b5cccd02b5cb171e300fb43665f3f639457b9e968bfd7ff9e9871308d7137ff");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
@@ -761,6 +761,13 @@ describe("surfaceProjectorV0", () => {
     ] as const) {
       const canaryAtom = fact(canary.id, canary.schema, canary.canonical);
       const canaryRequest = request(canaryAtom, "CONSTRAIN", canary.role, { focalizerId: "character-1", usage: "MUST_CONSTRAIN" });
+      if (canary.schema === "m1.scalar.number") {
+        expectCode(() => run([canaryRequest], {
+          knowledgeState: "BELIEVES_FALSE",
+          believedValue: canary.believed,
+        }), "POV_COVERAGE_UNAVAILABLE");
+        continue;
+      }
       const canaryProjection = run([canaryRequest], { knowledgeState: "BELIEVES_FALSE", believedValue: canary.believed }).result.payload.projections[0]!.projection;
       expect(canaryProjection.modelPayload.value?.text).toBe(canary.expected);
       expect(canaryProjection.modelPayload.value?.sourceSpanIds).toEqual([`span-belief-evidence-${canary.id}-character-1-beat-1`]);
@@ -817,6 +824,56 @@ describe("surfaceProjectorV0", () => {
     staleBeliefAuthority.beliefEvidence[0]!.revisionRef.contentHash = asHash(staleBeliefAuthority.beliefEvidence[0]!.payload);
     staleBeliefAuthority.expectedBeliefEvidenceAuthorityHash = asHash(staleBeliefAuthority.beliefEvidence);
     expectCode(() => invoke([item], staleBeliefAuthority), "POV_COVERAGE_UNAVAILABLE");
+  });
+
+  it("requires exact disclosure timing and POV authority for an explicit scalar constraint", () => {
+    const atom = fact("scalar-public", "m1.scalar.number", 10);
+    const scalar = request(atom, "CONSTRAIN", "SCALAR_MEASURE", {
+      usage: "MUST_CONSTRAIN",
+      focalizerId: "character-1",
+      chapterNumber: 1,
+    });
+    const permitted = run([scalar], {
+      readerState: "UNREVEALED",
+      knowledgeState: "KNOWS",
+      earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 1 },
+    });
+    expect(permitted.result.payload.disclosureObligations).toEqual([
+      expect.objectContaining({ factId: atom.factId, mode: "EXPLICIT", nextState: "EXPLICIT" }),
+    ]);
+
+    expectCode(() => run([scalar], {
+      readerState: "UNREVEALED",
+      knowledgeState: "KNOWS",
+      earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 2 },
+    }), "DISCLOSURE_CONFLICT");
+    expectCode(() => run([scalar], {
+      readerState: "UNREVEALED",
+      knowledgeState: "KNOWS",
+      earliestExplicitAt: { kind: "EVENT", eventId: "event-2" },
+    }), "DISCLOSURE_CONFLICT");
+    for (const knowledgeState of ["UNKNOWN", "SUSPECTS"] as const) {
+      expectCode(() => run([scalar], {
+        readerState: "UNREVEALED",
+        knowledgeState,
+        earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 1 },
+      }), "POV_COVERAGE_UNAVAILABLE");
+    }
+    for (const remove of ["policy", "reader"] as const) {
+      const authority = authorityFor([scalar], {
+        readerState: "UNREVEALED",
+        knowledgeState: "KNOWS",
+        earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 1 },
+      });
+      if (remove === "policy") {
+        authority.disclosurePolicies = [];
+        authority.expectedDisclosureAuthorityHash = asHash(authority.disclosurePolicies);
+      } else {
+        authority.readerDisclosureStates = [];
+        authority.expectedReaderStateAuthorityHash = asHash(authority.readerDisclosureStates);
+      }
+      expectCode(() => invoke([scalar], authority), "DISCLOSURE_COVERAGE_UNAVAILABLE");
+    }
   });
 
   it("enforces temporal applicability and Task11 claim/delta coverage", () => {
