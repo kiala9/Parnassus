@@ -34,6 +34,7 @@ import { z } from "zod";
 import {
   CANONICAL_JSON_SERIALIZATION_VERSION_V0,
   canonicalJsonStringify,
+  canonicalJsonStringifyMeasuredV0,
   measureCanonicalJsonUtf8V0,
   sha256Utf8,
 } from "./canonical-json.js";
@@ -74,7 +75,7 @@ function fail(code: WriterContextErrorCode, message: string): never {
   throw new SurfaceProjectorV0Error(code, message);
 }
 
-function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; workUnits: number } {
+function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; nodes: number; workUnits: number } {
   let bytes = 0;
   let nodes = 0;
   try {
@@ -91,23 +92,87 @@ function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; work
   } catch (error) {
     return fail("CONTEXT_WORK_LIMIT", "Surface projection input cannot be inspected safely");
   }
-  return { bytes, workUnits: nodes + Math.ceil(bytes / 1_024) };
+  return { bytes, nodes, workUnits: nodes + Math.ceil(bytes / 1_024) };
 }
 
-type CanonicalPassMeterV0 = { workUnits: number };
+type CanonicalPassMeterV0 = {
+  workUnits: number;
+  canonical: { measurePasses: number; measureUnits: number; writePasses: number; writeUnits: number; hashPasses: number; hashUnits: number };
+  comparisons: { predicate: number; sort: number };
+  task8: { auditCalls: number; auditUnits: number; aggregateCalls: number; aggregateUnits: number };
+  receiptConvergencePasses: number;
+};
 
-function chargeCanonicalWork(meter: CanonicalPassMeterV0, workUnits: number, label: string): void {
+function newMeter(): CanonicalPassMeterV0 {
+  return {
+    workUnits: 0,
+    canonical: { measurePasses: 0, measureUnits: 0, writePasses: 0, writeUnits: 0, hashPasses: 0, hashUnits: 0 },
+    comparisons: { predicate: 0, sort: 0 },
+    task8: { auditCalls: 0, auditUnits: 0, aggregateCalls: 0, aggregateUnits: 0 },
+    receiptConvergencePasses: 0,
+  };
+}
+
+function workLedgerSnapshot(
+  meter: CanonicalPassMeterV0,
+  authorityOperations: number,
+  finalWriteUnits = 0,
+  finalHashUnits = 0,
+) {
+  return {
+    ledgerVersion: "surface-work-ledger-v0" as const,
+    canonical: {
+      ...meter.canonical,
+      writePasses: meter.canonical.writePasses + (finalWriteUnits > 0 ? 1 : 0),
+      writeUnits: meter.canonical.writeUnits + finalWriteUnits,
+      hashPasses: meter.canonical.hashPasses + (finalHashUnits > 0 ? 1 : 0),
+      hashUnits: meter.canonical.hashUnits + finalHashUnits,
+    },
+    comparisons: { ...meter.comparisons },
+    task8: { ...meter.task8 },
+    receiptConvergencePasses: meter.receiptConvergencePasses,
+    authorityOperations,
+  };
+}
+
+function ledgerWorkUnits(ledger: ReturnType<typeof workLedgerSnapshot>): number {
+  return ledger.canonical.measureUnits + ledger.canonical.writeUnits + ledger.canonical.hashUnits +
+    ledger.comparisons.predicate + ledger.comparisons.sort + ledger.task8.auditUnits + ledger.task8.aggregateUnits +
+    ledger.receiptConvergencePasses + ledger.authorityOperations;
+}
+
+function chargeCanonicalWork(
+  meter: CanonicalPassMeterV0,
+  workUnits: number,
+  label: string,
+  bucket: "MEASURE" | "WRITE" | "HASH" | "PREDICATE" | "SORT" | "AUDIT" | "AGGREGATE" | "RECEIPT" = "MEASURE",
+): void {
   meter.workUnits += workUnits;
+  if (bucket === "MEASURE") { meter.canonical.measurePasses += 1; meter.canonical.measureUnits += workUnits; }
+  if (bucket === "WRITE") { meter.canonical.writePasses += 1; meter.canonical.writeUnits += workUnits; }
+  if (bucket === "HASH") { meter.canonical.hashPasses += 1; meter.canonical.hashUnits += workUnits; }
+  if (bucket === "PREDICATE") meter.comparisons.predicate += workUnits;
+  if (bucket === "SORT") meter.comparisons.sort += workUnits;
+  if (bucket === "AUDIT") { meter.task8.auditCalls += 1; meter.task8.auditUnits += workUnits; }
+  if (bucket === "AGGREGATE") { meter.task8.aggregateCalls += 1; meter.task8.aggregateUnits += workUnits; }
+  if (bucket === "RECEIPT") meter.receiptConvergencePasses += workUnits;
   if (meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", `${label} exceeds the shared canonical work budget`);
+}
+
+function chargeSortComparison(meter: CanonicalPassMeterV0, comparison: number, label: string): number {
+  chargeCanonicalWork(meter, 1, label, "SORT");
+  return comparison;
 }
 
 function canonicalInput(input: unknown, label: string, meter?: CanonicalPassMeterV0): string {
   const cost = boundedPlainDataCost([input]);
   if (meter !== undefined) {
-    chargeCanonicalWork(meter, cost.workUnits, label);
+    chargeCanonicalWork(meter, cost.workUnits, label, "MEASURE");
   }
   try {
-    return canonicalJsonStringify(input as import("./canonical-json.js").JsonValue);
+    const serialized = canonicalJsonStringifyMeasuredV0(input as import("./canonical-json.js").JsonValue);
+    if (meter !== undefined) chargeCanonicalWork(meter, serialized.nodes + Math.ceil(serialized.bytes / 1_024), label, "WRITE");
+    return serialized.json;
   } catch {
     return fail("INCOMPLETE_CONTEXT_CONTRACT", `${label} must be canonical plain JSON`);
   }
@@ -129,7 +194,9 @@ function parseExact<T>(input: unknown, schema: z.ZodType<T>, label: string, mete
 }
 
 function hashJson(input: unknown, meter?: CanonicalPassMeterV0): Sha256 {
-  return sha256Utf8(canonicalInput(input, "hash input", meter));
+  const canonical = canonicalInput(input, "hash input", meter);
+  if (meter !== undefined) chargeCanonicalWork(meter, Math.ceil(Buffer.byteLength(canonical, "utf8") / 1_024), "hash input", "HASH");
+  return sha256Utf8(canonical);
 }
 
 function sameCanonical(left: unknown, right: unknown, meter?: CanonicalPassMeterV0): boolean {
@@ -207,6 +274,7 @@ const DURATION = z.object({ amount: z.number().finite().nonnegative(), unit: z.e
 const STATUS = z.enum(["ACTIVE", "INACTIVE", "UNKNOWN"]);
 
 function scalarCompare(left: JsonValue, right: JsonValue, meter?: CanonicalPassMeterV0, leftKey?: string, rightKey?: string): number {
+  if (meter !== undefined) chargeCanonicalWork(meter, 1, "predicate comparison", "PREDICATE");
   const canonicalLeft = leftKey ?? canonicalInput(left, "left scalar comparator value", meter);
   const canonicalRight = rightKey ?? canonicalInput(right, "right scalar comparator value", meter);
   return canonicalLeft < canonicalRight ? -1 : canonicalLeft > canonicalRight ? 1 : 0;
@@ -406,7 +474,7 @@ export function compareSurfacePredicateValuesV0(
   leftCandidate: unknown,
   rightCandidate: unknown,
 ): -1 | 0 | 1 {
-  const meter: CanonicalPassMeterV0 = { workUnits: 0 };
+  const meter = newMeter();
   canonicalInput(leftCandidate, "left predicate value", meter);
   canonicalInput(rightCandidate, "right predicate value", meter);
   const entry = entryFor(predicateSchemaId, predicateSchemaVersion);
@@ -421,7 +489,7 @@ function canonicalizeSurfaceRuleOperandWithMeterV0(
   predicateSchemaVersion: 0,
   operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS",
   expectedCandidate?: unknown,
-  meter: CanonicalPassMeterV0 = { workUnits: 0 },
+  meter: CanonicalPassMeterV0 = newMeter(),
 ): SurfaceProjectionImmutable<JsonValue> {
   const entry = entryFor(predicateSchemaId, predicateSchemaVersion);
   if (!entry.metadata.supportedOperators.includes(operator)) fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule operator is not executable for predicate family");
@@ -434,7 +502,9 @@ function canonicalizeSurfaceRuleOperandWithMeterV0(
     if (!Array.isArray(expectedCandidate) || expectedCandidate.length === 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN requires a nonempty array of typed values");
     const keyedValues = expectedCandidate.map((candidate) => parseKeyedRegistryValue(entry, candidate, "parsed IN operand", meter));
     if (new Set(keyedValues.map((candidate) => candidate.key)).size !== keyedValues.length) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN values must be unique");
-    keyedValues.sort((left, right) => entry.compare(left.value, right.value, meter, left.key, right.key) || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+    keyedValues.sort((left, right) => {
+      return chargeSortComparison(meter, entry.compare(left.value, right.value, meter, left.key, right.key) || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0), "IN operand sort comparison");
+    });
     return deepFreeze(keyedValues.map(({ value }) => value));
   }
   if (operator === "RANGE") {
@@ -447,7 +517,7 @@ function canonicalizeSurfaceRuleOperandWithMeterV0(
     if (predicateSchemaId === "m1.duration" && (values[0] as { unit: string }).unit !== (values[1] as { unit: string }).unit) {
       fail("UNSUPPORTED_CANON_CONSTRAINT", "Duration RANGE endpoints must use the same unit; V0 does not convert units");
     }
-    if (entry.compare(values[0]!, values[1]!, meter) > 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE endpoints must be in ascending order");
+    if (entry.compare(values[0]!, values[1]!, meter, keyedValues[0]!.key, keyedValues[1]!.key) > 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE endpoints must be in ascending order");
     return deepFreeze(values);
   }
   return deepFreeze(parseKeyedRegistryValue(entry, expectedCandidate, "parsed rule operand", meter).value);
@@ -459,7 +529,7 @@ export function canonicalizeSurfaceRuleOperandV0(
   operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS",
   expectedCandidate?: unknown,
 ): SurfaceProjectionImmutable<JsonValue> {
-  const meter: CanonicalPassMeterV0 = { workUnits: 0 };
+  const meter = newMeter();
   if (expectedCandidate !== undefined) canonicalInput(expectedCandidate, "rule operand", meter);
   return canonicalizeSurfaceRuleOperandWithMeterV0(predicateSchemaId, predicateSchemaVersion, operator, expectedCandidate, meter);
 }
@@ -718,8 +788,8 @@ function verifyProfileClosure(
   index: AuthorityIndexV0,
 ): void {
   const proof = exactOne(index.closures.get(`${refKey(targetRef)}\u0000${request.profile}`) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "Requested profile lacks an externally pinned complete closure proof");
-  const requiredComponents = [...PROFILE_REQUIREMENTS[request.profile]].sort();
-  const actualComponents = proof.payload.coverage.map((coverage) => coverage.component).sort();
+  const requiredComponents = [...PROFILE_REQUIREMENTS[request.profile]].sort((left, right) => chargeSortComparison(index.meter, left < right ? -1 : left > right ? 1 : 0, "required profile component comparison"));
+  const actualComponents = proof.payload.coverage.map((coverage) => coverage.component).sort((left, right) => chargeSortComparison(index.meter, left < right ? -1 : left > right ? 1 : 0, "profile evidence component comparison"));
   if (!sameCanonical(actualComponents, requiredComponents, index.meter)) {
     fail("UNSUPPORTED_CANON_CONSTRAINT", "Profile closure proof is partial or contains unsupported components");
   }
@@ -803,7 +873,7 @@ function verifyProfileClosure(
     }
   }
   for (const [evidenceRefKey, use] of evidenceUses) {
-    const components = [...new Set(use.components)].sort();
+    const components = [...new Set(use.components)].sort((left, right) => chargeSortComparison(index.meter, left < right ? -1 : left > right ? 1 : 0, "multi-component proof comparison"));
     if (components.length < 2) continue;
     const factId = targetRef.kind === "FACT" ? targetRef.factId : undefined;
     const explicitlyExecutable =
@@ -865,7 +935,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   if (requiredSpans.some((sourceSpanId) => !index.spans.has(sourceSpanId))) {
     fail("PROJECTION_PERIMETER_VIOLATION", "Projection source span is not pinned");
   }
-  const spans = [...new Set(requiredSpans)].sort() as [string, ...string[]];
+  const spans = [...new Set(requiredSpans)].sort((left, right) => chargeSortComparison(index.meter, left < right ? -1 : left > right ? 1 : 0, "source-span comparison")) as [string, ...string[]];
   const policy = authority.projectionPolicy.policyHash;
   const audience = request.audience;
   if (audience !== authority.projectionPolicy.payload.audience || (request.principal === "AUDITOR") !== (audience === "AUDITOR")) {
@@ -898,7 +968,17 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   const knowledgeByScope: AgentConstraintProjection["knowledgeByScope"] = [];
 
   if (falseBelief) {
-    const believed = parseKeyedRegistryValue(entry, knowledge!.believedValue!, "parsed believed value", index.meter).value;
+    if (value === undefined) fail("POV_COVERAGE_UNAVAILABLE", "False belief has no canonical fact value to contradict");
+    const believed = parseKeyedRegistryValue(entry, knowledge!.believedValue!, "parsed believed value", index.meter);
+    const canonicalKey = canonicalInput(value, "parsed canonical fact value", index.meter);
+    const believedRendered = entry.render(believed.value, context);
+    const canonicalRendered = entry.render(value, context);
+    if (entry.compare(believed.value, value, index.meter, believed.key, canonicalKey) === 0) {
+      fail("POV_COVERAGE_UNAVAILABLE", "Pinned false belief is semantically equal to the canonical fact value");
+    }
+    if (Buffer.compare(Buffer.from(believedRendered, "utf8"), Buffer.from(canonicalRendered, "utf8")) === 0) {
+      fail("POV_COVERAGE_UNAVAILABLE", "Pinned false belief is not render-distinguishable from the hidden canonical fact value");
+    }
     const evidence = exactOne(
       index.beliefEvidence.get(`${knowledge!.focalizerId}\u0000${fact!.factId}\u0000${request.beatId}\u0000${request.atStoryEventId}`) ?? [],
       "POV_COVERAGE_UNAVAILABLE",
@@ -908,7 +988,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     if (evidence.payload.predicateSchemaId !== fact!.predicateSchemaId ||
         evidence.payload.predicateSchemaVersion !== fact!.predicateSchemaVersion ||
         evidence.payload.believedValueHash !== hashJson(knowledge!.believedValue, index.meter) ||
-        evidence.payload.modelText.text !== entry.render(believed, context) ||
+        evidence.payload.modelText.text !== believedRendered ||
         evidence.payload.modelText.targetAudience !== audience ||
         evidence.payload.modelText.projectionPolicyHash !== policy ||
         evidence.payload.modelText.derivationId !== entry.metadata.derivationId ||
@@ -919,14 +999,14 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     const beliefSpans = believedText.sourceSpanIds as [string, ...string[]];
     beliefEvidenceSpans = beliefSpans;
     valueText = believedText;
-    instructionText = projected(`Preserve the focalizer's pinned false belief: ${entry.render(believed, context)}.`, beliefSpans, policy, audience, entry.metadata.derivationId);
+    instructionText = projected(`Preserve the focalizer's pinned false belief: ${believedRendered}.`, beliefSpans, policy, audience, entry.metadata.derivationId);
     writerView = access.readLevel === "FULL" ? "FULL_VALUE" : "OPERATIONAL_ONLY";
     if (request.usage === "MUST_SURFACE") surfaceEvidence = { kind: "EXPLICIT_CLAIM", claimSchemaId: entry.metadata.claimSchemaId };
     knowledgeByScope.push({ focalizerId: knowledge.focalizerId, beatIds: [request.beatId], atStoryEventId: request.atStoryEventId, state: "BELIEVES_FALSE", believedValue: believedText });
   } else if (future || knowledge?.state === "UNKNOWN" || knowledge?.state === "SUSPECTS") {
     const approvedHintPins = policyEntry === undefined || fact === undefined ? [] : [...(index.approvedHints.get(`${fact.factId}\u0000${fact.editorialRevision}`) ?? [])]
       .map((pin) => ({ pin, key: canonicalInput([pin.revisionRef, pin.payload.hintId], "SafeHint order key", index.meter) }))
-      .sort((left, right) => Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)))
+      .sort((left, right) => chargeSortComparison(index.meter, Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)), "SafeHint order comparison"))
       .map(({ pin }) => pin);
     const approvedHints = approvedHintPins.map((hint) => hint.payload);
     if (request.surface === "HINT_ONLY" && policyEntry?.preRevealModes.includes("HINT") && approvedHints.length > 0 && audience === "PROSE_GENERATOR") {
@@ -934,12 +1014,12 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
         fail("PROJECTION_PERIMETER_VIOLATION", "SafeHint policy or audience is stale");
       }
       allowedHintIds = approvedHints.map((hint) => hint.hintId)
-        .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))) as [string, ...string[]];
+        .sort((left, right) => chargeSortComparison(index.meter, Buffer.compare(Buffer.from(left), Buffer.from(right)), "SafeHint identifier comparison")) as [string, ...string[]];
       surfaceEvidence = { kind: "APPROVED_HINT", allowedHintIds };
       instructionText = approvedHints[0]!.modelText;
       forbiddenClaims = approvedHintPins.flatMap((hint) => hint.payload.forbiddenClaims)
         .map((claim) => ({ claim, key: canonicalInput(claim, "SafeHint forbidden claim", index.meter) }))
-        .sort((left, right) => Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)))
+        .sort((left, right) => chargeSortComparison(index.meter, Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)), "SafeHint forbidden-claim comparison"))
         .map(({ claim }) => claim);
       authorizedHintDerivationIds = approvedHintPins.flatMap((hint) => [hint.payload.modelText.derivationId, ...hint.payload.forbiddenClaims.map((claim) => claim.derivationId)]);
       writerView = "OPAQUE_CONSTRAINT";
@@ -1016,7 +1096,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     believedValues: projection.knowledgeByScope.flatMap((item) => item.believedValue === undefined ? [] : [item.believedValue]),
   };
   const auditPass = boundedPlainDataCost([auditPayload]);
-  indexTick(index, auditPass.workUnits);
+  chargeCanonicalWork(index.meter, auditPass.workUnits, "projection audit input", "MEASURE");
   const audit = auditModelVisibleLeavesV0(auditPayload, {
     targetAudience: audience,
     projectionPolicyHash: policy,
@@ -1027,6 +1107,9 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     registeredSourceSpanIds: authority.sourceSpans.spans.map((span) => span.sourceSpanId),
     machineOnlyPaths: {},
   });
+  const auditResultCost = boundedPlainDataCost([audit]);
+  chargeCanonicalWork(index.meter, auditResultCost.workUnits, "projection audit result", "MEASURE");
+  chargeCanonicalWork(index.meter, auditPass.workUnits + auditResultCost.workUnits, "Task8 projection audit", "AUDIT");
   if (!audit.valid) fail("PROJECTION_PERIMETER_VIOLATION", audit.issues[0]?.message ?? "Projection audit failed");
   const disclosureObligation = revealRequested && fact !== undefined && reader !== undefined ? {
     obligationId: `disclosure:${fact.factId}@${fact.editorialRevision}:${request.atStoryEventId}`,
@@ -1078,12 +1161,12 @@ function mergeKnowledgeScopes(
         if (current === undefined) {
           groupedScopes.set(scopeKey, { ...scope, beatIds: [...scope.beatIds] as [string, ...string[]] });
         } else {
-          current.beatIds = [...new Set([...current.beatIds, ...scope.beatIds])].sort() as [string, ...string[]];
+          current.beatIds = [...new Set([...current.beatIds, ...scope.beatIds])].sort((left, right) => chargeSortComparison(meter, left < right ? -1 : left > right ? 1 : 0, "knowledge beat comparison")) as [string, ...string[]];
         }
       }
     }
     const merged = [...groupedScopes.entries()]
-      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      .sort(([left], [right]) => chargeSortComparison(meter, left < right ? -1 : left > right ? 1 : 0, "knowledge scope comparison"))
       .map(([, scope]) => scope);
     for (const candidate of group) candidate.projection.knowledgeByScope = JSON.parse(canonicalInput(merged, "merged knowledge scopes", meter)) as AgentConstraintProjection["knowledgeByScope"];
   }
@@ -1096,12 +1179,13 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     expectedAuthorityHash: expectedAuthorityHashCandidate,
   }]);
   if (inputCost.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the cumulative canonicalization budget");
-  const meter: CanonicalPassMeterV0 = { workUnits: inputCost.workUnits };
+  const meter = newMeter();
+  chargeCanonicalWork(meter, inputCost.workUnits, "surface projection input", "MEASURE");
   const requestSet = parseExact(requestCandidate, SurfaceProjectionRequestSetV0Schema, "surface projection request set", meter);
   const authority = verifyAuthority(authorityCandidate, expectedAuthorityHashCandidate, meter);
   const keyedRequests = requestSet.requests.map((request) => ({ request, key: canonicalInput(request, "request", meter) }));
   const sortedRequests = keyedRequests
-    .sort((left, right) => Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)))
+    .sort((left, right) => chargeSortComparison(meter, Buffer.compare(Buffer.from(left.key), Buffer.from(right.key)), "request comparison"))
     .map(({ request }) => request);
   const authorityIndex = buildAuthorityIndex(authority, sortedRequests, meter);
   indexTick(authorityIndex, keyedRequests.reduce((sum, item) => sum + Math.ceil(Buffer.byteLength(item.key, "utf8") / 128), 0));
@@ -1115,14 +1199,17 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     const buildCost = boundedPlainDataCost([build]);
     generatedBytes += buildCost.bytes;
     if (generatedBytes > MAX_TOTAL_BYTES) fail("CONTEXT_WORK_LIMIT", "Surface projection output exceeds the cumulative UTF-8 byte budget");
-    indexTick(authorityIndex, buildCost.workUnits);
+    chargeCanonicalWork(meter, buildCost.workUnits, "projection build", "MEASURE");
     builds.push({ request, build });
   }
   const candidates = builds.map(({ request, build }) => ({ provenanceIds: request.provenanceIds as [string, ...string[]], projection: build.projection }));
   mergeKnowledgeScopes(candidates, meter);
   const aggregatePass = boundedPlainDataCost([candidates]);
-  indexTick(authorityIndex, aggregatePass.workUnits);
+  chargeCanonicalWork(meter, aggregatePass.workUnits, "Task8 aggregation input", "MEASURE");
   const aggregated = aggregateEffectiveProjectionsV0(candidates);
+  const aggregateResultCost = boundedPlainDataCost([aggregated]);
+  chargeCanonicalWork(meter, aggregateResultCost.workUnits, "Task8 aggregation result", "MEASURE");
+  chargeCanonicalWork(meter, aggregatePass.workUnits + aggregateResultCost.workUnits, "Task8 projection aggregation", "AGGREGATE");
   if (!aggregated.valid) fail(aggregated.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", aggregated.issues[0]?.message ?? "Projection aggregation failed");
   const projections = aggregated.projections as EffectiveSurfaceProjectionV0[];
   indexTick(authorityIndex, candidates.length + projections.length);
@@ -1150,10 +1237,10 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     const keyedScopes = [...prior.eligibleScopes, ...obligation.eligibleScopes]
       .map((scope) => ({ scope, key: canonicalInput(scope, "eligible disclosure scope", meter) }));
     const eligibleScopes = [...new Map(keyedScopes.map(({ scope, key }) => [key, scope])).entries()]
-      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      .sort(([left], [right]) => chargeSortComparison(meter, left < right ? -1 : left > right ? 1 : 0, "eligible disclosure scope comparison"))
       .map(([, scope]) => scope);
     const effectiveAtStoryEventId = [prior.effectiveAtStoryEventId, obligation.effectiveAtStoryEventId]
-      .sort((left, right) => (authorityIndex.events.get(left) ?? Number.MAX_SAFE_INTEGER) - (authorityIndex.events.get(right) ?? Number.MAX_SAFE_INTEGER) || (left < right ? -1 : left > right ? 1 : 0))[0]!;
+      .sort((left, right) => chargeSortComparison(meter, (authorityIndex.events.get(left) ?? Number.MAX_SAFE_INTEGER) - (authorityIndex.events.get(right) ?? Number.MAX_SAFE_INTEGER) || (left < right ? -1 : left > right ? 1 : 0), "disclosure event comparison"))[0]!;
     disclosureByFact.set(key, {
       ...prior,
       obligationId: `disclosure:${prior.factId}@${prior.atomRef.revision}:${effectiveAtStoryEventId}`,
@@ -1163,18 +1250,19 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
   }
   const disclosureObligations = [...disclosureByFact.values()]
     .map((obligation) => ({ obligation, key: canonicalInput(obligation, "disclosure obligation", meter) }))
-    .sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
+    .sort((left, right) => chargeSortComparison(meter, left.key < right.key ? -1 : left.key > right.key ? 1 : 0, "disclosure obligation comparison"))
     .map(({ obligation }) => obligation);
   const projectionEnvelope = { projections, disclosureObligations };
   const projectionCost = boundedPlainDataCost([projectionEnvelope]);
-  indexTick(authorityIndex, projectionCost.workUnits);
+  chargeCanonicalWork(meter, projectionCost.workUnits, "projection envelope", "MEASURE");
   const outputHash = hashJson(projectionEnvelope, meter);
   const receipt = {
-    accountingVersion: "surface-accounting-v0" as const,
-    outputByteExclusions: ["resultHash", "payload.receipt.outputBytes", "payload.receipt.workUnits"] as [
+    accountingVersion: "surface-accounting-v1" as const,
+    outputByteExclusions: ["resultHash", "payload.receipt.outputBytes", "payload.receipt.workUnits", "payload.receipt.workLedger"] as [
       "resultHash",
       "payload.receipt.outputBytes",
       "payload.receipt.workUnits",
+      "payload.receipt.workLedger",
     ],
     requestSetHash,
     authorityHash: hashJson(authority, meter),
@@ -1196,28 +1284,36 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     inputBytes: inputCost.bytes,
     outputBytes: 0,
     workUnits: 0,
+    workLedger: workLedgerSnapshot(meter, authorityIndex.operations),
     outputHash,
   };
   const accountedEnvelope = () => {
-    const { outputBytes: _outputBytes, workUnits: _workUnits, ...accountedReceipt } = receipt;
+    const { outputBytes: _outputBytes, workUnits: _workUnits, workLedger: _workLedger, ...accountedReceipt } = receipt;
     return { payload: { projections, disclosureObligations, receipt: accountedReceipt } };
   };
   const accountedEnvelopeCost = boundedPlainDataCost([accountedEnvelope()]);
   chargeCanonicalWork(meter, accountedEnvelopeCost.workUnits, "surface projection output byte measurement");
   receipt.outputBytes = accountedEnvelopeCost.bytes;
   const payload = { projections, disclosureObligations, receipt };
-  for (let iteration = 0; iteration < 8; iteration += 1) {
-    const payloadHashPass = boundedPlainDataCost([payload]).workUnits;
-    const reportedWorkUnits = authorityIndex.operations + meter.workUnits + payloadHashPass;
-    if (receipt.workUnits === reportedWorkUnits) {
-      if (reportedWorkUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection result hashing exceeds the shared work budget");
-      // The fixed point records the exact canonical payload hash pass that is
-      // executed below. Public parse/verification guards use separate meters.
-      return { resultHash: hashJson(payload), payload };
-    }
-    receipt.workUnits = reportedWorkUnits;
+  chargeCanonicalWork(meter, 2, "surface projection receipt convergence", "RECEIPT");
+  let plannedWriteUnits = 0;
+  let plannedHashUnits = 0;
+  for (let iteration = 0; iteration < 2; iteration += 1) {
+    const convergenceCost = boundedPlainDataCost([payload]);
+    chargeCanonicalWork(meter, convergenceCost.workUnits, "surface projection receipt convergence", "MEASURE");
+    plannedWriteUnits = convergenceCost.workUnits;
+    plannedHashUnits = Math.ceil(convergenceCost.bytes / 1_024);
+    receipt.workLedger = workLedgerSnapshot(meter, authorityIndex.operations, plannedWriteUnits, plannedHashUnits);
+    receipt.workUnits = ledgerWorkUnits(receipt.workLedger);
   }
-  return fail("CONTEXT_WORK_LIMIT", "Surface projection receipt work accounting did not converge");
+  if (receipt.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection result hashing exceeds the shared work budget");
+  const serializedPayload = canonicalJsonStringifyMeasuredV0(payload as unknown as import("./canonical-json.js").JsonValue);
+  const actualWriteUnits = serializedPayload.nodes + Math.ceil(serializedPayload.bytes / 1_024);
+  const actualHashUnits = Math.ceil(serializedPayload.bytes / 1_024);
+  if (actualWriteUnits !== plannedWriteUnits || actualHashUnits !== plannedHashUnits) {
+    return fail("CONTEXT_WORK_LIMIT", "Surface projection receipt work accounting did not converge");
+  }
+  return { resultHash: sha256Utf8(serializedPayload.json), payload };
 }
 
 export function surfaceProjectorV0(
@@ -1226,7 +1322,7 @@ export function surfaceProjectorV0(
   expectedAuthorityHashCandidate: unknown,
 ): SurfaceProjectionImmutable<SurfaceProjectionResultV0> {
   const result = buildExpected(requestCandidate, authorityCandidate, expectedAuthorityHashCandidate);
-  const boundaryMeter: CanonicalPassMeterV0 = { workUnits: 0 };
+  const boundaryMeter = newMeter();
   return deepFreeze(parseExact(result, SurfaceProjectionResultV0Schema, "surface projection result", boundaryMeter));
 }
 
@@ -1237,7 +1333,8 @@ export function verifySurfaceProjectionResultV0(
   expectedAuthorityHashCandidate: unknown,
 ): SurfaceProjectionImmutable<SurfaceProjectionResultV0> {
   const candidateCost = boundedPlainDataCost([candidate]);
-  const verificationMeter: CanonicalPassMeterV0 = { workUnits: candidateCost.workUnits };
+  const verificationMeter = newMeter();
+  chargeCanonicalWork(verificationMeter, candidateCost.workUnits, "surface projection result candidate", "MEASURE");
   const actual = parseExact(candidate, SurfaceProjectionResultV0Schema, "surface projection result", verificationMeter);
   const expected = buildExpected(requestCandidate, authorityCandidate, expectedAuthorityHashCandidate);
   if (!sameCanonical(actual, expected, verificationMeter)) fail("CONTEXT_HASH_MISMATCH", "Surface projection result or receipt is stale");

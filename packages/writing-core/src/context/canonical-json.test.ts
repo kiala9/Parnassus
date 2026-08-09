@@ -17,7 +17,7 @@ describe("canonical JSON", () => {
   it("publishes the implementation-bound serialization version and exact escaped bytes", () => {
     expect(CANONICAL_JSON_SERIALIZATION_VERSION_V0).toBe("canonical-json-v0");
     expect(canonicalJsonStringify({ nul: "\u0000", spaced: "one  two" })).toBe('{"nul":"\\u0000","spaced":"one  two"}');
-    expect(Function.prototype.toString.call(canonicalJsonStringify)).toContain("walkCanonicalJsonV0");
+    expect(Function.prototype.toString.call(canonicalJsonStringify)).toContain("canonicalJsonStringifyMeasuredV0");
   });
 
   it("measures exact canonical bytes descriptor-safely and aborts before oversized serialization", () => {

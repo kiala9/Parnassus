@@ -354,7 +354,7 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:0db4719787daf6612156e6ce1a5b33d7eb6e123ba08d70c61a09bd569c1b1e22");
+    expect(first.registryHash).toBe("sha256:184fd3ba9a468074e1d6bec9c6e9b42b27a6de5b0583453b9a2373d6238ac3b0");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
@@ -362,7 +362,18 @@ describe("surfaceProjectorV0", () => {
     expect(first.entries.every((entry) => [entry.parserVersion, entry.rendererVersion, entry.forbiddenVersion, entry.comparatorVersion, entry.matcherVersion].every((value) => value.endsWith(".v0")))).toBe(true);
     expect(first.entries.every((entry) => entry.behaviorManifestHash === surfaceProjectionBehaviorFingerprintV0(entry.predicateSchemaId))).toBe(true);
     const fingerprintScript = fileURLToPath(new URL("../../scripts/verify-surface-projector-source-fingerprint.mjs", import.meta.url));
-    const computedSourceSet = execFileSync(process.execPath, [fingerprintScript, "--print"], { encoding: "utf8" }).trim();
+    const fingerprintChecks = JSON.parse(execFileSync(process.execPath, [fingerprintScript, "--self-check"], { encoding: "utf8" })) as {
+      baseline: string;
+      probeDigests: Record<string, string>;
+      graphProbe: string;
+      graphDigest: string;
+      graphProbeDiscovered: boolean;
+      publicCoreEntrypointDiscovered: boolean;
+      workingDivergenceRejected: boolean;
+      distMutationRejected: boolean;
+      distMissingRejected: boolean;
+    };
+    const computedSourceSet = fingerprintChecks.baseline;
     expect(computedSourceSet).toBe(SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0);
     for (const probe of [
       "packages/writing-contracts/src/index.ts",
@@ -370,15 +381,19 @@ describe("surfaceProjectorV0", () => {
       "packages/writing-contracts/src/milestone1-surface-projection.ts",
       "packages/writing-core/tsconfig.json",
     ]) {
-      expect(execFileSync(process.execPath, [fingerprintScript, "--probe", probe], { encoding: "utf8" }).trim()).not.toBe(computedSourceSet);
+      expect(fingerprintChecks.probeDigests[probe]).not.toBe(computedSourceSet);
     }
     const reachable = execFileSync(process.execPath, [fingerprintScript, "--list"], { encoding: "utf8" }).trim().split(/\r?\n/);
     expect(reachable).toContain("packages/writing-contracts/src/state.ts");
     expect(reachable).toContain("packages/writing-core/src/context/canonical-json.ts");
+    expect(reachable).toContain("packages/writing-core/src/index.ts");
     expect(reachable).toContain("packages/writing-core/tsconfig.json");
-    const graphProbe = "packages/writing-contracts/src/milestone1-surface-projection.test.ts";
-    expect(execFileSync(process.execPath, [fingerprintScript, "--graph-probe", graphProbe], { encoding: "utf8" }).trim()).not.toBe(computedSourceSet);
-    expect(execFileSync(process.execPath, [fingerprintScript, "--graph-probe", graphProbe, "--list"], { encoding: "utf8" }).trim().split(/\r?\n/)).toContain(graphProbe);
+    expect(fingerprintChecks.graphDigest).not.toBe(computedSourceSet);
+    expect(fingerprintChecks.graphProbeDiscovered).toBe(true);
+    expect(fingerprintChecks.publicCoreEntrypointDiscovered).toBe(true);
+    expect(fingerprintChecks.workingDivergenceRejected).toBe(true);
+    expect(fingerprintChecks.distMutationRejected).toBe(true);
+    expect(fingerprintChecks.distMissingRejected).toBe(true);
     const durationFingerprint = surfaceProjectionBehaviorFingerprintV0("m1.duration");
     expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
       render: (value) => (value as { amount: number; unit: string }).unit === "HOUR"
@@ -702,7 +717,27 @@ describe("surfaceProjectorV0", () => {
       expect(canaryProjection.modelPayload.value?.text).toBe(canary.expected);
       expect(canaryProjection.modelPayload.value?.sourceSpanIds).toEqual([`span-belief-evidence-${canary.id}-character-1-beat-1`]);
       expect(canaryProjection.modelPayload.value?.sourceSpanIds).not.toContain(canaryAtom.sourceSpanId);
+      expectCode(() => run([canaryRequest], {
+        knowledgeState: "BELIEVES_FALSE",
+        believedValue: canary.canonical,
+      }), "POV_COVERAGE_UNAVAILABLE");
     }
+
+    expectCode(() => run([item], {
+      knowledgeState: "BELIEVES_FALSE",
+      believedValue: { ownerEntityId: "owner-secret" },
+    }), "POV_COVERAGE_UNAVAILABLE");
+    const renderCollisionAuthority = authorityFor([item], {
+      knowledgeState: "BELIEVES_FALSE",
+      believedValue: { ownerEntityId: "owner-believed" },
+    });
+    renderCollisionAuthority.entityLabels.labels.find((candidate) => candidate.entityId === "owner-believed")!.label = "Secret Culprit";
+    renderCollisionAuthority.entityLabels.authorityHash = asHash(renderCollisionAuthority.entityLabels.labels);
+    renderCollisionAuthority.expectedEntityLabelAuthorityHash = renderCollisionAuthority.entityLabels.authorityHash;
+    renderCollisionAuthority.beliefEvidence[0]!.payload.modelText.text = "Secret Culprit";
+    renderCollisionAuthority.beliefEvidence[0]!.revisionRef.contentHash = asHash(renderCollisionAuthority.beliefEvidence[0]!.payload);
+    renderCollisionAuthority.expectedBeliefEvidenceAuthorityHash = asHash(renderCollisionAuthority.beliefEvidence);
+    expectCode(() => invoke([item], renderCollisionAuthority), "POV_COVERAGE_UNAVAILABLE");
 
     expectCode(() => run([item], {
       readLevel: "FULL",
@@ -848,6 +883,7 @@ describe("surfaceProjectorV0", () => {
     expectCode(() => verifySurfaceProjectionResultV0(beliefReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
     const workReceiptTamper = clone(first.result);
     workReceiptTamper.payload.receipt.workUnits += 1;
+    workReceiptTamper.payload.receipt.workLedger.authorityOperations += 1;
     expectCode(() => verifySurfaceProjectionResultV0(workReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
     expect(first.result.payload.receipt.inputBytes).toBeGreaterThan(0);
     expect(first.result.payload.receipt.outputBytes).toBeGreaterThan(0);
@@ -856,9 +892,9 @@ describe("surfaceProjectorV0", () => {
       authority: first.authority,
       expectedAuthorityHash: first.authorityHash,
     } as never), "utf8"));
-    const { outputBytes: _outputBytes, workUnits: _workUnits, ...accountedReceipt } = first.result.payload.receipt;
+    const { outputBytes: _outputBytes, workUnits: _workUnits, workLedger: _workLedger, ...accountedReceipt } = first.result.payload.receipt;
     expect(first.result.payload.receipt.outputByteExclusions).toEqual([
-      "resultHash", "payload.receipt.outputBytes", "payload.receipt.workUnits",
+      "resultHash", "payload.receipt.outputBytes", "payload.receipt.workUnits", "payload.receipt.workLedger",
     ]);
     expect(first.result.payload.receipt.outputBytes).toBe(Buffer.byteLength(canonicalJsonStringify({
       payload: {
@@ -870,6 +906,16 @@ describe("surfaceProjectorV0", () => {
     expect(first.result.payload.receipt.workUnits).toBeGreaterThan(
       2 * Math.ceil((first.result.payload.receipt.inputBytes + first.result.payload.receipt.outputBytes) / 1_024),
     );
+    expect(first.result.payload.receipt.workLedger).toEqual(expect.objectContaining({
+      ledgerVersion: "surface-work-ledger-v0",
+      canonical: expect.objectContaining({ measurePasses: expect.any(Number), writePasses: expect.any(Number), hashPasses: expect.any(Number) }),
+      comparisons: expect.objectContaining({ predicate: expect.any(Number), sort: expect.any(Number) }),
+      task8: expect.objectContaining({ auditCalls: 2, aggregateCalls: 1 }),
+      receiptConvergencePasses: 2,
+    }));
+    const ledgerReceiptTamper = clone(first.result);
+    ledgerReceiptTamper.payload.receipt.workLedger.canonical.measurePasses += 1;
+    expectCode(() => verifySurfaceProjectionResultV0(ledgerReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
     const byteReceiptTamper = clone(first.result);
     byteReceiptTamper.payload.receipt.outputBytes += 1;
     expectCode(() => verifySurfaceProjectionResultV0(byteReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");

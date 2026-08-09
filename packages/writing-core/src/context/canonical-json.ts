@@ -118,16 +118,22 @@ export function measureCanonicalJsonUtf8V0(value: unknown, options: CanonicalJso
   return walkCanonicalJsonV0(value, options);
 }
 
-/** Iteratively serialize a JSON-compatible value with recursively sorted object keys. */
-export function canonicalJsonStringify(value: JsonValue): string {
+/** Serialize once while returning the exact traversal statistics produced by
+ * the shared iterative writer. */
+export function canonicalJsonStringifyMeasuredV0(value: JsonValue): { json: string; bytes: number; nodes: number } {
   const chunks: string[] = [];
-  walkCanonicalJsonV0(value, {
+  const measured = walkCanonicalJsonV0(value, {
     maxBytes: Number.MAX_SAFE_INTEGER,
     maxNodes: Number.MAX_SAFE_INTEGER,
     maxWidth: Number.MAX_SAFE_INTEGER,
     maxStringBytes: Number.MAX_SAFE_INTEGER,
   }, (valueToEmit) => chunks.push(valueToEmit));
-  return chunks.join("");
+  return { json: chunks.join(""), ...measured };
+}
+
+/** Iteratively serialize a JSON-compatible value with recursively sorted object keys. */
+export function canonicalJsonStringify(value: JsonValue): string {
+  return canonicalJsonStringifyMeasuredV0(value).json;
 }
 
 /** Hash the exact UTF-8 bytes of a string. */

@@ -301,12 +301,38 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
 });
 export type SurfaceProjectionAuthorityV0 = z.infer<typeof SurfaceProjectionAuthorityV0Schema>;
 
+export const SurfaceProjectionWorkLedgerV0Schema = z.object({
+  ledgerVersion: z.literal("surface-work-ledger-v0"),
+  canonical: z.object({
+    measurePasses: z.number().int().nonnegative(),
+    measureUnits: z.number().int().nonnegative(),
+    writePasses: z.number().int().nonnegative(),
+    writeUnits: z.number().int().nonnegative(),
+    hashPasses: z.number().int().nonnegative(),
+    hashUnits: z.number().int().nonnegative(),
+  }).strict(),
+  comparisons: z.object({
+    predicate: z.number().int().nonnegative(),
+    sort: z.number().int().nonnegative(),
+  }).strict(),
+  task8: z.object({
+    auditCalls: z.number().int().nonnegative(),
+    auditUnits: z.number().int().nonnegative(),
+    aggregateCalls: z.number().int().nonnegative(),
+    aggregateUnits: z.number().int().nonnegative(),
+  }).strict(),
+  receiptConvergencePasses: z.number().int().nonnegative(),
+  authorityOperations: z.number().int().nonnegative(),
+}).strict();
+export type SurfaceProjectionWorkLedgerV0 = z.infer<typeof SurfaceProjectionWorkLedgerV0Schema>;
+
 export const SurfaceProjectionReceiptV0Schema = z.object({
-  accountingVersion: z.literal("surface-accounting-v0"),
+  accountingVersion: z.literal("surface-accounting-v1"),
   outputByteExclusions: z.tuple([
     z.literal("resultHash"),
     z.literal("payload.receipt.outputBytes"),
     z.literal("payload.receipt.workUnits"),
+    z.literal("payload.receipt.workLedger"),
   ]),
   requestSetHash: Sha256Schema,
   authorityHash: Sha256Schema,
@@ -328,8 +354,17 @@ export const SurfaceProjectionReceiptV0Schema = z.object({
   inputBytes: z.number().int().nonnegative(),
   outputBytes: z.number().int().nonnegative(),
   workUnits: z.number().int().nonnegative(),
+  workLedger: SurfaceProjectionWorkLedgerV0Schema,
   outputHash: Sha256Schema,
-}).strict();
+}).strict().superRefine((receipt, ctx) => {
+  const ledger = receipt.workLedger;
+  const expected = ledger.canonical.measureUnits + ledger.canonical.writeUnits + ledger.canonical.hashUnits +
+    ledger.comparisons.predicate + ledger.comparisons.sort + ledger.task8.auditUnits + ledger.task8.aggregateUnits +
+    ledger.receiptConvergencePasses + ledger.authorityOperations;
+  if (receipt.workUnits !== expected) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "workUnits must equal the complete work ledger", path: ["workUnits"] });
+  }
+});
 export type SurfaceProjectionReceiptV0 = z.infer<typeof SurfaceProjectionReceiptV0Schema>;
 
 export const UnboundDisclosureObligationV0Schema = z.object({

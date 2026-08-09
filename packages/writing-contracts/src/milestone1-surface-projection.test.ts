@@ -10,6 +10,7 @@ import {
   SurfaceProjectionAuthorityV0Schema,
   SurfaceProjectionRegistrySnapshotV0Schema,
   SurfaceProjectionRequestSetV0Schema,
+  SurfaceProjectionWorkLedgerV0Schema,
   UnboundDisclosureObligationV0Schema,
 } from "./milestone1-surface-projection.js";
 
@@ -120,6 +121,16 @@ describe("Milestone 1 surface-projection contracts", () => {
     expect(PinnedBeliefEvidenceV0Schema.safeParse(beliefEvidence).success).toBe(true);
     expect(PinnedBeliefEvidenceV0Schema.safeParse({ ...beliefEvidence, revisionRef: { ...beliefEvidence.revisionRef, artifactId: "other" } }).success).toBe(false);
     expect(PinnedBeliefEvidenceV0Schema.safeParse({ ...beliefEvidence, payload: { ...beliefEvidence.payload, rawCanonicalSpan: "span-canon" } }).success).toBe(false);
+    const workLedger = {
+      ledgerVersion: "surface-work-ledger-v0",
+      canonical: { measurePasses: 2, measureUnits: 20, writePasses: 1, writeUnits: 10, hashPasses: 1, hashUnits: 2 },
+      comparisons: { predicate: 3, sort: 4 },
+      task8: { auditCalls: 1, auditUnits: 5, aggregateCalls: 1, aggregateUnits: 6 },
+      receiptConvergencePasses: 2,
+      authorityOperations: 7,
+    };
+    expect(SurfaceProjectionWorkLedgerV0Schema.safeParse(workLedger).success).toBe(true);
+    expect(SurfaceProjectionWorkLedgerV0Schema.safeParse({ ...workLedger, futureCounter: 1 }).success).toBe(false);
   });
 
   it("rejects repaired requests and incomplete pinned authorities", () => {
