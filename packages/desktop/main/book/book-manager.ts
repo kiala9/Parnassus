@@ -38,7 +38,6 @@ import {
   validationPlanStoreCodecV0,
   verifyValidationContextEnvelopeV0,
   verifyValidationPlanEnvelopeV0,
-  WriterContextMaterializerV0,
   sha256CanonicalJson,
   surfaceProjectionRegistrySnapshotV0,
   type AgentHandler,
@@ -48,6 +47,7 @@ import {
   type PipelineChapterSpecRuntimeDependenciesV0,
   type PipelineAcceptedChapterSpecAuthorityRecordV0,
   type PipelineWriterContextRuntimeFactoryV0,
+  type WriterContextMaterializerDependenciesV0,
   type FrozenWriterContextMaterializationInputV0,
   type VerifiedReadyWriterContextV0,
   type RunArchiveStore,
@@ -539,10 +539,7 @@ function createWriterContextRuntimeFactory(input: {
   ) => void
 }): PipelineWriterContextRuntimeFactoryV0 {
   const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
-  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes, artifactCommitPersistence }) => {
-    if (artifactCommitPersistence === undefined) {
-      throw new Error('INCOMPLETE_CONTEXT_CONTRACT: Pipeline-owned artifact persistence is unavailable')
-    }
+  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes }) => {
     const bundleStore = new AgentBundleStoreBoundaryV0(
       new FileSystemAgentBundleStoreBackendV0(runtimeRoot),
     )
@@ -584,7 +581,7 @@ function createWriterContextRuntimeFactory(input: {
       disclosureLedgerBaseRevision: initialLedgerBase('disclosure-ledger'),
       characterKnowledgeBaseRevision: initialLedgerBase('character-knowledge'),
     })
-    const materializer = new WriterContextMaterializerV0({
+    const dependencies: Omit<WriterContextMaterializerDependenciesV0, 'artifactCommitPersistence'> = {
       loadFrozenInput: ({ runId, chapterSpecId }) => {
         const accepted = loadAcceptedChapterSpec(chapterSpecId)
         const chapterNumber = accepted.artifact.spec.chapterNumber
@@ -656,10 +653,8 @@ function createWriterContextRuntimeFactory(input: {
       validationContextStore: contextStore,
       validationPlanStore: planStore,
       executionManifestStore: manifestStore,
-      artifactCommitPersistence,
-    })
-    input.bindFormalWriterVerifier(materializer.writerVerifierCapability())
-    return materializer
+    }
+    return Object.freeze({ dependencies, bindFormalWriterVerifier: input.bindFormalWriterVerifier })
   }
 }
 

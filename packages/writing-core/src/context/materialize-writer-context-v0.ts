@@ -29,6 +29,7 @@ import {
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
 import { Buffer } from "node:buffer";
+import { types as nodeUtilTypes } from "node:util";
 
 import {
   agentContextIdV0,
@@ -132,6 +133,83 @@ function canonicalClone<T>(candidate: unknown, label: string): Immutable<T> {
   } catch {
     return fail("CONTEXT_HASH_MISMATCH", `${label} is not bounded canonical plain data`);
   }
+}
+
+/** One descriptor-safe pass over hostile public input. All later work consumes only this clone. */
+function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
+  const holder: { value?: unknown } = {};
+  const pending: Array<{ readonly source: unknown; readonly target: Record<string, unknown> | unknown[]; readonly key: string }> = [
+    { source: candidate, target: holder, key: "value" },
+  ];
+  const seen = new Set<object>();
+  let nodes = 0;
+  let bytes = 0;
+  const addBytes = (count: number): void => {
+    bytes += count;
+    if (bytes > MAX_MATERIALIZER_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization input exceeds its byte bound");
+  };
+  try {
+    while (pending.length > 0) {
+      const task = pending.pop()!;
+      nodes += 1;
+      if (nodes > MAX_MATERIALIZER_NODES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization input exceeds its node bound");
+      const value = task.source;
+      if (value === null || typeof value === "boolean") {
+        task.target[task.key as never] = value as never;
+        addBytes(value === null ? 4 : value ? 4 : 5);
+        continue;
+      }
+      if (typeof value === "number") {
+        if (!Number.isFinite(value)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input contains a non-finite number");
+        task.target[task.key as never] = value as never;
+        addBytes(Buffer.byteLength(String(value), "utf8"));
+        continue;
+      }
+      if (typeof value === "string") {
+        const length = Buffer.byteLength(value, "utf8");
+        if (length > MAX_MATERIALIZER_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization string exceeds its bound");
+        task.target[task.key as never] = value as never;
+        addBytes(length + 2);
+        continue;
+      }
+      if (typeof value !== "object" || seen.has(value)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input must be acyclic JSON data");
+      if (nodeUtilTypes.isProxy(value)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input must not contain stateful proxies");
+      seen.add(value);
+      const prototype = Object.getPrototypeOf(value);
+      const array = Array.isArray(value);
+      if ((array && prototype !== Array.prototype) || (!array && prototype !== Object.prototype && prototype !== null)) {
+        fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input must use plain data prototypes");
+      }
+      const keys = Reflect.ownKeys(value);
+      if (keys.length > MAX_MATERIALIZER_WIDTH) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization container exceeds its width bound");
+      const clone: Record<string, unknown> | unknown[] = array ? [] : {};
+      task.target[task.key as never] = clone as never;
+      addBytes(2 + Math.max(0, keys.length - (array ? 1 : 0)));
+      if (array) {
+        const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
+        if (lengthDescriptor === undefined || !("value" in lengthDescriptor) || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0 || keys.length !== lengthDescriptor.value + 1) {
+          fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization arrays must be dense");
+        }
+        (clone as unknown[]).length = lengthDescriptor.value;
+      }
+      const dataKeys = keys.filter((key) => !(array && key === "length"));
+      for (let index = dataKeys.length - 1; index >= 0; index -= 1) {
+        const key = dataKeys[index]!;
+        if (typeof key !== "string") fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input cannot contain symbol keys");
+        if (array && key !== String(index)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization arrays must use canonical indices");
+        const keyBytes = Buffer.byteLength(key, "utf8");
+        if (keyBytes > MAX_MATERIALIZER_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization key exceeds its bound");
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization properties must be enumerable data properties");
+        addBytes(keyBytes + (array ? 0 : 3));
+        pending.push({ source: descriptor.value, target: clone, key });
+      }
+    }
+  } catch (error) {
+    if (error instanceof WriterContextMaterializerV0Error) throw error;
+    return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input descriptor traversal failed");
+  }
+  return deepFreeze(holder.value as T);
 }
 
 function mutableTypedClone<T>(candidate: unknown, label: string): T {
@@ -544,6 +622,26 @@ export class WriterContextMaterializerV0 {
         "V0 has no beat-scoped prose evidence extractor for exact typed beat-proof obligations",
       );
     }
+    if (
+      snapshot.validators.length !== 1 ||
+      snapshot.validators[0]?.validatorId !== "length" ||
+      snapshot.validators[0]?.validatorVersion !== "v0"
+    ) {
+      const result = canonicalClone<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>>(WriterContextBuildResultV0Schema.parse({
+        status: "BLOCKED",
+        targetAgent: "WRITER",
+        requirements: compiled.requirements,
+        blockers: [{
+          errorId: "materializer-validator-registry-0000",
+          code: "INCOMPLETE_CONTEXT_CONTRACT",
+          path: ["validators"],
+          detailKey: "exact-executable-validator-set-required",
+        }],
+        stats: compiled.stats,
+      }), "blocked Writer validator registry result");
+      await this.dependencies.recordBlocked?.(result);
+      return deepFreeze({ status: "BLOCKED", result });
+    }
 
     const compilationKey = buildCompilationKey(snapshot, compiled);
     const postPlanRoute = canonicalClone<RoutePlan>(
@@ -594,9 +692,6 @@ export class WriterContextMaterializerV0 {
       snapshot.compileInput.eventOrder,
       snapshot.compileInput.eventOrder.revision,
     );
-    if (snapshot.validators.length === 0) {
-      return fail("VALIDATION_PLAN_INCOMPLETE", "Writer validation plan requires at least one validator");
-    }
     const validationPlan = buildValidationPlanEnvelopeV0({
       validatorSetVersion: snapshot.compileInput.validationSupportRegistry.payload.registryVersion,
       validationSubjectHash: validationContext.validationSubjectHash,
@@ -732,18 +827,10 @@ export class WriterContextMaterializerV0 {
   async finalizeWriterDraft(input: unknown): Promise<ArtifactCommitResultV0> {
     let fallbackArtifactId = "writer-artifact:blocked-v0";
     try {
-      try {
-        measureCanonicalJsonUtf8V0(input, {
-          maxBytes: MAX_MATERIALIZER_BYTES,
-          maxNodes: MAX_MATERIALIZER_NODES,
-          maxWidth: MAX_MATERIALIZER_WIDTH,
-          maxStringBytes: MAX_MATERIALIZER_STRING_BYTES,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        return fail(/limit exceeded|too large|overflow/i.test(message) ? "CONTEXT_WORK_LIMIT" : "CONTEXT_HASH_MISMATCH", "Formal Writer finalization input is unsafe");
-      }
-      const cloned = canonicalClone(input, "formal Writer finalization input") as unknown as {
+      const cloned = boundedFinalizationSnapshotV0<{
+        readonly ready: VerifiedReadyWriterContextV0;
+        readonly draft: string;
+      }>(input) as unknown as {
         readonly ready: VerifiedReadyWriterContextV0;
         readonly draft: string;
       };
@@ -788,7 +875,7 @@ export class WriterContextMaterializerV0 {
           code: "CONTEXT_HASH_MISMATCH",
         });
       }
-      return deepFreeze(canonicalClone<ArtifactCommitResultV0>(parsed.data, "blocked artifact commit result"));
+      return deepFreeze(parsed.data);
     }
   }
 
@@ -799,7 +886,12 @@ export class WriterContextMaterializerV0 {
     if (this.dependencies.artifactCommitPersistence === undefined) {
       return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization store is unavailable");
     }
-    if (!isPipelineWriterCommitAuthorizedV0(this, input.ready.result.executionContextId)) {
+    if (!isPipelineWriterCommitAuthorizedV0(
+      this,
+      input.ready.result.executionContextId,
+      input.ready.invocation.authorityHash,
+      sha256Utf8(input.draft),
+    )) {
       return fail("CONTEXT_HASH_MISMATCH", "Artifact publication is not owned by the active Pipeline Writer finalization");
     }
     const artifactCommitStore = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence, this);
@@ -898,10 +990,22 @@ export class WriterContextMaterializerV0 {
       expectedDisclosureReducerVersion: "disclosure-reducer-v0",
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
+    const retainedArtifact = artifactCommitStore.readArtifact(artifactId);
+    const chapterHead = artifactCommitStore.readChapterHead(authority.compiled.routeSignals.chapterNumber);
+    const expectedChapterHead = retainedArtifact.state === "PENDING"
+      ? retainedArtifact.pending.expectedChapterHead
+      : chapterHead.state === "ABSENT" ? null : {
+        chapterNumber: chapterHead.head.chapterNumber,
+        revision: chapterHead.head.revision,
+        artifactId: chapterHead.head.artifactId,
+        artifactCommitHash: chapterHead.head.artifactCommitHash,
+        headHash: chapterHead.head.headHash,
+      };
     return commitArtifactV0({
       artifactId,
       chapterSpecArtifactId: authority.snapshot.compileInput.chapterSpec.artifactId,
       chapterNumber: authority.compiled.routeSignals.chapterNumber,
+      expectedChapterHead,
       draft: input.draft,
       boundDraftIdentity,
       writerInvocation: {

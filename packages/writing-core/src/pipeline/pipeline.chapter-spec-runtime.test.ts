@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
@@ -12,6 +15,7 @@ import {
 import { buildValidationSupportRegistryEnvelopeV0 } from "../context/validation-v0.js";
 import {
   frozenResolvedRouteTokenV0,
+  WriterContextMaterializerV0,
   type VerifiedReadyWriterContextV0,
   type WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
@@ -196,6 +200,20 @@ function makePipeline(
       },
     });
   }
+  const writerRoot = writerContext === undefined ? undefined : mkdtempSync(join(tmpdir(), "muses-chapter-spec-writer-v0-"));
+  if (writerContext !== undefined && writerRoot !== undefined) {
+    const runtime = writerContext.runtime;
+    const spies = [
+      vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "verifyCommittedArtifact").mockImplementation((input) => runtime.verifyCommittedArtifact(input)),
+    ];
+    disposals.push(() => {
+      for (const spy of spies) spy.mockRestore();
+      rmSync(writerRoot, { recursive: true, force: true });
+    });
+  }
   const pipeline = new Pipeline({
     bus: new EventBus(),
     router: new Router({ defaults: { provider: "mock", model: "mock", temperature: 0.7 }, routes: [] }),
@@ -205,7 +223,10 @@ function makePipeline(
     bookId: "book-1",
     codexStore: store.store,
     ...(runtimeDependencies === null ? {} : { chapterSpecRuntimeDependencies: runtimeDependencies }),
-    ...(writerContext === undefined ? {} : { writerContextRuntimeFactory: () => writerContext.runtime }),
+    ...(writerContext === undefined ? {} : {
+      writerContextRuntimeRootDir: writerRoot,
+      writerContextRuntimeFactory: () => ({ dependencies: {} as never, bindFormalWriterVerifier: () => undefined }),
+    }),
   });
   pipeline.beginChapter(1);
   return pipeline;

@@ -1,9 +1,12 @@
 import {
   ArtifactCommitEnvelopeV0Schema,
+  ArtifactChapterHeadV0Schema,
   ArtifactPendingRecordV0Schema,
   BoundDraftIdentitySchema,
   CommittedArtifactReceiptV0Schema,
   type ArtifactCommitEnvelopeV0,
+  type ArtifactChapterHeadV0,
+  type ArtifactChapterHeadPredecessorV0,
   type ArtifactPendingRecordV0,
   type BoundDraftIdentity,
   type CommittedArtifactReceiptV0,
@@ -122,6 +125,7 @@ export interface ArtifactCommitAuthorityV0 {
   readonly artifactId: string;
   readonly chapterSpecArtifactId: string;
   readonly chapterNumber: number;
+  readonly expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
   readonly draft: string;
   readonly boundDraftIdentity: BoundDraftIdentity;
   readonly writerInvocation: FormalWriterInvocationIdentityV0;
@@ -140,16 +144,6 @@ export interface ArtifactCommitAtomicRequestV0 {
   readonly transitions: readonly ReaderDisclosureStateTransitionV0[];
   readonly expectedChapterHeadHash: Sha256 | null;
   readonly chapterHead: ArtifactChapterHeadV0;
-}
-
-export interface ArtifactChapterHeadV0 {
-  readonly schemaVersion: "artifact-chapter-head-v0";
-  readonly chapterNumber: number;
-  readonly revision: number;
-  readonly artifactId: string;
-  readonly artifactCommitHash: Sha256;
-  readonly predecessorHeadHash: Sha256 | null;
-  readonly headHash: Sha256;
 }
 
 export interface ArtifactCommitStoreV0 {
@@ -180,7 +174,9 @@ export function buildArtifactChapterHeadV0(input: Omit<ArtifactChapterHeadV0, "s
 }
 
 export function verifyArtifactChapterHeadV0(candidate: unknown): Readonly<ArtifactChapterHeadV0> {
-  const parsed = cloneFreeze(candidate) as ArtifactChapterHeadV0;
+  const result = ArtifactChapterHeadV0Schema.safeParse(JSON.parse(canonical(candidate, "artifact chapter head")));
+  if (!result.success) return fail("CONTEXT_HASH_MISMATCH", "Artifact chapter head has an invalid strict shape");
+  const parsed = cloneFreeze(result.data);
   const rebuilt = buildArtifactChapterHeadV0({
     chapterNumber: parsed.chapterNumber,
     revision: parsed.revision,
@@ -241,6 +237,7 @@ export function buildArtifactPendingRecordV0(input: {
   readonly draftContentHash: Sha256;
   readonly boundDraftIdentity: BoundDraftIdentity;
   readonly intendedArtifactCommitHash: Sha256;
+  readonly expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
 }): Readonly<ArtifactPendingRecordV0> {
   const safeInput = cloneFreeze(input);
   const parsed = ArtifactPendingRecordV0Schema.safeParse({
@@ -344,6 +341,7 @@ export function buildArtifactCommitEnvelopeV0(
     artifactId: authority.artifactId,
     chapterSpecArtifactId: authority.chapterSpecArtifactId,
     chapterNumber: authority.chapterNumber,
+    expectedChapterHead: authority.expectedChapterHead,
     expectedLifecycle: "PENDING" as const,
     nextLifecycle: "COMMITTED" as const,
     draftUtf8ByteLength: Buffer.byteLength(authority.draft, "utf8"),
@@ -409,10 +407,14 @@ export function verifyArtifactCommitAuthorityBlobsV0(
     sha256CanonicalJson(validationAuthority as unknown as JsonValue) !== envelope.payload.validationAuthorityHash ||
     sha256CanonicalJson(disclosureAuthority as unknown as JsonValue) !== envelope.payload.disclosureAuthorityHash
   ) fail("CONTEXT_HASH_MISMATCH", "Artifact attestation authority blob hash is stale");
+  if (!same(disclosureAuthority.validationAuthority, validationAuthority)) {
+    fail("CONTEXT_HASH_MISMATCH", "Disclosure authority does not embed the exact retained validation authority");
+  }
   const rebuilt = buildArtifactCommitEnvelopeV0({
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
     chapterNumber: envelope.payload.chapterNumber,
+    expectedChapterHead: envelope.payload.expectedChapterHead,
     draft: Buffer.from(envelope.payload.draftUtf8Base64, "base64url").toString("utf8"),
     boundDraftIdentity: envelope.payload.boundDraftIdentity,
     writerInvocation: {
@@ -441,16 +443,40 @@ export function commitArtifactV0(
   store: ArtifactCommitStoreV0,
 ): Readonly<CommittedArtifactReceiptV0> {
   const envelope = buildArtifactCommitEnvelopeV0(authority);
-  const currentHead = store.readChapterHead(envelope.payload.chapterNumber);
-  const chapterHead = currentHead.state === "PRESENT" && currentHead.head.artifactId === envelope.payload.artifactId
-    ? currentHead.head
-    : buildArtifactChapterHeadV0({
-      chapterNumber: envelope.payload.chapterNumber,
-      revision: currentHead.state === "PRESENT" ? currentHead.head.revision + 1 : 1,
+  const receipt = (): Readonly<CommittedArtifactReceiptV0> => {
+    const receiptResult = CommittedArtifactReceiptV0Schema.safeParse({
+      status: "COMMITTED",
       artifactId: envelope.payload.artifactId,
       artifactCommitHash: envelope.artifactCommitHash,
-      predecessorHeadHash: currentHead.state === "PRESENT" ? currentHead.head.headHash : null,
+      draftContentHash: envelope.payload.draftContentHash,
+      executionContextId: envelope.payload.writerExecutionContextId,
     });
+    if (!receiptResult.success) fail("INCOMPLETE_CONTEXT_CONTRACT", "Derived committed receipt does not match its strict schema");
+    return cloneFreeze(receiptResult.data);
+  };
+  const existing = store.readArtifact(envelope.payload.artifactId);
+  if (existing.state === "COMMITTED") {
+    if (!same(existing.commit, envelope)) fail("CONTEXT_HASH_MISMATCH", "Artifact identity is already committed to divergent authority");
+    return receipt();
+  }
+  const currentHead = store.readChapterHead(envelope.payload.chapterNumber);
+  const actualPredecessor: ArtifactChapterHeadPredecessorV0 | null = currentHead.state === "PRESENT" ? {
+    chapterNumber: currentHead.head.chapterNumber,
+    revision: currentHead.head.revision,
+    artifactId: currentHead.head.artifactId,
+    artifactCommitHash: currentHead.head.artifactCommitHash,
+    headHash: currentHead.head.headHash,
+  } : null;
+  if (!same(actualPredecessor, envelope.payload.expectedChapterHead)) {
+    fail("DELTA_ATTESTATION_STALE", "Prepared artifact predecessor is no longer the exact chapter head");
+  }
+  const chapterHead = buildArtifactChapterHeadV0({
+    chapterNumber: envelope.payload.chapterNumber,
+    revision: actualPredecessor === null ? 1 : actualPredecessor.revision + 1,
+    artifactId: envelope.payload.artifactId,
+    artifactCommitHash: envelope.artifactCommitHash,
+    predecessorHeadHash: actualPredecessor?.headHash ?? null,
+  });
   const pending = buildArtifactPendingRecordV0({
     artifactId: envelope.payload.artifactId,
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
@@ -458,6 +484,7 @@ export function commitArtifactV0(
     draftContentHash: envelope.payload.draftContentHash,
     boundDraftIdentity: envelope.payload.boundDraftIdentity,
     intendedArtifactCommitHash: envelope.artifactCommitHash,
+    expectedChapterHead: envelope.payload.expectedChapterHead,
   });
   const prepared = store.compareAndSetPending(pending);
   if (prepared === "CONFLICT") fail("CONTEXT_HASH_MISMATCH", "Artifact PENDING identity or intended authority conflicts with retained authority");
@@ -468,16 +495,12 @@ export function commitArtifactV0(
   for (const [key, value] of authorityBlobs) {
     const written = store.compareAndSetAuthorityBlob(key, cloneFreeze(value) as unknown as JsonValue);
     if (written === "CONFLICT") fail("CONTEXT_HASH_MISMATCH", "Artifact attestation authority blob conflicts with retained bytes");
-    const reread = store.readAuthorityBlob(key);
-    if (reread.state !== "PRESENT" || sha256CanonicalJson(reread.value) !== key) {
-      fail("CONTEXT_HASH_MISMATCH", "Artifact attestation authority blob is missing after write");
-    }
   }
   const status = store.atomicCommit({
     pending,
     envelope,
     transitions: envelope.payload.readerStateTransitions,
-    expectedChapterHeadHash: currentHead.state === "PRESENT" ? currentHead.head.headHash : null,
+    expectedChapterHeadHash: envelope.payload.expectedChapterHead?.headHash ?? null,
     chapterHead,
   });
   if (status === "CONFLICT") fail("DELTA_ATTESTATION_STALE", "Artifact or reader-state CAS base is stale");
@@ -485,15 +508,7 @@ export function commitArtifactV0(
   if (reread.state !== "COMMITTED" || !same(reread.commit, envelope)) {
     fail("CONTEXT_HASH_MISMATCH", "Committed artifact did not reread as exact journal authority");
   }
-  const receiptResult = CommittedArtifactReceiptV0Schema.safeParse({
-    status: "COMMITTED",
-    artifactId: envelope.payload.artifactId,
-    artifactCommitHash: envelope.artifactCommitHash,
-    draftContentHash: envelope.payload.draftContentHash,
-    executionContextId: envelope.payload.writerExecutionContextId,
-  });
-  if (!receiptResult.success) fail("INCOMPLETE_CONTEXT_CONTRACT", "Derived committed receipt does not match its strict schema");
-  return cloneFreeze(receiptResult.data);
+  return receipt();
 }
 
 export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
@@ -528,7 +543,11 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
   }
   atomicCommit(request: ArtifactCommitAtomicRequestV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const envelope = verifyArtifactCommitEnvelopeV0(request.envelope);
-    if (request.pending.intendedArtifactCommitHash !== envelope.artifactCommitHash) return "CONFLICT";
+    if (
+      request.pending.intendedArtifactCommitHash !== envelope.artifactCommitHash ||
+      !same(request.pending.expectedChapterHead, envelope.payload.expectedChapterHead) ||
+      request.expectedChapterHeadHash !== (envelope.payload.expectedChapterHead?.headHash ?? null)
+    ) return "CONFLICT";
     const current = this.#artifacts.get(request.pending.artifactId);
     if (current !== undefined && "artifactCommitHash" in current) {
       const head = this.#chapterHeads.get(envelope.payload.chapterNumber);

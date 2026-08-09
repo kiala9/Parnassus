@@ -579,17 +579,26 @@ describe("WriterContextMaterializerV0", () => {
     }
   });
 
-  it("returns BLOCKED for unknown validators and permits an exact store-failure retry", async () => {
-    const unknownStore = new InMemoryArtifactCommitStoreV0();
-    const unknown = harness({ artifactStore: unknownStore });
-    unknown.snapshot.validators = [{ validatorId: "caller-validator", validatorVersion: "v0" }];
-    const unknownReady = await unknown.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
-    expect(unknownReady.status).toBe("READY");
-    if (unknownReady.status !== "READY") return;
-    await expect(unknown.materializer.finalizeWriterDraft({ ready: unknownReady, draft: "字".repeat(3000) }))
-      .resolves.toMatchObject({ status: "BLOCKED", code: "CONTEXT_HASH_MISMATCH" });
-    expect(unknownStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+  it("blocks every non-executable validator plan before any durable publication", async () => {
+    for (const validators of [
+      [{ validatorId: "caller-validator", validatorVersion: "v0" }],
+      [{ validatorId: "length", validatorVersion: "v1" }],
+      [{ validatorId: "length", validatorVersion: "v0" }, { validatorId: "length", validatorVersion: "v0" }],
+      [],
+    ]) {
+      const unknownStore = new InMemoryArtifactCommitStoreV0();
+      const unknown = harness({ artifactStore: unknownStore });
+      unknown.snapshot.validators = validators;
+      await expect(unknown.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" }))
+        .resolves.toMatchObject({ status: "BLOCKED", result: { blockers: [{ code: "INCOMPLETE_CONTEXT_CONTRACT" }] } });
+      expect(unknown.bundleBackendValues.size).toBe(0);
+      expect(unknown.contextBackend.listKeys(undefined, 10)).toEqual([]);
+      expect(unknown.planBackend.listKeys(undefined, 10)).toEqual([]);
+      expect(unknownStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
+    }
+  });
 
+  it("returns a retryable standard BLOCKED result for an artifact-store failure", async () => {
     const retryStore = new InMemoryArtifactCommitStoreV0();
     const realAtomic = retryStore.atomicCommit.bind(retryStore);
     let failOnce = true;
@@ -614,7 +623,13 @@ describe("WriterContextMaterializerV0", () => {
     const sparse = new Array(3);
     sparse[1] = "hole";
     const getter = Object.defineProperty({}, "ready", { enumerable: true, get: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } });
-    const proxy = new Proxy({}, { ownKeys: () => { throw Object.assign(new Error("forged"), { code: "ARBITRARY_CODE" }); } });
+    let proxyTrapCount = 0;
+    const proxy = new Proxy({}, {
+      ownKeys: () => {
+        proxyTrapCount += 1;
+        return proxyTrapCount === 1 ? ["draft"] : Array.from({ length: 1_000_001 }, (_, index) => `x${index}`);
+      },
+    });
     for (const candidate of [getter, proxy, cycle, sparse]) {
       const first = await h.materializer.finalizeWriterDraft(candidate);
       const second = await h.materializer.finalizeWriterDraft(candidate);
@@ -626,5 +641,9 @@ describe("WriterContextMaterializerV0", () => {
     const oversized = await h.materializer.finalizeWriterDraft({ ready: {}, draft: "字".repeat(5 * 1024 * 1024) });
     expect(oversized).toMatchObject({ status: "BLOCKED", code: "CONTEXT_WORK_LIMIT" });
     expect(Object.isFrozen(oversized)).toBe(true);
+    expect(proxyTrapCount).toBe(0);
+    expect(h.bundleBackendValues.size).toBe(0);
+    expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
+    expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);
   });
 });

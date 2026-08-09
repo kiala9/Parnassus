@@ -37,12 +37,33 @@ export type ReaderDisclosureStateTransitionV0 = z.infer<
   typeof ReaderDisclosureStateTransitionV0Schema
 >;
 
+export const ArtifactChapterHeadV0Schema = z.object({
+  schemaVersion: z.literal("artifact-chapter-head-v0"),
+  chapterNumber: z.number().int().positive(),
+  revision: z.number().int().positive(),
+  artifactId: NonBlankStringSchema,
+  artifactCommitHash: Sha256Schema,
+  predecessorHeadHash: Sha256Schema.nullable(),
+  headHash: Sha256Schema,
+}).strict();
+export type ArtifactChapterHeadV0 = z.infer<typeof ArtifactChapterHeadV0Schema>;
+
+export const ArtifactChapterHeadPredecessorV0Schema = ArtifactChapterHeadV0Schema.pick({
+  chapterNumber: true,
+  revision: true,
+  artifactId: true,
+  artifactCommitHash: true,
+  headHash: true,
+}).strict();
+export type ArtifactChapterHeadPredecessorV0 = z.infer<typeof ArtifactChapterHeadPredecessorV0Schema>;
+
 /** Self-hash-free complete authority payload for the one M1 commit transaction. */
 export const ArtifactCommitPayloadV0Schema = z.object({
   schemaVersion: z.literal("artifact-commit-v0"),
   artifactId: NonBlankStringSchema,
   chapterSpecArtifactId: NonBlankStringSchema,
   chapterNumber: z.number().int().positive(),
+  expectedChapterHead: ArtifactChapterHeadPredecessorV0Schema.nullable(),
   expectedLifecycle: z.literal("PENDING"),
   nextLifecycle: z.literal("COMMITTED"),
   draftUtf8ByteLength: z.number().int().nonnegative(),
@@ -95,6 +116,7 @@ export const ArtifactPendingRecordV0Schema = z.object({
   boundDraftIdentity: BoundDraftIdentitySchema,
   /** Exact self-hash-free commit-payload digest intended by this preparation. */
   intendedArtifactCommitHash: Sha256Schema,
+  expectedChapterHead: ArtifactChapterHeadPredecessorV0Schema.nullable(),
 }).strict();
 export type ArtifactPendingRecordV0 = z.infer<typeof ArtifactPendingRecordV0Schema>;
 

@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RouterConfig } from "@muses/writing-contracts";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { emptyCodexStore } from "../../test-support/empty-codex-store.js";
 import { EventBus } from "../events/event-bus.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { Router } from "../routing/router.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
-import { frozenResolvedRouteTokenV0 } from "../context/materialize-writer-context-v0.js";
+import { WriterContextMaterializerV0, frozenResolvedRouteTokenV0 } from "../context/materialize-writer-context-v0.js";
 import type {
   MaterializedWriterContextV0,
   VerifiedReadyWriterContextV0,
@@ -82,6 +85,14 @@ function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snaps
   registry.register({ name: "composer", invoke: composer });
   registry.register({ name: "writer", invoke: writer });
   const codex = emptyCodexStore();
+  const rootDir = mkdtempSync(join(tmpdir(), "muses-pipeline-writer-v0-"));
+  const spies = [
+    vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "verifyCommittedArtifact").mockImplementation((input) => runtime.verifyCommittedArtifact(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "requirePriorCommittedArtifact").mockImplementation((input) => runtime.requirePriorCommittedArtifact(input)),
+  ];
   const pipeline = new Pipeline({
     bus: new EventBus(),
     router: new Router({
@@ -95,9 +106,13 @@ function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snaps
     runtime: new MockAgentRuntime(),
     codexStore: codex.store,
     bookId: "formal-book",
+    writerContextRuntimeRootDir: rootDir,
     writerContextRuntimeFactory: (authority) => {
       observeRouteAuthority?.(authority.snapshotWriterRoutes);
-      return runtime;
+      return {
+        dependencies: {} as never,
+        bindFormalWriterVerifier: () => undefined,
+      };
     },
   });
   pipeline.setActiveRunId("run-formal");
@@ -105,10 +120,40 @@ function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snaps
   Object.assign(pipeline, {
     pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-1", status: "APPLIED" }),
   });
-  return { pipeline, composer, writer, dispose: () => codex.dispose() };
+  return { pipeline, composer, writer, dispose: () => {
+    for (const spy of spies) spy.mockRestore();
+    codex.dispose();
+    rmSync(rootDir, { recursive: true, force: true });
+  } };
 }
 
 describe("Pipeline formal Writer context runtime", () => {
+  it("rejects a caller-supplied runtime factory before it can enter publication authority", () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "muses-malicious-writer-runtime-v0-"));
+    const codex = emptyCodexStore();
+    try {
+      expect(() => new Pipeline({
+        bus: new EventBus(),
+        router: new Router({ schemaVersion: 2, agents: {}, defaults: { provider: "mock", model: "formal-model", temperature: 0 }, allowStyleClassMixing: false }),
+        snapshotStore: new InMemorySnapshotStore(),
+        registry: new AgentRegistry(),
+        runtime: new MockAgentRuntime(),
+        codexStore: codex.store,
+        bookId: "malicious-formal-book",
+        writerContextRuntimeRootDir: rootDir,
+        writerContextRuntimeFactory: (() => ({
+          ...finalizationStubs(),
+          materializeWriterContext: vi.fn(),
+          verifyReadyWriterContext: vi.fn(),
+        })) as never,
+      })).toThrow();
+      expect(readdirSync(rootDir)).toEqual([]);
+    } finally {
+      codex.dispose();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed on BLOCKED without calling legacy Composer or Writer", async () => {
     const runtime: WriterContextRuntimeV0 = {
       ...finalizationStubs(),

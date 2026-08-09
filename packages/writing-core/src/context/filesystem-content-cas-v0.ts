@@ -28,6 +28,7 @@ import {
   type RevisionRef,
   type ArtifactCommitEnvelopeV0,
   type ArtifactPendingRecordV0,
+  type ArtifactChapterHeadV0,
   type ReaderDisclosureStateTransitionV0,
   type Sha256,
 } from "@muses/writing-contracts";
@@ -42,7 +43,6 @@ import {
   verifyArtifactChapterHeadV0,
   type ArtifactCommitAtomicRequestV0,
   type ArtifactCommitStoreV0,
-  type ArtifactChapterHeadV0,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "./artifact-commit-v0.js";
 
@@ -844,18 +844,24 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
   }
   compareAndSetPending(value: ArtifactPendingRecordV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const parsed = buildArtifactPendingRecordV0(value);
-    const committed = this.#journal.records().find((record): record is ArtifactCommitJournalRecord => record.kind === "artifact-commit-v0" && record.key === parsed.artifactId);
-    if (committed !== undefined) return committed.value.artifactCommitHash === parsed.intendedArtifactCommitHash ? "IDEMPOTENT" : "CONFLICT";
     const record = validateAuthorityRecord({ kind: "artifact-pending-v0", key: parsed.artifactId, value: parsed }) as ArtifactPendingJournalRecord;
-    return this.#journal.appendUnique(record, (candidate) => candidate.kind === "artifact-pending-v0" && candidate.key === record.key);
+    return this.#journal.appendUnique(
+      record,
+      (candidate) => candidate.kind === "artifact-pending-v0" && candidate.key === record.key,
+      (records) => {
+        if (records.some((candidate) => candidate.kind === "artifact-commit-v0" && candidate.key === record.key)) {
+          throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact is already committed");
+        }
+      },
+    );
   }
   atomicCommit(request: ArtifactCommitAtomicRequestV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const envelope = verifyArtifactCommitEnvelopeV0(request.envelope);
-    if (request.pending.intendedArtifactCommitHash !== envelope.artifactCommitHash) return "CONFLICT";
-    const validationBlob = this.readAuthorityBlob(envelope.payload.validationAuthorityHash);
-    const disclosureBlob = this.readAuthorityBlob(envelope.payload.disclosureAuthorityHash);
-    if (validationBlob.state !== "PRESENT" || disclosureBlob.state !== "PRESENT") return "CONFLICT";
-    verifyArtifactCommitAuthorityBlobsV0(envelope, validationBlob.value, disclosureBlob.value);
+    if (
+      request.pending.intendedArtifactCommitHash !== envelope.artifactCommitHash ||
+      canonicalJsonStringify(request.pending.expectedChapterHead as unknown as JsonValue) !== canonicalJsonStringify(envelope.payload.expectedChapterHead as unknown as JsonValue) ||
+      request.expectedChapterHeadHash !== (envelope.payload.expectedChapterHead?.headHash ?? null)
+    ) return "CONFLICT";
     if (canonicalJsonStringify(request.transitions as unknown as JsonValue) !== canonicalJsonStringify(envelope.payload.readerStateTransitions as unknown as JsonValue)) return "CONFLICT";
     const record = validateAuthorityRecord({ kind: "artifact-commit-v0", key: request.pending.artifactId, value: envelope, head: request.chapterHead }) as ArtifactCommitJournalRecord;
     try {
@@ -873,10 +879,13 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
           request.expectedChapterHeadHash !== (previous?.headHash ?? null) || record.head.predecessorHeadHash !== (previous?.headHash ?? null) ||
           record.head.revision !== (previous?.revision ?? 0) + 1
         ) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact chapter-head predecessor is stale");
+        const authorityValues: JsonValue[] = [];
         for (const key of [envelope.payload.validationAuthorityHash, envelope.payload.disclosureAuthorityHash]) {
           const blobs = records.filter((candidate): candidate is ContentRecord => candidate.kind === "content-cas-v0" && candidate.namespace === "artifact-authorities" && candidate.key === key);
           if (blobs.length !== 1 || `sha256:${sha256Hex(canonicalJsonStringify(blobs[0]!.value))}` !== key) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact commit attestation authority is missing or stale");
+          authorityValues.push(blobs[0]!.value);
         }
+        verifyArtifactCommitAuthorityBlobsV0(envelope, authorityValues[0], authorityValues[1]);
         for (const transition of request.transitions) {
           const current = states.get(transition.factId);
           if (current === undefined || canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state CAS base is stale");
@@ -893,10 +902,10 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     if (commits.length > 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate artifact commit authority");
     if (commits.length === 1) {
       const commit = verifyArtifactCommitEnvelopeV0(commits[0]!.value);
-      const validation = this.readAuthorityBlob(commit.payload.validationAuthorityHash);
-      const disclosure = this.readAuthorityBlob(commit.payload.disclosureAuthorityHash);
-      if (validation.state !== "PRESENT" || disclosure.state !== "PRESENT") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "COMMITTED artifact has missing attestation authority");
-      verifyArtifactCommitAuthorityBlobsV0(commit, validation.value, disclosure.value);
+      const validation = records.filter((record): record is ContentRecord => record.kind === "content-cas-v0" && record.namespace === "artifact-authorities" && record.key === commit.payload.validationAuthorityHash);
+      const disclosure = records.filter((record): record is ContentRecord => record.kind === "content-cas-v0" && record.namespace === "artifact-authorities" && record.key === commit.payload.disclosureAuthorityHash);
+      if (validation.length !== 1 || disclosure.length !== 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "COMMITTED artifact has missing or duplicate attestation authority");
+      verifyArtifactCommitAuthorityBlobsV0(commit, validation[0]!.value, disclosure[0]!.value);
       return Object.freeze({ state: "COMMITTED", commit });
     }
     const pending = records.filter((record): record is ArtifactPendingJournalRecord => record.kind === "artifact-pending-v0" && record.key === artifactId);

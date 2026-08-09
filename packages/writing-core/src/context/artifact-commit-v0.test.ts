@@ -22,6 +22,7 @@ import {
 import {
   ArtifactCommitV0Error,
   InMemoryArtifactCommitStoreV0,
+  buildArtifactChapterHeadV0,
   buildArtifactPendingRecordV0,
   createArtifactCommitPersistenceCapabilityV0,
   buildArtifactCommitEnvelopeV0,
@@ -138,6 +139,7 @@ function fixture(blocking = false, nonempty = false, options: {
   const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
   const authority = {
     artifactId: identity.artifactId, chapterSpecArtifactId: "chapter-spec-1", chapterNumber: options.chapterNumber ?? 1,
+    expectedChapterHead: null,
     draft, boundDraftIdentity: identity,
     writerInvocation: { invocationHash: HASH_A, authorityHash: HASH_B, bundleHash: HASH_C, agentContextId: HASH_A, executionContextId: HASH_A, targetAgent: "WRITER" as const, frozenToolCount: 0 as const },
     validationContextHash: context.validationSubjectHash, validationPlanHash: plan.validationPlanHash,
@@ -157,6 +159,20 @@ describe("M1 artifact commit", () => {
       expect(Object.prototype.hasOwnProperty.call(publicCore, "createFileSystemArtifactCommitPersistenceV0")).toBe(false);
       createFileSystemArtifactCommitPersistenceV0(root);
       expect(await readdir(root)).toEqual([]);
+      const capability = createFileSystemArtifactCommitPersistenceV0(root);
+      const callerMaterializer = new WriterContextMaterializerV0({ artifactCommitPersistence: capability } as never);
+      const callerStore = artifactCommitStoreForRuntimeV0(capability, callerMaterializer);
+      const callerEnvelope = buildArtifactCommitEnvelopeV0(fixture().authority);
+      const callerPending = buildArtifactPendingRecordV0({
+        artifactId: callerEnvelope.payload.artifactId,
+        chapterSpecArtifactId: callerEnvelope.payload.chapterSpecArtifactId,
+        chapterNumber: callerEnvelope.payload.chapterNumber,
+        draftContentHash: callerEnvelope.payload.draftContentHash,
+        boundDraftIdentity: callerEnvelope.payload.boundDraftIdentity,
+        intendedArtifactCommitHash: callerEnvelope.artifactCommitHash,
+        expectedChapterHead: null,
+      });
+      expectCode(() => callerStore.compareAndSetPending(callerPending), "CONTEXT_HASH_MISMATCH");
       for (const caller of ["legacy-writer", "reviser", "auditor", "public-caller"]) {
         const forged = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0", caller });
         expectCode(() => artifactCommitStoreForRuntimeV0(forged as never, {}), "CONTEXT_HASH_MISMATCH");
@@ -297,6 +313,7 @@ describe("M1 artifact commit", () => {
       artifactId: envelope.payload.artifactId, chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
       chapterNumber: envelope.payload.chapterNumber, draftContentHash: envelope.payload.draftContentHash,
       boundDraftIdentity: envelope.payload.boundDraftIdentity, intendedArtifactCommitHash: envelope.artifactCommitHash,
+      expectedChapterHead: null,
     });
     let pendingGetterCalls = 0;
     const getterPending = Object.defineProperty({}, "artifactId", { enumerable: true, get() { pendingGetterCalls += 1; return pending.artifactId; } });
@@ -328,9 +345,22 @@ describe("M1 artifact commit", () => {
       chapterNumber: envelope.payload.chapterNumber, draftContentHash: envelope.payload.draftContentHash,
       boundDraftIdentity: envelope.payload.boundDraftIdentity,
       intendedArtifactCommitHash: forgedEnvelope.artifactCommitHash,
+      expectedChapterHead: null,
     });
     store.compareAndSetPending(pending);
-    expect(() => store.atomicCommit({ pending, envelope: forgedEnvelope, transitions: forgedPayload.readerStateTransitions })).toThrow();
+    expect(() => store.atomicCommit({
+      pending,
+      envelope: forgedEnvelope,
+      transitions: forgedPayload.readerStateTransitions,
+      expectedChapterHeadHash: null,
+      chapterHead: buildArtifactChapterHeadV0({
+        chapterNumber: forgedPayload.chapterNumber,
+        revision: 1,
+        artifactId: forgedPayload.artifactId,
+        artifactCommitHash: forgedEnvelope.artifactCommitHash,
+        predecessorHeadHash: null,
+      }),
+    })).toThrow();
     expect(store.readArtifact(envelope.payload.artifactId)).toMatchObject({ state: "PENDING" });
   });
 
@@ -349,6 +379,7 @@ describe("M1 artifact commit", () => {
       chapterNumber: envelope.payload.chapterNumber, draftContentHash: envelope.payload.draftContentHash,
       boundDraftIdentity: envelope.payload.boundDraftIdentity,
       intendedArtifactCommitHash: envelope.artifactCommitHash,
+      expectedChapterHead: null,
     }));
     await expect(materializer.verifyCommittedArtifact(absent)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/);
     const receipt = commitArtifactV0(authority, store);
@@ -393,7 +424,17 @@ describe("M1 artifact commit", () => {
     expect(commitArtifactV0(a, store)).toEqual(aReceipt);
     const aHead = store.readChapterHead(1);
     expect(aHead).toMatchObject({ state: "PRESENT", head: { revision: 1, artifactId: a.artifactId, predecessorHeadHash: null } });
-    const bReceipt = commitArtifactV0(b, store);
+    if (aHead.state !== "PRESENT") throw new Error("missing chapter head");
+    const bReceipt = commitArtifactV0({
+      ...b,
+      expectedChapterHead: {
+        chapterNumber: aHead.head.chapterNumber,
+        revision: aHead.head.revision,
+        artifactId: aHead.head.artifactId,
+        artifactCommitHash: aHead.head.artifactCommitHash,
+        headHash: aHead.head.headHash,
+      },
+    }, store);
     expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED", commit: { artifactCommitHash: bReceipt.artifactCommitHash } });
     expect(store.readChapterHead(1)).toMatchObject({ state: "PRESENT", head: { revision: 2, artifactId: b.artifactId, predecessorHeadHash: (aHead as { head: { headHash: Sha256 } }).head.headHash } });
   });
@@ -410,5 +451,38 @@ describe("M1 artifact commit", () => {
     expectCode(() => commitArtifactV0(right, store), "DELTA_ATTESTATION_STALE");
     freeze = false;
     expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED", commit: { payload: { artifactId: left.artifactId } } });
+    expectCode(() => commitArtifactV0(right, store), "DELTA_ATTESTATION_STALE");
+  });
+
+  it("never rebases a retained PENDING retry after an intervening chapter-head winner", () => {
+    const store = new InMemoryArtifactCommitStoreV0();
+    const a = fixture().authority;
+    commitArtifactV0(a, store);
+    const aHead = store.readChapterHead(1);
+    if (aHead.state !== "PRESENT") throw new Error("missing A head");
+    const predecessor = {
+      chapterNumber: aHead.head.chapterNumber,
+      revision: aHead.head.revision,
+      artifactId: aHead.head.artifactId,
+      artifactCommitHash: aHead.head.artifactCommitHash,
+      headHash: aHead.head.headHash,
+    };
+    const stale = { ...fixture(false, false, { draft: "待恢复正文。", artifactId: "writer-artifact-stale" }).authority, expectedChapterHead: predecessor };
+    const winner = { ...fixture(false, false, { draft: "赢家正文。", artifactId: "writer-artifact-winner" }).authority, expectedChapterHead: predecessor };
+    const crashing = {
+      compareAndSetAuthorityBlob: store.compareAndSetAuthorityBlob.bind(store),
+      readAuthorityBlob: store.readAuthorityBlob.bind(store),
+      compareAndSetPending: store.compareAndSetPending.bind(store),
+      atomicCommit: () => { throw new Error("crash:after-pending"); },
+      readArtifact: store.readArtifact.bind(store),
+      readReaderState: store.readReaderState.bind(store),
+      readChapterArtifact: store.readChapterArtifact.bind(store),
+      readChapterHead: store.readChapterHead.bind(store),
+    };
+    expect(() => commitArtifactV0(stale, crashing)).toThrow("crash:after-pending");
+    expect(store.readArtifact(stale.artifactId)).toMatchObject({ state: "PENDING", pending: { expectedChapterHead: predecessor } });
+    commitArtifactV0(winner, store);
+    expectCode(() => commitArtifactV0(stale, store), "DELTA_ATTESTATION_STALE");
+    expect(store.readChapterArtifact(1)).toMatchObject({ state: "COMMITTED", commit: { payload: { artifactId: winner.artifactId } } });
   });
 });
