@@ -47,3 +47,4 @@ export * from "./milestone1-agent-bundle.js";
 export * from "./milestone1-execution-context.js";
 export * from "./milestone1-validation.js";
 export * from "./milestone1-chapter-spec.js";
+export * from "./milestone1-surface-projection.js";
