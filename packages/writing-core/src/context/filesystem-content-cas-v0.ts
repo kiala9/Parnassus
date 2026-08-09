@@ -372,6 +372,7 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
 
 export interface FileSystemWriterContextFaultHooksV0 {
   readonly afterFrameWriteBeforeFsync?: () => void;
+  readonly beforeJournalMutation?: () => void;
   readonly afterFirstCheckpointSlotFsync?: () => void;
   readonly afterCheckpointFsync?: () => void;
   readonly afterJournalProvision?: () => void;
@@ -581,7 +582,14 @@ class WriterContextAuthorityJournal {
       const frame = Buffer.concat([Buffer.from(`${payload.length.toString(16).padStart(8, "0")} ${digest} `, "ascii"), payload, Buffer.from("\n")]);
       if (checkpoint.committedOffset + frame.length > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "prospective journal bytes exceed limit");
       const actualSize = fsCall("journal append fstat failed", () => fstatSync(journal)).size;
-      if (actualSize !== checkpoint.committedOffset) { fsCall("uncommitted journal suffix truncate failed", () => ftruncateSync(journal, checkpoint.committedOffset)); fsCall("journal suffix truncate fsync failed", () => fsyncSync(journal)); }
+      if (actualSize !== checkpoint.committedOffset) {
+        this.hooks?.beforeJournalMutation?.();
+        guard.assertOwned();
+        fsCall("uncommitted journal suffix truncate failed", () => ftruncateSync(journal, checkpoint.committedOffset));
+        fsCall("journal suffix truncate fsync failed", () => fsyncSync(journal));
+      }
+      this.hooks?.beforeJournalMutation?.();
+      guard.assertOwned();
       writeAll(journal, frame, checkpoint.committedOffset, this.hooks?.maxWriteChunkBytes);
       this.hooks?.afterFrameWriteBeforeFsync?.();
       guard.assertOwned();

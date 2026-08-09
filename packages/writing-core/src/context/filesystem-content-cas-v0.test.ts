@@ -514,18 +514,22 @@ describe("filesystem Writer context stores", () => {
     expect([left.output, right.output, third.output].sort()).toEqual(["APPLIED", "CONFLICT", "CONFLICT"]);
   }, 20_000);
 
-  it("permanently fences an old owner before fsync/checkpoint after a higher epoch appears", async () => {
+  it("permanently fences an old owner before journal mutation after a higher epoch appears", async () => {
     const runtimeRoot = root();
     new FileSystemContentCasBackendV0(runtimeRoot, "epoch-fence");
     const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
     const paused = join(runtimeRoot, "epoch-owner-paused");
     const resume = join(runtimeRoot, "resume-epoch-owner");
     const key = sha256CanonicalJson({ epoch: "forced-fence" });
-    const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'epoch-fence',{faultHooks:{afterFrameWriteBeforeFsync:()=>{fs.writeFileSync(${JSON.stringify(paused)},'1');while(!fs.existsSync(${JSON.stringify(resume)}))Atomics.wait(wait,0,0,5)}}});s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'old'});`;
+    const script = `const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'epoch-fence',{faultHooks:{beforeJournalMutation:()=>{fs.writeFileSync(${JSON.stringify(paused)},'1');while(!fs.existsSync(${JSON.stringify(resume)}))Atomics.wait(wait,0,0,5)}}});s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'old'});`;
     const owner = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
     let error = ""; owner.stderr.on("data", (chunk: Buffer) => { error += chunk.toString("utf8"); });
     for (let attempt = 0; attempt < 400 && !existsSync(paused); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
     expect(existsSync(paused)).toBe(true);
+    const journalPath = join(runtimeRoot, "writer-context.authority.journal");
+    const checkpointPath = join(runtimeRoot, "writer-context.authority.checkpoint");
+    const journalBefore = readFileSync(journalPath);
+    const checkpointBefore = readFileSync(checkpointPath);
     const oldPath = join(runtimeRoot, "writer-context.authority.lock-epoch-000005");
     const old = JSON.parse(readFileSync(oldPath, "utf8")) as { token: string };
     writeFileSync(join(runtimeRoot, "writer-context.authority.lock-epoch-000006"), canonicalJsonStringify({ epoch: 6, state: "ACTIVE", pid: 2_147_483_647, token: "forced-higher-epoch-token", previousToken: old.token }), "utf8");
@@ -533,6 +537,8 @@ describe("filesystem Writer context stores", () => {
     await new Promise<void>((resolveExit) => owner.once("exit", () => resolveExit()));
     expect(owner.exitCode).not.toBe(0);
     expect(error).toContain("journal lock epoch ownership fence was lost");
+    expect(readFileSync(journalPath)).toEqual(journalBefore);
+    expect(readFileSync(checkpointPath)).toEqual(checkpointBefore);
     const recovered = new FileSystemContentCasBackendV0(runtimeRoot, "epoch-fence");
     expect(recovered.read(key)).toEqual({ state: "ABSENT" });
   }, 20_000);
