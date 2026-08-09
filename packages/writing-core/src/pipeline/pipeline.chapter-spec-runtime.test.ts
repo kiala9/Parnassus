@@ -207,7 +207,6 @@ function makePipeline(
       vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
-      vi.spyOn(WriterContextMaterializerV0.prototype, "verifyCommittedArtifact").mockImplementation((input) => runtime.verifyCommittedArtifact(input)),
     ];
     disposals.push(() => {
       for (const spy of spies) spy.mockRestore();
@@ -300,6 +299,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       }),
       validationPlan: Object.freeze({}),
       invocation: Object.freeze({
+        authorityHash: HASH_A,
         payload: Object.freeze({ payload: Object.freeze({
           modelRoute: frozenResolvedRouteTokenV0({
             matched: true,
@@ -328,7 +328,6 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
           draftContentHash: `sha256:${"e".repeat(64)}`,
           executionContextId: `sha256:${"f".repeat(64)}`,
         })),
-        verifyCommittedArtifact: vi.fn(async (candidate) => candidate),
       },
       onWriter,
     });
@@ -342,7 +341,8 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       runId: expect.any(String),
       chapterSpecId: receipt.artifactId,
     });
-    await pipeline.write({ context: composed, memo: "legacy", targetWords: 2500 });
+    await expect(pipeline.write({ context: composed, memo: "legacy", targetWords: 2500 }))
+      .rejects.toThrow("CONTEXT_HASH_MISMATCH");
     expect(verifyReadyWriterContext).toHaveBeenCalledTimes(1);
     expect(onWriter).toHaveBeenCalledTimes(1);
     expect((onWriter.mock.calls[0]![0] as { formalWriterContext: unknown }).formalWriterContext)

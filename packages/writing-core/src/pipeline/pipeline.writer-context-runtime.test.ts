@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RouterConfig } from "@muses/writing-contracts";
+import type { RouterConfig, Sha256 } from "@muses/writing-contracts";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,8 @@ import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { Router } from "../routing/router.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
 import { WriterContextMaterializerV0, frozenResolvedRouteTokenV0 } from "../context/materialize-writer-context-v0.js";
+import { sha256CanonicalJson, sha256Utf8 } from "../context/canonical-json.js";
+import { commitArtifactForRuntimeV0 } from "../context/artifact-commit-v0.js";
 import type {
   MaterializedWriterContextV0,
   VerifiedReadyWriterContextV0,
@@ -25,7 +27,7 @@ function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
     temperature: 0,
   });
   return Object.freeze({
-    result: Object.freeze({ status: "READY", marker }),
+    result: Object.freeze({ status: "READY", marker, executionContextId: `sha256:${"f".repeat(64)}` }),
     agentContextKey: Object.freeze({ marker }),
     bundleEnvelope: Object.freeze({ marker }),
     validationContext: Object.freeze({
@@ -43,6 +45,7 @@ function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
     validationPlan: Object.freeze({ marker }),
     invocation: Object.freeze({
       marker,
+      authorityHash: `sha256:${"a".repeat(64)}`,
       payload: Object.freeze({ payload: Object.freeze({ modelRoute: route }) }),
     }),
   }) as unknown as VerifiedReadyWriterContextV0;
@@ -60,21 +63,27 @@ function blocked(): MaterializedWriterContextV0 {
 }
 
 function finalizationStubs() {
-  const receipt = Object.freeze({
-    status: "COMMITTED" as const,
-    artifactId: "writer-artifact-1",
-    artifactCommitHash: `sha256:${"d".repeat(64)}`,
-    draftContentHash: `sha256:${"e".repeat(64)}`,
-    executionContextId: `sha256:${"f".repeat(64)}`,
-  });
   return {
-    finalizeWriterDraft: vi.fn(async () => receipt),
-    verifyCommittedArtifact: vi.fn(async () => receipt),
-    requirePriorCommittedArtifact: vi.fn(async () => receipt),
+    finalizeWriterDraft: vi.fn(async (input: { readonly ready: VerifiedReadyWriterContextV0; readonly draft: string }) => {
+      const executionContextId = input.ready.result.executionContextId;
+      const invocationAuthorityHash = input.ready.invocation.authorityHash;
+      const draftContentHash = sha256Utf8(input.draft);
+      return Object.freeze({
+        status: "COMMITTED" as const,
+        artifactId: `writer-artifact:${sha256CanonicalJson({ executionContextId, draftContentHash, producerContextHash: invocationAuthorityHash })}`,
+        artifactCommitHash: `sha256:${"d".repeat(64)}`,
+        draftContentHash,
+        executionContextId,
+      });
+    }),
   };
 }
 
-function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snapshot: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0) => void) {
+function harness(
+  runtime: WriterContextRuntimeV0,
+  observeRouteAuthority?: (snapshot: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0) => void,
+  onFinalizerOwner?: (owner: WriterContextMaterializerV0) => void,
+) {
   const registry = new AgentRegistry();
   const composer = vi.fn(async () => ({ legacy: true }));
   const writer = vi.fn(async () => ({
@@ -89,9 +98,10 @@ function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snaps
   const spies = [
     vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
     vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
-    vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
-    vi.spyOn(WriterContextMaterializerV0.prototype, "verifyCommittedArtifact").mockImplementation((input) => runtime.verifyCommittedArtifact(input)),
-    vi.spyOn(WriterContextMaterializerV0.prototype, "requirePriorCommittedArtifact").mockImplementation((input) => runtime.requirePriorCommittedArtifact(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation(function (input) {
+      onFinalizerOwner?.(this);
+      return runtime.finalizeWriterDraft(input);
+    }),
   ];
   const pipeline = new Pipeline({
     bus: new EventBus(),
@@ -120,7 +130,7 @@ function harness(runtime: WriterContextRuntimeV0, observeRouteAuthority?: (snaps
   Object.assign(pipeline, {
     pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-1", status: "APPLIED" }),
   });
-  return { pipeline, composer, writer, dispose: () => {
+  return { pipeline, composer, writer, rootDir, dispose: () => {
     for (const spy of spies) spy.mockRestore();
     codex.dispose();
     rmSync(rootDir, { recursive: true, force: true });
@@ -151,6 +161,96 @@ describe("Pipeline formal Writer context runtime", () => {
     } finally {
       codex.dispose();
       rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects prototype replacement, direct helper publication for another tuple, and a forged receipt inside a legitimate cycle", async () => {
+    const issued = frozenReady("issued");
+    const stubs = finalizationStubs();
+    let finalizationCalls = 0;
+    const runtime: WriterContextRuntimeV0 = {
+      ...stubs,
+      materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
+      verifyReadyWriterContext: vi.fn(async () => issued),
+      finalizeWriterDraft: vi.fn(async (input) => {
+        finalizationCalls += 1;
+        if (finalizationCalls === 1) {
+          return {
+            status: "BLOCKED",
+            artifactId: "writer-artifact:blocked-v0",
+            code: "CONTEXT_HASH_MISMATCH",
+          };
+        }
+        return stubs.finalizeWriterDraft(input);
+      }),
+    };
+    let helperError: unknown;
+    let helperAttempts = 0;
+    const h = harness(runtime, undefined, (owner) => {
+      helperAttempts += 1;
+      if (helperAttempts !== 1) return;
+      const persistence = (owner as unknown as {
+        readonly dependencies: { readonly artifactCommitPersistence: unknown };
+      }).dependencies.artifactCommitPersistence;
+      const executionContextId = `sha256:${"1".repeat(64)}` as Sha256;
+      const invocationAuthorityHash = `sha256:${"2".repeat(64)}` as Sha256;
+      const draft = "another draft";
+      const draftContentHash = sha256Utf8(draft);
+      const artifactId = `writer-artifact:${sha256CanonicalJson({
+        executionContextId,
+        draftContentHash,
+        producerContextHash: invocationAuthorityHash,
+      })}`;
+      try {
+        commitArtifactForRuntimeV0(persistence as never, owner, {
+          executionContextId,
+          invocationAuthorityHash,
+          draftContentHash,
+        }, {
+          artifactId,
+          chapterSpecArtifactId: "chapter-spec-forged",
+          chapterNumber: 1,
+          draft,
+          boundDraftIdentity: {
+            artifactId,
+            draftContentHash,
+            executionContextId,
+            sourceBundleHash: `sha256:${"3".repeat(64)}`,
+            sourceAgentContextId: `sha256:${"4".repeat(64)}`,
+            producerContextHash: invocationAuthorityHash,
+          },
+          writerInvocation: {
+            invocationHash: `sha256:${"5".repeat(64)}`,
+            authorityHash: invocationAuthorityHash,
+            bundleHash: `sha256:${"3".repeat(64)}`,
+            agentContextId: `sha256:${"4".repeat(64)}`,
+            executionContextId,
+            targetAgent: "WRITER",
+            frozenToolCount: 0,
+          },
+          validationContextHash: `sha256:${"6".repeat(64)}`,
+          validationPlanHash: `sha256:${"7".repeat(64)}`,
+          validationAttestation: {} as never,
+          validationAuthority: {} as never,
+          disclosureDeltaAttestation: {} as never,
+          disclosureAuthority: {} as never,
+          expectedCommitPolicyVersion: "artifact-commit-policy-v0",
+        });
+      } catch (error) {
+        helperError = error;
+      }
+    });
+    try {
+      const composed = await h.pipeline.compose({ runId: "run-formal" });
+      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
+        .rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
+      expect(helperError).toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
+      expect(readdirSync(h.rootDir)).toEqual([]);
+      await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
+        .rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
+      expect(h.pipeline.phase()).toBe("awaiting_write");
+    } finally {
+      h.dispose();
     }
   });
 
@@ -198,12 +298,12 @@ describe("Pipeline formal Writer context runtime", () => {
           allowStyleClassMixing: false,
         } satisfies RouterConfig),
       });
-      await h.pipeline.write({
+      await expect(h.pipeline.write({
         formalWriterContext: frozenReady("caller-crafted"),
         memo: "legacy memo",
         context: composed,
         targetWords: 2500,
-      });
+      })).rejects.toThrow("CONTEXT_HASH_MISMATCH");
       expect(runtime.verifyReadyWriterContext).toHaveBeenCalledTimes(1);
       expect(h.writer).toHaveBeenCalledTimes(1);
       const [input, ctx] = h.writer.mock.calls[0]!;
@@ -322,9 +422,9 @@ describe("Pipeline formal Writer context runtime", () => {
       ...stubs,
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
-      finalizeWriterDraft: vi.fn(async () => {
+      finalizeWriterDraft: vi.fn(async (input) => {
         if (first) { first = false; return { status: "BLOCKED", artifactId: "writer-artifact-1", code: "VALIDATOR_COMPLETION_MISMATCH" }; }
-        return stubs.finalizeWriterDraft();
+        return stubs.finalizeWriterDraft(input);
       }),
     };
     const h = harness(runtime);
@@ -334,8 +434,8 @@ describe("Pipeline formal Writer context runtime", () => {
         .rejects.toMatchObject({ code: "VALIDATOR_COMPLETION_MISMATCH" });
       expect(h.pipeline.phase()).toBe("awaiting_write");
       await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
-        .resolves.toHaveProperty("formalArtifactCommit.status", "COMMITTED");
-      expect(h.pipeline.phase()).toBe("awaiting_review");
+        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
+      expect(h.pipeline.phase()).toBe("awaiting_write");
     } finally { h.dispose(); }
   });
 
@@ -345,14 +445,12 @@ describe("Pipeline formal Writer context runtime", () => {
       ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
-      requirePriorCommittedArtifact: vi.fn(async () => { throw Object.assign(new Error("CONTEXT_HASH_MISMATCH: prior ABSENT"), { code: "CONTEXT_HASH_MISMATCH" }); }),
     };
     const h = harness(runtime);
     try {
       (h.pipeline as unknown as { sm: { setChapter(chapter: number): void } }).sm.setChapter(2);
       Object.assign(h.pipeline, { pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-2", status: "APPLIED" }) });
-      await expect(h.pipeline.compose({ runId: "run-formal" })).rejects.toThrow(/prior ABSENT/);
-      expect(runtime.requirePriorCommittedArtifact).toHaveBeenCalledWith(1);
+      await expect(h.pipeline.compose({ runId: "run-formal" })).rejects.toThrow(/Prior chapter 1 is not exact COMMITTED authority/);
       expect(runtime.materializeWriterContext).not.toHaveBeenCalled();
     } finally { h.dispose(); }
   });

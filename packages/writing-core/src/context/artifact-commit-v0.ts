@@ -28,8 +28,6 @@ import {
   type DisclosureDeltaAttestationAuthorityV0,
   type ValidationAttestationAuthorityV0,
 } from "./validation-v0.js";
-import { isPipelineWriterCommitAuthorizedV0 } from "../pipeline/pipeline.js";
-
 const MAX_SAFE_NODES = 50_000;
 const MAX_CONTAINER_WIDTH = 10_000;
 const MAX_STRING_BYTES = 16_384;
@@ -193,9 +191,17 @@ export interface RuntimeOwnedArtifactCommitPersistenceV0 {
   readonly kind: "runtime-owned-artifact-commit-persistence-v0";
 }
 
+/** Exact Pipeline-owned finalization identity. Deliberately absent from the package root barrel. */
+export interface ArtifactCommitPublicationAuthorityV0 {
+  readonly executionContextId: Sha256;
+  readonly invocationAuthorityHash: Sha256;
+  readonly draftContentHash: Sha256;
+}
+
 const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitPersistenceV0, {
   readonly store: ArtifactCommitStoreV0;
   owner?: object;
+  publicationGuard?: (authority: Readonly<ArtifactCommitPublicationAuthorityV0>) => boolean;
 }>();
 
 /** Internal composition seam. It is deliberately omitted from the package root barrel. */
@@ -211,21 +217,146 @@ export function bindArtifactCommitPersistenceOwnerV0(capability: RuntimeOwnedArt
   entry.owner = owner;
 }
 
-export function artifactCommitStoreForRuntimeV0(capability: RuntimeOwnedArtifactCommitPersistenceV0, owner: object): ArtifactCommitStoreV0 {
+/** Installed exactly once by Pipeline before any caller callback can run. */
+export function bindArtifactCommitPublicationGuardV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  guard: (authority: Readonly<ArtifactCommitPublicationAuthorityV0>) => boolean,
+): void {
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || entry.owner !== owner || entry.publicationGuard !== undefined) {
+    fail("CONTEXT_HASH_MISMATCH", "artifact publication guard cannot be installed or replaced");
+  }
+  entry.publicationGuard = guard;
+}
+
+function publicationArtifactIdV0(authority: Readonly<ArtifactCommitPublicationAuthorityV0>): string {
+  return `writer-artifact:${sha256CanonicalJson({
+    executionContextId: authority.executionContextId,
+    draftContentHash: authority.draftContentHash,
+    producerContextHash: authority.invocationAuthorityHash,
+  })}`;
+}
+
+function assertBoundDraftPublicationAuthorityV0(
+  candidate: unknown,
+  authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
+): Readonly<BoundDraftIdentity> {
+  const parsed = BoundDraftIdentitySchema.safeParse(candidate);
+  if (!parsed.success ||
+    parsed.data.artifactId !== publicationArtifactIdV0(authority) ||
+    parsed.data.executionContextId !== authority.executionContextId ||
+    parsed.data.producerContextHash !== authority.invocationAuthorityHash ||
+    parsed.data.draftContentHash !== authority.draftContentHash
+  ) fail("CONTEXT_HASH_MISMATCH", "artifact record is outside the active Pipeline Writer publication tuple");
+  return cloneFreeze(parsed.data);
+}
+
+function assertEnvelopePublicationAuthorityV0(
+  candidate: unknown,
+  authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
+): Readonly<ArtifactCommitEnvelopeV0> {
+  const envelope = verifyArtifactCommitEnvelopeV0(candidate);
+  assertBoundDraftPublicationAuthorityV0(envelope.payload.boundDraftIdentity, authority);
+  if (
+    envelope.payload.artifactId !== publicationArtifactIdV0(authority) ||
+    envelope.payload.writerExecutionContextId !== authority.executionContextId ||
+    envelope.payload.writerProducerContextHash !== authority.invocationAuthorityHash ||
+    envelope.payload.draftContentHash !== authority.draftContentHash
+  ) fail("CONTEXT_HASH_MISMATCH", "artifact commit envelope is outside the active publication tuple");
+  return envelope;
+}
+
+function assertPendingPublicationAuthorityV0(
+  candidate: Readonly<ArtifactPendingRecordV0>,
+  authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
+): void {
+  assertBoundDraftPublicationAuthorityV0(candidate.boundDraftIdentity, authority);
+  if (
+    candidate.artifactId !== publicationArtifactIdV0(authority) ||
+    candidate.draftContentHash !== authority.draftContentHash
+  ) fail("CONTEXT_HASH_MISMATCH", "PENDING artifact record is outside the active publication tuple");
+}
+
+function assertAuthorityBlobPublicationAuthorityV0(
+  candidate: unknown,
+  authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
+): void {
+  const clone = cloneFreeze(candidate) as Record<string, unknown>;
+  const direct = Object.getOwnPropertyDescriptor(clone, "boundDraftIdentity");
+  if (direct !== undefined && "value" in direct) {
+    assertBoundDraftPublicationAuthorityV0(direct.value, authority);
+    return;
+  }
+  const validation = Object.getOwnPropertyDescriptor(clone, "validationAuthority");
+  if (validation === undefined || !("value" in validation) || validation.value === null || typeof validation.value !== "object") {
+    fail("CONTEXT_HASH_MISMATCH", "artifact authority blob lacks exact bound-draft publication identity");
+  }
+  const bound = Object.getOwnPropertyDescriptor(validation.value, "boundDraftIdentity");
+  if (bound === undefined || !("value" in bound)) {
+    fail("CONTEXT_HASH_MISMATCH", "artifact disclosure authority lacks exact bound-draft identity");
+  }
+  assertBoundDraftPublicationAuthorityV0(bound.value, authority);
+  const execution = Object.getOwnPropertyDescriptor(clone, "executionContextId");
+  if (execution === undefined || !("value" in execution) || execution.value !== authority.executionContextId) {
+    fail("CONTEXT_HASH_MISMATCH", "artifact disclosure authority is outside the active execution context");
+  }
+}
+
+function artifactCommitStoreForRuntimeV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  authorityCandidate: ArtifactCommitPublicationAuthorityV0,
+): ArtifactCommitStoreV0 {
   const entry = runtimeOwnedArtifactCommitStores.get(capability);
   if (entry === undefined || entry.owner !== owner) fail("CONTEXT_HASH_MISMATCH", "artifact commit persistence capability is not owned by this runtime");
+  const authority = cloneFreeze(authorityCandidate);
   const requirePublication = (): void => {
-    if (!isPipelineWriterCommitAuthorizedV0(owner as never)) fail("CONTEXT_HASH_MISMATCH", "artifact mutation is outside Pipeline Writer publication authority");
+    if (entry.publicationGuard === undefined || !entry.publicationGuard(authority)) {
+      fail("CONTEXT_HASH_MISMATCH", "artifact operation is outside the exact Pipeline Writer publication authority");
+    }
   };
+  requirePublication();
   const guarded: ArtifactCommitStoreV0 = {
-    compareAndSetAuthorityBlob: (key, value) => { requirePublication(); return entry.store.compareAndSetAuthorityBlob(key, value); },
-    readAuthorityBlob: entry.store.readAuthorityBlob.bind(entry.store),
-    compareAndSetPending: (record) => { requirePublication(); return entry.store.compareAndSetPending(record); },
-    atomicCommit: (request) => { requirePublication(); return entry.store.atomicCommit(request); },
-    readArtifact: entry.store.readArtifact.bind(entry.store),
-    readReaderState: entry.store.readReaderState.bind(entry.store),
-    readChapterArtifact: entry.store.readChapterArtifact.bind(entry.store),
-    readChapterHead: entry.store.readChapterHead.bind(entry.store),
+    compareAndSetAuthorityBlob: (key, value) => {
+      requirePublication();
+      assertAuthorityBlobPublicationAuthorityV0(value, authority);
+      return entry.store.compareAndSetAuthorityBlob(key, value);
+    },
+    readAuthorityBlob: (key) => {
+      requirePublication();
+      const result = entry.store.readAuthorityBlob(key);
+      if (result.state === "PRESENT") assertAuthorityBlobPublicationAuthorityV0(result.value, authority);
+      return result;
+    },
+    compareAndSetPending: (record) => {
+      requirePublication();
+      assertPendingPublicationAuthorityV0(record, authority);
+      return entry.store.compareAndSetPending(record);
+    },
+    atomicCommit: (request) => {
+      requirePublication();
+      assertPendingPublicationAuthorityV0(request.pending, authority);
+      assertEnvelopePublicationAuthorityV0(request.envelope, authority);
+      return entry.store.atomicCommit(request);
+    },
+    readArtifact: (artifactId) => {
+      requirePublication();
+      if (artifactId !== publicationArtifactIdV0(authority)) fail("CONTEXT_HASH_MISMATCH", "artifact reread is outside the active publication tuple");
+      const result = entry.store.readArtifact(artifactId);
+      if (result.state === "PENDING") assertPendingPublicationAuthorityV0(result.pending, authority);
+      if (result.state === "COMMITTED") assertEnvelopePublicationAuthorityV0(result.commit, authority);
+      return result;
+    },
+    readReaderState: (factId) => { requirePublication(); return entry.store.readReaderState(factId); },
+    readChapterArtifact: (chapterNumber) => {
+      requirePublication();
+      const result = entry.store.readChapterArtifact(chapterNumber);
+      if (result.state === "PENDING") assertPendingPublicationAuthorityV0(result.pending, authority);
+      if (result.state === "COMMITTED") assertEnvelopePublicationAuthorityV0(result.commit, authority);
+      return result;
+    },
+    readChapterHead: (chapterNumber) => { requirePublication(); return entry.store.readChapterHead(chapterNumber); },
   };
   return Object.freeze(guarded);
 }
@@ -509,6 +640,112 @@ export function commitArtifactV0(
     fail("CONTEXT_HASH_MISMATCH", "Committed artifact did not reread as exact journal authority");
   }
   return receipt();
+}
+
+function artifactCommitStoreForOwnerV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+): ArtifactCommitStoreV0 {
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || entry.owner !== owner) {
+    fail("CONTEXT_HASH_MISMATCH", "artifact commit persistence capability is not owned by this runtime");
+  }
+  return entry.store;
+}
+
+/** Internal finalization seam: derives predecessor authority and publishes only the active exact tuple. */
+export function commitArtifactForRuntimeV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  publicationAuthority: ArtifactCommitPublicationAuthorityV0,
+  authorityCandidate: Omit<ArtifactCommitAuthorityV0, "expectedChapterHead">,
+): Readonly<CommittedArtifactReceiptV0> {
+  const authority = cloneFreeze(authorityCandidate);
+  assertBoundDraftPublicationAuthorityV0(authority.boundDraftIdentity, publicationAuthority);
+  if (
+    authority.artifactId !== publicationArtifactIdV0(publicationAuthority) ||
+    sha256Utf8(authority.draft) !== publicationAuthority.draftContentHash ||
+    authority.writerInvocation.executionContextId !== publicationAuthority.executionContextId ||
+    authority.writerInvocation.authorityHash !== publicationAuthority.invocationAuthorityHash
+  ) fail("CONTEXT_HASH_MISMATCH", "artifact finalization input differs from the active Pipeline publication tuple");
+  const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
+  const retained = store.readArtifact(authority.artifactId);
+  let expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
+  if (retained.state === "PENDING") {
+    expectedChapterHead = retained.pending.expectedChapterHead;
+  } else if (retained.state === "COMMITTED") {
+    expectedChapterHead = retained.commit.payload.expectedChapterHead;
+  } else {
+    const chapterHead = store.readChapterHead(authority.chapterNumber);
+    expectedChapterHead = chapterHead.state === "ABSENT" ? null : {
+      chapterNumber: chapterHead.head.chapterNumber,
+      revision: chapterHead.head.revision,
+      artifactId: chapterHead.head.artifactId,
+      artifactCommitHash: chapterHead.head.artifactCommitHash,
+      headHash: chapterHead.head.headHash,
+    };
+  }
+  return commitArtifactV0({ ...authority, expectedChapterHead }, store);
+}
+
+function parseCommittedReceiptV0(candidate: unknown): Readonly<CommittedArtifactReceiptV0> {
+  const original = canonical(candidate, "committed artifact receipt");
+  const parsed = CommittedArtifactReceiptV0Schema.safeParse(JSON.parse(original));
+  if (!parsed.success || canonical(parsed.data, "parsed committed artifact receipt") !== original) {
+    fail("CONTEXT_HASH_MISMATCH", "committed artifact receipt requires strict no-repair parsing");
+  }
+  return cloneFreeze(parsed.data);
+}
+
+function compareReceiptToCommitV0(
+  receipt: Readonly<CommittedArtifactReceiptV0>,
+  commit: Readonly<ArtifactCommitEnvelopeV0>,
+): void {
+  if (
+    commit.payload.artifactId !== receipt.artifactId ||
+    commit.artifactCommitHash !== receipt.artifactCommitHash ||
+    commit.payload.draftContentHash !== receipt.draftContentHash ||
+    commit.payload.writerExecutionContextId !== receipt.executionContextId
+  ) fail("CONTEXT_HASH_MISMATCH", "structural receipt differs from exact durable COMMITTED authority");
+}
+
+/** Pipeline-only acceptance check. It must execute inside the same exact publication scope. */
+export function verifyPipelineCommittedArtifactV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  publicationAuthority: ArtifactCommitPublicationAuthorityV0,
+  receiptCandidate: unknown,
+): Readonly<CommittedArtifactReceiptV0> {
+  const receipt = parseCommittedReceiptV0(receiptCandidate);
+  if (
+    receipt.artifactId !== publicationArtifactIdV0(publicationAuthority) ||
+    receipt.executionContextId !== publicationAuthority.executionContextId ||
+    receipt.draftContentHash !== publicationAuthority.draftContentHash
+  ) fail("CONTEXT_HASH_MISMATCH", "structural receipt is outside the active Pipeline publication tuple");
+  const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
+  const reread = store.readArtifact(receipt.artifactId);
+  if (reread.state !== "COMMITTED") fail("CONTEXT_HASH_MISMATCH", "formal artifact receipt lacks durable COMMITTED authority");
+  compareReceiptToCommitV0(receipt, reread.commit);
+  return receipt;
+}
+
+/** Read-only prior-chapter gate; Pipeline calls this directly rather than a replaceable runtime method. */
+export function requirePriorCommittedArtifactForRuntimeV0(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  chapterNumber: number,
+): Readonly<CommittedArtifactReceiptV0> {
+  const prior = artifactCommitStoreForOwnerV0(capability, owner).readChapterArtifact(chapterNumber);
+  if (prior.state !== "COMMITTED") fail("CONTEXT_HASH_MISMATCH", `Prior chapter ${chapterNumber} is not exact COMMITTED authority`);
+  const receipt = parseCommittedReceiptV0({
+    status: "COMMITTED",
+    artifactId: prior.commit.payload.artifactId,
+    artifactCommitHash: prior.commit.artifactCommitHash,
+    draftContentHash: prior.commit.payload.draftContentHash,
+    executionContextId: prior.commit.payload.writerExecutionContextId,
+  });
+  compareReceiptToCommitV0(receipt, prior.commit);
+  return receipt;
 }
 
 export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {

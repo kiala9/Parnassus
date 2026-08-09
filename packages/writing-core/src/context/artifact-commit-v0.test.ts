@@ -26,9 +26,10 @@ import {
   buildArtifactPendingRecordV0,
   createArtifactCommitPersistenceCapabilityV0,
   buildArtifactCommitEnvelopeV0,
+  commitArtifactForRuntimeV0,
   commitArtifactV0,
+  requirePriorCommittedArtifactForRuntimeV0,
   verifyArtifactCommitEnvelopeV0,
-  artifactCommitStoreForRuntimeV0,
 } from "./artifact-commit-v0.js";
 import * as publicCore from "../index.js";
 import { createFileSystemArtifactCommitPersistenceV0 } from "./filesystem-content-cas-v0.js";
@@ -157,25 +158,28 @@ describe("M1 artifact commit", () => {
       expect(Object.prototype.hasOwnProperty.call(publicCore, "FileSystemArtifactCommitStoreV0")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(publicCore, "InMemoryArtifactCommitStoreV0")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(publicCore, "createFileSystemArtifactCommitPersistenceV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "bindArtifactCommitPublicationGuardV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "commitArtifactForRuntimeV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "verifyPipelineCommittedArtifactV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "requirePriorCommittedArtifactForRuntimeV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "isPipelineWriterCommitAuthorizedV0")).toBe(false);
       createFileSystemArtifactCommitPersistenceV0(root);
       expect(await readdir(root)).toEqual([]);
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
       const callerMaterializer = new WriterContextMaterializerV0({ artifactCommitPersistence: capability } as never);
-      const callerStore = artifactCommitStoreForRuntimeV0(capability, callerMaterializer);
-      const callerEnvelope = buildArtifactCommitEnvelopeV0(fixture().authority);
-      const callerPending = buildArtifactPendingRecordV0({
-        artifactId: callerEnvelope.payload.artifactId,
-        chapterSpecArtifactId: callerEnvelope.payload.chapterSpecArtifactId,
-        chapterNumber: callerEnvelope.payload.chapterNumber,
-        draftContentHash: callerEnvelope.payload.draftContentHash,
-        boundDraftIdentity: callerEnvelope.payload.boundDraftIdentity,
-        intendedArtifactCommitHash: callerEnvelope.artifactCommitHash,
-        expectedChapterHead: null,
-      });
-      expectCode(() => callerStore.compareAndSetPending(callerPending), "CONTEXT_HASH_MISMATCH");
+      const { expectedChapterHead: _expectedChapterHead, ...callerAuthority } = fixture().authority;
+      expectCode(() => commitArtifactForRuntimeV0(capability, callerMaterializer, {
+        executionContextId: callerAuthority.writerInvocation.executionContextId,
+        invocationAuthorityHash: callerAuthority.writerInvocation.authorityHash,
+        draftContentHash: callerAuthority.boundDraftIdentity.draftContentHash,
+      }, callerAuthority), "CONTEXT_HASH_MISMATCH");
       for (const caller of ["legacy-writer", "reviser", "auditor", "public-caller"]) {
         const forged = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0", caller });
-        expectCode(() => artifactCommitStoreForRuntimeV0(forged as never, {}), "CONTEXT_HASH_MISMATCH");
+        expectCode(() => commitArtifactForRuntimeV0(forged as never, {}, {
+          executionContextId: HASH_A,
+          invocationAuthorityHash: HASH_B,
+          draftContentHash: sha256Utf8(DRAFT),
+        }, callerAuthority), "CONTEXT_HASH_MISMATCH");
       }
       expect(await readdir(root)).toEqual([]);
     } finally { await rm(root, { recursive: true, force: true }); }
@@ -364,15 +368,12 @@ describe("M1 artifact commit", () => {
     expect(store.readArtifact(envelope.payload.artifactId)).toMatchObject({ state: "PENDING" });
   });
 
-  it("gates later work on an exact COMMITTED reread, rejecting ABSENT, PENDING, and tampered receipts", async () => {
+  it("gates later work on an exact non-replaceable COMMITTED reread, rejecting ABSENT and PENDING", () => {
     const { authority } = fixture();
     const store = new InMemoryArtifactCommitStoreV0();
-    const materializer = new WriterContextMaterializerV0({ artifactCommitPersistence: createArtifactCommitPersistenceCapabilityV0(store) } as never);
-    const absent = {
-      status: "COMMITTED" as const, artifactId: authority.artifactId,
-      artifactCommitHash: HASH_A, draftContentHash: sha256Utf8(DRAFT), executionContextId: HASH_A,
-    };
-    await expect(materializer.verifyCommittedArtifact(absent)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/);
+    const capability = createArtifactCommitPersistenceCapabilityV0(store);
+    const materializer = new WriterContextMaterializerV0({ artifactCommitPersistence: capability } as never);
+    expectCode(() => requirePriorCommittedArtifactForRuntimeV0(capability, materializer, 1), "CONTEXT_HASH_MISMATCH");
     const envelope = buildArtifactCommitEnvelopeV0(authority);
     store.compareAndSetPending(buildArtifactPendingRecordV0({
       artifactId: envelope.payload.artifactId, chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
@@ -381,10 +382,11 @@ describe("M1 artifact commit", () => {
       intendedArtifactCommitHash: envelope.artifactCommitHash,
       expectedChapterHead: null,
     }));
-    await expect(materializer.verifyCommittedArtifact(absent)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/);
+    expectCode(() => requirePriorCommittedArtifactForRuntimeV0(capability, materializer, 1), "CONTEXT_HASH_MISMATCH");
     const receipt = commitArtifactV0(authority, store);
-    await expect(materializer.verifyCommittedArtifact(receipt)).resolves.toEqual(receipt);
-    await expect(materializer.verifyCommittedArtifact({ ...receipt, artifactCommitHash: HASH_C })).rejects.toThrow(/CONTEXT_HASH_MISMATCH/);
+    expect(requirePriorCommittedArtifactForRuntimeV0(capability, materializer, 1)).toEqual(receipt);
+    expect(Object.prototype.hasOwnProperty.call(WriterContextMaterializerV0.prototype, "verifyCommittedArtifact")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(WriterContextMaterializerV0.prototype, "requirePriorCommittedArtifact")).toBe(false);
   });
 
   it("retries crashes before and after each attestation-authority blob without minting duplicate deltas", () => {

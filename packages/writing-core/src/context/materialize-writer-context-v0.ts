@@ -76,13 +76,12 @@ import {
   type ValidationAttestationAuthorityV0,
 } from "./validation-v0.js";
 import {
-  artifactCommitStoreForRuntimeV0,
   bindArtifactCommitPersistenceOwnerV0,
-  commitArtifactV0,
+  commitArtifactForRuntimeV0,
+  type ArtifactCommitPublicationAuthorityV0,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "./artifact-commit-v0.js";
 import { countLength } from "../pipeline/length-contract.js";
-import { isPipelineWriterCommitAuthorizedV0 } from "../pipeline/pipeline.js";
 
 const MAX_MATERIALIZER_BYTES = 32 * 1024 * 1024;
 const MAX_MATERIALIZER_NODES = 200_000;
@@ -137,7 +136,7 @@ function canonicalClone<T>(candidate: unknown, label: string): Immutable<T> {
 
 /** One descriptor-safe pass over hostile public input. All later work consumes only this clone. */
 function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
-  const holder: { value?: unknown } = {};
+  const holder = Object.create(null) as Record<string, unknown>;
   const pending: Array<{ readonly source: unknown; readonly target: Record<string, unknown> | unknown[]; readonly key: string }> = [
     { source: candidate, target: holder, key: "value" },
   ];
@@ -148,6 +147,15 @@ function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
     bytes += count;
     if (bytes > MAX_MATERIALIZER_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization input exceeds its byte bound");
   };
+  const define = (target: Record<string, unknown> | unknown[], key: string, value: unknown): void => {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      configurable: false,
+      writable: false,
+    });
+  };
+  const dangerousKeys = new Set(["__proto__", "constructor", "prototype"]);
   try {
     while (pending.length > 0) {
       const task = pending.pop()!;
@@ -155,20 +163,20 @@ function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
       if (nodes > MAX_MATERIALIZER_NODES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization input exceeds its node bound");
       const value = task.source;
       if (value === null || typeof value === "boolean") {
-        task.target[task.key as never] = value as never;
+        define(task.target, task.key, value);
         addBytes(value === null ? 4 : value ? 4 : 5);
         continue;
       }
       if (typeof value === "number") {
         if (!Number.isFinite(value)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input contains a non-finite number");
-        task.target[task.key as never] = value as never;
+        define(task.target, task.key, value);
         addBytes(Buffer.byteLength(String(value), "utf8"));
         continue;
       }
       if (typeof value === "string") {
         const length = Buffer.byteLength(value, "utf8");
         if (length > MAX_MATERIALIZER_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization string exceeds its bound");
-        task.target[task.key as never] = value as never;
+        define(task.target, task.key, value);
         addBytes(length + 2);
         continue;
       }
@@ -182,20 +190,23 @@ function boundedFinalizationSnapshotV0<T>(candidate: unknown): Immutable<T> {
       }
       const keys = Reflect.ownKeys(value);
       if (keys.length > MAX_MATERIALIZER_WIDTH) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization container exceeds its width bound");
-      const clone: Record<string, unknown> | unknown[] = array ? [] : {};
-      task.target[task.key as never] = clone as never;
-      addBytes(2 + Math.max(0, keys.length - (array ? 1 : 0)));
+      let clone: Record<string, unknown> | unknown[];
       if (array) {
         const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
         if (lengthDescriptor === undefined || !("value" in lengthDescriptor) || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0 || keys.length !== lengthDescriptor.value + 1) {
           fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization arrays must be dense");
         }
-        (clone as unknown[]).length = lengthDescriptor.value;
+        clone = new Array(lengthDescriptor.value) as unknown[];
+      } else {
+        clone = Object.create(null) as Record<string, unknown>;
       }
+      define(task.target, task.key, clone);
+      addBytes(2 + Math.max(0, keys.length - (array ? 1 : 0)));
       const dataKeys = keys.filter((key) => !(array && key === "length"));
       for (let index = dataKeys.length - 1; index >= 0; index -= 1) {
         const key = dataKeys[index]!;
         if (typeof key !== "string") fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input cannot contain symbol keys");
+        if (dangerousKeys.has(key)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization input contains a forbidden prototype key");
         if (array && key !== String(index)) fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization arrays must use canonical indices");
         const keyBytes = Buffer.byteLength(key, "utf8");
         if (keyBytes > MAX_MATERIALIZER_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Formal Writer finalization key exceeds its bound");
@@ -313,8 +324,6 @@ export interface WriterContextRuntimeV0 {
     readonly ready: VerifiedReadyWriterContextV0;
     readonly draft: string;
   }): Promise<ArtifactCommitResultV0>;
-  verifyCommittedArtifact(receipt: CommittedArtifactReceiptV0): Promise<CommittedArtifactReceiptV0>;
-  requirePriorCommittedArtifact(chapterNumber: number): Promise<CommittedArtifactReceiptV0>;
 }
 
 /** Opaque authority whose identity, rather than its public shape, binds a Writer to one materializer. */
@@ -834,6 +843,9 @@ export class WriterContextMaterializerV0 {
         readonly ready: VerifiedReadyWriterContextV0;
         readonly draft: string;
       };
+      if (Object.keys(cloned).sort().join("|") !== "draft|ready") {
+        return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization input requires exact own ready/draft data");
+      }
       if (typeof cloned.draft !== "string") {
         return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer draft must be an exact string");
       }
@@ -886,15 +898,11 @@ export class WriterContextMaterializerV0 {
     if (this.dependencies.artifactCommitPersistence === undefined) {
       return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer finalization store is unavailable");
     }
-    if (!isPipelineWriterCommitAuthorizedV0(
-      this,
-      input.ready.result.executionContextId,
-      input.ready.invocation.authorityHash,
-      sha256Utf8(input.draft),
-    )) {
-      return fail("CONTEXT_HASH_MISMATCH", "Artifact publication is not owned by the active Pipeline Writer finalization");
-    }
-    const artifactCommitStore = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence, this);
+    const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
+      executionContextId: input.ready.result.executionContextId,
+      invocationAuthorityHash: input.ready.invocation.authorityHash,
+      draftContentHash: sha256Utf8(input.draft),
+    });
     const ready = await this.verifyReadyWriterContext(input.ready);
     const authority = this.#readyAuthorities.get(ready.result.executionContextId);
     if (authority === undefined) return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization authority is unavailable");
@@ -990,22 +998,14 @@ export class WriterContextMaterializerV0 {
       expectedDisclosureReducerVersion: "disclosure-reducer-v0",
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
-    const retainedArtifact = artifactCommitStore.readArtifact(artifactId);
-    const chapterHead = artifactCommitStore.readChapterHead(authority.compiled.routeSignals.chapterNumber);
-    const expectedChapterHead = retainedArtifact.state === "PENDING"
-      ? retainedArtifact.pending.expectedChapterHead
-      : chapterHead.state === "ABSENT" ? null : {
-        chapterNumber: chapterHead.head.chapterNumber,
-        revision: chapterHead.head.revision,
-        artifactId: chapterHead.head.artifactId,
-        artifactCommitHash: chapterHead.head.artifactCommitHash,
-        headHash: chapterHead.head.headHash,
-      };
-    return commitArtifactV0({
+    return commitArtifactForRuntimeV0(
+      this.dependencies.artifactCommitPersistence,
+      this,
+      publicationAuthority,
+      {
       artifactId,
       chapterSpecArtifactId: authority.snapshot.compileInput.chapterSpec.artifactId,
       chapterNumber: authority.compiled.routeSignals.chapterNumber,
-      expectedChapterHead,
       draft: input.draft,
       boundDraftIdentity,
       writerInvocation: {
@@ -1024,37 +1024,8 @@ export class WriterContextMaterializerV0 {
       disclosureDeltaAttestation,
       disclosureAuthority,
       expectedCommitPolicyVersion: "artifact-commit-policy-v0",
-    }, artifactCommitStore);
-  }
-
-  async requirePriorCommittedArtifact(chapterNumber: number): Promise<CommittedArtifactReceiptV0> {
-    if (this.dependencies.artifactCommitPersistence === undefined) return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal artifact commit store is unavailable");
-    const store = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence, this);
-    const prior = store.readChapterArtifact(chapterNumber);
-    if (prior.state !== "COMMITTED") return fail("CONTEXT_HASH_MISMATCH", `Prior chapter ${chapterNumber} is not exact COMMITTED authority`);
-    const receipt = {
-      status: "COMMITTED" as const,
-      artifactId: prior.commit.payload.artifactId,
-      artifactCommitHash: prior.commit.artifactCommitHash,
-      draftContentHash: prior.commit.payload.draftContentHash,
-      executionContextId: prior.commit.payload.writerExecutionContextId,
-    };
-    return this.verifyCommittedArtifact(receipt);
-  }
-
-  async verifyCommittedArtifact(receipt: CommittedArtifactReceiptV0): Promise<CommittedArtifactReceiptV0> {
-    if (this.dependencies.artifactCommitPersistence === undefined) {
-      return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal artifact commit store is unavailable");
-    }
-    const parsed = canonicalClone<CommittedArtifactReceiptV0>(receipt, "committed artifact receipt");
-    const reread = artifactCommitStoreForRuntimeV0(this.dependencies.artifactCommitPersistence, this).readArtifact(parsed.artifactId);
-    if (
-      reread.state !== "COMMITTED" ||
-      reread.commit.artifactCommitHash !== parsed.artifactCommitHash ||
-      reread.commit.payload.draftContentHash !== parsed.draftContentHash ||
-      reread.commit.payload.writerExecutionContextId !== parsed.executionContextId
-    ) return fail("CONTEXT_HASH_MISMATCH", "Prior formal artifact is not exact COMMITTED authority");
-    return parsed;
+      },
+    );
   }
 
   private async verifyReadyArtifacts(input: {

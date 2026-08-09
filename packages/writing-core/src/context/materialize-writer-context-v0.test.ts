@@ -617,12 +617,26 @@ describe("WriterContextMaterializerV0", () => {
   });
 
   it("normalizes hostile public finalization descriptors into fresh deep-frozen standard BLOCKED results", async () => {
-    const h = harness();
+    const artifactStore = new InMemoryArtifactCommitStoreV0();
+    const h = harness({ artifactStore });
     const cycle: { self?: unknown } = {};
     cycle.self = cycle;
     const sparse = new Array(3);
     sparse[1] = "hole";
-    const getter = Object.defineProperty({}, "ready", { enumerable: true, get: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } });
+    let getterCalls = 0;
+    const getter = Object.defineProperty({}, "ready", { enumerable: true, get: () => { getterCalls += 1; return {}; } });
+    const inherited = Object.create({ ready: {}, draft: "inherited" });
+    const nullPrototypeProto = Object.create(null) as Record<string, unknown>;
+    Object.defineProperties(nullPrototypeProto, {
+      ready: { value: {}, enumerable: true },
+      draft: { value: "draft", enumerable: true },
+    });
+    Object.defineProperty(nullPrototypeProto, "__proto__", {
+      value: { ready: {}, draft: "forged" },
+      enumerable: true,
+    });
+    const ownConstructor = { ready: {}, draft: "draft", constructor: "forbidden" };
+    const ownPrototype = { ready: {}, draft: "draft", prototype: "forbidden" };
     let proxyTrapCount = 0;
     const proxy = new Proxy({}, {
       ownKeys: () => {
@@ -630,10 +644,23 @@ describe("WriterContextMaterializerV0", () => {
         return proxyTrapCount === 1 ? ["draft"] : Array.from({ length: 1_000_001 }, (_, index) => `x${index}`);
       },
     });
-    for (const candidate of [getter, proxy, cycle, sparse]) {
+    for (const candidate of [
+      getter,
+      proxy,
+      cycle,
+      sparse,
+      inherited,
+      nullPrototypeProto,
+      ownConstructor,
+      ownPrototype,
+    ]) {
       const first = await h.materializer.finalizeWriterDraft(candidate);
       const second = await h.materializer.finalizeWriterDraft(candidate);
-      expect(first).toMatchObject({ status: "BLOCKED", code: "CONTEXT_HASH_MISMATCH" });
+      expect(first).toEqual({
+        status: "BLOCKED",
+        artifactId: "writer-artifact:blocked-v0",
+        code: "CONTEXT_HASH_MISMATCH",
+      });
       expect(second).toEqual(first);
       expect(second).not.toBe(first);
       expect(Object.isFrozen(first)).toBe(true);
@@ -641,7 +668,9 @@ describe("WriterContextMaterializerV0", () => {
     const oversized = await h.materializer.finalizeWriterDraft({ ready: {}, draft: "字".repeat(5 * 1024 * 1024) });
     expect(oversized).toMatchObject({ status: "BLOCKED", code: "CONTEXT_WORK_LIMIT" });
     expect(Object.isFrozen(oversized)).toBe(true);
+    expect(getterCalls).toBe(0);
     expect(proxyTrapCount).toBe(0);
+    expect(artifactStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
     expect(h.bundleBackendValues.size).toBe(0);
     expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
     expect(h.planBackend.listKeys(undefined, 10)).toEqual([]);

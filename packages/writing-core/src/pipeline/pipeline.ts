@@ -65,14 +65,15 @@ import {
   createPipelineOwnedChapterSpecPersistenceV0,
   type ChapterSpecHeadRecordV0,
 } from "../context/filesystem-content-cas-v0.js";
+import {
+  bindArtifactCommitPublicationGuardV0,
+  requirePriorCommittedArtifactForRuntimeV0,
+  verifyPipelineCommittedArtifactV0,
+  type ArtifactCommitPublicationAuthorityV0,
+  type RuntimeOwnedArtifactCommitPersistenceV0,
+} from "../context/artifact-commit-v0.js";
 
-const pipelineWriterCommitAuthorityV0 = new AsyncLocalStorage<{ readonly runtime: WriterContextRuntimeV0; readonly executionContextId: Sha256; readonly invocationAuthorityHash: Sha256; readonly draftContentHash: Sha256 }>();
-export function isPipelineWriterCommitAuthorizedV0(
-  runtime: WriterContextRuntimeV0, executionContextId?: Sha256, invocationAuthorityHash?: Sha256, draftContentHash?: Sha256,
-): boolean {
-  const current = pipelineWriterCommitAuthorityV0.getStore();
-  return current?.runtime === runtime && (executionContextId === undefined || current.executionContextId === executionContextId) && (invocationAuthorityHash === undefined || current.invocationAuthorityHash === invocationAuthorityHash) && (draftContentHash === undefined || current.draftContentHash === draftContentHash);
-}
+const pipelineWriterCommitAuthorityV0 = new AsyncLocalStorage<ArtifactCommitPublicationAuthorityV0 & { readonly runtime: WriterContextRuntimeV0 }>();
 import {
   candidateTokensMatch,
   computeRiskBrief,
@@ -527,6 +528,7 @@ export class Pipeline {
   private readonly generationReadinessGuard: (() => void) | undefined;
   readonly #chapterSpecRuntimeOwner: PipelineChapterSpecRuntimeOwnerV0 | undefined;
   readonly #writerContextRuntime: WriterContextRuntimeV0 | undefined;
+  readonly #writerContextArtifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
   #readyWriterContext: VerifiedReadyWriterContextV0 | undefined;
   readonly #committedWriterArtifacts = new Map<number, CommittedArtifactReceiptV0>();
   private outlineDocument: OutlineDocument | undefined;
@@ -769,13 +771,13 @@ export class Pipeline {
     }));
     if (writerComposition !== undefined) {
       if (options.writerContextRuntimeRootDir === undefined) throw new TypeError("Formal Writer runtime composition requires a durable Pipeline-owned root");
-      const materializer = new WriterContextMaterializerV0({
-        ...writerComposition.dependencies,
-        artifactCommitPersistence: createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir),
-      });
+      const artifactCommitPersistence = createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir);
+      const materializer = new WriterContextMaterializerV0({ ...writerComposition.dependencies, artifactCommitPersistence });
+      bindArtifactCommitPublicationGuardV0(artifactCommitPersistence, materializer, (authority) => exactPipelineWriterPublicationAuthorityV0(materializer, authority));
       writerComposition.bindFormalWriterVerifier(materializer.writerVerifierCapability());
       this.#writerContextRuntime = materializer;
-    } else this.#writerContextRuntime = undefined;
+      this.#writerContextArtifactPersistence = artifactCommitPersistence;
+    } else { this.#writerContextRuntime = undefined; this.#writerContextArtifactPersistence = undefined; }
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -2486,7 +2488,7 @@ export class Pipeline {
       }
       this.#chapterSpecRuntimeOwner?.assertAcceptedArtifact(chapterSpecId);
       if (this.chapter() > 1) {
-        const priorReceipt = await this.#writerContextRuntime.requirePriorCommittedArtifact(this.chapter() - 1);
+        const priorReceipt = requirePriorCommittedArtifactForRuntimeV0(this.#writerContextArtifactPersistence!, this.#writerContextRuntime, this.chapter() - 1);
         this.#committedWriterArtifacts.set(this.chapter() - 1, priorReceipt);
       }
       const materialized = await this.#writerContextRuntime.materializeWriterContext({ runId, chapterSpecId });
@@ -2842,13 +2844,13 @@ export class Pipeline {
     ) {
       const runtime = this.#writerContextRuntime;
       const ready = this.#readyWriterContext;
-      const formalCommit = await pipelineWriterCommitAuthorityV0.run(
-        { runtime, executionContextId: ready.result.executionContextId, invocationAuthorityHash: ready.invocation.authorityHash, draftContentHash: sha256Utf8(String((result as { chapterText: unknown }).chapterText)) },
-        () => runtime.finalizeWriterDraft({
-          ready,
-          draft: String((result as { chapterText: unknown }).chapterText),
-        }),
-      );
+      let formalCommit: Awaited<ReturnType<WriterContextRuntimeV0["finalizeWriterDraft"]>>;
+      try {
+        formalCommit = await finalizePipelineWriterArtifactV0(runtime, this.#writerContextArtifactPersistence, ready, String((result as { chapterText: unknown }).chapterText));
+      } catch (error) {
+        this.sm.transitionTo("awaiting_write", "auto");
+        throw error;
+      }
       if (formalCommit.status === "BLOCKED") {
         this.sm.transitionTo("awaiting_write", "auto");
         throw Object.assign(new Error(`${formalCommit.code}: formal Writer artifact finalization blocked`), {
@@ -2856,10 +2858,8 @@ export class Pipeline {
           artifactCommit: formalCommit,
         });
       }
-      const durableCommit = await runtime.verifyCommittedArtifact(formalCommit);
-      if (sha256CanonicalJson(durableCommit as unknown as JsonValue) !== sha256CanonicalJson(formalCommit as unknown as JsonValue)) { this.sm.transitionTo("awaiting_write", "auto"); throw Object.assign(new Error("CONTEXT_HASH_MISMATCH: formal Writer receipt differs from durable COMMITTED authority"), { code: "CONTEXT_HASH_MISMATCH" }); }
-      this.#committedWriterArtifacts.set(this.chapter(), durableCommit);
-      result = Object.freeze({ ...result, formalArtifactCommit: durableCommit });
+      this.#committedWriterArtifacts.set(this.chapter(), formalCommit);
+      result = Object.freeze({ ...result, formalArtifactCommit: formalCommit });
     }
     const receipt = readEmergencyContextReceipt(result);
     if (this.phase1Guardrail !== undefined && receipt !== undefined) {
@@ -8273,4 +8273,38 @@ function createPipelineChapterSpecRuntimeOwner(
       return Object.freeze(attempt);
     },
   });
+}
+
+function exactPipelineWriterPublicationAuthorityV0(
+  runtime: WriterContextRuntimeV0,
+  authority: ArtifactCommitPublicationAuthorityV0,
+): boolean {
+  const current = pipelineWriterCommitAuthorityV0.getStore();
+  return current?.runtime === runtime &&
+    current.executionContextId === authority.executionContextId &&
+    current.invocationAuthorityHash === authority.invocationAuthorityHash &&
+    current.draftContentHash === authority.draftContentHash;
+}
+
+async function finalizePipelineWriterArtifactV0(
+  runtime: WriterContextRuntimeV0,
+  persistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined,
+  ready: VerifiedReadyWriterContextV0,
+  draft: string,
+): Promise<Awaited<ReturnType<WriterContextRuntimeV0["finalizeWriterDraft"]>>> {
+  if (persistence === undefined) throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer artifact persistence is unavailable");
+  const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
+    executionContextId: ready.result.executionContextId,
+    invocationAuthorityHash: ready.invocation.authorityHash,
+    draftContentHash: sha256Utf8(draft),
+  });
+  return pipelineWriterCommitAuthorityV0.run(
+    { runtime, ...publicationAuthority },
+    async () => {
+      const candidate = await runtime.finalizeWriterDraft({ ready, draft });
+      return candidate.status === "BLOCKED"
+        ? candidate
+        : verifyPipelineCommittedArtifactV0(persistence, runtime, publicationAuthority, candidate);
+    },
+  );
 }
