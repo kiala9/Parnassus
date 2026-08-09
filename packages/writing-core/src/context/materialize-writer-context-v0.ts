@@ -295,7 +295,7 @@ export interface WriterContextMaterializerDependenciesV0 {
   }) => FrozenWriterContextMaterializationInputV0 | Promise<FrozenWriterContextMaterializationInputV0>;
   readonly assertPinsCurrent: (
     snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
-    stage: "AFTER_LOAD" | "BEFORE_PUBLICATION" | "AFTER_READY_REREAD",
+    stage: "AFTER_LOAD" | "BEFORE_PUBLICATION" | "BEFORE_ARTIFACT_PUBLICATION",
   ) => void | Promise<void>;
   readonly derivePostPlanRoutePlan: (
     signals: Immutable<TypedRouteSignalsV0>,
@@ -568,17 +568,24 @@ export class WriterContextMaterializerV0 {
     try {
       loaded = await this.#dependencies.loadFrozenInput(input);
     } catch (error) {
-      if (
-        error === null || typeof error !== "object" ||
-        (error as { readonly code?: unknown }).code !== "UNSUPPORTED_CANON_CONSTRAINT"
-      ) throw error;
+      const parsedCode = WriterContextErrorCodeSchema.safeParse(
+        error !== null && typeof error === "object"
+          ? (error as { readonly code?: unknown }).code
+          : undefined,
+      );
+      if (!parsedCode.success || ![
+        "UNSUPPORTED_CANON_CONSTRAINT",
+        "UNRESOLVED_REF",
+        "STALE_CONTEXT",
+        "CONTEXT_HASH_MISMATCH",
+      ].includes(parsedCode.data)) throw error;
       const result = canonicalClone<Extract<WriterContextBuildResultV0, { status: "BLOCKED" }>>(WriterContextBuildResultV0Schema.parse({
         status: "BLOCKED",
         targetAgent: "WRITER",
         requirements: [],
         blockers: [{
           errorId: "materializer-preflight-0000",
-          code: "UNSUPPORTED_CANON_CONSTRAINT",
+          code: parsedCode.data,
           path: [],
           detailKey: "typed-canonical-atom-authority-unavailable",
         }],
@@ -927,10 +934,6 @@ export class WriterContextMaterializerV0 {
     const ready = await this.verifyReadyWriterContext(input.ready);
     const authority = this.#readyAuthorities.get(ready.result.executionContextId);
     if (authority === undefined) return fail("CONTEXT_HASH_MISMATCH", "Formal Writer finalization authority is unavailable");
-    if (
-      ready.validationContext.payload.disclosurePolicies.length !== 0
-      || ready.validationContext.payload.readerDisclosureStates.length !== 0
-    ) return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 production disclosure extraction supports only the exact empty disclosure universe");
     if (ready.validationContext.payload.canonicalAtoms.length > 1) {
       return fail("UNSUPPORTED_CANON_CONSTRAINT", "V0 production finalization supports at most one canonical scalar atom");
     }
@@ -992,9 +995,18 @@ export class WriterContextMaterializerV0 {
     }, "Writer validation authority");
     const validationAttestationId = `validation-attestation:${sha256CanonicalJson({ artifactId, draftHash, validationPlanHash: ready.validationPlan.validationPlanHash })}`;
     const validationAttestation = buildValidationAttestationV0(validationAttestationId, validationAuthority);
+    const disclosureCandidates = ready.validationContext.payload.disclosurePolicies.map((policy) => {
+      const readerState = authority.snapshot.compileInput.readerDisclosureStates.find(
+        (candidate) => candidate.payload.factId === policy.factId,
+      );
+      if (readerState === undefined) {
+        return fail("DISCLOSURE_COVERAGE_UNAVAILABLE", "Frozen scalar disclosure policy lacks its exact pinned reader state");
+      }
+      return { factId: policy.factId, readerState };
+    });
     const candidateSet = buildDisclosureCandidateFactSetEnvelopeV0({
       manuscriptSnapshotRevision: authority.snapshot.repeatableReadBases.manuscriptSnapshotRevision,
-      candidates: [],
+      candidates: disclosureCandidates,
     });
     const evidenceSet = buildDisclosureEvidenceSetEnvelopeV0({ artifactId, draftContentHash: draftHash, evidenceSpanRefs: [] });
     const deltaSet = buildDisclosureDeltaSetEnvelopeV0({
@@ -1004,7 +1016,9 @@ export class WriterContextMaterializerV0 {
       deltas: [],
       candidateFactSetHash: candidateSet.candidateFactSetHash,
       evidenceSetHash: evidenceSet.evidenceSetHash,
-      extractionPolicyVersion: "empty-disclosure-extractor-v0",
+      extractionPolicyVersion: disclosureCandidates.length === 0
+        ? "empty-disclosure-extractor-v0"
+        : "explicit-stable-disclosure-extractor-v0",
     }, candidateSet, evidenceSet, candidateSet.candidateFactSetHash, evidenceSet.evidenceSetHash);
     const disclosureAuthority = mutableTypedClone<DisclosureDeltaAttestationAuthorityV0>({
       validationAttestation,
@@ -1015,10 +1029,16 @@ export class WriterContextMaterializerV0 {
       expectedCandidateFactSetHash: candidateSet.candidateFactSetHash,
       expectedEvidenceSetHash: evidenceSet.evidenceSetHash,
       executionContextId: ready.result.executionContextId,
-      expectedExtractorVersion: "empty-disclosure-extractor-v0",
+      expectedExtractorVersion: disclosureCandidates.length === 0
+        ? "empty-disclosure-extractor-v0"
+        : "explicit-stable-disclosure-extractor-v0",
       expectedDisclosureReducerVersion: "disclosure-reducer-v0",
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
+    // The validators above are deliberately pure over the frozen context/plan.
+    // Current-source freshness is fenced separately at the narrow last boundary
+    // supported by CodexStore, immediately before artifact PENDING/COMMITTED CAS.
+    await this.#dependencies.assertPinsCurrent(authority.snapshot, "BEFORE_ARTIFACT_PUBLICATION");
     return commitArtifactForRuntimeV0(
       this.#artifactCommitPersistence,
       this,
@@ -1113,7 +1133,6 @@ export class WriterContextMaterializerV0 {
     if (invocation.payload.payload.frozenToolCatalog.length !== 0) {
       fail("CONTRACT_EDGE_MISMATCH", "Formal Writer invocation tool catalog must be empty");
     }
-    await this.#dependencies.assertPinsCurrent(input.snapshot, "AFTER_READY_REREAD");
     const result = canonicalClone(WriterContextBuildResultV0Schema.parse({
       status: "READY",
       targetAgent: "WRITER",

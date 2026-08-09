@@ -359,12 +359,36 @@ describe("surfaceProjectorV0", () => {
     expect(verifySurfaceProjectionResultV0(result, requestSet, authority, authorityHash)).toEqual(result);
   });
 
+  it("requires exact disclosure policy and reader authority for every Fact projection", () => {
+    const scalar = fact("fact-public-scalar", "m1.scalar.number", 10, "entity-public-scalar");
+    const requests = [request(scalar, "CONSTRAIN", "SCALAR_MEASURE", {
+      usage: "MUST_CONSTRAIN", surface: "EXPLICIT_ALLOWED",
+    })];
+    expect(run(requests).result.payload.projections).toHaveLength(1);
+
+    const missing = authorityFor(requests);
+    missing.disclosurePolicies = [];
+    missing.expectedDisclosureAuthorityHash = asHash([]);
+    missing.readerDisclosureStates = [];
+    missing.expectedReaderStateAuthorityHash = asHash([]);
+    expectCode(() => invoke(requests, missing), "DISCLOSURE_COVERAGE_UNAVAILABLE");
+
+    const wrongPolicy = authorityFor(requests);
+    wrongPolicy.disclosurePolicies[0]!.factId = "fact-other";
+    wrongPolicy.expectedDisclosureAuthorityHash = asHash(wrongPolicy.disclosurePolicies);
+    expectCode(() => invoke(requests, wrongPolicy), "DISCLOSURE_COVERAGE_UNAVAILABLE");
+
+    const staleReader = authorityFor(requests);
+    staleReader.readerDisclosureStates[0]!.payload.state = "HINTED";
+    expectCode(() => invoke(requests, staleReader), "STALE_CONTEXT");
+  });
+
   it("derives one immutable registry truth with executable, unit-exact comparators", () => {
     const first = surfaceProjectionRegistrySnapshotV0();
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:3a08fb7516c0fb30c621416f4d4e29f355cade24cf201493e8632391c5684bec");
+    expect(first.registryHash).toBe("sha256:ceeff3eb78aa120b4212979ee51baf96e82222c6e691b61412a24ed029319d3f");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);

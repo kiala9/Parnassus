@@ -381,28 +381,45 @@ export function validationImmutableInputHashV0(
 }
 
 const SCALAR_BINDING_WINDOW_CODE_UNITS_V0 = 128;
+const SCALAR_MAX_LEVEL_CLAIM_PHRASE_V0 = "的最高等级是";
+
+function isScalarClaimLeftBoundaryV0(value: string): boolean {
+  return value === "" || /[\s，,。！？!?；;：:“”"'（）()\[\]{}]/u.test(value);
+}
+
+function isScalarClaimTerminatorV0(value: string): boolean {
+  return value === "" || /[\s，,。！？!?；;：:“”"'（）()\[\]{}]/u.test(value);
+}
 
 function scalarDraftEvidenceV0(draft: string, entityLabel: string, expected: number) {
-  const numbers: number[] = [];
+  const canonical = String(expected);
+  let boundClaims = 0;
+  let canonicalClaims = 0;
+  let conflictingClaims = 0;
   let cursor = 0;
   while (cursor <= draft.length - entityLabel.length) {
     const index = draft.indexOf(entityLabel, cursor);
     if (index < 0) break;
     const end = index + entityLabel.length;
     const left = index === 0 ? "" : draft[index - 1]!;
-    const right = end === draft.length ? "" : draft[end]!;
-    const leftBound = left === "" || /[\s，,。！？!?；;：:“”"'（）()\[\]{}]/u.test(left);
-    const rightBound = right === "" || /[\s的:：]/u.test(right);
-    if (leftBound && rightBound) {
-      const bounded = draft.slice(end, Math.min(draft.length, end + SCALAR_BINDING_WINDOW_CODE_UNITS_V0))
-        .split(/[。！？!?；;\n\r]/u, 1)[0]!;
-      numbers.push(...[...bounded.matchAll(/-?\d+(?:\.\d+)?/gu)].map((match) => Number(match[0])));
+    if (isScalarClaimLeftBoundaryV0(left)) {
+      const clauseEnd = Math.min(draft.length, index + SCALAR_BINDING_WINDOW_CODE_UNITS_V0);
+      const prefix = `${entityLabel}${SCALAR_MAX_LEVEL_CLAIM_PHRASE_V0}`;
+      if (draft.startsWith(prefix, index) && index + prefix.length < clauseEnd) {
+        const valueStart = index + prefix.length;
+        let valueEnd = valueStart;
+        while (valueEnd < clauseEnd && !isScalarClaimTerminatorV0(draft[valueEnd]!)) valueEnd += 1;
+        const token = draft.slice(valueStart, valueEnd);
+        boundClaims += 1;
+        if (/^-?(?:0|[1-9]\d*)$/u.test(token) && token === canonical) canonicalClaims += 1;
+        else conflictingClaims += 1;
+      }
     }
     cursor = index + Math.max(1, entityLabel.length);
   }
   return {
-    expectedFound: numbers.some((value) => Object.is(value, expected)),
-    contradictoryFound: numbers.some((value) => !Object.is(value, expected)),
+    expectedFound: boundClaims === 1 && canonicalClaims === 1 && conflictingClaims === 0,
+    contradictoryFound: conflictingClaims !== 0 || boundClaims > 1,
   };
 }
 

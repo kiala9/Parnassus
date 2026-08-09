@@ -947,9 +947,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   const context = { labels: index.labelText, meter: index.meter };
   const policyCandidates = "factId" in atom ? index.policies.get(atom.factId) ?? [] : [];
   const readerCandidates = "factId" in atom ? index.readers.get(atom.factId) ?? [] : [];
-  const disclosureAuthorityRequired = request.profile === "REVEAL"
-    || policyCandidates.length !== 0
-    || readerCandidates.length !== 0;
+  const disclosureAuthorityRequired = "factId" in atom;
   const policyEntry = "factId" in atom && disclosureAuthorityRequired
     ? exactOne(policyCandidates, "DISCLOSURE_COVERAGE_UNAVAILABLE", "Disclosure policy is missing or ambiguous")
     : undefined;

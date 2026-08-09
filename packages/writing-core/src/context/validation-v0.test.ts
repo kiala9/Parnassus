@@ -18,6 +18,7 @@ import {
   buildValidationPlanEnvelopeV0,
   buildValidationSupportRegistryEnvelopeV0,
   buildValidatorResultEnvelopeV0,
+  executeImmutableValidatorV0,
   verifyDisclosureDeltaAttestationV0,
   verifyDisclosureDeltaSetEnvelopeV0,
   verifyValidationAttestationForDraftV0,
@@ -27,6 +28,7 @@ import {
   sha256CanonicalJson,
   sha256Utf8,
 } from "../index.js";
+import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
 const HASH_B = `sha256:${"b".repeat(64)}` as Sha256;
@@ -119,6 +121,68 @@ function validationContext(): ValidationContextPayload {
     disclosurePolicies: [],
     readerDisclosureStates: [],
     eventOrderSnapshotRevision: eventOrderAuthority().revision,
+  };
+}
+
+function scalarExecutorContext(): ValidationContextPayload {
+  const registry = surfaceProjectionRegistrySnapshotV0().entries.find((entry) =>
+    entry.predicateSchemaId === "m1.scalar.number")!;
+  const atomRef = { kind: "FACT" as const, factId: "fact-scalar-executor", revision: 1 };
+  const text = (value: string) => ({
+    text: value, sourceSpanIds: ["span-scalar"], projectionPolicyHash: HASH_A,
+    targetAudience: "PROSE_GENERATOR" as const, derivationId: registry.derivationId,
+  });
+  return {
+    ...validationContext(),
+    schemaVersion: "validation-context-v0",
+    beats: [{
+      beatId: "beat-scalar", required: true,
+      dependency: { kind: "BOUND", codexUseIds: ["use-scalar"] },
+      intent: "State the ceiling", orderAfter: [],
+      proofCriteria: [{
+        criterionId: "proof-scalar", claimSchemaId: registry.claimSchemaId,
+        claimSchemaVersion: registry.claimSchemaVersion, expected: 10,
+      }],
+      expectedStateDeltaIds: [],
+    }],
+    canonicalAtoms: [{
+      factId: atomRef.factId, entityId: "entity-scalar", predicateSchemaId: "m1.scalar.number",
+      predicateSchemaVersion: 0, value: 10, editorialRevision: 1,
+      enforcement: "CONSTRAINT", sourceSpanId: "span-scalar",
+    }],
+    effectiveProseConstraints: [{
+      atomRef, entityId: "entity-scalar", projectionAudience: "PROSE_GENERATOR",
+      usage: "MUST_CONSTRAIN", writerView: "FULL_VALUE", surface: "EXPLICIT_ALLOWED",
+      surfaceEvidence: { kind: "NONE" }, knowledgeByScope: [],
+      modelPayload: {
+        entityLabel: text("天演外挂"), predicate: text("SCALAR_MEASURE"),
+        value: text("10"), instruction: text("Preserve the exact scalar ceiling."),
+      },
+    }],
+    claimValidationObligations: [{
+      obligationId: "claim-scalar", atomRef, usage: "MUST_CONSTRAIN", surface: "EXPLICIT_ALLOWED",
+      allowedHintIds: [], forbiddenClaims: [], claimMatcherRefs: [{
+        claimSchemaId: registry.claimSchemaId, claimSchemaVersion: registry.claimSchemaVersion,
+        matcherVersion: registry.matcherVersion,
+      }],
+    }],
+    beatProofValidationObligations: [{
+      obligationId: "beat-proof-scalar", beatId: "beat-scalar", criterionId: "proof-scalar",
+      atomRef, expected: 10, claimMatcherRef: {
+        claimSchemaId: registry.claimSchemaId, claimSchemaVersion: registry.claimSchemaVersion,
+        matcherVersion: registry.matcherVersion,
+      },
+    }],
+    claimMatcherRegistry: [{
+      claimSchemaId: registry.claimSchemaId, claimSchemaVersion: registry.claimSchemaVersion,
+      matcherVersion: registry.matcherVersion, matcherKind: "TYPED_COMPARATOR",
+      matcherPayload: {
+        predicateSchemaId: registry.predicateSchemaId,
+        predicateSchemaVersion: registry.predicateSchemaVersion,
+        comparatorVersion: registry.comparatorVersion,
+        behaviorManifestHash: registry.behaviorManifestHash,
+      },
+    }],
   };
 }
 
@@ -244,6 +308,33 @@ function validationFixture(blocking = false, contextPayload = validationContext(
 }
 
 describe("M1 frozen validation", () => {
+  it("executes the bounded exact max-level claim grammar without accepting numeric lookalikes", () => {
+    const context = scalarExecutorContext();
+    const required = { validatorId: "required-surface", validatorVersion: "v0" };
+    const canon = { validatorId: "scalar-canon", validatorVersion: "v0" };
+    expect(executeImmutableValidatorV0(required, context, "天演外挂的最高等级是10。").valid).toBe(true);
+    for (const draft of [
+      "另一个实体的最高等级是10。",
+      "天演外挂编号10。",
+      "天演外挂的最高等级是010。",
+      "天演外挂的最高等级是10.0。",
+      `天演外挂${"的".repeat(129)}最高等级是10。`,
+    ]) {
+      expect(executeImmutableValidatorV0(required, context, draft)).toMatchObject({
+        valid: false, blockingViolations: [{ code: "BEAT_MISSING" }],
+      });
+    }
+    for (const draft of [
+      "天演外挂的最高等级是9。",
+      "天演外挂的最高等级是10。天演外挂的最高等级是9。",
+      "天演外挂的最高等级是10。天演外挂的最高等级是10。",
+    ]) {
+      expect(executeImmutableValidatorV0(canon, context, draft)).toMatchObject({
+        valid: false, blockingViolations: [{ code: "CANON_CONFLICT" }],
+      });
+    }
+  });
+
   it("requires executable pinned support for every beat proof criterion", () => {
     const registry = supportRegistry();
     const context = validationContext();

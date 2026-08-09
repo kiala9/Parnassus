@@ -233,6 +233,12 @@ function unsupported(message: string): never {
   });
 }
 
+function unresolved(message: string): never {
+  throw Object.assign(new TypeError(`UNRESOLVED_REF: ${message}`), {
+    code: "UNRESOLVED_REF",
+  });
+}
+
 function canonicalSort<T>(items: readonly T[]): T[] {
   return [...items].sort((left, right) => Buffer.compare(
     Buffer.from(canonicalJsonStringify(left as JsonValue), "utf8"),
@@ -256,16 +262,28 @@ function buildScalarWriterContextInputV0(input: {
   const beat = spec.beats[0]!;
   const use = spec.codexUses[0]!;
   if (
-    !use.required || !beat.required || use.profile !== "CONSTRAIN" || use.surfaceIntent !== "EXPLICIT" ||
+    !beat.required || use.profile !== "CONSTRAIN" || use.surfaceIntent !== "EXPLICIT" ||
     beat.dependency.kind !== "BOUND" || beat.dependency.codexUseIds.length !== 1 ||
     beat.dependency.codexUseIds[0] !== use.useId || beat.proofCriteria.length !== 1 ||
     beat.orderAfter.length !== 0
   ) unsupported("Only one BOUND CONSTRAIN+EXPLICIT scalar beat is executable");
+  if (input.codexEntry === undefined || input.codexEntry === null) {
+    unresolved("The sole bound CodexUse has no current Codex entry");
+  }
   const parsedEntry = CodexEntrySchema.safeParse(input.codexEntry);
   if (!parsedEntry.success || parsedEntry.data.id !== use.entityId || parsedEntry.data.status !== "active" || parsedEntry.data.kind !== "cheat") {
     unsupported("CodexUse must resolve to one current active structured cheat entry");
   }
   const entry = parsedEntry.data;
+  if (
+    entry.revealChapter !== undefined
+    || entry.visibilityRange !== undefined
+    || entry.data.currentLevel !== undefined
+    || entry.data.progress !== undefined
+    || entry.data.abilities.length !== 0
+    || entry.data.usageConstraints.length !== 0
+    || entry.data.sideEffects !== undefined
+  ) unsupported("The maxLevel adapter rejects every populated Codex semantic outside its exact closed-world slice");
   const registry = JSON.parse(canonicalJsonStringify(surfaceProjectionRegistrySnapshotV0() as unknown as JsonValue)) as SurfaceProjectionAuthorityV0["registry"];
   const scalarRegistry = registry.entries.find((candidate) =>
     candidate.predicateSchemaId === "m1.scalar.number" && candidate.predicateSchemaVersion === 0);
@@ -314,6 +332,39 @@ function buildScalarWriterContextInputV0(input: {
     revision: revision("writer-context", `event-order:${input.artifact.artifactId}`, orderedEvents),
     orderedEvents,
   };
+  const disclosurePolicyAuthorityRevision = revision(
+    "writer-context-public-disclosure-v0",
+    `disclosure-policy:${factId}`,
+    {
+      factId,
+      atomHash,
+      sourceHandle,
+      eventOrderRevision: eventOrder.revision,
+      manuscriptSnapshotRevision: input.artifact.planningInputSnapshot,
+    },
+  );
+  const disclosurePolicies = [{
+    factId,
+    earliestExplicitAt: { kind: "CHAPTER" as const, chapterNumber: spec.chapterNumber },
+    preRevealModes: ["NONE" as const],
+    allowedHintRefs: [],
+    forbiddenAliases: [],
+    authorityRevision: disclosurePolicyAuthorityRevision,
+  }];
+  const readerPayload = {
+    manuscriptSnapshotRevision: input.artifact.planningInputSnapshot,
+    factId,
+    state: "EXPLICIT" as const,
+    evidenceSpanRefs: [disclosurePolicyAuthorityRevision],
+  };
+  const readerDisclosureStates = [{
+    readerStateRevision: revision(
+      "writer-context-public-disclosure-v0",
+      `reader-disclosure:${factId}`,
+      readerPayload,
+    ),
+    payload: readerPayload,
+  }];
   const focalizerId = spec.focalization.mode === "OMNISCIENT"
     ? undefined
     : spec.focalization.mode === "SHIFTING"
@@ -356,10 +407,10 @@ function buildScalarWriterContextInputV0(input: {
       expectedValidationSupportRegistryHash: input.validationSupportRegistry.registryHash,
       authorAccess,
       expectedAuthorAccessHash: hash(authorAccess),
-      disclosurePolicies: [],
-      expectedDisclosureAuthorityHash: hash([]),
-      readerDisclosureStates: [],
-      expectedReaderStateAuthorityHash: hash([]),
+      disclosurePolicies,
+      expectedDisclosureAuthorityHash: hash(disclosurePolicies),
+      readerDisclosureStates,
+      expectedReaderStateAuthorityHash: hash(readerDisclosureStates),
       characterKnowledge: [],
       expectedKnowledgeAuthorityHash: hash([]),
       beliefEvidence: [],
@@ -436,10 +487,11 @@ function buildScalarWriterContextInputV0(input: {
     records,
   };
   const chapterFieldProjectionAuthority = { ...fieldPayload, contentHash: hash(fieldPayload) };
+  const codexEntryHash = hash(entry);
   const closureAuthorityPayload = {
     schemaVersion: "codex-use-closure-authority-v0" as const,
     authorityId: `codex-closure:${input.artifact.artifactId}`,
-    revision: `${input.artifact.revision.revision}:codex-v${entry.version}`,
+    revision: `${input.artifact.revision.revision}:codex-v${entry.version}:${codexEntryHash}`,
     chapterSpecRevision: input.artifact.revision,
     bindings: [{ codexUseId: use.useId, entityId: entry.id, profile: "CONSTRAIN" as const, targetAtomRefs: [atomRef] }],
   };
@@ -463,14 +515,20 @@ function buildScalarWriterContextInputV0(input: {
     validationSupportRegistry: input.validationSupportRegistry,
     expectedValidationSupportRegistryHash: input.validationSupportRegistry.registryHash,
     eventOrder,
-    disclosurePolicies: [],
-    readerDisclosureStates: [],
+    disclosurePolicies,
+    readerDisclosureStates,
     characterKnowledge: [],
     ruleBindings: [],
     policyPins: CODE_OWNED_COMPILER_POLICY_PINS_V0,
   });
   const provisionalCompileInput = compileInputFor();
   const requiredPlan = deriveRequiredPlan(provisionalCompileInput);
+  if (
+    requiredPlan.requirements.length !== 1
+    || requiredPlan.requirements[0]!.codexUseId !== use.useId
+    || !requiredPlan.requirements[0]!.effectiveRequired
+    || requiredPlan.requirements[0]!.status !== "RESOLVED"
+  ) unsupported("The sole BOUND scalar use is not one effective required resolved requirement");
   const proseRequestSet = deriveSurfaceProjectionRequestSetV0(provisionalCompileInput, requiredPlan, "PROSE_GENERATOR");
   const auditorRequestSet = deriveSurfaceProjectionRequestSetV0(provisionalCompileInput, requiredPlan, "AUDITOR");
   prose = authorityFor("PROSE_GENERATOR", hash(proseRequestSet));
@@ -479,7 +537,7 @@ function buildScalarWriterContextInputV0(input: {
   const candidatePayload = {
     schemaVersion: "frozen-candidate-set-v0" as const,
     candidateSetId: `candidate-set:${input.artifact.artifactId}`,
-    revision: `${input.artifact.revision.revision}:codex-v${entry.version}`,
+    revision: `${input.artifact.revision.revision}:codex-v${entry.version}:${codexEntryHash}`,
     candidates: [{
       kind: "CANONICAL_ATOM" as const,
       candidateId: `candidate:${use.useId}:${factId}:v${entry.version}`,
@@ -528,6 +586,6 @@ function buildScalarWriterContextInputV0(input: {
       { validatorId: "scalar-canon", validatorVersion: "v0" },
       { validatorId: "beat-proof", validatorVersion: "v0" },
     ],
-    codexEntryPin: { entryId: entry.id, version: entry.version, entryHash: hash(entry) },
+    codexEntryPin: { entryId: entry.id, version: entry.version, entryHash: codexEntryHash },
   };
 }

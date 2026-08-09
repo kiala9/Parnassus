@@ -288,7 +288,7 @@ function readyResult(snapshot: FrozenWriterContextMaterializationInputV0, beatEn
 
 function harness(options: {
   readonly boundaryCrash?: string;
-  readonly pins?: () => void;
+  readonly pins?: (stage: Parameters<WriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[1]) => void;
   readonly missingReadyBlob?: "bundle" | "validation-context" | "validation-plan";
   readonly onBoundary?: (boundary: string) => Promise<void> | void;
   readonly beatProof?: boolean;
@@ -348,7 +348,7 @@ function harness(options: {
   let hideReadyBlobs = false;
   const deps: WriterContextMaterializerDependenciesV0 = {
     loadFrozenInput: () => snapshot,
-    assertPinsCurrent: () => options.pins?.(),
+    assertPinsCurrent: (_snapshot, stage) => options.pins?.(stage),
     derivePostPlanRoutePlan: (_signals, fence) => ({
       stage: "POST_PLAN",
       ruleSetVersion: fence.routingPolicyVersion,
@@ -625,6 +625,27 @@ describe("WriterContextMaterializerV0", () => {
     await expect(retry.materializer.finalizeWriterDraft({ ready: retryReady, draft }))
       .resolves.toMatchObject({ status: "BLOCKED", code: "CONTEXT_HASH_MISMATCH" });
     expect(failOnce).toBe(true);
+  });
+
+  it("executes frozen validators before a separate final source fence and publishes no artifact when stale", async () => {
+    const artifactStore = new InMemoryArtifactCommitStoreV0();
+    const stages: string[] = [];
+    const h = harness({
+      artifactStore,
+      pins: (stage) => {
+        stages.push(stage);
+        if (stage === "BEFORE_ARTIFACT_PUBLICATION") {
+          throw Object.assign(new Error("STALE_CONTEXT: source changed"), { code: "STALE_CONTEXT" });
+        }
+      },
+    });
+    const ready = await h.materializer.materializeWriterContext({ runId: "run-v0", chapterSpecId: "chapter-spec-v0" });
+    expect(ready.status).toBe("READY");
+    if (ready.status !== "READY") return;
+    await expect(h.materializer.finalizeWriterDraft({ ready, draft: "字".repeat(3000) }))
+      .resolves.toMatchObject({ status: "BLOCKED", code: "STALE_CONTEXT" });
+    expect(stages.at(-1)).toBe("BEFORE_ARTIFACT_PUBLICATION");
+    expect(artifactStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
   });
 
   it("normalizes hostile public finalization descriptors into fresh deep-frozen standard BLOCKED results", async () => {

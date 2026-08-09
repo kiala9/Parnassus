@@ -134,8 +134,17 @@ describe("minimal production Writer context input", () => {
     expect(built.validators.map((validator) => validator.validatorId)).toEqual([
       "length", "required-surface", "scalar-canon", "beat-proof",
     ]);
-    expect(built.compileInput.disclosurePolicies).toEqual([]);
-    expect(built.compileInput.readerDisclosureStates).toEqual([]);
+    expect(built.compileInput.disclosurePolicies).toMatchObject([{
+      factId: "fact:codex:cheat:scalar:data.maxLevel",
+      earliestExplicitAt: { kind: "CHAPTER", chapterNumber: 1 },
+    }]);
+    expect(built.compileInput.readerDisclosureStates).toMatchObject([{
+      payload: {
+        factId: "fact:codex:cheat:scalar:data.maxLevel",
+        state: "EXPLICIT",
+        manuscriptSnapshotRevision: value.artifact.planningInputSnapshot,
+      },
+    }]);
     expect(built.compileInput.characterKnowledge).toEqual([]);
     const compiled = verifyCompileContextV0(
       compileContextV0(built.compileInput, built.frozenCandidateSet),
@@ -182,23 +191,42 @@ describe("minimal production Writer context input", () => {
         expectedStateDeltas: [],
         lengthContract: compiled.validation.lengthContract,
         characterKnowledgeInputs: [],
-        disclosurePolicies: [],
-        readerDisclosureStates: [],
+        disclosurePolicies: compiled.validation.disclosurePolicies,
+        readerDisclosureStates: compiled.validation.readerDisclosureStates,
         eventOrderSnapshotRevision: built.compileInput.eventOrder.revision,
       };
       expect(executeImmutableValidatorV0(
         { validatorId: "required-surface", validatorVersion: "v0" }, context, "天演外挂的最高等级是10。",
       ).valid).toBe(true);
+      const frozenBefore = executeImmutableValidatorV0(
+        { validatorId: "required-surface", validatorVersion: "v0" }, context, "天演外挂的最高等级是10。",
+      );
+      value.codexEntry.data.maxLevel = 99;
+      const frozenAfterRestart = executeImmutableValidatorV0(
+        { validatorId: "required-surface", validatorVersion: "v0" }, context, "天演外挂的最高等级是10。",
+      );
+      expect(frozenAfterRestart).toEqual(frozenBefore);
       expect(executeImmutableValidatorV0(
         { validatorId: "scalar-canon", validatorVersion: "v0" }, context, "天演外挂的最高等级是9。",
       ).blockingViolations[0]?.code).toBe("CANON_CONFLICT");
       for (const unrelated of [
         "别人的最高等级是10。",
+        "另一个实体的最高等级是10，天演外挂编号10。",
+        "天演外挂的最高等级是010。",
+        "天演外挂的最高等级是10.0。",
         "天演外挂二的最高等级是10。",
         `天演外挂的${"界".repeat(129)}10。`,
       ]) expect(executeImmutableValidatorV0(
         { validatorId: "required-surface", validatorVersion: "v0" }, context, unrelated,
       ).blockingViolations[0]?.code).toBe("BEAT_MISSING");
+      expect(executeImmutableValidatorV0(
+        { validatorId: "scalar-canon", validatorVersion: "v0" }, context,
+        "天演外挂的最高等级是10。天演外挂的最高等级是9。",
+      ).blockingViolations[0]?.code).toBe("CANON_CONFLICT");
+      expect(executeImmutableValidatorV0(
+        { validatorId: "scalar-canon", validatorVersion: "v0" }, context,
+        "天演外挂的最高等级是10。天演外挂的最高等级是10。",
+      ).blockingViolations[0]?.code).toBe("CANON_CONFLICT");
       const tampered = structuredClone(context);
       tampered.claimMatcherRegistry[0]!.matcherPayload = { forged: true };
       expect(() => executeImmutableValidatorV0(
@@ -263,5 +291,128 @@ describe("minimal production Writer context input", () => {
       validationSupportRegistry: value.support, codexEntry: wrongKind,
       bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
     })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
+  });
+
+  it("derives requiredness from the sole required beat and rejects an optional beat", () => {
+    const value = scalarAccepted();
+    value.artifact.spec.codexUses[0]!.required = false;
+    const built = buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support, codexEntry: value.codexEntry,
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+    });
+    expect(deriveRequiredPlan(built.compileInput).requirements).toMatchObject([{
+      codexUseId: "use-scalar", effectiveRequired: true, status: "RESOLVED",
+    }]);
+    value.artifact.spec.beats[0]!.required = false;
+    expect(() => buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support, codexEntry: value.codexEntry,
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+    })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
+  });
+
+  it("allows revision-pinned base metadata but rejects unsupported structured cheat semantics", () => {
+    const value = scalarAccepted();
+    const metadata = {
+      ...value.codexEntry,
+      aliases: ["外挂别名"], tags: ["系统"], description: "metadata only", notes: "editor note",
+      links: [{ targetId: "other", role: "related" }], source: "extracted" as const,
+      sourceChapter: 1, legacyKeys: ["legacy-key"],
+    };
+    expect(() => buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support, codexEntry: metadata,
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+    })).not.toThrow();
+    for (const extra of [
+      { currentLevel: 1 }, { progress: "正在升级" }, { abilities: ["越界能力"] },
+      { usageConstraints: ["每天一次"] }, { sideEffects: ["反噬"] },
+    ]) {
+      expect(() => buildMinimalWriterContextInputV0({
+        artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+        validationSupportRegistry: value.support,
+        codexEntry: { ...value.codexEntry, data: { ...value.codexEntry.data, ...extra } },
+        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
+    }
+    for (const extra of [{ revealChapter: 2 }, { visibilityRange: [1, 3] }]) {
+      expect(() => buildMinimalWriterContextInputV0({
+        artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+        validationSupportRegistry: value.support, codexEntry: { ...value.codexEntry, ...extra },
+        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
+    }
+  });
+
+  it("maps missing refs and rejects inactive/profile/surface/topology variants before Writer context publication", () => {
+    const invoke = (value: ReturnType<typeof scalarAccepted>, codexEntry: unknown = value.codexEntry) =>
+      buildMinimalWriterContextInputV0({
+        artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+        validationSupportRegistry: value.support, codexEntry,
+        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      });
+    expect(() => invoke(scalarAccepted(), null)).toThrow(expect.objectContaining({ code: "UNRESOLVED_REF" }));
+    for (const status of ["draft", "archived"] as const) {
+      const value = scalarAccepted();
+      expect(() => invoke(value, { ...value.codexEntry, status })).toThrow(expect.objectContaining({ code: "UNSUPPORTED_CANON_CONSTRAINT" }));
+    }
+    for (const mutate of [
+      (value: ReturnType<typeof scalarAccepted>) => { value.artifact.spec.codexUses[0]!.profile = "MENTION"; },
+      (value: ReturnType<typeof scalarAccepted>) => { value.artifact.spec.codexUses[0]!.surfaceIntent = "HINT"; },
+      (value: ReturnType<typeof scalarAccepted>) => { value.artifact.spec.beats.push(structuredClone(value.artifact.spec.beats[0]!)); },
+      (value: ReturnType<typeof scalarAccepted>) => { value.artifact.spec.codexUses.push(structuredClone(value.artifact.spec.codexUses[0]!)); },
+    ]) {
+      const value = scalarAccepted();
+      mutate(value);
+      expect(() => invoke(value)).toThrow(expect.objectContaining({ code: "UNSUPPORTED_CANON_CONSTRAINT" }));
+    }
+  });
+
+  it("fails closed on scalar closure, candidate, atom-content, and source-handle forgery", () => {
+    const value = scalarAccepted();
+    const built = buildMinimalWriterContextInputV0({
+      artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
+      validationSupportRegistry: value.support, codexEntry: value.codexEntry,
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+    });
+    const variants = [
+      (() => {
+        const candidate = structuredClone(built);
+        candidate.compileInput.codexUseClosureAuthority.contentHash = hash("forged-closure");
+        return candidate;
+      })(),
+      (() => {
+        const candidate = structuredClone(built);
+        candidate.frozenCandidateSet.candidates[0]!.sourceHandle.revision = "forged-candidate-revision";
+        candidate.frozenCandidateSet.contentHash = hash({
+          schemaVersion: candidate.frozenCandidateSet.schemaVersion,
+          candidateSetId: candidate.frozenCandidateSet.candidateSetId,
+          revision: candidate.frozenCandidateSet.revision,
+          candidates: candidate.frozenCandidateSet.candidates,
+        });
+        return candidate;
+      })(),
+      (() => {
+        const candidate = structuredClone(built);
+        const source = candidate.compileInput.canonicalAtomSources[0]!;
+        if ("factId" in source.atom.atom) source.atom.atom.value = 11;
+        return candidate;
+      })(),
+      (() => {
+        const candidate = structuredClone(built);
+        candidate.compileInput.canonicalAtomSources[0]!.sourceHandle.revision = "forged-source-revision";
+        return candidate;
+      })(),
+    ];
+    for (const candidate of variants) {
+      try {
+        const result = compileContextV0(candidate.compileInput, candidate.frozenCandidateSet);
+        expect(result.status).toBe("BLOCKED");
+        if (result.status === "BLOCKED") expect(result.blockers.length).toBeGreaterThan(0);
+      } catch (error) {
+        expect(String(error)).toMatch(/CONTEXT_HASH_MISMATCH|CONTRACT_EDGE_MISMATCH/);
+      }
+    }
   });
 });

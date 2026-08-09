@@ -416,6 +416,78 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(written).toHaveProperty('formalArtifactCommit.status', 'COMMITTED')
   }, 60_000)
 
+  it('fences live Codex drift only at artifact publication after frozen scalar validation', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-scalar-stale-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent, bookTitle: 'Formal Scalar Source Fence', genre: 'fantasy', platform: 'qidian',
+      targetChapters: 10, chapterWordCount: 2000, synopsis: 'Frozen validators and live publication fence.',
+    })
+    const current = bookManager.getCurrent()!
+    current.codexStore.create({
+      id: 'codex:cheat:scalar-stale', kind: 'cheat', name: '天演外挂',
+      data: { cheatType: 'system', maxLevel: 10, abilities: [], usageConstraints: [] },
+    })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    const composer = vi.fn(async () => { throw new Error('legacy Composer invoked') })
+    const writer = vi.fn(async () => ({
+      chapterTitle: 'Scalar', chapterText: `天演外挂的最高等级是10。${'字'.repeat(2000)}`, rawResponse: 'scalar',
+    }))
+    handlers.set('composer', { name: 'composer', invoke: composer })
+    handlers.set('writer', { name: 'writer', invoke: writer })
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+        const candidate: ChapterSpecCandidateV0 = {
+          schemaVersion: 0, chapterId: 'chapter-scalar-stale', chapterNumber: 1, planningCatalogSnapshotId,
+          objective: 'State the exact typed ceiling', narrativeFunctions: ['SETUP'], riskFlags: [],
+          beats: [{
+            beatId: 'beat-scalar-stale', required: true,
+            dependency: { kind: 'BOUND', codexUseIds: ['use-scalar-stale'] },
+            intent: 'State the exact ceiling', orderAfter: [],
+            proofCriteria: [{
+              criterionId: 'proof-scalar-stale', claimSchemaId: 'claim.m1.scalar.number', claimSchemaVersion: 0, expected: 10,
+            }], expectedStateDeltaIds: [],
+          }],
+          codexUses: [{
+            useId: 'use-scalar-stale', entityId: 'codex:cheat:scalar-stale',
+            profile: 'CONSTRAIN', surfaceIntent: 'EXPLICIT', required: false,
+          }],
+          focalization: { mode: 'OMNISCIENT', scopeIds: ['narrator'] },
+          length: { target: 2000, minAcceptable: 1700, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'cjk-content-chars-v1' },
+          expectedStateDeltas: [],
+        }
+        const memoText = 'formal typed scalar stale fence'
+        return {
+          chapterSpecCandidate: candidate,
+          plannerMemoArtifact: {
+            schemaVersion: 0, parserVersion: 'planner-chapter-spec-v2', chapterNumber: 1,
+            memoText, memoUtf8Hash: sha256Utf8(memoText), memoByteLength: new TextEncoder().encode(memoText).byteLength,
+            candidateHash: chapterSpecCandidateHashV0(candidate),
+          },
+        }
+      },
+    })
+    current.pipeline.setActiveRunId('run-production-scalar-stale')
+    current.pipeline.beginChapter(1)
+    await current.pipeline.plan({ chapterNumber: 1 })
+    current.pipeline.approvePlanMemo()
+    const composed = await current.pipeline.compose({})
+    expect(composed).toHaveProperty('formalWriterContextBuild.status', 'READY')
+    const sourceBeforeDrift = current.codexStore.get('codex:cheat:scalar-stale')!
+    current.codexStore.update(sourceBeforeDrift.id, sourceBeforeDrift.version, {
+      kind: 'cheat', ops: [{ op: 'set', field: 'notes', value: 'revision-pinned metadata drift' }],
+    })
+    const getSpy = vi.spyOn(current.codexStore, 'get')
+    await expect(current.pipeline.write({ context: composed, memo: 'ignored', targetWords: 2000 }))
+      .rejects.toMatchObject({ code: 'STALE_CONTEXT', artifactCommit: { status: 'BLOCKED', code: 'STALE_CONTEXT' } })
+    expect(writer).toHaveBeenCalledTimes(1)
+    expect(getSpy).toHaveBeenCalledTimes(1)
+    expect(composer).not.toHaveBeenCalled()
+  }, 60_000)
+
   it('blocks unsupported nonempty Codex without invoking legacy Composer or Writer', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-context-blocked-'))
     roots.push(parent)

@@ -641,7 +641,13 @@ function createWriterContextRuntimeFactory(input: {
               ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
               : undefined,
           })
-        } catch {
+        } catch (error) {
+          const code = error !== null && typeof error === 'object'
+            ? (error as { readonly code?: unknown }).code
+            : undefined
+          if (code === 'UNRESOLVED_REF' || code === 'UNSUPPORTED_CANON_CONSTRAINT' || code === 'CONTEXT_HASH_MISMATCH') {
+            throw error
+          }
           throw Object.assign(new Error('STALE_CONTEXT: pinned Codex scalar is no longer executable'), { code: 'STALE_CONTEXT' })
         }
         if (
