@@ -518,6 +518,52 @@ describe("filesystem Writer context stores", () => {
     expect([left.output, right.output, third.output].sort()).toEqual(["APPLIED", "CONFLICT", "CONFLICT"]);
   }, 20_000);
 
+  it("does not let delayed helper H1 move owner A after helper H2 completes the same barrier", async () => {
+    const runtimeRoot = root();
+    new FileSystemContentCasBackendV0(runtimeRoot, "helper-race");
+    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
+    writeFileSync(lockPath, canonicalJsonStringify({ pid: 2_147_483_647, token: "stale-helper-owner-token" }), "utf8");
+    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
+    const h1Observed = join(runtimeRoot, "h1-observed");
+    const resumeH1 = join(runtimeRoot, "resume-h1");
+    const ownerPaused = join(runtimeRoot, "owner-a-paused");
+    const resumeOwner = join(runtimeRoot, "resume-owner-a");
+    const states: Array<{ child: ReturnType<typeof spawn>; output: string; error: string; exited: boolean; code?: number | null }> = [];
+    const launch = (script: string) => {
+      const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: ["ignore", "pipe", "pipe"] });
+      const state = { child, output: "", error: "", exited: false };
+      child.stdout.on("data", (chunk: Buffer) => { state.output += chunk.toString("utf8"); });
+      child.stderr.on("data", (chunk: Buffer) => { state.error += chunk.toString("utf8"); });
+      child.once("exit", (code) => { state.exited = true; state.code = code; });
+      states.push(state);
+      return state;
+    };
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await new Promise((resolveWait) => setTimeout(resolveWait, 5));
+      expect(predicate()).toBe(true);
+    };
+    const h1 = launch(`const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-race',{faultHooks:{afterReclaimCandidateObserved:()=>{fs.writeFileSync(${JSON.stringify(h1Observed)},'1');while(!fs.existsSync(${JSON.stringify(resumeH1)}))Atomics.wait(wait,0,0,5)}}});process.stdout.write('H1');`);
+    await waitFor(() => existsSync(h1Observed));
+    const h2 = launch(`const m=await import(${JSON.stringify(moduleUrl)});new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-race');process.stdout.write('H2');`);
+    await waitFor(() => h2.exited);
+    expect({ code: h2.code, error: h2.error, output: h2.output }).toEqual({ code: 0, error: "", output: "H2" });
+    const key = sha256CanonicalJson({ helper: "owner-a" });
+    const owner = launch(`const fs=await import('node:fs');const m=await import(${JSON.stringify(moduleUrl)});const wait=new Int32Array(new SharedArrayBuffer(4));const s=new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-race',{faultHooks:{afterFrameWriteBeforeFsync:()=>{fs.writeFileSync(${JSON.stringify(ownerPaused)},'1');while(!fs.existsSync(${JSON.stringify(resumeOwner)}))Atomics.wait(wait,0,0,5)}}});const r=s.compareAndSetAbsent(${JSON.stringify(key)},{owner:'A'});process.stdout.write(r.status);`);
+    await waitFor(() => existsSync(ownerPaused));
+    const ownerToken = (JSON.parse(readFileSync(lockPath, "utf8")) as { token: string }).token;
+    writeFileSync(resumeH1, "1", "utf8");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+    expect((JSON.parse(readFileSync(lockPath, "utf8")) as { token: string }).token).toBe(ownerToken);
+    expect(h1.exited).toBe(false);
+    writeFileSync(resumeOwner, "1", "utf8");
+    await waitFor(() => states.every((state) => state.exited));
+    expect(states.map((state) => ({ code: state.code, error: state.error }))).toEqual([
+      { code: 0, error: "" }, { code: 0, error: "" }, { code: 0, error: "" },
+    ]);
+    expect(h1.output).toBe("H1");
+    expect(owner.output).toBe("APPLIED");
+  }, 20_000);
+
   it("reconciles an exact durable ChapterSpec head after an ambiguous post-fsync failure", () => {
     const runtimeRoot = root();
     let failAfterCommit = true;

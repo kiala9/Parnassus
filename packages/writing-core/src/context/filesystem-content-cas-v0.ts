@@ -262,21 +262,59 @@ function removeMatchingBarrier(path: string, reclaimId: string): void {
   if (parseReclaimBarrier(current).reclaimId !== reclaimId) return;
   try { unlinkSync(path); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError("journal reclaim barrier cleanup failed", cause); }
 }
+function acquireReclaimHelper(path: string): LockGuard {
+  const owner = { pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:reclaim-helper:${randomUUID()}` };
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (publishImmutable(path, owner) === "APPLIED") {
+      const assertOwned = (): void => {
+        const current = readJsonIfPresent(path);
+        if (current === undefined || parseLockOwner(current).token !== owner.token) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim helper ownership fence was lost");
+      };
+      return {
+        assertOwned,
+        release: () => {
+          assertOwned();
+          if (!moveOwnedLock(path, owner.token)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal reclaim helper release lost ownership");
+        },
+      };
+    }
+    const currentRaw = readJsonIfPresent(path);
+    if (currentRaw === undefined) continue;
+    const current = parseLockOwner(currentRaw);
+    if (!processIsAlive(current.pid)) { moveOwnedLock(path, current.token); continue; }
+    Atomics.wait(LOCK_WAIT, 0, 0, 5);
+  }
+  throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal reclaim helper wait exceeded bounded limit");
+}
 function helpReclaimBarrier(lockPath: string, barrierPath: string, hooks?: FileSystemWriterContextFaultHooksV0): void {
   const raw = readJsonIfPresent(barrierPath);
   if (raw === undefined) return;
   const barrier = parseReclaimBarrier(raw);
   const currentRaw = readJsonIfPresent(lockPath);
-  if (currentRaw !== undefined) {
-    const current = parseLockOwner(currentRaw);
-    if (current.token === barrier.expectedToken) {
-      if (processIsAlive(current.pid)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "reclaim barrier targets a live journal owner");
-      if (!moveOwnedLock(lockPath, current.token)) return;
-      hooks?.afterStaleLockQuarantined?.();
+  if (currentRaw !== undefined && parseLockOwner(currentRaw).token === barrier.expectedToken) hooks?.afterReclaimCandidateObserved?.();
+  const helperPath = `${barrierPath}.helper`;
+  const helper = acquireReclaimHelper(helperPath);
+  try {
+    const verifiedRaw = readJsonIfPresent(barrierPath);
+    if (verifiedRaw === undefined) return;
+    const verifiedBarrier = parseReclaimBarrier(verifiedRaw);
+    if (verifiedBarrier.reclaimId !== barrier.reclaimId || verifiedBarrier.expectedToken !== barrier.expectedToken) return;
+    const verifiedCurrentRaw = readJsonIfPresent(lockPath);
+    if (verifiedCurrentRaw !== undefined) {
+      const verifiedCurrent = parseLockOwner(verifiedCurrentRaw);
+      if (verifiedCurrent.token === barrier.expectedToken) {
+        if (processIsAlive(verifiedCurrent.pid)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "reclaim barrier targets a live journal owner");
+        helper.assertOwned();
+        if (!moveOwnedLock(lockPath, verifiedCurrent.token)) return;
+        hooks?.afterStaleLockQuarantined?.();
+      }
     }
+    hooks?.beforeReclaimBarrierRemoval?.();
+    helper.assertOwned();
+    removeMatchingBarrier(barrierPath, barrier.reclaimId);
+  } finally {
+    helper.release();
   }
-  hooks?.beforeReclaimBarrierRemoval?.();
-  removeMatchingBarrier(barrierPath, barrier.reclaimId);
 }
 type LockGuard = { readonly assertOwned: () => void; readonly release: () => void };
 function acquireLock(path: string, hooks?: FileSystemWriterContextFaultHooksV0): LockGuard {
@@ -390,6 +428,7 @@ export interface FileSystemWriterContextFaultHooksV0 {
   readonly afterFirstGenesisSlotWrite?: () => void;
   readonly beforeStaleLockReclaim?: () => void;
   readonly afterReclaimBarrierPublished?: () => void;
+  readonly afterReclaimCandidateObserved?: () => void;
   readonly afterStaleLockQuarantined?: () => void;
   readonly beforeReclaimBarrierRemoval?: () => void;
   readonly maxWriteChunkBytes?: number;
