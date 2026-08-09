@@ -564,6 +564,25 @@ describe("filesystem Writer context stores", () => {
     expect(owner.output).toBe("APPLIED");
   }, 20_000);
 
+  it("lets concurrent helpers finish after one helper crashes without a recursive helper lock", async () => {
+    const runtimeRoot = root();
+    new FileSystemContentCasBackendV0(runtimeRoot, "helper-crash");
+    const lockPath = join(runtimeRoot, "writer-context.authority.lock");
+    writeFileSync(lockPath, canonicalJsonStringify({ pid: 2_147_483_647, token: "stale-crashed-helper-token" }), "utf8");
+    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
+    const crashed = spawn(process.execPath, ["--input-type=module", "--eval", `const m=await import(${JSON.stringify(moduleUrl)});new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-crash',{faultHooks:{afterReclaimCandidateObserved:()=>{throw new Error('crash:helper-observed')}}});`], { stdio: ["ignore", "pipe", "pipe"] });
+    await new Promise<void>((resolveExit) => crashed.once("exit", () => resolveExit()));
+    expect(crashed.exitCode).not.toBe(0);
+    const launchHelper = () => spawn(process.execPath, ["--input-type=module", "--eval", `const m=await import(${JSON.stringify(moduleUrl)});new m.FileSystemContentCasBackendV0(${JSON.stringify(runtimeRoot)},'helper-crash');`], { stdio: ["ignore", "pipe", "pipe"] });
+    const helpers = [launchHelper(), launchHelper(), launchHelper()];
+    await Promise.all(helpers.map((child) => new Promise<void>((resolveExit, rejectExit) => child.once("exit", (code) => code === 0 ? resolveExit() : rejectExit(new Error(`helper child ${code}`))))));
+    expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim"))).toBe(false);
+    expect(existsSync(join(runtimeRoot, "writer-context.authority.lock.reclaim.helper"))).toBe(false);
+    const recovered = new FileSystemContentCasBackendV0(runtimeRoot, "helper-crash");
+    const value = blob("after-helper-crash");
+    expect(recovered.compareAndSetAbsent(value.hash, value)).toMatchObject({ status: "APPLIED" });
+  }, 20_000);
+
   it("reconciles an exact durable ChapterSpec head after an ambiguous post-fsync failure", () => {
     const runtimeRoot = root();
     let failAfterCommit = true;
