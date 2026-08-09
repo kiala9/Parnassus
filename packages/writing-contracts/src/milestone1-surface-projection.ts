@@ -277,6 +277,12 @@ export const SurfaceProjectionAuthorityV0Schema = z.object({
 export type SurfaceProjectionAuthorityV0 = z.infer<typeof SurfaceProjectionAuthorityV0Schema>;
 
 export const SurfaceProjectionReceiptV0Schema = z.object({
+  accountingVersion: z.literal("surface-accounting-v0"),
+  outputByteExclusions: z.tuple([
+    z.literal("resultHash"),
+    z.literal("payload.receipt.outputBytes"),
+    z.literal("payload.receipt.workUnits"),
+  ]),
   requestSetHash: Sha256Schema,
   authorityHash: Sha256Schema,
   registryHash: Sha256Schema,

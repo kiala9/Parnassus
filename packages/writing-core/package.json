@@ -17,7 +17,9 @@
     "src"
   ],
   "scripts": {
+    "prebuild": "node scripts/verify-surface-projector-source-fingerprint.mjs",
     "build": "tsc -p tsconfig.json",
+    "fingerprint:surface": "node scripts/verify-surface-projector-source-fingerprint.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

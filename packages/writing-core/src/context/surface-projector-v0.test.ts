@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type {
@@ -9,6 +11,7 @@ import type {
 } from "@muses/writing-contracts";
 
 import { canonicalJsonStringify, sha256CanonicalJson } from "./canonical-json.js";
+import { SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0 } from "./surface-projector-source-fingerprint-v0.js";
 import {
   SurfaceProjectorV0Error,
   compareSurfacePredicateValuesV0,
@@ -304,13 +307,22 @@ describe("surfaceProjectorV0", () => {
     const second = surfaceProjectionRegistrySnapshotV0();
     expect(first).toEqual(second);
     expect(canonicalJsonStringify(first as never)).toBe(canonicalJsonStringify(second as never));
-    expect(first.registryHash).toBe("sha256:46f06a99c2e08a26933255cc17f72044e682270041f8c99e651124c48fa99755");
+    expect(first.registryHash).toBe("sha256:38d510763775dc10c9d238d28349e823014ed454fbe596f31c36f8e2aea4e1fd");
     expect(first.entries.map((entry) => entry.predicateSchemaId)).toEqual([
       "m1.scalar.number", "m1.duration", "m1.enum.status", "m1.ownership", "m1.ability-limit",
     ]);
     expect(first.entries.every((entry) => entry.supportedProfiles.length === 0)).toBe(true);
     expect(first.entries.every((entry) => [entry.parserVersion, entry.rendererVersion, entry.forbiddenVersion, entry.comparatorVersion, entry.matcherVersion].every((value) => value.endsWith(".v0")))).toBe(true);
     expect(first.entries.every((entry) => entry.behaviorManifestHash === surfaceProjectionBehaviorFingerprintV0(entry.predicateSchemaId))).toBe(true);
+    const fingerprintScript = fileURLToPath(new URL("../../scripts/verify-surface-projector-source-fingerprint.mjs", import.meta.url));
+    const computedSourceSet = execFileSync(process.execPath, [fingerprintScript, "--print"], { encoding: "utf8" }).trim();
+    expect(computedSourceSet).toBe(SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0);
+    for (const probe of [
+      "packages/writing-contracts/src/milestone1-projection-perimeter.ts",
+      "packages/writing-contracts/src/milestone1-surface-projection.ts",
+    ]) {
+      expect(execFileSync(process.execPath, [fingerprintScript, "--probe", probe], { encoding: "utf8" }).trim()).not.toBe(computedSourceSet);
+    }
     const durationFingerprint = surfaceProjectionBehaviorFingerprintV0("m1.duration");
     expect(surfaceProjectionBehaviorFingerprintV0("m1.duration", {
       render: (value) => (value as { amount: number; unit: string }).unit === "HOUR"
@@ -598,11 +610,19 @@ describe("surfaceProjectorV0", () => {
   it("projects BELIEVES_FALSE only as the pinned belief and never canonical truth", () => {
     const atom = fact("belief", "m1.ownership", { ownerEntityId: "owner-secret" });
     const item = request(atom, "CONSTRAIN", "OWNERSHIP", { focalizerId: "character-1", usage: "MUST_CONSTRAIN" });
-    const { result } = run([item], { knowledgeState: "BELIEVES_FALSE", believedValue: { ownerEntityId: "owner-believed" } });
-    const serialized = JSON.stringify(result.payload.projections);
-    expect(serialized).toContain("Trusted Friend");
-    expect(serialized).not.toContain("Secret Culprit");
-    expect(serialized).not.toContain("owner-secret");
+    for (const readLevel of ["FULL", "OPERATIONAL"] as const) {
+      for (const readerState of ["UNREVEALED", "HINTED", "EXPLICIT"] as const) {
+        const { result } = run([item], { readLevel, readerState, knowledgeState: "BELIEVES_FALSE", believedValue: { ownerEntityId: "owner-believed" } });
+        const projection = result.payload.projections[0]!.projection;
+        const serialized = JSON.stringify(projection);
+        expect(serialized).toContain("Trusted Friend");
+        expect(serialized).not.toContain("Secret Culprit");
+        expect(serialized).not.toContain("owner-secret");
+        expect(projection.modelPayload.value?.sourceSpanIds).toEqual(["span-label-owner-believed"]);
+        expect(projection.modelPayload.instruction.sourceSpanIds).toEqual(["span-label-owner-believed"]);
+        expect(projection.writerView).toBe(readLevel === "FULL" ? "FULL_VALUE" : "OPERATIONAL_ONLY");
+      }
+    }
   });
 
   it("enforces temporal applicability and Task11 claim/delta coverage", () => {
@@ -634,6 +654,21 @@ describe("surfaceProjectorV0", () => {
         { beatId: "beat-2", atStoryEventId: "event-2" },
       ],
     })]);
+
+    const revealExistsRule: RuleAtom = {
+      ruleId: "rule-reveal-exists-bypass",
+      expression: { kind: "TEST", test: { subject: { kind: "ENTITY", entityId: atom.entityId }, predicateSchemaId: "m1.enum.status", predicateSchemaVersion: 0, operator: "EXISTS" } },
+      sourceSpanId: "span-rule-reveal-exists-bypass", editorialRevision: 1, enforcement: "CONSTRAINT",
+    };
+    const revealExistsRequest = request(revealExistsRule, "CONSTRAIN", "STATUS", { usage: "MUST_CONSTRAIN", surface: "FORBIDDEN" });
+    const revealBypassAuthority = authorityFor([reveal, revealExistsRequest], { readerState: "UNREVEALED" });
+    const revealClosure = revealBypassAuthority.profileClosures.find((proof) => proof.payload.profile === "REVEAL")!;
+    for (const coverage of revealClosure.payload.coverage) {
+      coverage.atomRefs = [{ kind: "RULE", ruleId: revealExistsRule.ruleId, revision: 1 }];
+    }
+    revealClosure.closureHash = asHash(revealClosure.payload);
+    revealBypassAuthority.expectedProfileClosureAuthorityHash = asHash(revealBypassAuthority.profileClosures);
+    expectCode(() => invoke([reveal, revealExistsRequest], revealBypassAuthority), "UNSUPPORTED_CANON_CONSTRAINT");
   });
 
   it("requires full externally pinned profile closure and unions compatible beat scopes", () => {
@@ -707,9 +742,16 @@ describe("surfaceProjectorV0", () => {
       authority: first.authority,
       expectedAuthorityHash: first.authorityHash,
     } as never), "utf8"));
+    const { outputBytes: _outputBytes, workUnits: _workUnits, ...accountedReceipt } = first.result.payload.receipt;
+    expect(first.result.payload.receipt.outputByteExclusions).toEqual([
+      "resultHash", "payload.receipt.outputBytes", "payload.receipt.workUnits",
+    ]);
     expect(first.result.payload.receipt.outputBytes).toBe(Buffer.byteLength(canonicalJsonStringify({
-      projections: first.result.payload.projections,
-      disclosureObligations: first.result.payload.disclosureObligations,
+      payload: {
+        projections: first.result.payload.projections,
+        disclosureObligations: first.result.payload.disclosureObligations,
+        receipt: accountedReceipt,
+      },
     } as never), "utf8"));
     expect(first.result.payload.receipt.workUnits).toBeGreaterThan(
       2 * Math.ceil((first.result.payload.receipt.inputBytes + first.result.payload.receipt.outputBytes) / 1_024),
@@ -717,6 +759,14 @@ describe("surfaceProjectorV0", () => {
     const byteReceiptTamper = clone(first.result);
     byteReceiptTamper.payload.receipt.outputBytes += 1;
     expectCode(() => verifySurfaceProjectionResultV0(byteReceiptTamper, first.requestSet, first.authority, first.authorityHash), "CONTEXT_HASH_MISMATCH");
+
+    const oversizedCandidate = clone(first.result) as typeof first.result & { padding?: string[] };
+    oversizedCandidate.padding = Array.from({ length: 640 }, () => "x".repeat(16_384));
+    expectCode(() => verifySurfaceProjectionResultV0(oversizedCandidate, first.requestSet, first.authority, first.authorityHash), "CONTEXT_WORK_LIMIT");
+    const escapedLeaf = "\u0000".repeat(16_000);
+    const escapedOversizedCandidate = clone(first.result) as typeof first.result & { padding?: string[] };
+    escapedOversizedCandidate.padding = Array.from({ length: 1_700 }, () => escapedLeaf);
+    expectCode(() => verifySurfaceProjectionResultV0(escapedOversizedCandidate, first.requestSet, first.authority, first.authorityHash), "CONTEXT_WORK_LIMIT");
   });
 
   it("fails closed on unknown prose leaves, accessors, cycles, and aggregate work overflow", () => {

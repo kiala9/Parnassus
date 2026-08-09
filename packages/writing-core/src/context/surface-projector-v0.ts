@@ -34,8 +34,10 @@ import { z } from "zod";
 import {
   CANONICAL_JSON_SERIALIZATION_VERSION_V0,
   canonicalJsonStringify,
+  measureCanonicalJsonUtf8V0,
   sha256Utf8,
 } from "./canonical-json.js";
+import { SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0 } from "./surface-projector-source-fingerprint-v0.js";
 
 const MAX_NODES = 50_000;
 const MAX_WIDTH = 10_000;
@@ -72,107 +74,21 @@ function fail(code: WriterContextErrorCode, message: string): never {
   throw new SurfaceProjectorV0Error(code, message);
 }
 
-function isSafePlainData(input: unknown): boolean {
-  type Frame = { value: unknown; exit?: object };
-  const stack: Frame[] = [{ value: input }];
-  const active = new Set<object>();
-  let nodes = 0;
-  try {
-    while (stack.length > 0) {
-      const frame = stack.pop()!;
-      if (frame.exit !== undefined) {
-        active.delete(frame.exit);
-        continue;
-      }
-      nodes += 1;
-      if (nodes > MAX_NODES) return false;
-      const value = frame.value;
-      if (typeof value === "string") {
-        if (Buffer.byteLength(value, "utf8") > MAX_STRING_BYTES) return false;
-        continue;
-      }
-      if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) continue;
-      if (typeof value !== "object" || active.has(value)) return false;
-      const prototype = Object.getPrototypeOf(value);
-      if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) return false;
-      active.add(value);
-      stack.push({ value, exit: value });
-      const keys = Reflect.ownKeys(value);
-      if (keys.length > MAX_WIDTH || nodes + keys.length > MAX_NODES) return false;
-      if (Array.isArray(value)) {
-        const length = Object.getOwnPropertyDescriptor(value, "length");
-        if (length === undefined || !("value" in length) || keys.length !== length.value + 1 || length.value > MAX_WIDTH) return false;
-        for (let index = 0; index < length.value; index += 1) {
-          const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-          if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) return false;
-          stack.push({ value: descriptor.value });
-        }
-        if (keys.some((key) => key !== "length" && (typeof key !== "string" || String(Number(key)) !== key))) return false;
-      } else {
-        for (const key of keys) {
-          if (typeof key !== "string" || Buffer.byteLength(key, "utf8") > MAX_STRING_BYTES) return false;
-          const descriptor = Object.getOwnPropertyDescriptor(value, key);
-          if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) return false;
-          stack.push({ value: descriptor.value });
-        }
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; workUnits: number } {
   let bytes = 0;
   let nodes = 0;
-  type Frame = { value: unknown; exit?: object };
-  const stack: Frame[] = inputs.map((value) => ({ value }));
-  const active = new Set<object>();
   try {
-    while (stack.length > 0) {
-      const frame = stack.pop()!;
-      if (frame.exit !== undefined) {
-        active.delete(frame.exit);
-        continue;
-      }
-      const value = frame.value;
-      nodes += 1;
-      if (nodes > MAX_NODES) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the cumulative work budget");
-      if (typeof value === "string") {
-        if (Buffer.byteLength(value, "utf8") > MAX_STRING_BYTES) fail("CONTEXT_WORK_LIMIT", "Surface projection input contains an oversized string");
-        bytes += Buffer.byteLength(JSON.stringify(value), "utf8");
-      } else if (value === null) {
-        bytes += 4;
-      } else if (typeof value === "boolean") {
-        bytes += value ? 4 : 5;
-      } else if (typeof value === "number" && Number.isFinite(value)) {
-        bytes += Buffer.byteLength(JSON.stringify(value), "utf8");
-      } else if (typeof value === "object") {
-        if (active.has(value)) fail("CONTEXT_WORK_LIMIT", "Surface projection input contains a cycle");
-        const prototype = Object.getPrototypeOf(value);
-        if (prototype !== Object.prototype && prototype !== null && prototype !== Array.prototype) fail("CONTEXT_WORK_LIMIT", "Surface projection input is not plain data");
-        const keys = Reflect.ownKeys(value);
-        if (keys.length > MAX_WIDTH) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the width budget");
-        active.add(value);
-        stack.push({ value: null, exit: value });
-        const dataKeyCount = Array.isArray(value) ? keys.length - 1 : keys.length;
-        bytes += 2 + Math.max(0, dataKeyCount - 1);
-        for (const key of keys) {
-          if (key === "length" && Array.isArray(value)) continue;
-          if (typeof key !== "string") fail("CONTEXT_WORK_LIMIT", "Surface projection input has a symbol key");
-          const descriptor = Object.getOwnPropertyDescriptor(value, key);
-          if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) fail("CONTEXT_WORK_LIMIT", "Surface projection input contains an accessor");
-          if (!Array.isArray(value)) bytes += Buffer.byteLength(JSON.stringify(key), "utf8") + 1;
-          stack.push({ value: descriptor.value });
-        }
-      } else {
-        fail("CONTEXT_WORK_LIMIT", "Surface projection input contains a non-JSON primitive");
-      }
-      if (bytes > MAX_TOTAL_BYTES) fail("CONTEXT_WORK_LIMIT", "Surface projection input exceeds the cumulative UTF-8 byte budget");
+    for (const input of inputs) {
+      const measured = measureCanonicalJsonUtf8V0(input, {
+        maxBytes: MAX_TOTAL_BYTES - bytes,
+        maxNodes: MAX_NODES - nodes,
+        maxWidth: MAX_WIDTH,
+        maxStringBytes: MAX_STRING_BYTES,
+      });
+      bytes += measured.bytes;
+      nodes += measured.nodes;
     }
   } catch (error) {
-    if (error instanceof SurfaceProjectorV0Error) throw error;
     return fail("CONTEXT_WORK_LIMIT", "Surface projection input cannot be inspected safely");
   }
   return { bytes, workUnits: nodes + Math.ceil(bytes / 1_024) };
@@ -181,9 +97,9 @@ function boundedPlainDataCost(inputs: readonly unknown[]): { bytes: number; work
 type CanonicalPassMeterV0 = { workUnits: number };
 
 function canonicalInput(input: unknown, label: string, meter?: CanonicalPassMeterV0): string {
-  if (!isSafePlainData(input)) fail("CONTEXT_WORK_LIMIT", `${label} exceeds bounded plain-data authority`);
+  const cost = boundedPlainDataCost([input]);
   if (meter !== undefined) {
-    meter.workUnits += boundedPlainDataCost([input]).workUnits;
+    meter.workUnits += cost.workUnits;
     if (meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", `${label} exceeds the shared canonical work budget`);
   }
   try {
@@ -197,7 +113,12 @@ function parseExact<T>(input: unknown, schema: z.ZodType<T>, label: string, mete
   const canonical = canonicalInput(input, label, meter);
   const clone = JSON.parse(canonical) as unknown;
   const parsed = schema.safeParse(clone);
-  if (!parsed.success || canonicalInput(parsed.data, `parsed ${label}`, meter) !== canonical) {
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const issuePath = issue?.path.join(".") ?? "<root>";
+    fail("INCOMPLETE_CONTEXT_CONTRACT", `${label} does not match its exact schema at ${issuePath}: ${issue?.message ?? "unknown schema violation"}`);
+  }
+  if (canonicalInput(parsed.data, `parsed ${label}`, meter) !== canonical) {
     fail("INCOMPLETE_CONTEXT_CONTRACT", `${label} does not match its exact schema`);
   }
   return parsed.data;
@@ -238,7 +159,7 @@ type BehaviorCoverageManifest = {
 type RegistryEntry = {
   metadata: Omit<PredicateRegistryEntryMetadataV0, "behaviorCoverageHash" | "behaviorManifestHash">;
   coverageManifest: BehaviorCoverageManifest;
-  parse(value: unknown): JsonValue;
+  parse(value: unknown, meter?: CanonicalPassMeterV0): JsonValue;
   render(value: JsonValue, context: RenderContext): string;
   instruction(value: JsonValue, context: RenderContext): string;
   forbidden(value: JsonValue, context: RenderContext): string[];
@@ -271,10 +192,10 @@ const metadata = (
   matcherKind: "TYPED_COMPARATOR",
 });
 
-function requireValue(value: unknown, schema: z.ZodType<unknown>, label: string): JsonValue {
+function requireValue(value: unknown, schema: z.ZodType<unknown>, label: string, meter?: CanonicalPassMeterV0): JsonValue {
   const parsed = schema.safeParse(value);
   if (!parsed.success) fail("UNSUPPORTED_CANON_CONSTRAINT", `Invalid ${label} canonical value`);
-  return JSON.parse(canonicalInput(parsed.data, label)) as JsonValue;
+  return JSON.parse(canonicalInput(parsed.data, label, meter)) as JsonValue;
 }
 
 const NUMBER = z.number().finite();
@@ -301,7 +222,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
   {
     metadata: metadata("m1.scalar.number", "SCALAR_MEASURE", ["EQ", "NE", "RANGE", "EXISTS"], ["CURRENT_STATE", "COST", "EFFECT", "CANON_RULE", "CERTAINTY", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"]),
     coverageManifest: { coverageVersion: "surface-behavior-coverage-v0", finiteBranches: ["operator:EQ", "operator:EXISTS", "operator:NE", "operator:RANGE"], openDomainVectors: ["negative", "zero", "fraction", "large"] },
-    parse: (value) => requireValue(value, NUMBER, "scalar number"),
+    parse: (value, meter) => requireValue(value, NUMBER, "scalar number", meter),
     render: (value) => String(value),
     instruction: (value) => `Preserve the exact scalar constraint ${String(value)}.`,
     forbidden: (value) => [`Do not contradict scalar value ${String(value)}.`],
@@ -310,7 +231,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
   {
     metadata: metadata("m1.duration", "DURATION", ["EQ", "NE", "RANGE", "EXISTS"], ["CURRENT_STATE", "DURATION", "CANON_RULE", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"]),
     coverageManifest: { coverageVersion: "surface-behavior-coverage-v0", finiteBranches: ["operator:EQ", "operator:EXISTS", "operator:NE", "operator:RANGE", "unit:DAY", "unit:HOUR", "unit:MINUTE", "unit:MONTH", "unit:SECOND", "unit:WEEK", "unit:YEAR"], openDomainVectors: ["amount:zero", "amount:positive", "amount:fraction"] },
-    parse: (value) => requireValue(value, DURATION, "duration"),
+    parse: (value, meter) => requireValue(value, DURATION, "duration", meter),
     render: (value) => `${(value as { amount: number }).amount} ${(value as { unit: string }).unit}`,
     instruction: (value) => `Preserve the exact duration ${(value as { amount: number }).amount} ${(value as { unit: string }).unit}; do not convert units.`,
     forbidden: (value) => [`Do not replace ${(value as { amount: number }).amount} ${(value as { unit: string }).unit} with another duration.`],
@@ -319,7 +240,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
   {
     metadata: metadata("m1.enum.status", "STATUS", ["EQ", "NE", "IN", "EXISTS"], ["CURRENT_STATE", "CURRENT_AVAILABILITY", "CANON_RULE", "CERTAINTY", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"]),
     coverageManifest: { coverageVersion: "surface-behavior-coverage-v0", finiteBranches: ["operator:EQ", "operator:EXISTS", "operator:IN", "operator:NE", "status:ACTIVE", "status:INACTIVE", "status:UNKNOWN"], openDomainVectors: [] },
-    parse: (value) => requireValue(value, STATUS, "status"),
+    parse: (value, meter) => requireValue(value, STATUS, "status", meter),
     render: (value) => String(value),
     instruction: (value) => `Preserve current status ${String(value)}.`,
     forbidden: (value) => [`Do not assert a status that contradicts ${String(value)}.`],
@@ -328,7 +249,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
   {
     metadata: metadata("m1.ownership", "OWNERSHIP", ["EQ", "NE", "IN", "EXISTS"], ["IDENTITY", "ALIASES", "POV_RELATION", "CANON_RULE", "APPROVED_HINTS", "FORBIDDEN_NAMES", "CERTAINTY", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"]),
     coverageManifest: { coverageVersion: "surface-behavior-coverage-v0", finiteBranches: ["operator:EQ", "operator:EXISTS", "operator:IN", "operator:NE"], openDomainVectors: ["owner:ascii", "owner:unicode", "owner:punctuation"] },
-    parse: (value) => requireValue(value, OwnershipValueV0Schema, "ownership"),
+    parse: (value, meter) => requireValue(value, OwnershipValueV0Schema, "ownership", meter),
     render: (value, context) => context.labels.get((value as { ownerEntityId: string }).ownerEntityId) ?? fail("UNRESOLVED_REF", "Ownership owner label is unavailable"),
     instruction: (value, context) => `Preserve ownership by ${context.labels.get((value as { ownerEntityId: string }).ownerEntityId) ?? fail("UNRESOLVED_REF", "Ownership owner label is unavailable")}.`,
     forbidden: (value, context) => [`Do not assign ownership to anyone other than ${context.labels.get((value as { ownerEntityId: string }).ownerEntityId) ?? fail("UNRESOLVED_REF", "Ownership owner label is unavailable")}.`],
@@ -337,7 +258,7 @@ const REGISTRY_TABLE: readonly RegistryEntry[] = [
   {
     metadata: metadata("m1.ability-limit", "ABILITY_LIMIT", ["EQ", "NE", "EXISTS"], ["BEHAVIOR", "PRECONDITIONS", "COST", "EFFECT", "DURATION", "EXCEPTIONS", "FAILURE", "CURRENT_AVAILABILITY", "CANON_RULE", "EXPLICIT_TRUTH", "DISCLOSURE_DELTA"]),
     coverageManifest: { coverageVersion: "surface-behavior-coverage-v0", finiteBranches: ["ability-kind:COOLDOWN", "ability-kind:COST", "ability-kind:MAX_USES", "ability-kind:PROHIBITED", "operator:EQ", "operator:EXISTS", "operator:NE", "unit:DAY", "unit:HOUR", "unit:MINUTE", "unit:MONTH", "unit:SECOND", "unit:WEEK", "unit:YEAR"], openDomainVectors: ["ability:ascii", "ability:unicode", "amount:zero", "amount:fraction", "amount:positive"] },
-    parse: (value) => requireValue(value, AbilityLimitValueV0Schema, "ability limit"),
+    parse: (value, meter) => requireValue(value, AbilityLimitValueV0Schema, "ability limit", meter),
     render: (value) => {
       const item = value as { abilityId: string; kind: string; amount?: number; unit?: string };
       return [item.abilityId, item.kind, item.amount, item.unit].filter((part) => part !== undefined).join(" ");
@@ -414,11 +335,23 @@ export function surfaceProjectionBehaviorFingerprintV0(
 ): Sha256 {
   const entry = entryFor(predicateSchemaId, 0);
   const { runtimeArtifacts = {}, ...behaviorOverride } = override;
-  const implementation = { ...entry, ...behaviorOverride };
+  const overrideCanary = Object.keys(behaviorOverride).length === 0 && Object.keys(runtimeArtifacts).length === 0
+    ? null
+    : {
+        behavior: Object.fromEntries(Object.entries(behaviorOverride).map(([key, implementation]) => [key, emittedImplementationSource(implementation as Function)])),
+        runtime: {
+          ...(runtimeArtifacts.canonicalSerializer === undefined ? {} : { canonicalSerializer: emittedImplementationSource(runtimeArtifacts.canonicalSerializer) }),
+          ...(runtimeArtifacts.plainDataValidator === undefined ? {} : { plainDataValidator: emittedImplementationSource(runtimeArtifacts.plainDataValidator) }),
+          ...(runtimeArtifacts.canonicalInput === undefined ? {} : { canonicalInput: emittedImplementationSource(runtimeArtifacts.canonicalInput) }),
+          ...(runtimeArtifacts.schemaDslIdentity === undefined ? {} : { schemaDslIdentity: runtimeArtifacts.schemaDslIdentity }),
+        },
+      };
   return hashJson({
     predicateSchemaId,
+    registryEntryMetadata: entry.metadata,
     coverage: entry.coverageManifest,
     canonicalSerializationVersion: CANONICAL_JSON_SERIALIZATION_VERSION_V0,
+    sourceSetDigest: SURFACE_PROJECTOR_SOURCE_SET_DIGEST_V0,
     executionLimits: {
       maxNodes: MAX_NODES,
       maxWidth: MAX_WIDTH,
@@ -427,34 +360,7 @@ export function surfaceProjectionBehaviorFingerprintV0(
       maxWorkUnits: MAX_WORK_UNITS,
     },
     schemaDslIdentity: runtimeArtifacts.schemaDslIdentity ?? SCHEMA_DSL_IDENTITY[predicateSchemaId],
-    executable: {
-      parse: emittedImplementationSource(implementation.parse),
-      render: emittedImplementationSource(implementation.render),
-      instruction: emittedImplementationSource(implementation.instruction),
-      forbidden: emittedImplementationSource(implementation.forbidden),
-      compare: emittedImplementationSource(implementation.compare),
-    },
-    transitiveInterpreter: {
-      plainDataValidator: emittedImplementationSource(runtimeArtifacts.plainDataValidator ?? isSafePlainData),
-      boundedCanonicalMeter: emittedImplementationSource(boundedPlainDataCost),
-      canonicalInput: emittedImplementationSource(runtimeArtifacts.canonicalInput ?? canonicalInput),
-      requireValue: emittedImplementationSource(requireValue),
-      scalarCompare: emittedImplementationSource(scalarCompare),
-      numberCompare: emittedImplementationSource(numberCompare),
-      durationCompare: emittedImplementationSource(durationCompare),
-      canonicalizeRuleOperand: emittedImplementationSource(canonicalizeSurfaceRuleOperandV0),
-      canonicalJson: emittedImplementationSource(runtimeArtifacts.canonicalSerializer ?? canonicalJsonStringify),
-      hashJson: emittedImplementationSource(hashJson),
-      projectionPerimeterAudit: emittedImplementationSource(auditModelVisibleLeavesV0),
-      projectionAggregator: emittedImplementationSource(aggregateEffectiveProjectionsV0),
-      verifyAuthority: emittedImplementationSource(verifyAuthority),
-      authorityIndex: emittedImplementationSource(buildAuthorityIndex),
-      ruleInterpreter: emittedImplementationSource(ruleEntry),
-      profileClosure: emittedImplementationSource(verifyProfileClosure),
-      projectionBuilder: emittedImplementationSource(buildProjection),
-      knowledgeMerge: emittedImplementationSource(mergeKnowledgeScopes),
-      resultBuilder: emittedImplementationSource(buildExpected),
-    },
+    overrideCanary,
   });
 }
 
@@ -489,18 +395,20 @@ export function compareSurfacePredicateValuesV0(
   leftCandidate: unknown,
   rightCandidate: unknown,
 ): -1 | 0 | 1 {
-  canonicalInput(leftCandidate, "left predicate value");
-  canonicalInput(rightCandidate, "right predicate value");
+  const meter: CanonicalPassMeterV0 = { workUnits: 0 };
+  canonicalInput(leftCandidate, "left predicate value", meter);
+  canonicalInput(rightCandidate, "right predicate value", meter);
   const entry = entryFor(predicateSchemaId, predicateSchemaVersion);
-  const comparison = entry.compare(entry.parse(leftCandidate), entry.parse(rightCandidate));
+  const comparison = entry.compare(entry.parse(leftCandidate, meter), entry.parse(rightCandidate, meter));
   return comparison < 0 ? -1 : comparison > 0 ? 1 : 0;
 }
 
-export function canonicalizeSurfaceRuleOperandV0(
+function canonicalizeSurfaceRuleOperandWithMeterV0(
   predicateSchemaId: SurfacePredicateSchemaIdV0,
   predicateSchemaVersion: 0,
   operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS",
   expectedCandidate?: unknown,
+  meter: CanonicalPassMeterV0 = { workUnits: 0 },
 ): SurfaceProjectionImmutable<JsonValue> {
   const entry = entryFor(predicateSchemaId, predicateSchemaVersion);
   if (!entry.metadata.supportedOperators.includes(operator)) fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule operator is not executable for predicate family");
@@ -511,21 +419,32 @@ export function canonicalizeSurfaceRuleOperandV0(
   if (expectedCandidate === undefined) fail("UNSUPPORTED_CANON_CONSTRAINT", "Rule comparison requires an expected value");
   if (operator === "IN") {
     if (!Array.isArray(expectedCandidate) || expectedCandidate.length === 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN requires a nonempty array of typed values");
-    const values = expectedCandidate.map((candidate) => entry.parse(candidate));
+    const values = expectedCandidate.map((candidate) => entry.parse(candidate, meter));
     if (new Set(values.map((candidate) => canonicalJsonStringify(candidate))).size !== values.length) fail("UNSUPPORTED_CANON_CONSTRAINT", "IN values must be unique");
     values.sort((left, right) => entry.compare(left, right) || (canonicalJsonStringify(left) < canonicalJsonStringify(right) ? -1 : canonicalJsonStringify(left) > canonicalJsonStringify(right) ? 1 : 0));
     return deepFreeze(values);
   }
   if (operator === "RANGE") {
     if (!Array.isArray(expectedCandidate) || expectedCandidate.length !== 2) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE requires exactly two typed endpoints");
-    const values = [entry.parse(expectedCandidate[0]), entry.parse(expectedCandidate[1])] as JsonValue[];
+    const values = [entry.parse(expectedCandidate[0], meter), entry.parse(expectedCandidate[1], meter)] as JsonValue[];
     if (predicateSchemaId === "m1.duration" && (values[0] as { unit: string }).unit !== (values[1] as { unit: string }).unit) {
       fail("UNSUPPORTED_CANON_CONSTRAINT", "Duration RANGE endpoints must use the same unit; V0 does not convert units");
     }
     if (entry.compare(values[0]!, values[1]!) > 0) fail("UNSUPPORTED_CANON_CONSTRAINT", "RANGE endpoints must be in ascending order");
     return deepFreeze(values);
   }
-  return deepFreeze(entry.parse(expectedCandidate));
+  return deepFreeze(entry.parse(expectedCandidate, meter));
+}
+
+export function canonicalizeSurfaceRuleOperandV0(
+  predicateSchemaId: SurfacePredicateSchemaIdV0,
+  predicateSchemaVersion: 0,
+  operator: "EQ" | "NE" | "IN" | "RANGE" | "EXISTS",
+  expectedCandidate?: unknown,
+): SurfaceProjectionImmutable<JsonValue> {
+  const meter: CanonicalPassMeterV0 = { workUnits: 0 };
+  if (expectedCandidate !== undefined) canonicalInput(expectedCandidate, "rule operand", meter);
+  return canonicalizeSurfaceRuleOperandWithMeterV0(predicateSchemaId, predicateSchemaVersion, operator, expectedCandidate, meter);
 }
 
 function entryFor(id: string, version: number): RegistryEntry {
@@ -715,7 +634,7 @@ function ruleEntry(request: SurfaceProjectionRequestV0, atom: RuleAtom, authorit
   const entry = entryFor(test.predicateSchemaId, test.predicateSchemaVersion);
   const value = test.operator === "EXISTS"
     ? undefined
-    : canonicalizeSurfaceRuleOperandV0(test.predicateSchemaId as SurfacePredicateSchemaIdV0, 0, test.operator, test.expected) as JsonValue;
+    : canonicalizeSurfaceRuleOperandWithMeterV0(test.predicateSchemaId as SurfacePredicateSchemaIdV0, 0, test.operator, test.expected, index.meter) as JsonValue;
   if (test.operator !== "EXISTS") fail("UNSUPPORTED_PROJECTION", "V0 has no disclosure/POV authority for RuleAtom expected values");
   if (test.subject.kind === "ENTITY") return { entry, ...(value === undefined ? {} : { value }), entityId: test.subject.entityId, operator: test.operator };
   const binding = exactOne(index.bindings.get(`${atom.ruleId}\u0000${atom.editorialRevision}\u0000${request.beatId}\u0000${request.atStoryEventId}`) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "ROLE rule requires one exact pinned binding");
@@ -775,6 +694,14 @@ function verifyProfileClosure(
     for (const coverageRef of coverage.atomRefs) {
       const pinned = exactOne(index.atoms.get(refKey(coverageRef)) ?? [], "UNSUPPORTED_CANON_CONSTRAINT", "Profile closure component does not resolve to one exact pinned atom revision");
       const atom = pinned.atom;
+      if (coverage.component === "EXPLICIT_TRUTH" || coverage.component === "DISCLOSURE_DELTA") {
+        if (targetRef.kind !== "FACT" || coverageRef.kind !== "FACT" || refKey(coverageRef) !== refKey(targetRef) || !("factId" in atom)) {
+          fail("UNSUPPORTED_CANON_CONSTRAINT", `${coverage.component} requires the exact target FactAtom revision`);
+        }
+        if ((index.policies.get(targetRef.factId)?.length ?? 0) !== 1 || (index.readers.get(targetRef.factId)?.length ?? 0) !== 1) {
+          fail("UNSUPPORTED_CANON_CONSTRAINT", `${coverage.component} lacks exact disclosure policy/state authority`);
+        }
+      }
       const predicateSchemaId = "factId" in atom
         ? atom.predicateSchemaId
         : atom.expression.kind === "TEST" ? atom.expression.test.predicateSchemaId : fail("UNSUPPORTED_CANON_CONSTRAINT", "Composite RuleAtom cannot provide profile closure coverage");
@@ -782,6 +709,9 @@ function verifyProfileClosure(
         ? atom.predicateSchemaVersion
         : atom.expression.kind === "TEST" ? atom.expression.test.predicateSchemaVersion : 0;
       const entry = entryFor(predicateSchemaId, predicateSchemaVersion);
+      if (coverage.component === "DISCLOSURE_DELTA" && !index.deltaSchemas.has(`${entry.metadata.deltaSchemaId}\u0000${entry.metadata.deltaSchemaVersion}`)) {
+        fail("UNSUPPORTED_CANON_CONSTRAINT", "DISCLOSURE_DELTA lacks executable delta authority");
+      }
       const useKey = refKey(coverageRef);
       const use = evidenceUses.get(useKey) ?? { predicateSchemaId, components: [] };
       use.components.push(coverage.component);
@@ -862,7 +792,7 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   if (access.readLevel === "NONE") fail("UNSUPPORTED_PROJECTION", "Author principal cannot read this atom");
 
   const resolved = "factId" in atom
-    ? { entry: entryFor(atom.predicateSchemaId, atom.predicateSchemaVersion), value: entryFor(atom.predicateSchemaId, atom.predicateSchemaVersion).parse(atom.value), entityId: atom.entityId, operator: undefined }
+    ? { entry: entryFor(atom.predicateSchemaId, atom.predicateSchemaVersion), value: entryFor(atom.predicateSchemaId, atom.predicateSchemaVersion).parse(atom.value, index.meter), entityId: atom.entityId, operator: undefined }
     : ruleEntry(request, atom, authority, index);
   const { entry, value, entityId, operator } = resolved;
   if (entry.metadata.semanticRole !== request.semanticRole) {
@@ -899,6 +829,9 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     fail("PROJECTION_PERIMETER_VIOLATION", "Projection source span is not pinned");
   }
   const spans = [...new Set(requiredSpans)].sort() as [string, ...string[]];
+  const beliefSpans = (referencedLabels.length === 0
+    ? [atomSpan]
+    : [...new Set(referencedLabels.map((item) => item.sourceSpanId))].sort()) as [string, ...string[]];
   const policy = authority.projectionPolicy.policyHash;
   const audience = request.audience;
   if (audience !== authority.projectionPolicy.payload.audience || (request.principal === "AUDITOR") !== (audience === "AUDITOR")) {
@@ -929,12 +862,12 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
   let authorizedHintDerivationIds: string[] = [];
   const knowledgeByScope: AgentConstraintProjection["knowledgeByScope"] = [];
 
-  if (falseBelief && access.readLevel === "FULL") {
-    const believed = entry.parse(knowledge!.believedValue!);
-    const believedText = projected(entry.render(believed, context), spans, policy, audience, entry.metadata.derivationId);
+  if (falseBelief) {
+    const believed = entry.parse(knowledge!.believedValue!, index.meter);
+    const believedText = projected(entry.render(believed, context), beliefSpans, policy, audience, entry.metadata.derivationId);
     valueText = believedText;
-    instructionText = projected(`Preserve the focalizer's pinned false belief: ${entry.render(believed, context)}.`, spans, policy, audience, entry.metadata.derivationId);
-    writerView = "FULL_VALUE";
+    instructionText = projected(`Preserve the focalizer's pinned false belief: ${entry.render(believed, context)}.`, beliefSpans, policy, audience, entry.metadata.derivationId);
+    writerView = access.readLevel === "FULL" ? "FULL_VALUE" : "OPERATIONAL_ONLY";
     if (request.usage === "MUST_SURFACE") surfaceEvidence = { kind: "EXPLICIT_CLAIM", claimSchemaId: entry.metadata.claimSchemaId };
     knowledgeByScope.push({ focalizerId: knowledge.focalizerId, beatIds: [request.beatId], atStoryEventId: request.atStoryEventId, state: "BELIEVES_FALSE", believedValue: believedText });
   } else if (future || knowledge?.state === "UNKNOWN" || knowledge?.state === "SUSPECTS") {
@@ -1028,6 +961,8 @@ function buildProjection(request: SurfaceProjectionRequestV0, authority: Surface
     forbiddenClaims: projection.forbiddenClaims ?? [],
     believedValues: projection.knowledgeByScope.flatMap((item) => item.believedValue === undefined ? [] : [item.believedValue]),
   };
+  const auditPass = boundedPlainDataCost([auditPayload]);
+  indexTick(index, auditPass.workUnits * 2);
   const audit = auditModelVisibleLeavesV0(auditPayload, {
     targetAudience: audience,
     projectionPolicyHash: policy,
@@ -1131,6 +1066,8 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
   }
   const candidates = builds.map(({ request, build }) => ({ provenanceIds: request.provenanceIds as [string, ...string[]], projection: build.projection }));
   mergeKnowledgeScopes(candidates, meter);
+  const aggregatePass = boundedPlainDataCost([candidates]);
+  indexTick(authorityIndex, aggregatePass.workUnits * 2);
   const aggregated = aggregateEffectiveProjectionsV0(candidates);
   if (!aggregated.valid) fail(aggregated.issues[0]?.code ?? "PROJECTION_PERIMETER_VIOLATION", aggregated.issues[0]?.message ?? "Projection aggregation failed");
   const projections = aggregated.projections as EffectiveSurfaceProjectionV0[];
@@ -1174,12 +1111,17 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     .map((obligation) => ({ obligation, key: canonicalInput(obligation, "disclosure obligation", meter) }))
     .sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
     .map(({ obligation }) => obligation);
-  const outputEnvelope = { projections, disclosureObligations };
-  const outputCost = boundedPlainDataCost([outputEnvelope]);
-  if (outputCost.bytes > MAX_TOTAL_BYTES) fail("CONTEXT_WORK_LIMIT", "Surface projection output exceeds the cumulative UTF-8 byte budget");
-  indexTick(authorityIndex, outputCost.workUnits);
-  const outputHash = hashJson(outputEnvelope, meter);
+  const projectionEnvelope = { projections, disclosureObligations };
+  const projectionCost = boundedPlainDataCost([projectionEnvelope]);
+  indexTick(authorityIndex, projectionCost.workUnits);
+  const outputHash = hashJson(projectionEnvelope, meter);
   const receipt = {
+    accountingVersion: "surface-accounting-v0" as const,
+    outputByteExclusions: ["resultHash", "payload.receipt.outputBytes", "payload.receipt.workUnits"] as [
+      "resultHash",
+      "payload.receipt.outputBytes",
+      "payload.receipt.workUnits",
+    ],
     requestSetHash,
     authorityHash: hashJson(authority, meter),
     registryHash: authority.expectedRegistryHash,
@@ -1197,16 +1139,26 @@ function buildExpected(requestCandidate: unknown, authorityCandidate: unknown, e
     ruleBindingAuthorityHash: authority.expectedRuleBindingAuthorityHash,
     profileClosureAuthorityHash: authority.expectedProfileClosureAuthorityHash,
     inputBytes: inputCost.bytes,
-    outputBytes: outputCost.bytes,
-    workUnits: authorityIndex.operations + meter.workUnits,
+    outputBytes: 0,
+    workUnits: 0,
     outputHash,
   };
+  const accountedEnvelope = () => {
+    const { outputBytes: _outputBytes, workUnits: _workUnits, ...accountedReceipt } = receipt;
+    return { payload: { projections, disclosureObligations, receipt: accountedReceipt } };
+  };
+  receipt.outputBytes = boundedPlainDataCost([accountedEnvelope()]).bytes;
   const payload = { projections, disclosureObligations, receipt };
   for (let iteration = 0; iteration < 8; iteration += 1) {
     const payloadHashPass = boundedPlainDataCost([payload]).workUnits;
-    const reportedWorkUnits = authorityIndex.operations + meter.workUnits + payloadHashPass;
+    const resultProbe = { resultHash: `sha256:${"0".repeat(64)}`, payload };
+    // The artifact accounts for the seven mandatory canonical passes at its
+    // public boundary: returned-result parse (2), verifier preflight (1),
+    // verifier parse (2), and verifier exact comparison (2).
+    const publicBoundaryPasses = boundedPlainDataCost([resultProbe]).workUnits * 7;
+    const reportedWorkUnits = authorityIndex.operations + meter.workUnits + payloadHashPass + publicBoundaryPasses;
     if (receipt.workUnits === reportedWorkUnits) {
-      meter.workUnits += payloadHashPass;
+      meter.workUnits += payloadHashPass + publicBoundaryPasses;
       if (authorityIndex.operations + meter.workUnits > MAX_WORK_UNITS) fail("CONTEXT_WORK_LIMIT", "Surface projection result hashing exceeds the shared work budget");
       return { resultHash: hashJson(payload), payload };
     }
@@ -1220,7 +1172,9 @@ export function surfaceProjectorV0(
   authorityCandidate: unknown,
   expectedAuthorityHashCandidate: unknown,
 ): SurfaceProjectionImmutable<SurfaceProjectionResultV0> {
-  return deepFreeze(parseExact(buildExpected(requestCandidate, authorityCandidate, expectedAuthorityHashCandidate), SurfaceProjectionResultV0Schema, "surface projection result"));
+  const result = buildExpected(requestCandidate, authorityCandidate, expectedAuthorityHashCandidate);
+  const boundaryMeter: CanonicalPassMeterV0 = { workUnits: 0 };
+  return deepFreeze(parseExact(result, SurfaceProjectionResultV0Schema, "surface projection result", boundaryMeter));
 }
 
 export function verifySurfaceProjectionResultV0(
@@ -1229,8 +1183,10 @@ export function verifySurfaceProjectionResultV0(
   authorityCandidate: unknown,
   expectedAuthorityHashCandidate: unknown,
 ): SurfaceProjectionImmutable<SurfaceProjectionResultV0> {
-  const actual = parseExact(candidate, SurfaceProjectionResultV0Schema, "surface projection result");
+  const candidateCost = boundedPlainDataCost([candidate]);
+  const verificationMeter: CanonicalPassMeterV0 = { workUnits: candidateCost.workUnits };
+  const actual = parseExact(candidate, SurfaceProjectionResultV0Schema, "surface projection result", verificationMeter);
   const expected = buildExpected(requestCandidate, authorityCandidate, expectedAuthorityHashCandidate);
-  if (!sameCanonical(actual, expected)) fail("CONTEXT_HASH_MISMATCH", "Surface projection result or receipt is stale");
+  if (!sameCanonical(actual, expected, verificationMeter)) fail("CONTEXT_HASH_MISMATCH", "Surface projection result or receipt is stale");
   return deepFreeze(actual);
 }

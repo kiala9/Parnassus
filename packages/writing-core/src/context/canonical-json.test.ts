@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CANONICAL_JSON_SERIALIZATION_VERSION_V0,
   canonicalJsonStringify,
+  measureCanonicalJsonUtf8V0,
   sha256Bytes,
   sha256CanonicalJson,
   sha256Utf8,
@@ -17,6 +18,20 @@ describe("canonical JSON", () => {
     expect(CANONICAL_JSON_SERIALIZATION_VERSION_V0).toBe("canonical-json-v0");
     expect(canonicalJsonStringify({ nul: "\u0000", spaced: "one  two" })).toBe('{"nul":"\\u0000","spaced":"one  two"}');
     expect(Function.prototype.toString.call(canonicalJsonStringify)).toContain("const serialize");
+  });
+
+  it("measures exact canonical bytes descriptor-safely and aborts before oversized serialization", () => {
+    const value = { nul: "\u0000", number: 12.5, values: [true, null] };
+    const options = { maxBytes: 1_000_000, maxNodes: 1_000, maxWidth: 1_000, maxStringBytes: 20_000 };
+    expect(measureCanonicalJsonUtf8V0(value, options).bytes).toBe(Buffer.byteLength(canonicalJsonStringify(value), "utf8"));
+    expect(() => measureCanonicalJsonUtf8V0(Array.from({ length: 700 }, () => "\u0000".repeat(16_000)), {
+      ...options,
+      maxBytes: 8 * 1024 * 1024,
+    })).toThrow(/byte limit/);
+    let calls = 0;
+    const accessor = Object.defineProperty({}, "value", { enumerable: true, get: () => { calls += 1; return "secret"; } });
+    expect(() => measureCanonicalJsonUtf8V0(accessor, options)).toThrow(/data properties/);
+    expect(calls).toBe(0);
   });
 
   it("recursively sorts object keys while preserving array order", () => {
