@@ -339,11 +339,6 @@ function validateContextCompleteness(
     "claim obligation IDs",
   );
   assertUnique(
-    context.surfaceEvidence.map((item) => item.requirementId),
-    "INCOMPLETE_CONTEXT_CONTRACT",
-    "surface evidence requirement IDs",
-  );
-  assertUnique(
     context.safeHints.map((item) => item.hintId),
     "INCOMPLETE_CONTEXT_CONTRACT",
     "SafeHint IDs",
@@ -537,6 +532,20 @@ function validateContextCompleteness(
       }
     } else if (obligation.usage === "MUST_SURFACE") {
       fail("UNSUPPORTED_CANON_CONSTRAINT", "NONE evidence cannot satisfy a MUST_SURFACE obligation");
+    }
+  }
+  for (const obligation of context.claimValidationObligations) {
+    if (obligation.usage !== "MUST_SURFACE") continue;
+    if (obligation.atomRef === undefined) {
+      fail("UNVALIDATED_HARD_CLAIM", "MUST_SURFACE obligation requires an exact atom-bound evidence binding");
+    }
+    const atomRef = obligation.atomRef;
+    const matchingEvidence = context.surfaceEvidence.filter((evidence) =>
+      evidence.requirementId === obligation.obligationId &&
+      atomRefKey(evidence.atomRef) === atomRefKey(atomRef)
+    );
+    if (matchingEvidence.length !== 1 || matchingEvidence[0]!.requirement.kind === "NONE") {
+      fail("UNVALIDATED_HARD_CLAIM", "MUST_SURFACE obligation must have exactly one executable evidence binding");
     }
   }
   for (const knowledge of context.characterKnowledgeInputs) {

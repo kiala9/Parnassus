@@ -380,6 +380,18 @@ describe("M1 frozen validation", () => {
       allowedHintIds: ["hint-1"],
     };
     expect(buildContext(hintEvidence, registry, registry.registryHash, events).payload.surfaceEvidence).toHaveLength(1);
+    const missingHintEvidence = clone(hintEvidence);
+    missingHintEvidence.surfaceEvidence = [];
+    expectCode(
+      () => buildContext(missingHintEvidence, registry, registry.registryHash, events),
+      "UNVALIDATED_HARD_CLAIM",
+    );
+    const duplicateHintEvidence = clone(hintEvidence);
+    duplicateHintEvidence.surfaceEvidence.push(clone(duplicateHintEvidence.surfaceEvidence[0]!));
+    expectCode(
+      () => buildContext(duplicateHintEvidence, registry, registry.registryHash, events),
+      "UNVALIDATED_HARD_CLAIM",
+    );
     const foreignHint = clone(hintEvidence);
     foreignHint.surfaceEvidence[0]!.requirement = {
       kind: "APPROVED_HINT",
