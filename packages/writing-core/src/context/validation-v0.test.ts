@@ -329,6 +329,20 @@ describe("M1 frozen validation", () => {
       authorityRevision: revision("knowledge-1"),
     }];
     expect(buildContext(context, registry, registry.registryHash, events).payload.ruleEvaluationBindings).toHaveLength(1);
+    const optionalNonSurfaceEvidence = clone(context);
+    optionalNonSurfaceEvidence.surfaceEvidence = [];
+    expect(buildContext(
+      optionalNonSurfaceEvidence,
+      registry,
+      registry.registryHash,
+      events,
+    ).payload.surfaceEvidence).toHaveLength(0);
+    const duplicateNonSurfaceEvidence = clone(context);
+    duplicateNonSurfaceEvidence.surfaceEvidence.push(clone(duplicateNonSurfaceEvidence.surfaceEvidence[0]!));
+    expectCode(
+      () => buildContext(duplicateNonSurfaceEvidence, registry, registry.registryHash, events),
+      "INCOMPLETE_CONTEXT_CONTRACT",
+    );
 
     const mutations: Array<(candidate: ValidationContextPayload) => void> = [
       (candidate) => { candidate.ruleEvaluationBindings[0]!.ruleRef.revision = 1; },
@@ -390,7 +404,7 @@ describe("M1 frozen validation", () => {
     duplicateHintEvidence.surfaceEvidence.push(clone(duplicateHintEvidence.surfaceEvidence[0]!));
     expectCode(
       () => buildContext(duplicateHintEvidence, registry, registry.registryHash, events),
-      "UNVALIDATED_HARD_CLAIM",
+      "INCOMPLETE_CONTEXT_CONTRACT",
     );
     const foreignHint = clone(hintEvidence);
     foreignHint.surfaceEvidence[0]!.requirement = {

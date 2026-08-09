@@ -339,6 +339,11 @@ function validateContextCompleteness(
     "claim obligation IDs",
   );
   assertUnique(
+    context.surfaceEvidence.map((item) => item.requirementId),
+    "INCOMPLETE_CONTEXT_CONTRACT",
+    "surface evidence requirement IDs",
+  );
+  assertUnique(
     context.safeHints.map((item) => item.hintId),
     "INCOMPLETE_CONTEXT_CONTRACT",
     "SafeHint IDs",
