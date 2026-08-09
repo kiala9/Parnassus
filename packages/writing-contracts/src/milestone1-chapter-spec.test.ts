@@ -9,6 +9,7 @@ import {
   FocalizationV0Schema,
   PlannerChapterSpecCandidateEnvelopeV0Schema,
   PlannerMemoArtifactV0Schema,
+  PlanningCatalogSnapshotV0Schema,
   UnboundMentionReportV0Schema,
 } from "./index.js";
 
@@ -63,6 +64,34 @@ function candidate() {
 }
 
 describe("M1 ChapterSpec contracts", () => {
+  it("requires canonical, sorted entity identity surfaces in planning catalogs", () => {
+    const valid = {
+      planningCatalogSnapshotId: "catalog-1",
+      revision: REVISION,
+      entities: [{
+        entityId: "entity-1",
+        canonicalName: "阿萝",
+        aliases: ["A-Luo", "小萝"],
+        kind: "character",
+        supportedProfiles: ["CONSTRAIN", "MENTION"],
+      }],
+      openingContracts: [],
+    };
+    expect(PlanningCatalogSnapshotV0Schema.safeParse(valid).success).toBe(true);
+    expect(PlanningCatalogSnapshotV0Schema.safeParse({
+      ...valid,
+      entities: [{ ...valid.entities[0], aliases: ["小萝", "A-Luo"] }],
+    }).success).toBe(false);
+    expect(PlanningCatalogSnapshotV0Schema.safeParse({
+      ...valid,
+      entities: [{ ...valid.entities[0], canonicalName: "  阿萝  " }],
+    }).success).toBe(false);
+    expect(PlanningCatalogSnapshotV0Schema.safeParse({
+      ...valid,
+      entities: [{ ...valid.entities[0], kind: "unknown" }],
+    }).success).toBe(false);
+  });
+
   it("accepts a strict candidate and exact JSON envelope", () => {
     expect(ChapterSpecCandidateV0Schema.safeParse(candidate()).success).toBe(true);
     expect(PlannerChapterSpecCandidateEnvelopeV0Schema.safeParse({

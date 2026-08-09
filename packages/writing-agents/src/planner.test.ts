@@ -84,6 +84,25 @@ function strictPlannerRaw(): string {
 }
 
 describe("PlannerAgent.buildUserMessage", () => {
+  it("renders the runtime catalog as a canonical name-to-ID authority", () => {
+    const msg = builder.buildUserMessage(baseInput({
+      planningCatalogSnapshotId: "catalog-1",
+      planningCatalogView: {
+        planningCatalogSnapshotId: "catalog-1",
+        entities: [{
+          entityId: "codex:character:alou",
+          canonicalName: "阿萝",
+          aliases: ["A-Luo", "小萝"],
+          kind: "character",
+          supportedProfiles: ["CONSTRAIN", "MENTION"],
+        }],
+        openingContractIds: [],
+      },
+    }));
+    expect(msg).toContain("planningCatalogSnapshotId 必须逐字回显：catalog-1");
+    expect(msg).toContain("阿萝（别名：A-Luo、小萝；kind=character） -> codex:character:alou");
+  });
+
   it("includes wordBudget line when input provides it", () => {
     const msg = builder.buildUserMessage(
       baseInput({ wordBudget: 2800 }),

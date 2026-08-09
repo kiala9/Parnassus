@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CodexKindSchema } from "./codex.js";
 
 import {
   BeatContractV0Schema,
@@ -135,9 +136,47 @@ export type ChapterSpecArtifactV2 = z.infer<
 export const PlanningCatalogEntityV0Schema = z
   .object({
     entityId: StableIdSchema,
+    canonicalName: z.string().min(1),
+    aliases: BoundedArray(z.string().min(1)),
+    kind: CodexKindSchema,
     supportedProfiles: BoundedArray(CodexUseProfileSchema).min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((entity, ctx) => {
+    const surfaces = [entity.canonicalName, ...entity.aliases];
+    for (const [index, surface] of surfaces.entries()) {
+      if (surface !== surface.normalize("NFKC").trim().replace(/\s+/gu, " ")) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: index === 0 ? ["canonicalName"] : ["aliases", index - 1],
+          message: "Planning catalog surfaces must be canonical NFKC text",
+        });
+      }
+    }
+    const sortedAliases = [...entity.aliases].sort();
+    if (
+      new Set(entity.aliases).size !== entity.aliases.length
+      || sortedAliases.some((value, index) => value !== entity.aliases[index])
+      || entity.aliases.includes(entity.canonicalName)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["aliases"],
+        message: "Planning catalog aliases must be sorted, unique, and distinct from canonicalName",
+      });
+    }
+    const sortedProfiles = [...entity.supportedProfiles].sort();
+    if (
+      new Set(entity.supportedProfiles).size !== entity.supportedProfiles.length
+      || sortedProfiles.some((value, index) => value !== entity.supportedProfiles[index])
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["supportedProfiles"],
+        message: "Planning catalog profiles must be sorted and unique",
+      });
+    }
+  });
 export type PlanningCatalogEntityV0 = z.infer<
   typeof PlanningCatalogEntityV0Schema
 >;
@@ -159,7 +198,22 @@ export const PlanningCatalogSnapshotV0Schema = z
     entities: BoundedArray(PlanningCatalogEntityV0Schema),
     openingContracts: BoundedArray(PlanningOpeningContractV0Schema),
   })
-  .strict();
+  .strict()
+  .superRefine((catalog, ctx) => {
+    for (const [path, ids] of [
+      ["entities", catalog.entities.map((entity) => entity.entityId)],
+      ["openingContracts", catalog.openingContracts.map((item) => item.openingContractId)],
+    ] as const) {
+      const sorted = [...ids].sort();
+      if (new Set(ids).size !== ids.length || sorted.some((value, index) => value !== ids[index])) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [path],
+          message: `${path} must be sorted and unique by stable ID`,
+        });
+      }
+    }
+  });
 export type PlanningCatalogSnapshotV0 = z.infer<
   typeof PlanningCatalogSnapshotV0Schema
 >;

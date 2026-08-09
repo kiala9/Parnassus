@@ -116,8 +116,8 @@ function catalog(): PlanningCatalogSnapshotV0 {
     planningCatalogSnapshotId: "catalog-1",
     revision: revision("catalog-1"),
     entities: [
-      { entityId: "entity-1", supportedProfiles: ["CONSTRAIN", "OPERATE"] },
-      { entityId: "entity-2", supportedProfiles: ["MENTION"] },
+      { entityId: "entity-1", canonicalName: "林秋", aliases: ["Lin Qiu"], kind: "character", supportedProfiles: ["CONSTRAIN", "OPERATE"] },
+      { entityId: "entity-2", canonicalName: "阿萝", aliases: ["A-Luo"], kind: "character", supportedProfiles: ["MENTION"] },
     ],
     openingContracts: [{ openingContractId: "opening-1", revision: revision("opening-artifact-1") }],
   };
@@ -274,7 +274,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
           ...catalog(),
           planningCatalogSnapshotId: "catalog-2",
           revision: revision("catalog-2"),
-          entities: [{ entityId: "entity-later", supportedProfiles: ["MENTION"] }],
+          entities: [{ entityId: "entity-later", canonicalName: "后来者", aliases: [], kind: "character", supportedProfiles: ["MENTION"] }],
         };
         await Promise.resolve();
         const source = candidate();
@@ -326,6 +326,9 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     const driftedMemo = { ...memo(source), memoUtf8Hash: HASH_A };
     await expectCode(() => accept(source, dependencies(), driftedMemo), "CONTEXT_HASH_MISMATCH");
 
+    const fabricatedNewCatalog = candidate();
+    fabricatedNewCatalog.planningCatalogSnapshotId = "catalog-2";
+    await expectCode(() => accept(fabricatedNewCatalog), "STALE_CONTEXT");
     await expectCode(() => accept(source, dependencies({ catalog: () => ({ ...catalog(), planningCatalogSnapshotId: "catalog-2" }) })), "STALE_CONTEXT");
     await expectCode(() => accept(source, dependencies({ mentions: () => [{ mentionId: "m1", detectedSurfaceHash: HASH_A }] })), "UNBOUND_CODEX_MENTION");
 

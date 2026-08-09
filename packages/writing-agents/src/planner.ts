@@ -7,6 +7,7 @@ import type {
   AgentName,
   ChapterSpecCandidateV0,
   OpeningContractTask,
+  PlanningCatalogEntityV0,
   PlannerMemoArtifactV0,
 } from "@muses/writing-contracts";
 import type { AgentContext } from "@muses/writing-core";
@@ -26,6 +27,12 @@ export interface PlannerInput {
   readonly relevantThreads?: string;
   readonly recyclableHooks?: string;
   readonly codexConstraints?: string;
+  readonly planningCatalogSnapshotId?: string;
+  readonly planningCatalogView?: {
+    readonly planningCatalogSnapshotId: string;
+    readonly entities: readonly PlanningCatalogEntityV0[];
+    readonly openingContractIds: readonly string[];
+  };
   readonly isGoldenOpening?: boolean;
   readonly wordBudget?: number;
   readonly userContext?: string;
@@ -118,6 +125,20 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     }
     if (input.codexConstraints) {
       lines.push(`## Codex 规划约束`, input.codexConstraints, ``);
+    }
+    if (input.planningCatalogView) {
+      lines.push(
+        `## Runtime 固定的 ChapterSpec 实体目录`,
+        `候选块的 planningCatalogSnapshotId 必须逐字回显：${input.planningCatalogView.planningCatalogSnapshotId}`,
+        `只能用下列固定目录把正文名称解析为 entityId；不得自行编造 ID：`,
+      );
+      for (const entity of input.planningCatalogView.entities) {
+        const aliases = entity.aliases.length === 0 ? "无" : entity.aliases.join("、");
+        lines.push(
+          `- ${entity.canonicalName}（别名：${aliases}；kind=${entity.kind}） -> ${entity.entityId}; profiles=${entity.supportedProfiles.join(",")}`,
+        );
+      }
+      lines.push(``);
     }
     lines.push(
       `## 本章卷外约束`,

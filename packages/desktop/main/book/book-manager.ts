@@ -105,6 +105,25 @@ const CHAPTER_SPEC_CODEX_PROFILES: Readonly<Record<CodexKind, readonly CodexUseP
   glossary: ['MENTION', 'CONSTRAIN'],
 }
 
+function compareChapterSpecCatalogText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function normalizeChapterSpecCatalogSurface(value: string): string {
+  const normalized = value.normalize('NFKC').trim().replace(/\s+/gu, ' ')
+  if (normalized.length === 0) {
+    throw new Error('BookManager ChapterSpec catalog surfaces must not normalize to empty text')
+  }
+  return normalized
+}
+
+function chapterSpecCatalogAliases(canonicalName: string, aliases: readonly string[]): string[] {
+  return [...new Set(aliases
+    .map(normalizeChapterSpecCatalogSurface)
+    .filter((alias) => alias !== canonicalName))]
+    .sort(compareChapterSpecCatalogText)
+}
+
 function chapterSpecRuntimeHash(value: unknown): Sha256 {
   return sha256CanonicalJson(
     JSON.parse(JSON.stringify(value)) as JsonValue,
@@ -174,17 +193,23 @@ function createChapterSpecRuntimeDependencies(input: {
   function activeCodexEntries(): CodexEntry[] {
     return input.codexStore.list()
       .filter((entry) => entry.status === 'active')
-      .sort((left, right) => left.id.localeCompare(right.id))
+      .sort((left, right) => compareChapterSpecCatalogText(left.id, right.id))
   }
 
   const dependencies: PipelineChapterSpecRuntimeDependenciesV0 = {
     detectorId: 'book-manager-codex-surface-detector',
     detectorVersion: 'v1',
     pinPlanningCatalog: (request) => {
-      const entities = activeCodexEntries().map((entry) => ({
-        entityId: entry.id,
-        supportedProfiles: [...CHAPTER_SPEC_CODEX_PROFILES[entry.kind]],
-      }))
+      const entities = activeCodexEntries().map((entry) => {
+        const canonicalName = normalizeChapterSpecCatalogSurface(entry.name)
+        return {
+          entityId: entry.id,
+          canonicalName,
+          aliases: chapterSpecCatalogAliases(canonicalName, entry.aliases),
+          kind: entry.kind,
+          supportedProfiles: [...CHAPTER_SPEC_CODEX_PROFILES[entry.kind]].sort(compareChapterSpecCatalogText),
+        }
+      })
       const synopsis = synopsisStore.read(request.chapterNumber >= 1 ? 'canonical' : 'pre-chapter-one')
       const opening = synopsis.state.openingContract
       const openingContracts = (opening?.definition.promises ?? [])
@@ -231,19 +256,20 @@ function createChapterSpecRuntimeDependencies(input: {
     },
     pinValidationSupportRegistry: () =>
       structuredClone(supportRegistry) as ValidationSupportRegistryEnvelopeV0,
-    detectUnboundMentions: ({ candidate, plannerMemoArtifact }) => {
+    detectUnboundMentions: ({ candidate, plannerMemoArtifact, planningCatalog }) => {
       const boundEntityIds = new Set(candidate.codexUses.map((use) => use.entityId))
       const mentions: Array<{ mentionId: string; detectedSurfaceHash: Sha256 }> = []
-      for (const entry of activeCodexEntries()) {
-        if (boundEntityIds.has(entry.id)) continue
-        const surface = [entry.name, ...entry.aliases]
+      for (const entity of planningCatalog.entities) {
+        if (boundEntityIds.has(entity.entityId)) continue
+        const surface = [entity.canonicalName, ...entity.aliases]
           .filter((value) => value.trim().length >= 2)
           .find((value) => plannerMemoArtifact.memoText.includes(value))
         if (surface === undefined) continue
         mentions.push({
-          mentionId: `codex:${entry.id}`,
+          mentionId: `codex:${entity.entityId}`,
           detectedSurfaceHash: chapterSpecRuntimeHash({
-            entityId: entry.id,
+            entityId: entity.entityId,
+            kind: entity.kind,
             surface,
             memoUtf8Hash: plannerMemoArtifact.memoUtf8Hash,
           }),

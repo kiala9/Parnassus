@@ -15,6 +15,16 @@ function expectCode(action: () => unknown, code: string): void {
   }
 }
 
+function catalogEntity(entityId: string, supportedProfiles: Array<"CONSTRAIN" | "MENTION">) {
+  return {
+    entityId,
+    canonicalName: entityId,
+    aliases: [],
+    kind: "character" as const,
+    supportedProfiles,
+  };
+}
+
 describe("ChapterSpec outline adapter", () => {
   it("emits only explicit conservative CONSTRAIN uses in requested order", () => {
     const result = buildOutlineConstrainCandidateV0({
@@ -26,8 +36,8 @@ describe("ChapterSpec outline adapter", () => {
         { linkId: "link-2", beatId: "beat-1", entityId: "entity-2" },
       ],
       catalogEntities: [
-        { entityId: "entity-1", supportedProfiles: ["CONSTRAIN"] },
-        { entityId: "entity-2", supportedProfiles: ["CONSTRAIN", "MENTION"] },
+        catalogEntity("entity-1", ["CONSTRAIN"]),
+        catalogEntity("entity-2", ["CONSTRAIN", "MENTION"]),
       ],
     });
 
@@ -56,7 +66,7 @@ describe("ChapterSpec outline adapter", () => {
         { linkId: "link-1", beatId: "beat-1", entityId: "entity-1" },
         { linkId: "link-1", beatId: "beat-1", entityId: "entity-1" },
       ],
-      catalogEntities: [{ entityId: "entity-1", supportedProfiles: ["CONSTRAIN"] }],
+      catalogEntities: [catalogEntity("entity-1", ["CONSTRAIN"])],
     }), "CONTRACT_EDGE_MISMATCH");
 
     expectCode(() => buildOutlineConstrainCandidateV0({
@@ -64,7 +74,7 @@ describe("ChapterSpec outline adapter", () => {
       required: false,
       codexLinkIds: ["link-1"],
       links: [{ linkId: "link-1", beatId: "beat-2", entityId: "entity-1" }],
-      catalogEntities: [{ entityId: "entity-1", supportedProfiles: ["CONSTRAIN"] }],
+      catalogEntities: [catalogEntity("entity-1", ["CONSTRAIN"])],
     }), "CONTRACT_EDGE_MISMATCH");
 
     expectCode(() => buildOutlineConstrainCandidateV0({
@@ -72,7 +82,7 @@ describe("ChapterSpec outline adapter", () => {
       required: false,
       codexLinkIds: ["link-1"],
       links: [{ linkId: "link-1", beatId: "beat-1", entityId: "entity-1" }],
-      catalogEntities: [{ entityId: "entity-1", supportedProfiles: ["MENTION"] }],
+      catalogEntities: [catalogEntity("entity-1", ["MENTION"])],
     }), "UNSUPPORTED_CANON_CONSTRAINT");
   });
 });

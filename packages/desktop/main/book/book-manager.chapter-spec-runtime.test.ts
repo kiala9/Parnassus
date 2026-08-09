@@ -59,6 +59,20 @@ const { bookManager } = bookManagerModule
 
 const roots: string[] = []
 
+interface PlannerCatalogInput {
+  readonly planningCatalogSnapshotId: string
+  readonly planningCatalogView: {
+    readonly planningCatalogSnapshotId: string
+    readonly entities: ReadonlyArray<{
+      readonly entityId: string
+      readonly canonicalName: string
+      readonly aliases: readonly string[]
+      readonly kind: string
+      readonly supportedProfiles: readonly string[]
+    }>
+  }
+}
+
 afterEach(async () => {
   bookManager.close()
   host.readiness.clear()
@@ -117,6 +131,14 @@ function strictCandidate(
   }
 }
 
+function resolveCatalogEntityId(input: unknown, surface: string): string {
+  const catalogInput = input as PlannerCatalogInput
+  const entity = catalogInput.planningCatalogView.entities.find((item) =>
+    item.canonicalName === surface || item.aliases.includes(surface))
+  if (entity === undefined) throw new Error(`Planner catalog does not contain ${surface}`)
+  return entity.entityId
+}
+
 describe('BookManager ChapterSpec production composition', () => {
   it('keeps the production authority factory absent from the raw module namespace', () => {
     expect(Object.prototype.hasOwnProperty.call(
@@ -138,7 +160,7 @@ describe('BookManager ChapterSpec production composition', () => {
       synopsis: '林秋必须在风暴来临前作出选择。',
     })
     const current = bookManager.getCurrent()!
-    const entry = current.codexStore.create({
+    current.codexStore.create({
       id: 'codex:character:lin',
       kind: 'character',
       name: '林秋',
@@ -150,10 +172,12 @@ describe('BookManager ChapterSpec production composition', () => {
       text: string,
       useLegacyFakeSupport = false,
     ) => {
-      const planningCatalogSnapshotId = (input as {
-        readonly planningCatalogSnapshotId: string
-      }).planningCatalogSnapshotId
-      const candidate = strictCandidate(entry.id, planningCatalogSnapshotId, useLegacyFakeSupport)
+      const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+      const candidate = strictCandidate(
+        resolveCatalogEntityId(input, '林秋'),
+        planningCatalogSnapshotId,
+        useLegacyFakeSupport,
+      )
       return {
         chapterSpecCandidate: candidate,
         plannerMemoArtifact: {
@@ -189,22 +213,30 @@ describe('BookManager ChapterSpec production composition', () => {
 
     current.pipeline.rejectPlanMemo('exercise retained Codex detector')
     current.pipeline.reset()
-    current.codexStore.create({
+    const alou = current.codexStore.create({
       id: 'codex:character:alou',
       kind: 'character',
       name: '阿萝',
       data: { role: 'ally' },
     })
     const unboundMemoText = `${memoText}\n阿萝在门外等待。`
+    const listSpy = vi.spyOn(current.codexStore, 'list')
+    let listCallsAtPlanner = -1
     handlers.set('planner', {
       name: 'planner',
-      invoke: async (input) => plannerResult(input, unboundMemoText),
+      invoke: async (input) => {
+        listCallsAtPlanner = listSpy.mock.calls.length
+        current.codexStore.archive(alou.id, alou.version)
+        return plannerResult(input, unboundMemoText)
+      },
     })
     current.pipeline.beginChapter(1)
     await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
       code: 'UNBOUND_CODEX_MENTION',
     })
     expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
+    expect(listCallsAtPlanner).toBeGreaterThan(0)
+    expect(listSpy).toHaveBeenCalledTimes(listCallsAtPlanner)
   })
 
   it('rejects the former hand-authored scalar support IDs in production', async () => {
@@ -220,7 +252,7 @@ describe('BookManager ChapterSpec production composition', () => {
       synopsis: '林秋必须在风暴来临前作出选择。',
     })
     const current = bookManager.getCurrent()!
-    const entry = current.codexStore.create({
+    current.codexStore.create({
       id: 'codex:character:lin',
       kind: 'character',
       name: '林秋',
@@ -233,10 +265,8 @@ describe('BookManager ChapterSpec production composition', () => {
     handlers.set('planner', {
       name: 'planner',
       invoke: async (input) => {
-        const planningCatalogSnapshotId = (input as {
-          readonly planningCatalogSnapshotId: string
-        }).planningCatalogSnapshotId
-        const fake = strictCandidate(entry.id, planningCatalogSnapshotId, true)
+        const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+        const fake = strictCandidate(resolveCatalogEntityId(input, '林秋'), planningCatalogSnapshotId, true)
         const text = '---\nchapter: 1\ngoal: unsupported\n---\n林秋必须做出选择。'
         return {
           chapterSpecCandidate: fake,
@@ -258,5 +288,103 @@ describe('BookManager ChapterSpec production composition', () => {
       code: 'UNSUPPORTED_CANON_CONSTRAINT',
     })
     expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
+  })
+
+  it('changes the runtime catalog identity when canonical name, aliases, or kind drift', async () => {
+    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-identity-'))
+    roots.push(parent)
+    await bookManager.create({
+      path: parent,
+      bookTitle: 'Catalog Identity Character',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '目录身份必须固定。',
+    })
+    const current = bookManager.getCurrent()!
+    let entity = current.codexStore.create({
+      id: 'codex:stable:entity',
+      kind: 'character',
+      name: '林秋',
+      aliases: ['Lin Qiu'],
+      data: { role: 'protagonist' },
+    })
+    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const handlers = (registry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    const snapshotIds: string[] = []
+    handlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        snapshotIds.push((input as PlannerCatalogInput).planningCatalogSnapshotId)
+        return {
+          frontmatter: { chapter: 1, goal: 'catalog', isGoldenOpening: false, threadRefs: [], wordBudget: 3000 },
+          body: 'Catalog-only legacy memo.',
+          rawResponse: 'Catalog-only legacy memo.',
+        }
+      },
+    })
+
+    current.pipeline.beginChapter(1)
+    await current.pipeline.plan({ chapterNumber: 1 })
+    current.pipeline.rejectPlanMemo('rename')
+    current.pipeline.reset()
+    entity = current.codexStore.update(entity.id, entity.version, {
+      kind: 'character',
+      ops: [{ op: 'set', field: 'name', value: '林秋改名' }],
+    }).entry
+    current.pipeline.beginChapter(1)
+    await current.pipeline.plan({ chapterNumber: 1 })
+    current.pipeline.rejectPlanMemo('alias')
+    current.pipeline.reset()
+    entity = current.codexStore.update(entity.id, entity.version, {
+      kind: 'character',
+      ops: [{ op: 'set', field: 'aliases', value: ['Lin Qiu', '小秋'] }],
+    }).entry
+    current.pipeline.beginChapter(1)
+    await current.pipeline.plan({ chapterNumber: 1 })
+    expect(new Set(snapshotIds)).toHaveLength(3)
+
+    bookManager.close()
+    const kindParent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-kind-'))
+    roots.push(kindParent)
+    await bookManager.create({
+      path: kindParent,
+      bookTitle: 'Catalog Identity Glossary',
+      genre: 'fantasy',
+      platform: 'qidian',
+      targetChapters: 10,
+      chapterWordCount: 3000,
+      synopsis: '目录身份必须固定。',
+    })
+    const kindCurrent = bookManager.getCurrent()!
+    kindCurrent.codexStore.create({
+      id: 'codex:stable:entity',
+      kind: 'glossary',
+      name: '林秋',
+      aliases: ['Lin Qiu'],
+      data: { fields: {} },
+    })
+    const kindRegistry = (kindCurrent.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const kindHandlers = (kindRegistry as unknown as {
+      readonly handlers: Map<string, AgentHandler>
+    }).handlers
+    let kindSnapshotId = ''
+    kindHandlers.set('planner', {
+      name: 'planner',
+      invoke: async (input) => {
+        kindSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
+        return {
+          frontmatter: { chapter: 1, goal: 'catalog', isGoldenOpening: false, threadRefs: [], wordBudget: 3000 },
+          body: 'Catalog-only legacy memo.',
+          rawResponse: 'Catalog-only legacy memo.',
+        }
+      },
+    })
+    kindCurrent.pipeline.beginChapter(1)
+    await kindCurrent.pipeline.plan({ chapterNumber: 1 })
+    expect(kindSnapshotId).not.toBe(snapshotIds[0])
   })
 })
