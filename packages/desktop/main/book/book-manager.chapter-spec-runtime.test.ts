@@ -50,6 +50,7 @@ import { PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0 } from '@muses/writing
 import {
   type AgentHandler,
   type AgentRegistry,
+  FORMAL_AUDIT_ISSUE_ID_V0,
   chapterSpecCandidateHashV0,
   sha256Utf8,
 } from '@muses/writing-core'
@@ -252,32 +253,76 @@ describe('BookManager ChapterSpec production composition', () => {
     const reopenedRegistry = (reopened.pipeline as unknown as { readonly registry: AgentRegistry }).registry
     const reopenedHandlers = (reopenedRegistry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
     const productionWriter = reopenedHandlers.get('writer')!
+    const productionAuditor = reopenedHandlers.get('auditor')!
+    const productionReviser = reopenedHandlers.get('reviser')!
+    const formalCounts = { writer: 0, auditor: 0, reviser: 0, legacyAuditor: 0, legacyReviser: 0 }
+    const toolHosts: unknown[] = []
+    const runtimeRequests: Array<{ readonly agent: string; readonly messages: readonly { readonly content: string }[] }> = []
+    host.runtime.execute.mockImplementation(async (request: { readonly agent: string; readonly messages: readonly { readonly content: string }[] }) => {
+      runtimeRequests.push(request)
+      const content = request.agent === 'writer'
+        ? ['=== CHAPTER_TITLE ===', 'Formal', '=== CHAPTER_CONTENT ===', '字'.repeat(2000), '=== CHAPTER_END ==='].join('\n')
+        : request.agent === 'auditor'
+          ? JSON.stringify({ schemaVersion: 'formal-audit-provider-decision-v0', issues: [] })
+          : (() => { throw new Error(`unexpected formal provider ${request.agent}`) })()
+      return { content, sessionId: 'formal-book-manager', tokens: { prompt: 1, completion: 1 } }
+    })
     let dispatchedInput: unknown
     let dispatchedContext: unknown
     const formalDispatch = vi.fn(async (input: unknown, context: unknown) => {
+      formalCounts.writer += 1
+      toolHosts.push((context as { readonly toolHost?: unknown }).toolHost)
       dispatchedInput = input
       dispatchedContext = context
-      return { chapterTitle: 'Formal', chapterText: '字'.repeat(2000), rawResponse: 'formal' }
+      return productionWriter.invoke(input, context as never)
     })
     const replanner = vi.fn(async () => { throw new Error('Planner must not run during accepted-authority recovery') })
+    const recomposer = vi.fn(async () => { throw new Error('legacy Composer must not run during formal recovery') })
     reopenedHandlers.set('planner', { name: 'planner', invoke: replanner })
+    reopenedHandlers.set('composer', { name: 'composer', invoke: recomposer })
     reopenedHandlers.set('writer', { name: 'writer', invoke: formalDispatch })
+    reopenedHandlers.set('auditor', { name: 'auditor', invoke: (input, ctx) => {
+      if (typeof input === 'object' && input !== null && 'formalAuditorContext' in input) formalCounts.auditor += 1
+      else formalCounts.legacyAuditor += 1
+      toolHosts.push(ctx.toolHost)
+      return productionAuditor.invoke(input, ctx)
+    } })
+    reopenedHandlers.set('reviser', { name: 'reviser', invoke: (input, ctx) => {
+      if (typeof input === 'object' && input !== null && 'formalReviserContext' in input) formalCounts.reviser += 1
+      else formalCounts.legacyReviser += 1
+      toolHosts.push(ctx.toolHost)
+      return productionReviser.invoke(input, ctx)
+    } })
     reopened.pipeline.setActiveRunId('run-production-formal')
     reopened.pipeline.skipPlanning(1)
     expect(reopened.pipeline.pendingChapterSpecReceiptView()).toEqual({
       ...acceptedBeforeRestart,
       status: 'IDEMPOTENT',
     })
+    const pinCalls = vi.spyOn(reopened.codexStore, 'assertEntryCurrent')
+    const codexList = vi.spyOn(reopened.codexStore, 'list')
+    const readinessReads = vi.spyOn(reopened.codexStore, 'listReadinessBlockers')
+    const routeResolve = vi.spyOn(reopened.pipeline.router, 'resolve')
+    const routeAlternates = vi.spyOn(reopened.pipeline.router, 'alternates')
     const recoveredComposed = await reopened.pipeline.compose({})
     expect(recoveredComposed).toHaveProperty('formalWriterContextBuild.executionContextId',
       (composed as { formalWriterContextBuild: { executionContextId: string } }).formalWriterContextBuild.executionContextId)
     const written = await reopened.pipeline.write({ context: recoveredComposed, memo: 'legacy must be ignored', targetWords: 2000 })
-    const formalReceipt = (written as { formalArtifactCommit: { artifactId: string; status: string } }).formalArtifactCommit
-    expect(formalReceipt).toMatchObject({ status: 'COMMITTED' })
+    expect(written).toHaveProperty('formalDraftStatus', 'AWAITING_AUDITOR')
+    await expect(reopened.pipeline.audit({ chapterText: 'caller raw must be ignored' })).resolves.toMatchObject({ passed: true })
     expect(replanner).not.toHaveBeenCalled()
+    expect(recomposer).not.toHaveBeenCalled()
     expect(formalDispatch).toHaveBeenCalledTimes(1)
     expect(formalDispatch.mock.calls[0]![0]).toHaveProperty('formalWriterContext.invocation.payload.payload.frozenToolCatalog', [])
     expect(formalDispatch.mock.calls[0]![1]).not.toHaveProperty('toolHost')
+    expect(runtimeRequests.map((request) => request.agent)).toEqual(['writer', 'auditor'])
+    expect(formalCounts).toEqual({ writer: 1, auditor: 1, reviser: 0, legacyAuditor: 0, legacyReviser: 0 })
+    expect(toolHosts).toEqual([undefined, undefined])
+    expect(codexList).not.toHaveBeenCalled()
+    expect(readinessReads).not.toHaveBeenCalled()
+    expect(routeResolve).not.toHaveBeenCalled()
+    expect(routeAlternates).not.toHaveBeenCalled()
+    expect(pinCalls).not.toHaveBeenCalled()
     const forgedInput = structuredClone(dispatchedInput) as {
       formalWriterContext: { bundleEnvelope: { payload: { targetAgent: string } } }
     }
@@ -289,50 +334,18 @@ describe('BookManager ChapterSpec production composition', () => {
 
     bookManager.close()
     await bookManager.open(created.path)
-    const reroll = bookManager.getCurrent()!
-    const rerollRegistry = (reroll.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const rerollHandlers = (rerollRegistry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
-    rerollHandlers.set('planner', { name: 'planner', invoke: async () => { throw new Error('Planner must not run for chapter reroll') } })
-    rerollHandlers.set('writer', { name: 'writer', invoke: async () => ({ chapterTitle: 'Formal reroll', chapterText: '文'.repeat(2000), rawResponse: 'formal reroll' }) })
-    reroll.pipeline.setActiveRunId('run-production-formal-reroll')
-    reroll.pipeline.skipPlanning(1)
-    const rerollContext = await reroll.pipeline.compose({})
-    const rerolled = await reroll.pipeline.write({ context: rerollContext, memo: 'reroll', targetWords: 2000 })
-    const rerollReceipt = (rerolled as { formalArtifactCommit: { artifactId: string; status: string } }).formalArtifactCommit
-    expect(rerollReceipt).toMatchObject({ status: 'COMMITTED' })
-    expect(rerollReceipt.artifactId).not.toBe(formalReceipt.artifactId)
-
-    bookManager.close()
-    await bookManager.open(created.path)
-    const chapter2 = bookManager.getCurrent()!
-    const chapter2Registry = (chapter2.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const chapter2Handlers = (chapter2Registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
-    chapter2Handlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
-        const candidate: ChapterSpecCandidateV0 = {
-          schemaVersion: 0, chapterId: 'chapter-empty-2', chapterNumber: 2, planningCatalogSnapshotId,
-          objective: 'Prove prior durable commit hydration', narrativeFunctions: ['SETUP'], riskFlags: [],
-          beats: [], codexUses: [], focalization: { mode: 'OMNISCIENT', scopeIds: ['narrator'] },
-          length: { target: 2000, minAcceptable: 1700, metric: 'CJK_CONTENT_CHARS', includePunctuation: false, countingPolicyVersion: 'cjk-content-chars-v1' },
-          expectedStateDeltas: [],
-        }
-        const memoText = 'formal chapter two durable gate'
-        return { chapterSpecCandidate: candidate, plannerMemoArtifact: {
-          schemaVersion: 0, parserVersion: 'planner-chapter-spec-v2', chapterNumber: 2,
-          memoText, memoUtf8Hash: sha256Utf8(memoText), memoByteLength: new TextEncoder().encode(memoText).byteLength,
-          candidateHash: chapterSpecCandidateHashV0(candidate),
-        } }
-      },
-    })
-    chapter2Handlers.set('composer', { name: 'composer', invoke: async () => { throw new Error('legacy Composer invoked for chapter 2') } })
-    chapter2Handlers.set('writer', { name: 'writer', invoke: async () => ({ chapterTitle: 'Formal 2', chapterText: '字'.repeat(2000), rawResponse: 'formal 2' }) })
-    chapter2.pipeline.setActiveRunId('run-production-formal-2')
-    chapter2.pipeline.beginChapter(2)
-    await chapter2.pipeline.plan({ chapterNumber: 2 })
-    chapter2.pipeline.approvePlanMemo()
-    await expect(chapter2.pipeline.compose({})).resolves.toHaveProperty('formalWriterContextBuild.status', 'READY')
+    const committed = bookManager.getCurrent()!
+    const committedRegistry = (committed.pipeline as unknown as { readonly registry: AgentRegistry }).registry
+    const committedHandlers = (committedRegistry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
+    committedHandlers.set('planner', { name: 'planner', invoke: async () => { throw new Error('Planner must not run for committed recovery') } })
+    committed.pipeline.setActiveRunId('run-production-formal')
+    committed.pipeline.skipPlanning(1)
+    const committedContext = await committed.pipeline.compose({})
+    expect(committedContext).toHaveProperty('formalRecoveryStatus', 'COMMITTED')
+    const committedWrite = await committed.pipeline.write({ context: committedContext, targetWords: 2000 })
+    const formalReceipt = (committedWrite as { formalArtifactCommit: { artifactId: string; status: string } }).formalArtifactCommit
+    expect(formalReceipt).toMatchObject({ status: 'COMMITTED' })
+    expect(runtimeRequests.map((request) => request.agent)).toEqual(['writer', 'auditor'])
 
     bookManager.close()
     const journalPath = path.join(created.path, '.muses', 'runtime', 'writer-context-v0', 'writer-context.authority.journal')
@@ -342,9 +355,9 @@ describe('BookManager ChapterSpec production composition', () => {
     await writeFile(journalPath, journal)
     await expect(bookManager.open(created.path)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/)
 
-  }, 60_000)
+  }, 180_000)
 
-  it('commits the exact active cheat.maxLevel scalar bridge through the formal Writer', async () => {
+  it('reopens the exact scalar AWAITING_REVISER chain and commits only the Reviser child', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-scalar-'))
     roots.push(parent)
     const created = await bookManager.create({
@@ -399,50 +412,141 @@ describe('BookManager ChapterSpec production composition', () => {
         }
       },
     })
-    handlers.set('composer', { name: 'composer', invoke: async () => { throw new Error('legacy Composer invoked') } })
-    handlers.set('writer', { name: 'writer', invoke: async () => ({
-      chapterTitle: 'Contradiction', chapterText: `天演外挂的最高等级是9。${'字'.repeat(2000)}`, rawResponse: 'wrong scalar',
-    }) })
+    const legacyComposer = vi.fn(async () => { throw new Error('legacy Composer invoked') })
+    handlers.set('composer', { name: 'composer', invoke: legacyComposer })
+    const productionWriter = handlers.get('writer')!
+    const productionAuditor = handlers.get('auditor')!
+    const productionReviser = handlers.get('reviser')!
+    const formalCounts = { writer: 0, auditor: 0, reviser: 0, legacyAuditor: 0, legacyReviser: 0 }
+    const toolHosts: unknown[] = []
+    handlers.set('writer', { name: 'writer', invoke: (input, ctx) => {
+      formalCounts.writer += 1
+      toolHosts.push(ctx.toolHost)
+      return productionWriter.invoke(input, ctx)
+    } })
+    handlers.set('auditor', { name: 'auditor', invoke: (input, ctx) => {
+      if (typeof input === 'object' && input !== null && 'formalAuditorContext' in input) formalCounts.auditor += 1
+      else formalCounts.legacyAuditor += 1
+      toolHosts.push(ctx.toolHost)
+      return productionAuditor.invoke(input, ctx)
+    } })
+    handlers.set('reviser', { name: 'reviser', invoke: (input, ctx) => {
+      if (typeof input === 'object' && input !== null && 'formalReviserContext' in input) formalCounts.reviser += 1
+      else formalCounts.legacyReviser += 1
+      toolHosts.push(ctx.toolHost)
+      return productionReviser.invoke(input, ctx)
+    } })
+    const writerDraft = `天演外挂的最高等级是10。${'字'.repeat(2000)}`
+    const revisedDraft = `天演外挂的最高等级是10。${'文'.repeat(2000)}`
+    const providerRequests: string[] = []
+    host.runtime.execute.mockImplementation(async (request: { readonly agent: string; readonly messages: readonly { readonly content: string }[] }) => {
+      providerRequests.push(request.agent)
+      let content: string
+      if (request.agent === 'writer') {
+        content = ['=== CHAPTER_TITLE ===', 'Scalar', '=== CHAPTER_CONTENT ===', writerDraft, '=== CHAPTER_END ==='].join('\n')
+      } else if (request.agent === 'auditor') {
+        content = JSON.stringify({
+          schemaVersion: 'formal-audit-provider-decision-v0',
+          issues: [{
+            id: FORMAL_AUDIT_ISSUE_ID_V0,
+            kind: 'SAFE_REVISION_REQUIRED_V0',
+            evidence: { startUtf8Byte: 0, endUtf8Byte: 3 },
+          }],
+        })
+      } else if (request.agent === 'reviser') {
+        content = ['=== REVISED_CONTENT ===', revisedDraft, '=== REVISION_END ==='].join('\n')
+      } else {
+        throw new Error(`unexpected formal provider ${request.agent}`)
+      }
+      expect(request).not.toHaveProperty('toolHost')
+      expect(request).not.toHaveProperty('tools')
+      return { content, sessionId: 'formal-scalar-book-manager', tokens: { prompt: 1, completion: 1 } }
+    })
     current.pipeline.setActiveRunId('run-production-scalar')
     current.pipeline.beginChapter(1)
     await current.pipeline.plan({ chapterNumber: 1 })
     current.pipeline.approvePlanMemo()
     const composed = await current.pipeline.compose({})
     expect(composed).toHaveProperty('formalWriterContextBuild.status', 'READY')
-    await expect(current.pipeline.write({ context: composed, memo: 'ignored', targetWords: 2000 }))
-      .rejects.toMatchObject({ code: 'CANON_CONFLICT', artifactCommit: { status: 'BLOCKED', code: 'CANON_CONFLICT' } })
-    handlers.set('writer', { name: 'writer', invoke: async () => ({
-      chapterTitle: 'Scalar', chapterText: `天演外挂的最高等级是10。${'字'.repeat(2000)}`, rawResponse: 'scalar',
-    }) })
+    const pinCalls = vi.spyOn(current.codexStore, 'assertEntryCurrent')
+    const codexList = vi.spyOn(current.codexStore, 'list')
+    const readinessReads = vi.spyOn(current.codexStore, 'listReadinessBlockers')
+    const routeResolve = vi.spyOn(current.pipeline.router, 'resolve')
+    const routeAlternates = vi.spyOn(current.pipeline.router, 'alternates')
     const written = await current.pipeline.write({ context: composed, memo: 'ignored', targetWords: 2000 })
-    expect(written).toHaveProperty('formalArtifactCommit.status', 'COMMITTED')
-    const journal = (await readFile(path.join(created.path, '.muses', 'runtime', 'writer-context-v0', 'writer-context.authority.journal'))).toString('utf8')
-    expect(journal).toContain('writer-draft-scalar-claim-v0')
-    expect(journal).toContain('scalar-claim-disclosure-extractor-v0')
-    expect(journal).toContain('"state":"EXPLICIT"')
-    expect(journal).toContain('codex-store-entry-v0')
-    const chapterTwoWriter = vi.fn(async (input: unknown) => {
-      expect(input).toHaveProperty('formalWriterContext.validationContext.payload.readerDisclosureStates.0.state', 'EXPLICIT')
-      return { chapterTitle: 'Scalar 2', chapterText: `天演外挂的最高等级是10。${'字'.repeat(2000)}`, rawResponse: 'scalar 2' }
-    })
+    expect(written).toMatchObject({ chapterText: writerDraft, formalDraftStatus: 'AWAITING_AUDITOR' })
+    await expect(current.pipeline.audit({ chapterText: 'caller raw ignored' })).resolves.toMatchObject({ passed: false })
+    expect(providerRequests).toEqual(['writer', 'auditor'])
+    expect(formalCounts).toEqual({ writer: 1, auditor: 1, reviser: 0, legacyAuditor: 0, legacyReviser: 0 })
+    expect(toolHosts).toEqual([undefined, undefined])
+    expect(legacyComposer).not.toHaveBeenCalled()
+    expect(codexList).not.toHaveBeenCalled()
+    expect(readinessReads).not.toHaveBeenCalled()
+    expect(routeResolve).not.toHaveBeenCalled()
+    expect(routeAlternates).not.toHaveBeenCalled()
+    expect(pinCalls).toHaveBeenCalledTimes(2)
+    const journalPath = path.join(created.path, '.muses', 'runtime', 'writer-context-v0', 'writer-context.authority.journal')
+    const beforeRevision = await readFile(journalPath).then((value) => value.toString('utf8'), () => '')
+    expect(beforeRevision).not.toContain('"schemaVersion":"artifact-commit-v3"')
+
     bookManager.close()
     await bookManager.open(created.path)
     const reopened = bookManager.getCurrent()!
     const reopenedRegistry = (reopened.pipeline as unknown as { readonly registry: AgentRegistry }).registry
     const reopenedHandlers = (reopenedRegistry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
-    reopenedHandlers.set('planner', handlers.get('planner')!)
-    reopenedHandlers.set('composer', handlers.get('composer')!)
-    reopenedHandlers.set('writer', { name: 'writer', invoke: chapterTwoWriter })
-    reopened.pipeline.setActiveRunId('run-production-scalar-2')
-    reopened.pipeline.beginChapter(2)
-    await reopened.pipeline.plan({ chapterNumber: 2 })
-    reopened.pipeline.approvePlanMemo()
-    const chapterTwo = await reopened.pipeline.compose({})
-    expect(chapterTwo).toHaveProperty('formalWriterContextBuild.status', 'READY')
-    await expect(reopened.pipeline.write({ context: chapterTwo, memo: 'ignored', targetWords: 2000 }))
-      .resolves.toHaveProperty('formalArtifactCommit.status', 'COMMITTED')
-    expect(chapterTwoWriter).toHaveBeenCalledTimes(1)
-  }, 60_000)
+    const reopenedReviser = reopenedHandlers.get('reviser')!
+    reopenedHandlers.set('planner', { name: 'planner', invoke: async () => { throw new Error('planner must not run during Reviser recovery') } })
+    reopenedHandlers.set('composer', { name: 'composer', invoke: legacyComposer })
+    reopenedHandlers.set('writer', { name: 'writer', invoke: async () => { throw new Error('Writer must not repeat during Reviser recovery') } })
+    reopenedHandlers.set('auditor', { name: 'auditor', invoke: async () => { throw new Error('Auditor must not repeat during Reviser recovery') } })
+    reopenedHandlers.set('reviser', { name: 'reviser', invoke: (input, ctx) => {
+      formalCounts.reviser += 1
+      toolHosts.push(ctx.toolHost)
+      return reopenedReviser.invoke(input, ctx)
+    } })
+    reopened.pipeline.setActiveRunId('run-production-scalar')
+    reopened.pipeline.skipPlanning(1)
+    const reopenedPins = vi.spyOn(reopened.codexStore, 'assertEntryCurrent')
+    const reopenedCodexList = vi.spyOn(reopened.codexStore, 'list')
+    const reopenedReadiness = vi.spyOn(reopened.codexStore, 'listReadinessBlockers')
+    const reopenedRouteResolve = vi.spyOn(reopened.pipeline.router, 'resolve')
+    const reopenedRouteAlternates = vi.spyOn(reopened.pipeline.router, 'alternates')
+    const recovered = await reopened.pipeline.compose({})
+    expect(recovered).toHaveProperty('formalRecoveryStatus', 'AWAITING_REVISER')
+    const recoveredWrite = await reopened.pipeline.write({ context: recovered, targetWords: 2000 })
+    expect(recoveredWrite).toMatchObject({ chapterText: writerDraft, formalDraftStatus: 'AWAITING_REVISER' })
+    await expect(reopened.pipeline.audit({})).resolves.toMatchObject({ passed: false })
+    expect(providerRequests).toEqual(['writer', 'auditor'])
+    const revised = await reopened.pipeline.revise({ chapterText: 'caller raw ignored' })
+    expect(revised).toMatchObject({ revisedText: revisedDraft, formalArtifactCommit: { status: 'COMMITTED' } })
+    expect(providerRequests).toEqual(['writer', 'auditor', 'reviser'])
+    expect(formalCounts).toEqual({ writer: 1, auditor: 1, reviser: 1, legacyAuditor: 0, legacyReviser: 0 })
+    expect(toolHosts).toEqual([undefined, undefined, undefined])
+    expect(reopenedCodexList).not.toHaveBeenCalled()
+    expect(reopenedReadiness).not.toHaveBeenCalled()
+    expect(reopenedRouteResolve).not.toHaveBeenCalled()
+    expect(reopenedRouteAlternates).not.toHaveBeenCalled()
+    // One exact pre-provider Reviser fence plus one synchronous source-publication fence.
+    expect(reopenedPins).toHaveBeenCalledTimes(2)
+    const journal = (await readFile(journalPath)).toString('utf8')
+    expect(journal).toContain('"schemaVersion":"artifact-commit-v3"')
+    expect(journal).toContain('"producerAgent":"REVISER"')
+    expect(journal).toContain(`"parentDraftHash":"${sha256Utf8(writerDraft)}"`)
+    expect(journal).toContain(`"draftContentHash":"${sha256Utf8(revisedDraft)}"`)
+
+    bookManager.close()
+    await bookManager.open(created.path)
+    const committed = bookManager.getCurrent()!
+    committed.pipeline.setActiveRunId('run-production-scalar')
+    committed.pipeline.skipPlanning(1)
+    const committedContext = await committed.pipeline.compose({})
+    expect(committedContext).toHaveProperty('formalRecoveryStatus', 'COMMITTED')
+    expect(await committed.pipeline.write({ context: committedContext, targetWords: 2000 }))
+      .toMatchObject({ chapterText: revisedDraft, formalDraftStatus: 'COMMITTED' })
+    expect((await committed.pipeline.audit({})).passed).toBe(false)
+    await expect(committed.pipeline.revise({})).resolves.toMatchObject({ revisedText: revisedDraft })
+    expect(providerRequests).toEqual(['writer', 'auditor', 'reviser'])
+  }, 240_000)
 
   it('fences live Codex drift immediately before Writer/provider invocation with no artifact', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-scalar-stale-'))

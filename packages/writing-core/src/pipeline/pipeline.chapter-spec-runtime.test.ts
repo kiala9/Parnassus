@@ -16,6 +16,7 @@ import { buildValidationSupportRegistryEnvelopeV0 } from "../context/validation-
 import {
   frozenResolvedRouteTokenV0,
   WriterContextMaterializerV0,
+  type FormalAuditorInvocationHandleV0,
   type VerifiedReadyWriterContextV0,
   type WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
@@ -33,6 +34,17 @@ import {
 } from "./pipeline.js";
 
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
+const FORMAL_AUDITOR_HANDLE = Object.freeze({
+  schemaVersion: "formal-auditor-invocation-handle-v0" as const,
+  root: Object.freeze({
+    runId: "run-production-seam",
+    chapterSpecArtifactId: "chapter-spec-1",
+    executionContextId: `sha256:${"f".repeat(64)}` as Sha256,
+  }),
+  stageSlotHash: `sha256:${"1".repeat(64)}` as Sha256,
+  authorityHash: `sha256:${"2".repeat(64)}` as Sha256,
+  invocationHash: `sha256:${"3".repeat(64)}` as Sha256,
+}) satisfies FormalAuditorInvocationHandleV0;
 const disposals: Array<() => void> = [];
 
 afterEach(() => {
@@ -208,6 +220,11 @@ function makePipeline(
       vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyForWriterInvocation").mockImplementation((input) => runtime.verifyReadyForWriterInvocation(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "prepareFormalAuditor").mockImplementation((input) => runtime.prepareFormalAuditor(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "acceptFormalAuditorResult").mockImplementation((input) => runtime.acceptFormalAuditorResult(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeFormalReviser").mockImplementation((input) => runtime.finalizeFormalReviser(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "formalReviserPublicationAuthority").mockImplementation((input) => runtime.formalReviserPublicationAuthority(input)),
+      vi.spyOn(WriterContextMaterializerV0.prototype, "isFormalReviserPublicationAuthority").mockImplementation((input) => runtime.isFormalReviserPublicationAuthority(input)),
     ];
     disposals.push(() => {
       for (const spy of spies) spy.mockRestore();
@@ -228,6 +245,8 @@ function makePipeline(
       writerContextRuntimeFactory: () => ({
         dependencies: { assertPinsCurrent: () => undefined } as never,
         bindFormalWriterVerifier: () => undefined,
+        bindFormalAuditorVerifier: () => undefined,
+        bindFormalReviserVerifier: () => undefined,
       }),
     }),
   });
@@ -348,6 +367,11 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
           draftContentHash: `sha256:${"e".repeat(64)}`,
           executionContextId: `sha256:${"f".repeat(64)}`,
         })),
+        prepareFormalAuditor: vi.fn(async () => FORMAL_AUDITOR_HANDLE),
+        acceptFormalAuditorResult: vi.fn(async () => { throw new Error("unexpected Auditor decision"); }),
+        finalizeFormalReviser: vi.fn(async () => { throw new Error("unexpected Reviser finalization"); }),
+        formalReviserPublicationAuthority: vi.fn(() => { throw new Error("unexpected Reviser authority"); }),
+        isFormalReviserPublicationAuthority: vi.fn(() => false),
       },
       onWriter,
     });
@@ -362,8 +386,8 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       chapterSpecId: receipt.artifactId,
     });
     await expect(pipeline.write({ context: composed, memo: "legacy", targetWords: 2500 }))
-      .rejects.toThrow("CONTEXT_HASH_MISMATCH");
-    expect(verifyReadyWriterContext).toHaveBeenCalledTimes(1);
+      .resolves.toMatchObject({ formalDraftStatus: "AWAITING_AUDITOR" });
+    expect(verifyReadyWriterContext).not.toHaveBeenCalled();
     expect(verifyReadyForWriterInvocation).toHaveBeenCalledTimes(1);
     expect(onWriter).toHaveBeenCalledTimes(1);
     expect((onWriter.mock.calls[0]![0] as { formalWriterContext: unknown }).formalWriterContext)

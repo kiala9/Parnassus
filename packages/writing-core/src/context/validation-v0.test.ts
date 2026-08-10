@@ -915,6 +915,24 @@ describe("M1 frozen validation", () => {
     );
   });
 
+  it("rejects every A completion/result reused as authority for a revised B draft", () => {
+    const fixture = validationFixture();
+    const revisedIdentity = {
+      ...fixture.identity,
+      draftContentHash: HASH_C,
+      producerContextHash: HASH_C,
+    };
+    expectCode(
+      () => buildValidationAttestationV0("revised-b-with-a-completions", {
+        ...fixture.authority,
+        boundDraftIdentity: revisedIdentity,
+        completions: fixture.completions,
+        results: fixture.results,
+      }),
+      "VALIDATOR_COMPLETION_MISMATCH",
+    );
+  });
+
   it("derives resultHash and blocking count without a skip override", () => {
     const fixture = validationFixture(true);
     expect(fixture.attestation.blockingViolationCount).toBe(1);

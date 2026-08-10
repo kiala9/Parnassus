@@ -18,6 +18,13 @@ export * from "./context/surface-projector-v0.js";
 export * from "./context/compile-context-v0.js";
 export * from "./context/content-cas-v0.js";
 export {
+  FormalDraftChainV0Error,
+  formalChainRootLookupHashV0,
+  formalChainStageSlotHashV0,
+  verifyFormalChainRootPointerV0,
+  verifyFormalChainStageRecordV0,
+} from "./context/formal-draft-chain-v0.js";
+export {
   FileSystemContentCasBackendV0,
   FileSystemAgentBundleStoreBackendV0,
   FileSystemExecutionManifestStoreBackendV0,

@@ -22,6 +22,9 @@ import {
   ArtifactCommitEnvelopeV2Schema,
   ArtifactPendingRecordV2Schema,
   ArtifactDraftPublicationGrantV2Schema,
+  ArtifactCommitEnvelopeV3Schema,
+  ArtifactPendingRecordV3Schema,
+  ArtifactDraftPublicationGrantV3Schema,
   ArtifactCommitEnvelopeV1Schema,
   ArtifactPendingRecordV1Schema,
   ArtifactCommitEnvelopeV0Schema,
@@ -34,6 +37,9 @@ import {
   type ArtifactCommitEnvelopeV2,
   type ArtifactPendingRecordV2,
   type ArtifactDraftPublicationGrantV2,
+  type ArtifactCommitEnvelopeV3,
+  type ArtifactPendingRecordV3,
+  type ArtifactDraftPublicationGrantV3,
   type ArtifactCommitEnvelopeV1,
   type ArtifactPendingRecordV1,
   type ArtifactCommitEnvelopeV0,
@@ -49,9 +55,13 @@ import type { DisclosureDeltaAttestationAuthorityV0, ValidationAttestationAuthor
 import {
   createArtifactCommitPersistenceCapabilityV0,
   buildArtifactPendingRecordV0,
+  buildArtifactPendingRecordV3,
   verifyArtifactCommitEnvelopeV0,
+  verifyArtifactCommitEnvelopeV3,
   verifyArtifactCommitAuthorityBlobsV0,
+  verifyArtifactCommitAuthorityBlobsV3,
   verifyArtifactDraftPublicationGrantV2,
+  verifyArtifactDraftPublicationGrantV3,
   verifyArtifactChapterHeadV0,
   isScalarReaderGenesisTransitionV0,
   type ArtifactCommitAtomicRequestV0,
@@ -61,7 +71,18 @@ import {
 
 const HASH = /^sha256:([a-f0-9]{64})$/;
 const NAMESPACE = /^[a-z][a-z0-9-]{0,63}$/;
-const RESERVED_CONTENT_NAMESPACES = new Set(["artifact-authorities", "artifact-publications"]);
+const FORMAL_CHAIN_CONTENT_NAMESPACES = Object.freeze([
+  "formal-chain-roots",
+  "formal-chain-stages",
+  "formal-chain-authorities",
+  "formal-audit-issues",
+  "formal-reviser-tasks",
+] as const);
+const RESERVED_CONTENT_NAMESPACES = new Set([
+  "artifact-authorities",
+  "artifact-publications",
+  ...FORMAL_CHAIN_CONTENT_NAMESPACES,
+]);
 const MAX_PERSISTED_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 512 * 1024 * 1024;
 const MAX_JOURNAL_FRAMES = 100_000;
@@ -353,21 +374,24 @@ export interface ChapterSpecHeadRecordV0 {
 }
 type HeadRecord = { readonly kind: "chapter-spec-head-v0"; readonly key: string; readonly value: ChapterSpecHeadRecordV0 };
 type ArtifactPublicationGrantJournalRecord = { readonly kind: "artifact-publication-grant-v2"; readonly key: Sha256; readonly value: ArtifactDraftPublicationGrantV2 };
+type ArtifactPublicationGrantV3JournalRecord = { readonly kind: "artifact-publication-grant-v3"; readonly key: Sha256; readonly value: ArtifactDraftPublicationGrantV3 };
 type ArtifactPendingJournalRecord = { readonly kind: "artifact-pending-v2"; readonly key: string; readonly value: ArtifactPendingRecordV2 };
+type ArtifactPendingV3JournalRecord = { readonly kind: "artifact-pending-v3"; readonly key: string; readonly value: ArtifactPendingRecordV3 };
 type ArtifactCommitJournalRecord = { readonly kind: "artifact-commit-v2"; readonly key: string; readonly value: ArtifactCommitEnvelopeV2; readonly head: ArtifactChapterHeadV0 };
+type ArtifactCommitV3JournalRecord = { readonly kind: "artifact-commit-v3"; readonly key: string; readonly value: ArtifactCommitEnvelopeV3; readonly head: ArtifactChapterHeadV0 };
 type LegacyArtifactPendingV1JournalRecord = { readonly kind: "artifact-pending-v1"; readonly key: string; readonly value: ArtifactPendingRecordV1 };
 type LegacyArtifactCommitV1JournalRecord = { readonly kind: "artifact-commit-v1"; readonly key: string; readonly value: ArtifactCommitEnvelopeV1; readonly head: ArtifactChapterHeadV0 };
 type LegacyArtifactPendingJournalRecord = { readonly kind: "artifact-pending-v0"; readonly key: string; readonly value: ArtifactPendingRecordV0 };
 type LegacyArtifactCommitJournalRecord = { readonly kind: "artifact-commit-v0"; readonly key: string; readonly value: ArtifactCommitEnvelopeV0; readonly head: ArtifactChapterHeadV0 };
 type ReaderStateBaseJournalRecord = { readonly kind: "reader-state-base-v0"; readonly key: string; readonly value: { readonly revision: RevisionRef; readonly state: ReaderDisclosureStateTransitionV0["nextState"] } };
-type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord | ArtifactPublicationGrantJournalRecord | ArtifactPendingJournalRecord | ArtifactCommitJournalRecord | LegacyArtifactPendingV1JournalRecord | LegacyArtifactCommitV1JournalRecord | LegacyArtifactPendingJournalRecord | LegacyArtifactCommitJournalRecord | ReaderStateBaseJournalRecord;
+type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord | ArtifactPublicationGrantJournalRecord | ArtifactPublicationGrantV3JournalRecord | ArtifactPendingJournalRecord | ArtifactPendingV3JournalRecord | ArtifactCommitJournalRecord | ArtifactCommitV3JournalRecord | LegacyArtifactPendingV1JournalRecord | LegacyArtifactCommitV1JournalRecord | LegacyArtifactPendingJournalRecord | LegacyArtifactCommitJournalRecord | ReaderStateBaseJournalRecord;
 type ArtifactReplayIndex = {
   readonly states: Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }>;
   readonly authorityBlobs: Map<Sha256, JsonValue>;
-  readonly publicationGrants: Map<Sha256, ArtifactDraftPublicationGrantV2>;
-  readonly artifacts: Map<string, { state: "PENDING"; pending: ArtifactPendingRecordV2 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 }>;
+  readonly publicationGrants: Map<Sha256, ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3>;
+  readonly artifacts: Map<string, { state: "PENDING"; pending: ArtifactPendingRecordV2 | ArtifactPendingRecordV3 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 | ArtifactCommitEnvelopeV3 }>;
   readonly chapterHeads: Map<number, ArtifactChapterHeadV0>;
-  readonly chapterArtifacts: Map<number, { state: "PENDING"; pending: ArtifactPendingRecordV2 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 }>;
+  readonly chapterArtifacts: Map<number, { state: "PENDING"; pending: ArtifactPendingRecordV2 | ArtifactPendingRecordV3 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 | ArtifactCommitEnvelopeV3 }>;
   readonly legacyArtifactIds: Set<string>;
   readonly legacyChapters: Set<number>;
   readonly legacyFacts: Set<string>;
@@ -376,7 +400,7 @@ type FrameEnvelope = { readonly sequence: number; readonly prevFrameHash: string
 type CheckpointBase = { readonly sequence: number; readonly committedOffset: number; readonly frameHash: string; readonly prevFrameHash: string };
 type Checkpoint = CheckpointBase & { readonly checksum: string };
 
-function manifestReadyMatchesGrant(record: ManifestRecord | undefined, grant: ArtifactDraftPublicationGrantV2): boolean {
+function manifestReadyMatchesGrant(record: ManifestRecord | undefined, grant: ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3): boolean {
   if (record === undefined || (record.value as { state?: unknown }).state !== "READY") return false;
   const ready = grant.readyAuthority;
   return record.key === ready.executionContextId &&
@@ -389,9 +413,13 @@ function manifestReadyMatchesGrant(record: ManifestRecord | undefined, grant: Ar
     grant.readyAuthorityHash === `sha256:${sha256Hex(canonicalJsonStringify(ready as unknown as JsonValue))}` &&
     grant.draftContentHash === grant.boundDraftIdentity.draftContentHash &&
     grant.executionContextId === grant.boundDraftIdentity.executionContextId &&
-    ready.bundleHash === grant.boundDraftIdentity.sourceBundleHash &&
-    ready.writerAgentContextId === grant.boundDraftIdentity.sourceAgentContextId &&
-    ready.invocationAuthorityHash === grant.boundDraftIdentity.producerContextHash;
+    (grant.schemaVersion === "artifact-draft-publication-grant-v2"
+      ? ready.bundleHash === grant.boundDraftIdentity.sourceBundleHash &&
+        ready.writerAgentContextId === grant.boundDraftIdentity.sourceAgentContextId &&
+        ready.invocationAuthorityHash === grant.boundDraftIdentity.producerContextHash
+      : grant.finalAuthority.producerBundleHash === grant.boundDraftIdentity.sourceBundleHash &&
+        grant.finalAuthority.producerAgentContextId === grant.boundDraftIdentity.sourceAgentContextId &&
+        grant.finalAuthority.producerContextHash === grant.boundDraftIdentity.producerContextHash);
 }
 
 function validateRevision(value: unknown, nullable: boolean): RevisionRef | null {
@@ -453,11 +481,30 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
     catch (cause) { throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact publication grant authority is stale", { cause }); }
     return { ...record, value: verified };
   }
+  if (kind === "artifact-publication-grant-v3") {
+    exactKeys(value, ["kind", "key", "value"], "artifact V3 publication grant journal record");
+    const record = value as ArtifactPublicationGrantV3JournalRecord;
+    const parsed = ArtifactDraftPublicationGrantV3Schema.safeParse(record.value);
+    if (!parsed.success || record.key !== `sha256:${sha256Hex(canonicalJsonStringify(parsed.data as unknown as JsonValue))}`) {
+      throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact V3 publication grant record is invalid");
+    }
+    let verified: ArtifactDraftPublicationGrantV3;
+    try { verified = verifyArtifactDraftPublicationGrantV3(parsed.data); }
+    catch (cause) { throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact V3 publication grant authority is stale", { cause }); }
+    return { ...record, value: verified };
+  }
   if (kind === "artifact-pending-v2") {
     exactKeys(value, ["kind", "key", "value"], "artifact pending journal record");
     const record = value as ArtifactPendingJournalRecord;
     const parsed = ArtifactPendingRecordV2Schema.safeParse(record.value);
     if (!parsed.success || record.key !== parsed.data.artifactId) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact pending record is invalid");
+    return { ...record, value: parsed.data };
+  }
+  if (kind === "artifact-pending-v3") {
+    exactKeys(value, ["kind", "key", "value"], "artifact V3 pending journal record");
+    const record = value as ArtifactPendingV3JournalRecord;
+    const parsed = ArtifactPendingRecordV3Schema.safeParse(record.value);
+    if (!parsed.success || record.key !== parsed.data.artifactId) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact V3 pending record is invalid");
     return { ...record, value: parsed.data };
   }
   if (kind === "artifact-commit-v2") {
@@ -470,6 +517,18 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
       head.artifactCommitHash !== parsed.data.artifactCommitHash || head.chapterNumber !== parsed.data.payload.chapterNumber
     ) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact commit record is invalid");
     verifyArtifactCommitEnvelopeV0(parsed.data);
+    return { ...record, value: parsed.data, head };
+  }
+  if (kind === "artifact-commit-v3") {
+    exactKeys(value, ["kind", "key", "value", "head"], "artifact V3 commit journal record");
+    const record = value as ArtifactCommitV3JournalRecord;
+    const parsed = ArtifactCommitEnvelopeV3Schema.safeParse(record.value);
+    const head = verifyArtifactChapterHeadV0(record.head);
+    if (
+      !parsed.success || record.key !== parsed.data.payload.artifactId || head.artifactId !== parsed.data.payload.artifactId ||
+      head.artifactCommitHash !== parsed.data.artifactCommitHash || head.chapterNumber !== parsed.data.payload.chapterNumber
+    ) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact V3 commit record is invalid");
+    verifyArtifactCommitEnvelopeV3(parsed.data);
     return { ...record, value: parsed.data, head };
   }
   if (kind === "artifact-pending-v1") {
@@ -887,11 +946,16 @@ class WriterContextAuthorityJournal {
 export interface FileSystemContentCasOptionsV0 { readonly maxDirectoryEntries?: number; readonly faultHooks?: FileSystemWriterContextFaultHooksV0 }
 export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
   readonly #directory: string; readonly #journal: WriterContextAuthorityJournal;
-  constructor(rootDir: string, private readonly namespace: string, private readonly options?: FileSystemContentCasOptionsV0) {
+  constructor(
+    rootDir: string,
+    private readonly namespace: string,
+    private readonly options?: FileSystemContentCasOptionsV0,
+  ) {
+    const rootKey = resolve(rootDir);
     if (rootDir.trim().length === 0 || !NAMESPACE.test(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "invalid content CAS root/namespace");
-    if (RESERVED_CONTENT_NAMESPACES.has(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "content CAS namespace is reserved for private artifact publication authority");
+    if (RESERVED_CONTENT_NAMESPACES.has(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "content CAS namespace is reserved for private runtime publication authority");
     if (options?.maxDirectoryEntries !== undefined && (!Number.isInteger(options.maxDirectoryEntries) || options.maxDirectoryEntries < 1 || options.maxDirectoryEntries > MAX_JOURNAL_FRAMES)) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "invalid content CAS scan cap");
-    this.#directory = resolve(rootDir, namespace);
+    this.#directory = resolve(rootKey, namespace);
     fsCall("content cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
     this.#journal = new WriterContextAuthorityJournal(rootDir, options?.faultHooks);
   }
@@ -1046,10 +1110,13 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       if (status === "CONFLICT") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state base conflicts with durable authority");
     }
   }
-  compareAndSetPublicationGrant(candidate: ArtifactDraftPublicationGrantV2): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+  compareAndSetPublicationGrant(candidate: ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const key = `sha256:${sha256Hex(canonicalJsonStringify(candidate as unknown as JsonValue))}` as Sha256;
-    const record = validateAuthorityRecord({ kind: "artifact-publication-grant-v2", key, value: candidate } as unknown) as ArtifactPublicationGrantJournalRecord;
-    return this.#journal.appendUnique(record, (prior) => prior.kind === "artifact-publication-grant-v2" && prior.key === key, (records) => {
+    const kind = candidate.schemaVersion === "artifact-draft-publication-grant-v2"
+      ? "artifact-publication-grant-v2" as const
+      : "artifact-publication-grant-v3" as const;
+    const record = validateAuthorityRecord({ kind, key, value: candidate } as unknown) as ArtifactPublicationGrantJournalRecord | ArtifactPublicationGrantV3JournalRecord;
+    return this.#journal.appendUnique(record, (prior) => prior.kind === kind && prior.key === key, (records) => {
       const ready = [...records].reverse().find((prior): prior is ManifestRecord => prior.kind === "manifest-transition-v0" && prior.key === record.value.executionContextId && (prior.value as { state?: unknown }).state === "READY");
       if (!manifestReadyMatchesGrant(ready, record.value)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "draft publication grant lacks exact prior READY authority");
     });
@@ -1067,11 +1134,11 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
   #replayArtifactAuthority(records: readonly AuthorityRecord[]): ArtifactReplayIndex {
     const states = new Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }>();
     const authorityBlobs = new Map<Sha256, JsonValue>();
-    const publicationGrants = new Map<Sha256, ArtifactDraftPublicationGrantV2>();
+    const publicationGrants = new Map<Sha256, ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3>();
     const readyManifests = new Map<Sha256, ManifestRecord>();
-    const artifacts = new Map<string, { state: "PENDING"; pending: ArtifactPendingRecordV2 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 }>();
+    const artifacts = new Map<string, { state: "PENDING"; pending: ArtifactPendingRecordV2 | ArtifactPendingRecordV3 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 | ArtifactCommitEnvelopeV3 }>();
     const chapterHeads = new Map<number, ArtifactChapterHeadV0>();
-    const chapterArtifacts = new Map<number, { state: "PENDING"; pending: ArtifactPendingRecordV2 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 }>();
+    const chapterArtifacts = new Map<number, { state: "PENDING"; pending: ArtifactPendingRecordV2 | ArtifactPendingRecordV3 } | { state: "COMMITTED"; commit: ArtifactCommitEnvelopeV2 | ArtifactCommitEnvelopeV3 }>();
     const legacyArtifactIds = new Set<string>();
     const legacyChapters = new Set<number>();
     const legacyFacts = new Set<string>();
@@ -1079,7 +1146,7 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       if (record.kind === "manifest-transition-v0" && (record.value as { state?: unknown }).state === "READY") {
         if (readyManifests.has(record.key)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "duplicate READY execution authority");
         readyManifests.set(record.key, record);
-      } else if (record.kind === "artifact-publication-grant-v2") {
+      } else if (record.kind === "artifact-publication-grant-v2" || record.kind === "artifact-publication-grant-v3") {
         if (publicationGrants.has(record.key) || !manifestReadyMatchesGrant(readyManifests.get(record.value.executionContextId), record.value)) {
           throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "draft publication grant lacks its exact prior READY execution authority");
         }
@@ -1099,23 +1166,32 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
         legacyArtifactIds.add(record.key);
         legacyChapters.add(record.value.payload.chapterNumber);
         for (const transition of record.value.payload.readerStateTransitions) legacyFacts.add(transition.factId);
-      } else if (record.kind === "artifact-pending-v2") {
+      } else if (record.kind === "artifact-pending-v2" || record.kind === "artifact-pending-v3") {
         const grant = publicationGrants.get(record.value.publicationGrantHash);
-        if (artifacts.has(record.key) || grant === undefined || grant.draftContentHash !== record.value.draftContentHash || canonicalJsonStringify(grant.boundDraftIdentity as unknown as JsonValue) !== canonicalJsonStringify(record.value.boundDraftIdentity as unknown as JsonValue)) {
+        const matchingVersion = record.kind === "artifact-pending-v2"
+          ? grant?.schemaVersion === "artifact-draft-publication-grant-v2"
+          : grant?.schemaVersion === "artifact-draft-publication-grant-v3";
+        if (artifacts.has(record.key) || grant === undefined || !matchingVersion || grant.draftContentHash !== record.value.draftContentHash || canonicalJsonStringify(grant.boundDraftIdentity as unknown as JsonValue) !== canonicalJsonStringify(record.value.boundDraftIdentity as unknown as JsonValue)) {
           throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "PENDING artifact lacks prior exact draft publication grant");
         }
         const state = { state: "PENDING" as const, pending: record.value };
         artifacts.set(record.key, state);
         chapterArtifacts.set(record.value.chapterNumber, state);
-      } else if (record.kind === "artifact-commit-v2") {
+      } else if (record.kind === "artifact-commit-v2" || record.kind === "artifact-commit-v3") {
         const validation = authorityBlobs.get(record.value.payload.validationAuthorityHash);
         const disclosure = authorityBlobs.get(record.value.payload.disclosureAuthorityHash);
         const publication = publicationGrants.get(record.value.payload.publicationGrantHash);
         if (validation === undefined || disclosure === undefined || publication === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "committed reader-state genesis lacks prior exact retained authority");
-        verifyArtifactCommitAuthorityBlobsV0(record.value, validation, disclosure, publication);
+        if (record.kind === "artifact-commit-v2") {
+          if (publication.schemaVersion !== "artifact-draft-publication-grant-v2") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "V2 commit has a V3 publication grant");
+          verifyArtifactCommitAuthorityBlobsV0(record.value, validation, disclosure, publication);
+        } else {
+          if (publication.schemaVersion !== "artifact-draft-publication-grant-v3") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "V3 commit has a V2 publication grant");
+          verifyArtifactCommitAuthorityBlobsV3(record.value, validation, disclosure, publication);
+        }
         const pending = artifacts.get(record.key);
-        if (pending?.state !== "PENDING" || canonicalJsonStringify(pending.pending as unknown as JsonValue) !== canonicalJsonStringify({
-          schemaVersion: "artifact-pending-v2",
+        const expectedPending = {
+          schemaVersion: record.kind === "artifact-commit-v2" ? "artifact-pending-v2" as const : "artifact-pending-v3" as const,
           artifactId: record.value.payload.artifactId,
           chapterSpecArtifactId: record.value.payload.chapterSpecArtifactId,
           chapterSpecRevision: record.value.payload.chapterSpecRevision,
@@ -1126,9 +1202,16 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
           lifecycle: "PENDING",
           draftContentHash: record.value.payload.draftContentHash,
           boundDraftIdentity: record.value.payload.boundDraftIdentity,
+          ...(record.kind === "artifact-commit-v3" ? {
+            producerAgent: record.value.payload.producerAgent,
+            parentDraftHash: record.value.payload.parentDraftHash,
+            producerContextHash: record.value.payload.producerContextHash,
+            formalChainAuthorityHash: record.value.payload.formalChainAuthorityHash,
+          } : {}),
           intendedArtifactCommitHash: record.value.artifactCommitHash,
           expectedChapterHead: record.value.payload.expectedChapterHead,
-        } as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "COMMITTED artifact lacks its exact prior PENDING authority");
+        };
+        if (pending?.state !== "PENDING" || canonicalJsonStringify(pending.pending as unknown as JsonValue) !== canonicalJsonStringify(expectedPending as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "COMMITTED artifact lacks its exact prior PENDING authority");
         const previousHead = chapterHeads.get(record.head.chapterNumber);
         if (record.head.revision !== (previousHead?.revision ?? 0) + 1 || record.head.predecessorHeadHash !== (previousHead?.headHash ?? null)) {
           throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact chapter-head chain is non-contiguous");
@@ -1161,35 +1244,45 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     this.#replayCache = { frameHash: snapshot.frameHash, index };
     return index;
   }
-  compareAndSetPending(value: ArtifactPendingRecordV2): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
-    const parsed = buildArtifactPendingRecordV0(value);
-    const record = validateAuthorityRecord({ kind: "artifact-pending-v2", key: parsed.artifactId, value: parsed }) as ArtifactPendingJournalRecord;
+  compareAndSetPending(value: ArtifactPendingRecordV2 | ArtifactPendingRecordV3): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const parsed = value.schemaVersion === "artifact-pending-v2" ? buildArtifactPendingRecordV0(value) : buildArtifactPendingRecordV3(value);
+    const kind = parsed.schemaVersion === "artifact-pending-v2" ? "artifact-pending-v2" as const : "artifact-pending-v3" as const;
+    const record = validateAuthorityRecord({ kind, key: parsed.artifactId, value: parsed }) as ArtifactPendingJournalRecord | ArtifactPendingV3JournalRecord;
     return this.#journal.appendUnique(
       record,
-      (candidate) => candidate.kind === "artifact-pending-v2" && candidate.key === record.key,
+      (candidate) => candidate.kind === kind && candidate.key === record.key,
       (records) => {
-        if (records.some((candidate) => (candidate.kind === "artifact-commit-v2" || candidate.kind === "artifact-commit-v1" || candidate.kind === "artifact-commit-v0") && candidate.key === record.key)) {
+        if (records.some((candidate) => (candidate.kind === "artifact-commit-v3" || candidate.kind === "artifact-commit-v2" || candidate.kind === "artifact-commit-v1" || candidate.kind === "artifact-commit-v0") && candidate.key === record.key)) {
           throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact is already committed");
         }
       },
     );
   }
   atomicCommit(request: ArtifactCommitAtomicRequestV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
-    const envelope = verifyArtifactCommitEnvelopeV0(request.envelope);
+    if (
+      (request.pending.schemaVersion === "artifact-pending-v2" && request.envelope.payload.schemaVersion !== "artifact-commit-v2") ||
+      (request.pending.schemaVersion === "artifact-pending-v3" && request.envelope.payload.schemaVersion !== "artifact-commit-v3")
+    ) return "CONFLICT";
+    const envelope = request.envelope.payload.schemaVersion === "artifact-commit-v2"
+      ? verifyArtifactCommitEnvelopeV0(request.envelope)
+      : verifyArtifactCommitEnvelopeV3(request.envelope);
     if (
       request.pending.intendedArtifactCommitHash !== envelope.artifactCommitHash ||
       canonicalJsonStringify(request.pending.expectedChapterHead as unknown as JsonValue) !== canonicalJsonStringify(envelope.payload.expectedChapterHead as unknown as JsonValue) ||
       request.expectedChapterHeadHash !== (envelope.payload.expectedChapterHead?.headHash ?? null)
     ) return "CONFLICT";
     if (canonicalJsonStringify(request.transitions as unknown as JsonValue) !== canonicalJsonStringify(envelope.payload.readerStateTransitions as unknown as JsonValue)) return "CONFLICT";
-    const record = validateAuthorityRecord({ kind: "artifact-commit-v2", key: request.pending.artifactId, value: envelope, head: request.chapterHead }) as ArtifactCommitJournalRecord;
+    const commitKind = envelope.payload.schemaVersion === "artifact-commit-v2" ? "artifact-commit-v2" as const : "artifact-commit-v3" as const;
+    const pendingKind = request.pending.schemaVersion === "artifact-pending-v2" ? "artifact-pending-v2" as const : "artifact-pending-v3" as const;
+    const record = validateAuthorityRecord({ kind: commitKind, key: request.pending.artifactId, value: envelope, head: request.chapterHead }) as ArtifactCommitJournalRecord | ArtifactCommitV3JournalRecord;
     try {
-      return this.#journal.appendUnique(record, (candidate) => candidate.kind === "artifact-commit-v2" && candidate.key === record.key, (records) => {
-        const pending = records.filter((candidate): candidate is ArtifactPendingJournalRecord => candidate.kind === "artifact-pending-v2" && candidate.key === request.pending.artifactId);
+      return this.#journal.appendUnique(record, (candidate) => candidate.kind === commitKind && candidate.key === record.key, (records) => {
+        const pending = records.filter((candidate): candidate is ArtifactPendingJournalRecord | ArtifactPendingV3JournalRecord => candidate.kind === pendingKind && candidate.key === request.pending.artifactId);
         if (pending.length !== 1 || canonicalJsonStringify(pending[0]!.value as unknown as JsonValue) !== canonicalJsonStringify(request.pending as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact commit lacks exact PENDING predecessor");
         const replay = this.#replayArtifactAuthority(records);
         const states = replay.states;
-        const priorHeads = records.filter((candidate): candidate is ArtifactCommitJournalRecord => candidate.kind === "artifact-commit-v2" && candidate.head.chapterNumber === envelope.payload.chapterNumber);
+        const priorHeads = records.filter((candidate): candidate is ArtifactCommitJournalRecord | ArtifactCommitV3JournalRecord =>
+          (candidate.kind === "artifact-commit-v2" || candidate.kind === "artifact-commit-v3") && candidate.head.chapterNumber === envelope.payload.chapterNumber);
         let previous: ArtifactChapterHeadV0 | undefined;
         for (const prior of priorHeads) {
           if (prior.head.revision !== (previous?.revision ?? 0) + 1 || prior.head.predecessorHeadHash !== (previous?.headHash ?? null)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact chapter-head chain is non-contiguous");
@@ -1199,20 +1292,24 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
           request.expectedChapterHeadHash !== (previous?.headHash ?? null) || record.head.predecessorHeadHash !== (previous?.headHash ?? null) ||
           record.head.revision !== (previous?.revision ?? 0) + 1
         ) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact chapter-head predecessor is stale");
-        const authorityValues = [
-          replay.authorityBlobs.get(envelope.payload.validationAuthorityHash),
-          replay.authorityBlobs.get(envelope.payload.disclosureAuthorityHash),
-          replay.publicationGrants.get(envelope.payload.publicationGrantHash),
-        ];
-        if (authorityValues[0] === undefined || authorityValues[1] === undefined || authorityValues[2] === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact commit attestation authority is missing or stale");
-        verifyArtifactCommitAuthorityBlobsV0(envelope, authorityValues[0], authorityValues[1], authorityValues[2]);
+        const validationAuthority = replay.authorityBlobs.get(envelope.payload.validationAuthorityHash);
+        const disclosureAuthority = replay.authorityBlobs.get(envelope.payload.disclosureAuthorityHash);
+        const publicationGrant = replay.publicationGrants.get(envelope.payload.publicationGrantHash);
+        if (validationAuthority === undefined || disclosureAuthority === undefined || publicationGrant === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact commit attestation authority is missing or stale");
+        if (envelope.payload.schemaVersion === "artifact-commit-v2") {
+          if (publicationGrant.schemaVersion !== "artifact-draft-publication-grant-v2") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "V2 commit has a V3 publication grant");
+          verifyArtifactCommitAuthorityBlobsV0(envelope, validationAuthority, disclosureAuthority, publicationGrant);
+        } else {
+          if (publicationGrant.schemaVersion !== "artifact-draft-publication-grant-v3") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "V3 commit has a V2 publication grant");
+          verifyArtifactCommitAuthorityBlobsV3(envelope, validationAuthority, disclosureAuthority, publicationGrant);
+        }
         for (const transition of request.transitions) {
           const current = states.get(transition.factId);
           if (current === undefined ? !isScalarReaderGenesisTransitionV0(
             transition,
             envelope,
-            authorityValues[0] as unknown as ValidationAttestationAuthorityV0,
-            authorityValues[1] as unknown as DisclosureDeltaAttestationAuthorityV0,
+            validationAuthority as unknown as ValidationAttestationAuthorityV0,
+            disclosureAuthority as unknown as DisclosureDeltaAttestationAuthorityV0,
           ) :
             canonicalJsonStringify(current.revision as unknown as JsonValue) !== canonicalJsonStringify(transition.baseRevision as unknown as JsonValue) || canonicalJsonStringify(current.value as unknown as JsonValue) !== canonicalJsonStringify(transition.baseState as unknown as JsonValue)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state CAS base is stale");
         }

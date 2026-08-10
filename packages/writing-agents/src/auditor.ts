@@ -26,6 +26,7 @@ import {
   AUDIT_MODULE_TO_CATEGORY,
   AuditIssueSchema,
   OpeningContractAssessmentSchema,
+  FormalAuditProviderDecisionV0Schema,
   openingPromiseStatusAtLeast,
   type AgentName,
   type AuditIssue,
@@ -36,6 +37,7 @@ import {
   type OpeningContractAssessment,
   type OpeningContractTask,
   type RuntimeState,
+  type FormalAuditProviderDecisionV0,
 } from "@muses/writing-contracts";
 import {
   computeAnchor,
@@ -45,6 +47,11 @@ import {
   nowIso,
   renderSecretsForAuditor,
   renderTasteForAuditor,
+  canonicalJsonStringify,
+  resolvedRouteFromFrozenTokenV0,
+  verifyRuntimeOwnedAuditorContextV0,
+  type FormalAuditorInvocationHandleV0,
+  type RuntimeOwnedAuditorVerifierCapabilityV0,
 } from "@muses/writing-core";
 import {
   isCodexRevealed,
@@ -66,6 +73,8 @@ import type { CodexEntry } from "@muses/writing-contracts";
 // ---------------------------------------------------------------------------
 
 export interface AuditorInput {
+  /** Runtime-issued formal handle; when present every legacy field is ignored. */
+  readonly formalAuditorContext?: FormalAuditorInvocationHandleV0;
   readonly chapterNumber: number;
   readonly chapterTitle: string;
   readonly chapterText: string;
@@ -96,6 +105,11 @@ export interface AuditorInput {
   readonly readModel?: NarrativeReadModel;
   /** Architect-owned opening promises that this chapter may advance or owes. */
   readonly openingContractTasks?: readonly OpeningContractTask[];
+}
+
+export interface FormalAuditorAgentOutputV0 {
+  readonly formalIssueDecision: FormalAuditProviderDecisionV0;
+  readonly rawResponse: string;
 }
 
 /** Narrow descriptor handed to the structural module. */
@@ -254,8 +268,15 @@ export function profileToModules(
 // Orchestrator agent
 // ---------------------------------------------------------------------------
 
-export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
+export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport | FormalAuditorAgentOutputV0> {
   readonly name: AgentName = "auditor";
+  private readonly formalVerifierCapability: RuntimeOwnedAuditorVerifierCapabilityV0 | undefined;
+
+  constructor(options?: RuntimeOwnedAuditorVerifierCapabilityV0 | Record<string, never>) {
+    this.formalVerifierCapability = options !== undefined && "kind" in options
+      ? options as RuntimeOwnedAuditorVerifierCapabilityV0
+      : undefined;
+  }
 
   /**
    * Cache of loaded module prompts. Loaded lazily on first invoke. Keyed
@@ -266,7 +287,10 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
   /** Unified framework system prompt, loaded lazily and shared by all modules. */
   private frameworkPrompt: LoadedPrompt | undefined = undefined;
 
-  async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport> {
+  async invoke(input: AuditorInput, ctx: AgentContext): Promise<AuditReport | FormalAuditorAgentOutputV0> {
+    if (input.formalAuditorContext !== undefined) {
+      return this.invokeFormal(input.formalAuditorContext, ctx);
+    }
     const profile = input.profile ?? "full";
     const basePlan = input.modules !== undefined && input.modules.length > 0
       ? {
@@ -334,6 +358,79 @@ export class AuditorAgent implements AgentHandler<AuditorInput, AuditReport> {
       openingContractTasks: input.openingContractTasks ?? [],
       ctx,
     });
+  }
+
+  private async invokeFormal(
+    candidate: FormalAuditorInvocationHandleV0,
+    ctx: AgentContext,
+  ): Promise<FormalAuditorAgentOutputV0> {
+    if (ctx.toolHost !== undefined) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Auditor cannot receive a tool host");
+    }
+    if (this.formalVerifierCapability === undefined) {
+      throw new Error("CONTEXT_HASH_MISMATCH: formal Auditor is not bound to a runtime-owned verifier");
+    }
+    const verified = await verifyRuntimeOwnedAuditorContextV0(this.formalVerifierCapability, candidate);
+    const invocation = verified.invocation;
+    const frozenRoute = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
+    if (
+      invocation.payload.targetAgent !== "AUDITOR" ||
+      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
+      invocation.bundleHash !== verified.bundleEnvelope.bundleHash ||
+      invocation.agentContextId !== verified.bundleEnvelope.agentContextId ||
+      invocation.executionContextId !== candidate.root.executionContextId ||
+      canonicalJsonStringify(ctx.route as unknown as import("@muses/writing-core").JsonValue) !==
+        canonicalJsonStringify(frozenRoute as unknown as import("@muses/writing-core").JsonValue)
+    ) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Auditor invocation route/authority mismatch");
+    }
+    const result = await ctx.runtime.execute({
+      agent: "auditor",
+      stage: ctx.stage,
+      bookId: ctx.bookId,
+      ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
+      messages: [
+        {
+          role: "system",
+          content: "你是冻结上下文审计器。只输出一个严格 JSON 对象，形状必须完全匹配 formal-audit-provider-decision-v0；只能给出已注册问题 ID/种类和正文 UTF-8 字节范围，不得输出审计说明、原始秘密、哈希、authority、修订任务、模板或提示词，不得检索、调用工具或输出额外文本。",
+        },
+        {
+          role: "user",
+          content: canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as import("@muses/writing-core").JsonValue),
+        },
+      ],
+      route: frozenRoute,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    });
+    let raw: unknown;
+    try {
+      raw = JSON.parse(result.content) as unknown;
+    } catch {
+      throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor response is not one strict JSON object");
+    }
+    if (typeof raw === "object" && raw !== null && Array.isArray((raw as { readonly issues?: unknown }).issues)) {
+      for (const issue of (raw as { readonly issues: readonly unknown[] }).issues) {
+        if (typeof issue !== "object" || issue === null) continue;
+        const unknownIssueFields = Object.keys(issue).filter(
+          (key) => key !== "id" && key !== "kind" && key !== "evidence",
+        );
+        if (unknownIssueFields.length > 0) {
+          throw Object.assign(
+            new Error("PROJECTION_PERIMETER_VIOLATION: formal Auditor issue contains raw or authority-bearing fields"),
+            { code: "PROJECTION_PERIMETER_VIOLATION" as const },
+          );
+        }
+      }
+    }
+    const parsed = FormalAuditProviderDecisionV0Schema.safeParse(raw);
+    if (
+      !parsed.success ||
+      canonicalJsonStringify(parsed.data as unknown as import("@muses/writing-core").JsonValue) !==
+        canonicalJsonStringify(raw as import("@muses/writing-core").JsonValue)
+    ) {
+      throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor response requires exact no-repair parsing");
+    }
+    return Object.freeze({ formalIssueDecision: parsed.data, rawResponse: result.content });
   }
 
   /**

@@ -47,9 +47,11 @@ import {
   type PipelineChapterSpecRuntimeDependenciesV0,
   type PipelineAcceptedChapterSpecAuthorityRecordV0,
   type PipelineWriterContextRuntimeFactoryV0,
-  type WriterContextMaterializerDependenciesV0,
+  type PipelineWriterContextMaterializerDependenciesV0,
   type FrozenWriterContextMaterializationInputV0,
   type VerifiedReadyWriterContextV0,
+  type RuntimeOwnedAuditorVerifierCapabilityV0,
+  type RuntimeOwnedReviserVerifierCapabilityV0,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import {
@@ -538,6 +540,8 @@ function createWriterContextRuntimeFactory(input: {
   readonly bindFormalWriterVerifier: (
     capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
   ) => void
+  readonly bindFormalAuditorVerifier: (capability: RuntimeOwnedAuditorVerifierCapabilityV0) => void
+  readonly bindFormalReviserVerifier: (capability: RuntimeOwnedReviserVerifierCapabilityV0) => void
 }): PipelineWriterContextRuntimeFactoryV0 {
   const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
   return ({ loadAcceptedChapterSpec, snapshotWriterRoutes, loadReaderDisclosureState }) => {
@@ -582,13 +586,15 @@ function createWriterContextRuntimeFactory(input: {
       disclosureLedgerBaseRevision: initialLedgerBase('disclosure-ledger'),
       characterKnowledgeBaseRevision: initialLedgerBase('character-knowledge'),
     })
-    const dependencies: Omit<WriterContextMaterializerDependenciesV0, 'artifactCommitPersistence'> = {
+    const dependencies: PipelineWriterContextMaterializerDependenciesV0 = {
       loadFrozenInput: ({ runId, chapterSpecId }) => {
         const accepted = loadAcceptedChapterSpec(chapterSpecId)
         const chapterNumber = accepted.artifact.spec.chapterNumber
         const routeAuthority = snapshotWriterRoutes(chapterNumber)
         const routingPolicyVersion = routeAuthority.routingPolicyVersion
         const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
+        const auditorRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.auditor)
+        const reviserRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.reviser)
         const codexEntry = accepted.artifact.spec.codexUses.length === 1
           ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
           : undefined
@@ -600,6 +606,12 @@ function createWriterContextRuntimeFactory(input: {
           bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
           promptTemplateVersion: 'writer-template-v0',
           modelRoute: writerRoute,
+          auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
+          reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
+          auditorPromptTemplateVersion: 'auditor-template-v0',
+          reviserPromptTemplateVersion: 'reviser-template-v0',
+          auditorModelRoute: auditorRoute,
+          reviserModelRoute: reviserRoute,
           codexEntry,
           ...(readerState?.state === 'PRESENT'
             ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
@@ -627,9 +639,13 @@ function createWriterContextRuntimeFactory(input: {
           compileInput: built.compileInput,
           frozenCandidateSet: built.frozenCandidateSet,
           writerBundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
+          auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
+          reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
           projectionAuditSnapshot: built.projectionAuditSnapshot,
           machineTokenAuthorityHash: built.machineTokenAuthorityHash,
           promptTemplateVersion: 'writer-template-v0',
+          auditorPromptTemplateVersion: 'auditor-template-v0',
+          reviserPromptTemplateVersion: 'reviser-template-v0',
           validators: built.validators,
           ...(built.codexEntryPin === undefined ? {} : { codexEntryPin: built.codexEntryPin }),
         })
@@ -638,6 +654,8 @@ function createWriterContextRuntimeFactory(input: {
         const accepted = loadAcceptedChapterSpec(snapshot.compileInput.chapterSpec.artifactId)
         const routeAuthority = snapshotWriterRoutes(accepted.artifact.spec.chapterNumber)
         const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
+        const auditorRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.auditor)
+        const reviserRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.reviser)
         let rebuilt
         try {
           const currentCodexEntry = snapshot.codexEntryPin === undefined
@@ -652,6 +670,12 @@ function createWriterContextRuntimeFactory(input: {
             bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
             promptTemplateVersion: 'writer-template-v0',
             modelRoute: writerRoute,
+            auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
+            reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
+            auditorPromptTemplateVersion: 'auditor-template-v0',
+            reviserPromptTemplateVersion: 'reviser-template-v0',
+            auditorModelRoute: auditorRoute,
+            reviserModelRoute: reviserRoute,
             codexEntry: currentCodexEntry,
             ...(currentCodexEntry === undefined ? {} : (() => {
               const readerState = loadReaderDisclosureState(`fact:${currentCodexEntry.id}:data.maxLevel`)
@@ -710,7 +734,12 @@ function createWriterContextRuntimeFactory(input: {
       validationPlanStore: planStore,
       executionManifestStore: manifestStore,
     }
-    return Object.freeze({ dependencies, bindFormalWriterVerifier: input.bindFormalWriterVerifier })
+    return Object.freeze({
+      dependencies,
+      bindFormalWriterVerifier: input.bindFormalWriterVerifier,
+      bindFormalAuditorVerifier: input.bindFormalAuditorVerifier,
+      bindFormalReviserVerifier: input.bindFormalReviserVerifier,
+    })
   }
 }
 
@@ -881,9 +910,7 @@ const agentConstructors: readonly AgentConstructor[] = [
   ComposerAgent,
   ExtractorAgent,
   ReconcilerAgent,
-  AuditorAgent,
   ...continuityAuditorAgentConstructors(),
-  ReviserAgent,
   ConsolidatorAgent,
   MarkerAgent,
   ...foundationReviewerAgentConstructors(),
@@ -1484,6 +1511,8 @@ class DefaultBookManager implements BookManager {
           bookId: metadata.bookId,
           codexStore,
           bindFormalWriterVerifier: registryAssembly.bindFormalWriterVerifier,
+          bindFormalAuditorVerifier: registryAssembly.bindFormalAuditorVerifier,
+          bindFormalReviserVerifier: registryAssembly.bindFormalReviserVerifier,
         }),
         writerContextRuntimeRootDir: path.join(rootDir, '.muses', 'runtime', 'writer-context-v0'),
         initialState: effective,
@@ -1799,6 +1828,7 @@ class DefaultBookManager implements BookManager {
     if (!instance) return
     instance.decisionsLog.detach()
     instance.busBridge()
+    instance.pipeline.disposeWriterContextRuntime?.()
     PipelineHost.get().clearBookGenerationReadiness(instance.metadata.bookId)
     this.instances.delete(rootDir)
   }
@@ -2546,18 +2576,32 @@ function buildRegistry(): {
   readonly bindFormalWriterVerifier: (
     capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
   ) => void
+  readonly bindFormalAuditorVerifier: (capability: RuntimeOwnedAuditorVerifierCapabilityV0) => void
+  readonly bindFormalReviserVerifier: (capability: RuntimeOwnedReviserVerifierCapabilityV0) => void
 } {
   const registry = new AgentRegistry()
   for (const AgentCtor of agentConstructors) {
     registry.register(new AgentCtor({}))
   }
   let verifierInstalled = false
+  let auditorVerifierInstalled = false
+  let reviserVerifierInstalled = false
   return {
     registry,
     bindFormalWriterVerifier(capability) {
       if (verifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Writer verifier is already installed')
       verifierInstalled = true
       registry.register(new WriterAgent(capability))
+    },
+    bindFormalAuditorVerifier(capability) {
+      if (auditorVerifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Auditor verifier is already installed')
+      auditorVerifierInstalled = true
+      registry.register(new AuditorAgent(capability))
+    },
+    bindFormalReviserVerifier(capability) {
+      if (reviserVerifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Reviser verifier is already installed')
+      reviserVerifierInstalled = true
+      registry.register(new ReviserAgent(capability))
     },
   }
 }

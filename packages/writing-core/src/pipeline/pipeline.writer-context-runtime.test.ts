@@ -8,10 +8,14 @@ import { EventBus } from "../events/event-bus.js";
 import { MockAgentRuntime } from "../llm/pi-mock.js";
 import { Router } from "../routing/router.js";
 import { InMemorySnapshotStore } from "../snapshot/snapshot-store.js";
-import { WriterContextMaterializerV0, frozenResolvedRouteTokenV0 } from "../context/materialize-writer-context-v0.js";
+import {
+  WriterContextMaterializerV0,
+  frozenResolvedRouteTokenV0,
+} from "../context/materialize-writer-context-v0.js";
 import { sha256CanonicalJson, sha256Utf8 } from "../context/canonical-json.js";
 import { commitArtifactForRuntimeV0 } from "../context/artifact-commit-v0.js";
 import type {
+  FormalAuditorInvocationHandleV0,
   MaterializedWriterContextV0,
   VerifiedReadyWriterContextV0,
   WriterContextRuntimeV0,
@@ -88,6 +92,17 @@ function blocked(): MaterializedWriterContextV0 {
 }
 
 function finalizationStubs() {
+  const formalAuditorContext = Object.freeze({
+    schemaVersion: "formal-auditor-invocation-handle-v0" as const,
+    root: Object.freeze({
+      runId: "run-formal",
+      chapterSpecArtifactId: "chapter-spec-1",
+      executionContextId: `sha256:${"f".repeat(64)}` as const,
+    }),
+    stageSlotHash: `sha256:${"1".repeat(64)}` as const,
+    authorityHash: `sha256:${"2".repeat(64)}` as const,
+    invocationHash: `sha256:${"3".repeat(64)}` as const,
+  }) satisfies FormalAuditorInvocationHandleV0;
   return {
     verifyReadyForWriterInvocation: vi.fn(async (input: VerifiedReadyWriterContextV0) => input),
     finalizeWriterDraft: vi.fn(async (input: { readonly ready: VerifiedReadyWriterContextV0; readonly draft: string }) => {
@@ -102,6 +117,20 @@ function finalizationStubs() {
         executionContextId,
       });
     }),
+    prepareFormalAuditor: vi.fn(async () => formalAuditorContext),
+    recoverFormalChain: vi.fn(async () => Object.freeze({ status: "ABSENT" as const })),
+    acceptFormalAuditorResult: vi.fn(async () => {
+      throw new Error("unexpected formal Auditor decision in Writer-only harness");
+    }),
+    finalizeFormalReviser: vi.fn(async () => {
+      throw new Error("unexpected formal Reviser finalization in Writer-only harness");
+    }),
+    recoverFormalAuditorResult: vi.fn(async () => undefined),
+    readFormalReviserResultDraft: vi.fn(async () => undefined),
+    formalReviserPublicationAuthority: vi.fn(() => {
+      throw new Error("unexpected formal Reviser publication authority in Writer-only harness");
+    }),
+    isFormalReviserPublicationAuthority: vi.fn(() => false),
   };
 }
 
@@ -132,6 +161,15 @@ function harness(
       onFinalizerOwner?.(this, input);
       return runtime.finalizeWriterDraft(input);
     }),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "prepareFormalAuditor").mockImplementation(function (input) {
+      onFinalizerOwner?.(this, input);
+      return runtime.prepareFormalAuditor(input);
+    }),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "recoverFormalChain").mockImplementation((input) => runtime.recoverFormalChain(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "acceptFormalAuditorResult").mockImplementation((input) => runtime.acceptFormalAuditorResult(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeFormalReviser").mockImplementation((input) => runtime.finalizeFormalReviser(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "formalReviserPublicationAuthority").mockImplementation((input) => runtime.formalReviserPublicationAuthority(input)),
+    vi.spyOn(WriterContextMaterializerV0.prototype, "isFormalReviserPublicationAuthority").mockImplementation((input) => runtime.isFormalReviserPublicationAuthority(input)),
   ];
   const pipeline = new Pipeline({
     bus: new EventBus(),
@@ -152,13 +190,24 @@ function harness(
       return {
         dependencies: { assertPinsCurrent: () => undefined } as never,
         bindFormalWriterVerifier: () => undefined,
+        bindFormalAuditorVerifier: () => undefined,
+        bindFormalReviserVerifier: () => undefined,
       };
     },
   });
   pipeline.setActiveRunId("run-formal");
   pipeline.skipPlanning(1);
   Object.assign(pipeline, {
-    pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-1", status: "APPLIED" }),
+    pendingChapterSpecReceipt: Object.freeze({
+      artifactId: "chapter-spec-1",
+      status: "APPLIED",
+      revision: Object.freeze({
+        authority: "test",
+        artifactId: "chapter-spec:test:chapter-1",
+        revision: "r1",
+        contentHash: `sha256:${"b".repeat(64)}`,
+      }),
+    }),
   });
   return { pipeline, composer, writer, rootDir, dispose: () => {
     for (const spy of spies) spy.mockRestore();
@@ -187,7 +236,7 @@ describe("Pipeline formal Writer context runtime", () => {
           verifyReadyWriterContext: vi.fn(),
         })) as never,
       })).toThrow();
-      expect(readdirSync(rootDir)).toEqual([]);
+      expect(readdirSync(rootDir).filter((name) => name.endsWith(".json") || name.includes("journal"))).toEqual([]);
     } finally {
       codex.dispose();
       rmSync(rootDir, { recursive: true, force: true });
@@ -201,6 +250,7 @@ describe("Pipeline formal Writer context runtime", () => {
       ...stubs,
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
+      verifyReadyForWriterInvocation: vi.fn(async () => issued),
       finalizeWriterDraft: stubs.finalizeWriterDraft,
     };
     let helperError: unknown;
@@ -266,14 +316,14 @@ describe("Pipeline formal Writer context runtime", () => {
     try {
       const composed = await h.pipeline.compose({ runId: "run-formal" });
       await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
-        .rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
+        .resolves.toMatchObject({ formalDraftStatus: "AWAITING_AUDITOR" });
       expect(interceptedOwner).toBeInstanceOf(WriterContextMaterializerV0);
       expect(interceptedInput?.ready).toBe(issued);
       expect(interceptedInput?.draft).toBe("字".repeat(2500));
       expect(leakedPersistence).toBeUndefined();
       expect(helperError).toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
-      expect(readdirSync(h.rootDir)).toEqual([]);
-      expect(h.pipeline.phase()).toBe("awaiting_write");
+      expect(readdirSync(h.rootDir).filter((name) => name.endsWith(".json") || name.includes("journal"))).toEqual([]);
+      expect(h.pipeline.phase()).toBe("awaiting_review");
     } finally {
       h.dispose();
     }
@@ -307,6 +357,10 @@ describe("Pipeline formal Writer context runtime", () => {
         expect([materialized, reverified]).toContain(candidate);
         return reverified;
       }),
+      verifyReadyForWriterInvocation: vi.fn(async (candidate) => {
+        expect(candidate).toBe(materialized);
+        return reverified;
+      }),
     };
     const h = harness(runtime);
     try {
@@ -328,8 +382,8 @@ describe("Pipeline formal Writer context runtime", () => {
         memo: "legacy memo",
         context: composed,
         targetWords: 2500,
-      })).rejects.toThrow("CONTEXT_HASH_MISMATCH");
-      expect(runtime.verifyReadyWriterContext).toHaveBeenCalledTimes(1);
+      })).resolves.toMatchObject({ formalDraftStatus: "AWAITING_AUDITOR" });
+      expect(runtime.verifyReadyWriterContext).not.toHaveBeenCalled();
       expect(runtime.verifyReadyForWriterInvocation).toHaveBeenCalledTimes(1);
       expect(h.writer).toHaveBeenCalledTimes(1);
       const [input, ctx] = h.writer.mock.calls[0]!;
@@ -372,9 +426,10 @@ describe("Pipeline formal Writer context runtime", () => {
 
       stale = false;
       await expect(h.pipeline.write({ context: composed, targetWords: 2500 }))
-        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
+        .resolves.toMatchObject({ formalDraftStatus: "AWAITING_AUDITOR" });
       expect(h.writer).toHaveBeenCalledTimes(1);
       expect(verifyReadyForWriterInvocation).toHaveBeenCalledTimes(2);
+      expect(h.pipeline.phase()).toBe("awaiting_review");
     } finally {
       h.dispose();
     }
@@ -404,6 +459,9 @@ describe("Pipeline formal Writer context runtime", () => {
       ...finalizationStubs(),
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => {
+        throw new Error("CONTEXT_HASH_MISMATCH: bundle disappeared");
+      }),
+      verifyReadyForWriterInvocation: vi.fn(async () => {
         throw new Error("CONTEXT_HASH_MISMATCH: bundle disappeared");
       }),
     };
@@ -474,7 +532,7 @@ describe("Pipeline formal Writer context runtime", () => {
     } finally { h.dispose(); }
   });
 
-  it("maps formal finalization BLOCKED to retryable awaiting_write and commits on exact retry", async () => {
+  it("maps formal Auditor preparation failure to retryable awaiting_write and freezes an exact intent on retry", async () => {
     const issued = frozenReady("issued");
     const stubs = finalizationStubs();
     let first = true;
@@ -482,9 +540,14 @@ describe("Pipeline formal Writer context runtime", () => {
       ...stubs,
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
-      finalizeWriterDraft: vi.fn(async (input) => {
-        if (first) { first = false; return { status: "BLOCKED", artifactId: "writer-artifact-1", code: "VALIDATOR_COMPLETION_MISMATCH" }; }
-        return stubs.finalizeWriterDraft(input);
+      prepareFormalAuditor: vi.fn(async (input) => {
+        if (first) {
+          first = false;
+          throw Object.assign(new Error("VALIDATOR_COMPLETION_MISMATCH: frozen Writer validation failed"), {
+            code: "VALIDATOR_COMPLETION_MISMATCH",
+          });
+        }
+        return stubs.prepareFormalAuditor(input);
       }),
     };
     const h = harness(runtime);
@@ -494,8 +557,8 @@ describe("Pipeline formal Writer context runtime", () => {
         .rejects.toMatchObject({ code: "VALIDATOR_COMPLETION_MISMATCH" });
       expect(h.pipeline.phase()).toBe("awaiting_write");
       await expect(h.pipeline.write({ context: composed, memo: "x", targetWords: 2500 }))
-        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
-      expect(h.pipeline.phase()).toBe("awaiting_write");
+        .resolves.toMatchObject({ formalDraftStatus: "AWAITING_AUDITOR" });
+      expect(h.pipeline.phase()).toBe("awaiting_review");
     } finally { h.dispose(); }
   });
 
@@ -509,7 +572,18 @@ describe("Pipeline formal Writer context runtime", () => {
     const h = harness(runtime);
     try {
       (h.pipeline as unknown as { sm: { setChapter(chapter: number): void } }).sm.setChapter(2);
-      Object.assign(h.pipeline, { pendingChapterSpecReceipt: Object.freeze({ artifactId: "chapter-spec-2", status: "APPLIED" }) });
+      Object.assign(h.pipeline, {
+        pendingChapterSpecReceipt: Object.freeze({
+          artifactId: "chapter-spec-2",
+          status: "APPLIED",
+          revision: Object.freeze({
+            authority: "test",
+            artifactId: "chapter-spec:test:chapter-2",
+            revision: "r1",
+            contentHash: `sha256:${"b".repeat(64)}`,
+          }),
+        }),
+      });
       await expect(h.pipeline.compose({ runId: "run-formal" })).rejects.toThrow(/Prior chapter 1 is not exact COMMITTED authority/);
       expect(runtime.materializeWriterContext).not.toHaveBeenCalled();
     } finally { h.dispose(); }

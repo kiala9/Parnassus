@@ -6,6 +6,8 @@ import {
   AgentInvocationPayloadSchema,
   AuditIssueSetEnvelopeSchema,
   AuditIssueSetPayloadSchema,
+  FormalAuditIssueSetEnvelopeV1Schema,
+  FormalAuditIssueSetPayloadV1Schema,
   AuditorBoundDraftInputSchema,
   AuditorProjectedTextSchema,
   BoundDraftIdentitySchema,
@@ -24,6 +26,8 @@ import {
   type AgentMachineTokenField,
   type AuditIssueSetEnvelope,
   type AuditIssueSetPayload,
+  type FormalAuditIssueSetEnvelopeV1,
+  type FormalAuditIssueSetPayloadV1,
   type BoundDraftIdentity,
   type BoundDraftInput,
   type ProjectionAudience,
@@ -87,11 +91,19 @@ export interface AuditIssueSetAuthorityV0 {
   readonly auditorInvocationIssuanceHash: Sha256;
 }
 
+export interface FormalAuditIssueSetAuthorityV1 {
+  readonly auditorEnvelope: unknown;
+  readonly auditorAgentContextKey: unknown;
+  readonly auditorInvocation: unknown;
+  readonly auditorBundleAuthority: AuditorBundleAuthorityV0;
+  readonly auditorInvocationIssuanceHash: Sha256;
+}
+
 export interface ReviserTaskSetAuthorityV0 {
   readonly targetDraft: unknown;
   readonly targetDraftProducer: DraftProducerBindingV0;
   readonly sourceIssueSet: unknown;
-  readonly sourceIssueSetAuthority: AuditIssueSetAuthorityV0;
+  readonly sourceIssueSetAuthority: AuditIssueSetAuthorityV0 | FormalAuditIssueSetAuthorityV1;
 }
 
 export interface ReviserBundleAuthorityV0 extends ReviserTaskSetAuthorityV0 {
@@ -406,7 +418,32 @@ function auditBundlePayload(
   payload: AgentBundlePayload,
   snapshot: AgentBundleProjectionAuditSnapshotV0,
 ): void {
-  verifyTrustedMachineTokens(payload, snapshot, "agent bundle payload");
+  if (payload.targetAgent === "WRITER") {
+    verifyTrustedMachineTokens(payload, snapshot, "Writer bundle payload");
+  } else if (payload.targetAgent === "AUDITOR") {
+    // The bound draft identity is a runtime-produced, hash-bearing authority;
+    // it cannot be pre-registered before Writer bytes exist. Its projected
+    // leaf and producer graph are verified separately below/at the edge.
+    verifyTrustedMachineTokens({
+      targetAgent: payload.targetAgent,
+      payload: {
+        schemaVersion: payload.payload.schemaVersion,
+        proseContext: payload.payload.proseContext,
+        auditOnlyProjections: payload.payload.auditOnlyProjections,
+      },
+    }, snapshot, "Auditor bundle static payload");
+  } else {
+    // Same boundary for the dynamic target-draft and task-set hashes. The
+    // exact task IDs/templates and every PROSE leaf remain registry checked by
+    // verifyReviserTaskSetEnvelopeV0 and auditLeaves.
+    verifyTrustedMachineTokens({
+      targetAgent: payload.targetAgent,
+      payload: {
+        schemaVersion: payload.payload.schemaVersion,
+        proseContext: payload.payload.proseContext,
+      },
+    }, snapshot, "Reviser bundle static payload");
+  }
   const proseContext = payload.targetAgent === "WRITER"
     ? payload.payload
     : payload.payload.proseContext;
@@ -527,7 +564,10 @@ function verifyBoundDraftAuthority<A extends ProjectionAudience>(
 ): void {
   verifyBoundDraftHashes(draft);
   const snapshot = parseAuditSnapshot(snapshotCandidate, expectedMachineTokenAuthorityHash);
-  verifyTrustedMachineTokens(draft, snapshot, "bound draft");
+  // Runtime-produced draft identities contain content/provenance hashes and a
+  // code-derived artifact ID that cannot exist in the pre-draft token registry.
+  // The ProjectedText leaf remains fully registry-checked below; identity
+  // authority comes from its self-hash plus the verified producer invocation.
   if (draft.content.projectionPolicyHash !== snapshot.projectionPolicyHash) {
     fail("PROJECTION_PERIMETER_VIOLATION", "Bound draft projection policy hash mismatch");
   }
@@ -547,6 +587,12 @@ function verifyBoundDraftAuthority<A extends ProjectionAudience>(
     producer.key.executionContextId !== identity.executionContextId
   ) {
     fail("CONTRACT_EDGE_MISMATCH", "Bound draft provenance does not match its verified producer");
+  }
+  if (
+    producer.key.targetAgent === "REVISER" &&
+    producer.envelope.payload.targetAgent !== "REVISER"
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Reviser draft must bind a verified Reviser producer");
   }
 }
 
@@ -689,6 +735,119 @@ export function verifyAuditIssueSetEnvelopeV0(
   return deepFreeze(envelope) as Readonly<AuditIssueSetEnvelope>;
 }
 
+function verifyFormalAuditIssueSetAuthorityV1(
+  envelope: FormalAuditIssueSetEnvelopeV1,
+  authorityCandidate: FormalAuditIssueSetAuthorityV1,
+  snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
+  depth: number,
+): void {
+  requireAuthorityDepth(depth);
+  const authority = authorityRecord(authorityCandidate, "formal audit issue-set authority");
+  const snapshot = parseAuditSnapshot(snapshotCandidate, expectedMachineTokenAuthorityHash);
+  const key = parseCanonical(authority.auditorAgentContextKey, AgentContextKeySchema, "auditor agent context key");
+  if (key.targetAgent !== "AUDITOR") {
+    fail("CONTRACT_EDGE_MISMATCH", "Formal audit issue set must be authorized by an Auditor key");
+  }
+  const auditorEnvelope = verifyAgentBundleEnvelopeInternal(
+    authority.auditorEnvelope,
+    key,
+    snapshotCandidate,
+    authority.auditorBundleAuthority,
+    expectedMachineTokenAuthorityHash,
+    depth + 1,
+  );
+  const built = parseCanonical(
+    authority.auditorInvocation,
+    BuiltAgentInvocationSchema,
+    "formal auditor invocation",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const invocation = verifyAgentInvocationInternal(
+    built,
+    auditorEnvelope,
+    key,
+    snapshotCandidate,
+    authority.auditorBundleAuthority,
+    authority.auditorInvocationIssuanceHash,
+    expectedMachineTokenAuthorityHash,
+    depth + 1,
+  );
+  if (auditorEnvelope.payload.targetAgent !== "AUDITOR") {
+    fail("CONTRACT_EDGE_MISMATCH", "Formal issue-set authority is not an Auditor bundle");
+  }
+  const auditedDraft = auditorEnvelope.payload.payload.auditedDraft;
+  const payload = envelope.payload;
+  if (
+    payload.auditedDraftIdentityHash !== key.auditedDraftIdentityHash ||
+    payload.auditedDraftIdentityHash !== auditedDraft.identityHash ||
+    payload.auditedDraftContentHash !== auditedDraft.identity.draftContentHash ||
+    payload.executionContextId !== auditorEnvelope.executionContextId ||
+    payload.writerProducerContextHash !== auditedDraft.identity.producerContextHash ||
+    payload.auditorAgentContextId !== auditorEnvelope.agentContextId ||
+    payload.auditorInvocationHash !== invocation.invocationHash ||
+    payload.auditorBundleHash !== auditorEnvelope.bundleHash
+  ) {
+    fail("CONTRACT_EDGE_MISMATCH", "Formal audit issue set does not match its exact Auditor/draft authority");
+  }
+  const draftBytes = Buffer.from(auditedDraft.content.text, "utf8");
+  for (const issue of payload.issues) {
+    requireTrustedMachineToken(snapshot, "issueId", issue.id, "formal audit issue ID");
+    auditLeaves([issue.auditDetail], "AUDITOR", snapshot, "formal audit issue detail");
+    for (const evidence of issue.evidence) {
+      requireTrustedMachineToken(snapshot, "evidenceSpanId", evidence.evidenceSpanId, "formal audit evidence span ID");
+      if (evidence.endUtf8Byte > draftBytes.byteLength) {
+        fail("CONTRACT_EDGE_MISMATCH", "Formal audit evidence span is outside the audited draft bytes");
+      }
+      const slice = draftBytes.subarray(evidence.startUtf8Byte, evidence.endUtf8Byte);
+      const decoded = slice.toString("utf8");
+      if (!Buffer.from(decoded, "utf8").equals(slice) || sha256Utf8(decoded) !== evidence.contentHash) {
+        fail("CONTEXT_HASH_MISMATCH", "Formal audit evidence span hash/boundary does not match the audited draft");
+      }
+    }
+  }
+}
+
+export function buildFormalAuditIssueSetEnvelopeV1(
+  payloadCandidate: unknown,
+  authority: FormalAuditIssueSetAuthorityV1,
+  auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
+): Readonly<FormalAuditIssueSetEnvelopeV1> {
+  const payload = parseCanonical(
+    payloadCandidate,
+    FormalAuditIssueSetPayloadV1Schema,
+    "formal audit issue-set payload",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  const envelope = parseCanonical({
+    schemaVersion: "formal-audit-issue-set-envelope-v1",
+    issueSetHash: hashJson(payload),
+    payload,
+  }, FormalAuditIssueSetEnvelopeV1Schema, "formal audit issue-set envelope", "PROJECTION_PERIMETER_VIOLATION");
+  verifyFormalAuditIssueSetAuthorityV1(envelope, authority, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
+  return deepFreeze(envelope) as Readonly<FormalAuditIssueSetEnvelopeV1>;
+}
+
+export function verifyFormalAuditIssueSetEnvelopeV1(
+  envelopeCandidate: unknown,
+  authority: FormalAuditIssueSetAuthorityV1,
+  auditSnapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
+): Readonly<FormalAuditIssueSetEnvelopeV1> {
+  const envelope = parseCanonical(
+    envelopeCandidate,
+    FormalAuditIssueSetEnvelopeV1Schema,
+    "formal audit issue-set envelope",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  if (hashJson(envelope.payload) !== envelope.issueSetHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Formal audit issue-set hash mismatch");
+  }
+  verifyFormalAuditIssueSetAuthorityV1(envelope, authority, auditSnapshotCandidate, expectedMachineTokenAuthorityHash, 0);
+  return deepFreeze(envelope) as Readonly<FormalAuditIssueSetEnvelopeV1>;
+}
+
 function verifyReviserTaskSetAuthority(
   envelope: ReviserTaskSetEnvelope,
   authorityCandidate: ReviserTaskSetAuthorityV0,
@@ -708,13 +867,22 @@ function verifyReviserTaskSetAuthority(
     expectedMachineTokenAuthorityHash,
     depth + 1,
   );
-  const issueSet = verifyAuditIssueSetEnvelopeInternal(
-    authority.sourceIssueSet,
-    authority.sourceIssueSetAuthority,
-    snapshotCandidate,
-    expectedMachineTokenAuthorityHash,
-    depth + 1,
-  );
+  const formalIssueParse = FormalAuditIssueSetEnvelopeV1Schema.safeParse(authority.sourceIssueSet);
+  const issueSet = formalIssueParse.success
+    ? verifyFormalAuditIssueSetEnvelopeInternalV1(
+        authority.sourceIssueSet,
+        authority.sourceIssueSetAuthority as FormalAuditIssueSetAuthorityV1,
+        snapshotCandidate,
+        expectedMachineTokenAuthorityHash,
+        depth + 1,
+      )
+    : verifyAuditIssueSetEnvelopeInternal(
+        authority.sourceIssueSet,
+        authority.sourceIssueSetAuthority as AuditIssueSetAuthorityV0,
+        snapshotCandidate,
+        expectedMachineTokenAuthorityHash,
+        depth + 1,
+      );
   if (
     envelope.payload.sourceIssueSetHash !== issueSet.issueSetHash ||
     envelope.payload.targetDraftIdentityHash !== targetDraft.identityHash ||
@@ -726,6 +894,26 @@ function verifyReviserTaskSetAuthority(
   if (envelope.payload.tasks.some((task) => !issueIds.has(task.sourceIssueId))) {
     fail("CONTRACT_EDGE_MISMATCH", "Reviser task references an issue outside its source issue set");
   }
+}
+
+function verifyFormalAuditIssueSetEnvelopeInternalV1(
+  envelopeCandidate: unknown,
+  authority: FormalAuditIssueSetAuthorityV1,
+  snapshotCandidate: unknown,
+  expectedMachineTokenAuthorityHash: Sha256,
+  depth: number,
+): Readonly<FormalAuditIssueSetEnvelopeV1> {
+  const envelope = parseCanonical(
+    envelopeCandidate,
+    FormalAuditIssueSetEnvelopeV1Schema,
+    "formal audit issue-set envelope",
+    "PROJECTION_PERIMETER_VIOLATION",
+  );
+  if (hashJson(envelope.payload) !== envelope.issueSetHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Formal audit issue-set hash mismatch");
+  }
+  verifyFormalAuditIssueSetAuthorityV1(envelope, authority, snapshotCandidate, expectedMachineTokenAuthorityHash, depth);
+  return deepFreeze(envelope) as Readonly<FormalAuditIssueSetEnvelopeV1>;
 }
 
 function verifyAuditIssueSetEnvelopeInternal(
@@ -1017,7 +1205,15 @@ function verifyAgentInvocationInternal(
   );
   const payload = built.payload;
   const snapshot = parseAuditSnapshot(auditSnapshotCandidate, expectedMachineTokenAuthorityHash);
-  verifyTrustedMachineTokens(payload, snapshot, "agent invocation payload");
+  if (payload.targetAgent === "WRITER") {
+    verifyTrustedMachineTokens(payload, snapshot, "Writer invocation payload");
+  } else {
+    // The exact embedded bundle payload was already authenticated above. Its
+    // runtime-generated draft/task identities cannot be pre-registered; the
+    // invocation adds only these two static machine-token fields.
+    requireTrustedMachineToken(snapshot, "promptTemplateVersion", payload.payload.promptTemplateVersion, "invocation prompt template version");
+    requireTrustedMachineToken(snapshot, "modelRoute", payload.payload.modelRoute, "invocation model route");
+  }
   if (built.authorityHash !== pinnedIssuanceHash) {
     fail("CONTEXT_HASH_MISMATCH", "Invocation differs from the externally pinned issuance receipt");
   }

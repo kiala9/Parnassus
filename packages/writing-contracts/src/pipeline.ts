@@ -121,6 +121,9 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   { from: "reconciling", to: "awaiting_audit", trigger: "auto" },
   { from: "awaiting_audit", to: "auditing", trigger: "user-invoke" },
   { from: "auditing", to: "awaiting_decisions", trigger: "auto" },
+  // Formal Auditor failures return to the immutable Writer review point; an
+  // exact retry reuses the durable AUDITOR_INTENT and never falls back.
+  { from: "auditing", to: "awaiting_review", trigger: "auto" },
 
   // Decisions: user can approve / reject / edit. Approval moves to apply.
   { from: "awaiting_decisions", to: "applying", trigger: "user-approve" },
@@ -136,6 +139,9 @@ export const ALLOWED_TRANSITIONS: ReadonlyArray<PhaseTransition> = [
   { from: "awaiting_continuity_acceptance", to: "failed", trigger: "user-reject" },
   { from: "awaiting_revise", to: "revising", trigger: "user-invoke" },
   { from: "revising", to: "awaiting_review", trigger: "auto" },
+  // Formal Reviser failures retain the exact durable issue/task/result intent.
+  // Return to the decision point so an exact retry cannot be phase-locked out.
+  { from: "revising", to: "awaiting_decisions", trigger: "auto" },
 
   // Apply: deterministic, then back to idle for next chapter
   { from: "applying", to: "completed", trigger: "auto" },

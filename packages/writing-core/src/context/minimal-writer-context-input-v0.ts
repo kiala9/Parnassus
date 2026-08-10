@@ -23,6 +23,17 @@ import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 import { deriveRequiredPlan, deriveSurfaceProjectionRequestSetV0, finalChecklistRequirementIdV0 } from "./compile-context-v0.js";
 
 const hash = (value: unknown): Sha256 => sha256CanonicalJson(value as JsonValue);
+const uniqueMachineTokens = (tokens: readonly string[]): string[] =>
+  [...new Set(tokens)].sort((left, right) => left.localeCompare(right));
+
+export const FORMAL_AUDIT_ISSUE_ID_V0 = "formal-audit-issue-v0-0000";
+export const FORMAL_AUDIT_EVIDENCE_SPAN_ID_V0 = "formal-draft-evidence-v0-0000";
+export const FORMAL_REVISER_TASK_ID_V0 = "formal-reviser-task-v0-0000";
+export const FORMAL_BOUND_DRAFT_SOURCE_SPAN_ID_V0 = "formal-bound-draft-source-v0";
+export const FORMAL_REVISER_TASK_SOURCE_SPAN_ID_V0 = "formal-reviser-task-template-source-v0";
+export const FORMAL_BOUND_DRAFT_DERIVATION_ID_V0 = "formal-bound-draft-projector-v0";
+export const FORMAL_AUDIT_DETAIL_DERIVATION_ID_V0 = "formal-audit-detail-projector-v0";
+export const FORMAL_REVISER_TASK_DERIVATION_ID_V0 = "reviser-task-projector-v0";
 
 function revision(authority: string, artifactId: string, payload: unknown): RevisionRef {
   const contentHash = hash(payload);
@@ -104,6 +115,12 @@ export function buildMinimalWriterContextInputV0(input: {
   readonly bundleId: string;
   readonly promptTemplateVersion: string;
   readonly modelRoute: string;
+  readonly auditorBundleId: string;
+  readonly reviserBundleId: string;
+  readonly auditorPromptTemplateVersion: string;
+  readonly reviserPromptTemplateVersion: string;
+  readonly auditorModelRoute: string;
+  readonly reviserModelRoute: string;
   readonly codexEntry?: unknown;
   readonly readerDisclosureState?: unknown;
 }): MinimalWriterContextInputV0 {
@@ -204,15 +221,19 @@ export function buildMinimalWriterContextInputV0(input: {
     ...candidatePayload,
     contentHash: hash(candidatePayload),
   });
+  const formalSourceSpans = [FORMAL_BOUND_DRAFT_SOURCE_SPAN_ID_V0, FORMAL_REVISER_TASK_SOURCE_SPAN_ID_V0];
+  const formalDerivations = [FORMAL_BOUND_DRAFT_DERIVATION_ID_V0, FORMAL_AUDIT_DETAIL_DERIVATION_ID_V0, FORMAL_REVISER_TASK_DERIVATION_ID_V0];
   const tokensByField: AgentMachineTokenRegistryV0 = {
-    schemaVersion: ["m1-v0", "prose-context-v0"], issueId: [], entityId: [], beatId: [],
-    artifactId: [], taskId: [], evidenceSpanId: [], sourceSpanId: [objectiveSpan, focalizationSpan],
-    derivationId: [derivationId], scopeId: [...input.artifact.spec.focalization.scopeIds],
+    schemaVersion: ["m1-v0", "prose-context-v0"], issueId: [FORMAL_AUDIT_ISSUE_ID_V0], entityId: [], beatId: [],
+    artifactId: [], taskId: [FORMAL_REVISER_TASK_ID_V0], evidenceSpanId: [FORMAL_AUDIT_EVIDENCE_SPAN_ID_V0], sourceSpanId: [objectiveSpan, focalizationSpan, ...formalSourceSpans],
+    derivationId: [derivationId, ...formalDerivations], scopeId: [...input.artifact.spec.focalization.scopeIds],
     stateAtomId: [], anchorId: [], referenceId: [], requirementId: [], atomId: [],
     claimSchemaId: [], hintId: [], storyEventId: [],
     countingPolicyVersion: [input.artifact.spec.length.countingPolicyVersion],
-    taskProjectorVersion: [], bundleId: [input.bundleId],
-    promptTemplateVersion: [input.promptTemplateVersion], modelRoute: [input.modelRoute],
+    taskProjectorVersion: ["reviser-task-projector-v0"],
+    bundleId: uniqueMachineTokens([input.bundleId, input.auditorBundleId, input.reviserBundleId]),
+    promptTemplateVersion: uniqueMachineTokens([input.promptTemplateVersion, input.auditorPromptTemplateVersion, input.reviserPromptTemplateVersion]),
+    modelRoute: uniqueMachineTokens([input.modelRoute, input.auditorModelRoute, input.reviserModelRoute]),
   };
   const machineTokenAuthorityHash = hash(tokensByField);
   return {
@@ -221,8 +242,8 @@ export function buildMinimalWriterContextInputV0(input: {
     projectionAuditSnapshot: {
       projectionPolicyHash: prose.policyHash,
       machineTokenAuthority: { authorityHash: machineTokenAuthorityHash, tokensByField },
-      registeredDerivationIds: [derivationId],
-      registeredSourceSpanIds: [objectiveSpan, focalizationSpan],
+      registeredDerivationIds: [derivationId, ...formalDerivations].sort(),
+      registeredSourceSpanIds: [objectiveSpan, focalizationSpan, ...formalSourceSpans].sort(),
     },
     machineTokenAuthorityHash,
     validators: [{ validatorId: "length", validatorVersion: "v0" }],
@@ -255,6 +276,12 @@ function buildScalarWriterContextInputV0(input: {
   readonly bundleId: string;
   readonly promptTemplateVersion: string;
   readonly modelRoute: string;
+  readonly auditorBundleId: string;
+  readonly reviserBundleId: string;
+  readonly auditorPromptTemplateVersion: string;
+  readonly reviserPromptTemplateVersion: string;
+  readonly auditorModelRoute: string;
+  readonly reviserModelRoute: string;
   readonly codexEntry?: unknown;
   readonly readerDisclosureState?: unknown;
 }): MinimalWriterContextInputV0 {
@@ -577,16 +604,26 @@ function buildScalarWriterContextInputV0(input: {
   });
   const finalRequirementIds = requiredPlan.requirements.flatMap((requirement) =>
     requirement.atomRefs.map((ref) => finalChecklistRequirementIdV0(requirement.requirementId, ref)));
-  const registeredSourceSpanIds = [objectiveSpan, focalizationSpan, beatSpan, valueSpan, labelSpan].sort();
-  const registeredDerivationIds = [derivationId, scalarRegistry.derivationId].sort();
+  const registeredSourceSpanIds = [
+    objectiveSpan, focalizationSpan, beatSpan, valueSpan, labelSpan,
+    FORMAL_BOUND_DRAFT_SOURCE_SPAN_ID_V0, FORMAL_REVISER_TASK_SOURCE_SPAN_ID_V0,
+  ].sort();
+  const registeredDerivationIds = [
+    derivationId, scalarRegistry.derivationId,
+    FORMAL_BOUND_DRAFT_DERIVATION_ID_V0,
+    FORMAL_AUDIT_DETAIL_DERIVATION_ID_V0,
+    FORMAL_REVISER_TASK_DERIVATION_ID_V0,
+  ].sort();
   const tokensByField: AgentMachineTokenRegistryV0 = {
-    schemaVersion: ["m1-v0", "prose-context-v0"], issueId: [], entityId: [entry.id], beatId: [beat.beatId],
-    artifactId: [], taskId: [], evidenceSpanId: [], sourceSpanId: registeredSourceSpanIds,
+    schemaVersion: ["m1-v0", "prose-context-v0"], issueId: [FORMAL_AUDIT_ISSUE_ID_V0], entityId: [entry.id], beatId: [beat.beatId],
+    artifactId: [], taskId: [FORMAL_REVISER_TASK_ID_V0], evidenceSpanId: [FORMAL_AUDIT_EVIDENCE_SPAN_ID_V0], sourceSpanId: registeredSourceSpanIds,
     derivationId: registeredDerivationIds, scopeId: [...spec.focalization.scopeIds],
     stateAtomId: [], anchorId: [], referenceId: [], requirementId: finalRequirementIds, atomId: [factId],
     claimSchemaId: [scalarRegistry.claimSchemaId], hintId: [], storyEventId: [eventId],
-    countingPolicyVersion: [spec.length.countingPolicyVersion], taskProjectorVersion: [],
-    bundleId: [input.bundleId], promptTemplateVersion: [input.promptTemplateVersion], modelRoute: [input.modelRoute],
+    countingPolicyVersion: [spec.length.countingPolicyVersion], taskProjectorVersion: ["reviser-task-projector-v0"],
+    bundleId: uniqueMachineTokens([input.bundleId, input.auditorBundleId, input.reviserBundleId]),
+    promptTemplateVersion: uniqueMachineTokens([input.promptTemplateVersion, input.auditorPromptTemplateVersion, input.reviserPromptTemplateVersion]),
+    modelRoute: uniqueMachineTokens([input.modelRoute, input.auditorModelRoute, input.reviserModelRoute]),
   };
   const machineTokenAuthorityHash = hash(tokensByField);
   return {

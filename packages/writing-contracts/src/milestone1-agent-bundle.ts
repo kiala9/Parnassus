@@ -16,7 +16,7 @@ import {
   type ProjectionAudience,
   type ProjectedText,
 } from "./milestone1-projection-perimeter.js";
-import { LengthContractSchema, Sha256Schema } from "./writer-context-contract.js";
+import { LengthContractSchema, RevisionRefSchema, Sha256Schema } from "./writer-context-contract.js";
 
 export const OPAQUE_MACHINE_TOKEN_MAX_LENGTH = 256;
 export const OpaqueMachineTokenSchema = z
@@ -705,6 +705,71 @@ export const ReviserTaskProjectionSchema = z
   .strict();
 export type ReviserTaskProjection = z.infer<typeof ReviserTaskProjectionSchema>;
 
+export const FormalAuditIssueKindV0Schema = z.literal("SAFE_REVISION_REQUIRED_V0");
+export type FormalAuditIssueKindV0 = z.infer<typeof FormalAuditIssueKindV0Schema>;
+
+export const DraftEvidenceSpanV0Schema = z
+  .object({
+    evidenceSpanId: NonBlankStringSchema,
+    startUtf8Byte: z.number().int().nonnegative(),
+    endUtf8Byte: z.number().int().positive(),
+    contentHash: Sha256Schema,
+  })
+  .strict()
+  .superRefine((span, ctx) => {
+    if (span.endUtf8Byte <= span.startUtf8Byte) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Draft evidence span must be nonempty and ordered",
+        path: ["endUtf8Byte"],
+      });
+    }
+  });
+export type DraftEvidenceSpanV0 = z.infer<typeof DraftEvidenceSpanV0Schema>;
+
+/**
+ * Closed Milestone-1 Auditor output. The provider may describe the issue only
+ * in AUDITOR-projected text and select a code-owned issue kind. It cannot
+ * author Reviser prose, a task template, or any task/envelope hash.
+ */
+export const FormalAuditIssueV0Schema = z
+  .object({
+    id: NonBlankStringSchema,
+    kind: FormalAuditIssueKindV0Schema,
+    auditDetail: AuditorProjectedTextSchema,
+    evidence: z.array(DraftEvidenceSpanV0Schema).length(1),
+  })
+  .strict();
+export type FormalAuditIssueV0 = z.infer<typeof FormalAuditIssueV0Schema>;
+
+/** Exact provider-owned decision surface. Runtime provenance and every content
+ * hash are deliberately absent: the materializer rebuilds those fields from
+ * the verified Auditor intent before issuing the durable IssueSet. */
+export const FormalAuditProviderIssueV0Schema = z
+  .object({
+    id: NonBlankStringSchema,
+    kind: FormalAuditIssueKindV0Schema,
+    evidence: z
+      .object({
+        startUtf8Byte: z.number().int().nonnegative(),
+        endUtf8Byte: z.number().int().positive(),
+      })
+      .strict(),
+  })
+  .strict();
+export type FormalAuditProviderIssueV0 = z.infer<typeof FormalAuditProviderIssueV0Schema>;
+
+export const FormalAuditProviderDecisionV0Schema = z
+  .object({
+    schemaVersion: z.literal("formal-audit-provider-decision-v0"),
+    issues: z.array(FormalAuditProviderIssueV0Schema).max(1),
+  })
+  .strict()
+  .superRefine((decision, ctx) => {
+    addDuplicateIdIssues(decision.issues, (issue) => issue.id, "id", ctx);
+  });
+export type FormalAuditProviderDecisionV0 = z.infer<typeof FormalAuditProviderDecisionV0Schema>;
+
 export const AuditIssueSetPayloadSchema = z
   .object({
     auditedDraftIdentityHash: Sha256Schema,
@@ -732,6 +797,93 @@ export const AuditIssueSetEnvelopeSchema = z
   .object({ issueSetHash: Sha256Schema, payload: AuditIssueSetPayloadSchema })
   .strict();
 export type AuditIssueSetEnvelope = z.infer<typeof AuditIssueSetEnvelopeSchema>;
+
+/**
+ * Task 18 formal Auditor result. This is a new versioned wire/hash shape so
+ * the already-persisted Milestone-1 V0 issue-set contract remains immutable.
+ */
+export const FormalAuditIssueSetPayloadV1Schema = z
+  .object({
+    schemaVersion: z.literal("formal-audit-issue-set-v1"),
+    auditedDraftIdentityHash: Sha256Schema,
+    auditedDraftContentHash: Sha256Schema,
+    executionContextId: Sha256Schema,
+    writerProducerContextHash: Sha256Schema,
+    auditorAgentContextId: Sha256Schema,
+    auditorInvocationHash: Sha256Schema,
+    auditorBundleHash: Sha256Schema,
+    issues: z.array(FormalAuditIssueV0Schema).max(1),
+  })
+  .strict()
+  .superRefine((payload, ctx) => {
+    addDuplicateIdIssues(payload.issues, (issue) => issue.id, "id", ctx);
+    payload.issues.forEach((issue, index) => {
+      if (!OpaqueMachineTokenSchema.safeParse(issue.id).success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Issue IDs must be bounded opaque ASCII tokens",
+          path: ["issues", index, "id"],
+        });
+      }
+    });
+  });
+export type FormalAuditIssueSetPayloadV1 = z.infer<typeof FormalAuditIssueSetPayloadV1Schema>;
+
+export const FormalAuditIssueSetEnvelopeV1Schema = z
+  .object({
+    schemaVersion: z.literal("formal-audit-issue-set-envelope-v1"),
+    issueSetHash: Sha256Schema,
+    payload: FormalAuditIssueSetPayloadV1Schema,
+  })
+  .strict();
+export type FormalAuditIssueSetEnvelopeV1 = z.infer<typeof FormalAuditIssueSetEnvelopeV1Schema>;
+
+export const FormalChainStageNameV0Schema = z.enum([
+  "AUDITOR_INTENT",
+  "AUDITOR_RESULT",
+  "REVISER_INTENT",
+  "REVISER_RESULT",
+  "COMMITTED",
+]);
+export type FormalChainStageNameV0 = z.infer<typeof FormalChainStageNameV0Schema>;
+
+export const FormalChainRootV0Schema = z
+  .object({
+    runId: NonBlankStringSchema,
+    chapterSpecArtifactId: NonBlankStringSchema,
+    executionContextId: Sha256Schema,
+  })
+  .strict();
+export type FormalChainRootV0 = z.infer<typeof FormalChainRootV0Schema>;
+
+/** Durable discovery record for restart. Its lookup key intentionally excludes
+ * executionContextId so a run/ChapterSpec pair can bind at most one formal root. */
+export const FormalChainRootPointerV0Schema = z
+  .object({
+    schemaVersion: z.literal("formal-chain-root-pointer-v0"),
+    chainSchemaVersion: z.literal("formal-chain-v0"),
+    lookupHash: Sha256Schema,
+    root: FormalChainRootV0Schema,
+    chapterSpecRevision: RevisionRefSchema,
+    compilationKeyHash: Sha256Schema,
+    readyManifestHash: Sha256Schema,
+    auditorIntentAuthorityHash: Sha256Schema,
+  })
+  .strict();
+export type FormalChainRootPointerV0 = z.infer<typeof FormalChainRootPointerV0Schema>;
+
+/** Immutable stage slot. authorityHash addresses the exact, separately stored
+ * stage payload; slotHash is derived from root+stage and is never caller supplied. */
+export const FormalChainStageRecordV0Schema = z
+  .object({
+    schemaVersion: z.literal("formal-chain-stage-v0"),
+    slotHash: Sha256Schema,
+    root: FormalChainRootV0Schema,
+    stage: FormalChainStageNameV0Schema,
+    authorityHash: Sha256Schema,
+  })
+  .strict();
+export type FormalChainStageRecordV0 = z.infer<typeof FormalChainStageRecordV0Schema>;
 
 export const ReviserTaskSetPayloadSchema = z
   .object({

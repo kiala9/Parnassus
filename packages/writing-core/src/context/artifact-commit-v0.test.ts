@@ -52,6 +52,20 @@ const DRAFT = "冻结正文。";
 const ZERO_HASH = "0".repeat(64);
 
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
+function isolatedFormalStores() {
+  const store = Object.freeze({
+    read: () => Object.freeze({ state: "ABSENT" as const }),
+    compareAndSetAbsent: () => Object.freeze({ status: "APPLIED" as const }),
+    listKeys: () => Object.freeze([]),
+  });
+  return Object.freeze({
+    formalChainRootStore: store,
+    formalChainStageStore: store,
+    formalChainAuthorityStore: store,
+    formalAuditIssueStore: store,
+    formalReviserTaskStore: store,
+  });
+}
 function seedReady(root: string, authority: ReturnType<typeof fixture>["authority"]): void {
   const ready = authority.publicationAuthority;
   const store = new FileSystemExecutionManifestStoreBackendV0(root);
@@ -305,7 +319,7 @@ describe("M1 artifact commit", () => {
       createFileSystemArtifactCommitPersistenceV0(root);
       expect(await readdir(root)).toEqual([]);
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
-      const callerMaterializer = new WriterContextMaterializerV0({} as never, capability);
+      const callerMaterializer = new WriterContextMaterializerV0(isolatedFormalStores() as never, capability);
       expect(Object.prototype.hasOwnProperty.call(callerMaterializer, "dependencies")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(callerMaterializer, "artifactCommitPersistence")).toBe(false);
       const { expectedChapterHead: _expectedChapterHead, ...callerAuthority } = fixture().authority;
@@ -933,7 +947,7 @@ describe("M1 artifact commit", () => {
     const { authority } = fixture();
     const store = new InMemoryArtifactCommitStoreV0();
     const capability = createArtifactCommitPersistenceCapabilityV0(store);
-    const materializer = new WriterContextMaterializerV0({} as never, capability);
+    const materializer = new WriterContextMaterializerV0(isolatedFormalStores() as never, capability);
     expectCode(() => requirePriorCommittedArtifactForRuntimeV0(capability, materializer, 1), "CONTEXT_HASH_MISMATCH");
     const envelope = buildArtifactCommitEnvelopeV0(authority);
     store.compareAndSetPending(buildArtifactPendingRecordV0({

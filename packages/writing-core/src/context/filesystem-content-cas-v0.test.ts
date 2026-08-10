@@ -69,14 +69,33 @@ function writeAuthorityFixture(runtimeRoot: string, records: readonly JsonValue[
 }
 
 describe("filesystem Writer context stores", () => {
-  it("reserves artifact publication namespaces from the public generic content CAS", async () => {
+  it("reserves artifact and all formal-chain namespaces from public and physical generic content CAS", async () => {
     const runtimeRoot = root();
-    for (const namespace of ["artifact-authorities", "artifact-publications"]) {
+    const reservedNamespaces = [
+      "artifact-authorities",
+      "artifact-publications",
+      "formal-chain-roots",
+      "formal-chain-stages",
+      "formal-chain-authorities",
+      "formal-audit-issues",
+      "formal-reviser-tasks",
+    ];
+    for (const namespace of reservedNamespaces) {
       expect(() => new FileSystemContentCasBackendV0(runtimeRoot, namespace)).toThrow(/namespace is reserved/);
     }
     const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
     const physical = await import(moduleUrl) as typeof fileStores;
-    expect(() => new physical.FileSystemContentCasBackendV0(runtimeRoot, "artifact-authorities")).toThrow(/namespace is reserved/);
+    for (const namespace of reservedNamespaces) {
+      expect(() => new physical.FileSystemContentCasBackendV0(runtimeRoot, namespace)).toThrow(/namespace is reserved/);
+    }
+    for (const name of [
+      "installRuntimeOwnedFormalChainBackendConsumerV0",
+      "issuePipelineOwnedFormalChainPersistenceV0",
+      "consumePipelineOwnedFormalChainPersistenceV0",
+    ]) {
+      expect(Object.prototype.hasOwnProperty.call(publicCore, name)).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(physical, name)).toBe(false);
+    }
   });
 
   it("reuses an authenticated unchanged checkpoint and parses only a concurrently appended suffix", () => {

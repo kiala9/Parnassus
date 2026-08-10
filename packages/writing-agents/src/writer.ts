@@ -30,6 +30,7 @@ import {
   createEmptyPhase1RequiredContext,
   finalizeEmergencyPrompt,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
+  resolvedRouteFromFrozenTokenV0,
   verifyEmergencyContextReceipt,
   verifyPhase1RequiredContext,
   verifyRuntimeOwnedWriterContextV0,
@@ -144,6 +145,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
     }
     const ready = await verifyRuntimeOwnedWriterContextV0(this.formalVerifierCapability, candidate);
     const invocation = ready.invocation;
+    const frozenRoute = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
     if (
       ready.result.status !== "READY" ||
       invocation.payload.targetAgent !== "WRITER" ||
@@ -154,7 +156,9 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
       ready.bundleEnvelope.bundleHash !== ready.result.bundleHash ||
       ready.validationPlan.validationPlanHash !== ready.result.validationPlanHash ||
       ready.validationPlan.payload.validationSubjectHash !== ready.validationContext.validationSubjectHash ||
-      !Object.isFrozen(ready.result) || !Object.isFrozen(invocation)
+      !Object.isFrozen(ready.result) || !Object.isFrozen(invocation) ||
+      canonicalJsonStringify(ctx.route as unknown as import("@muses/writing-core").JsonValue) !==
+        canonicalJsonStringify(frozenRoute as unknown as import("@muses/writing-core").JsonValue)
     ) {
       throw new Error("CONTEXT_HASH_MISMATCH: formal Writer context is not one exact verified READY issuance");
     }

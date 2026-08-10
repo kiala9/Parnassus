@@ -4,6 +4,7 @@ import {
   ContractViolationError,
   EventBus,
   WriterContextMaterializerV0,
+  frozenResolvedRouteTokenV0,
 } from "@muses/writing-core";
 import type { RouteSpec, WriterCodexContext } from "@muses/writing-contracts";
 import type { ComposerOutput } from "./composer.js";
@@ -109,6 +110,12 @@ function formalReady(): VerifiedReadyWriterContextV0 {
       targetAgent: "WRITER",
       payload: {
         frozenToolCatalog: [],
+        modelRoute: frozenResolvedRouteTokenV0({
+          matched: true,
+          provider: "mock",
+          model: "mock-model",
+          temperature: 0.5,
+        }),
         bundlePayload: {
           chapterSpec: { objective: "FORMAL_ONLY_OBJECTIVE" },
           canonicalConstraints: ["FORMAL_ONLY_CONSTRAINT"],
@@ -138,6 +145,11 @@ function formalReady(): VerifiedReadyWriterContextV0 {
 }
 
 function isolatedVerifierCapability() {
+  const store = Object.freeze({
+    read: () => Object.freeze({ state: "ABSENT" as const }),
+    compareAndSetAbsent: () => Object.freeze({ status: "APPLIED" as const }),
+    listKeys: () => Object.freeze([]),
+  });
   class IsolatedTestMaterializer extends WriterContextMaterializerV0 {
     override async verifyReadyWriterContext(candidate: VerifiedReadyWriterContextV0) {
       return candidate;
@@ -147,7 +159,13 @@ function isolatedVerifierCapability() {
       return candidate;
     }
   }
-  return new IsolatedTestMaterializer({} as never).writerVerifierCapability();
+  return new IsolatedTestMaterializer({
+    formalChainRootStore: store,
+    formalChainStageStore: store,
+    formalChainAuthorityStore: store,
+    formalAuditIssueStore: store,
+    formalReviserTaskStore: store,
+  } as never).writerVerifierCapability();
 }
 
 function cannedResponse(opts: {

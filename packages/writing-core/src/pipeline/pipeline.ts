@@ -51,31 +51,43 @@ import type {
   ValidationSupportRegistryEnvelopeV0,
   WriterContextErrorCode,
   CommittedArtifactReceiptV0,
+  FormalAuditProviderDecisionV0,
+  FormalAuditIssueSetEnvelopeV1,
 } from "@muses/writing-contracts";
 import {
   resolvedRouteFromFrozenTokenV0,
   WriterContextMaterializerV0,
   type VerifiedReadyWriterContextV0,
-  type WriterContextMaterializerDependenciesV0,
+  type FormalAuditorInvocationHandleV0,
+  type FormalReviserInvocationHandleV0,
+  type FormalChainRecoveryV0,
+  type PipelineWriterContextMaterializerDependenciesV0,
   type WriterContextRuntimeV0,
   type RuntimeOwnedWriterVerifierCapabilityV0,
 } from "../context/materialize-writer-context-v0.js";
 import {
   createFileSystemArtifactCommitPersistenceV0,
   createPipelineOwnedChapterSpecPersistenceV0,
+  acquireFileSystemEpochLockV0,
   type ChapterSpecHeadRecordV0,
+  type FileSystemEpochLockGuardV0,
 } from "../context/filesystem-content-cas-v0.js";
 import {
   bindArtifactCommitPublicationGuardV0,
   loadReaderDisclosureStateV0,
   requirePriorCommittedArtifactForRuntimeV0,
   verifyPipelineCommittedArtifactV0,
+  verifyPipelineCommittedArtifactV3,
   type ArtifactCommitPublicationAuthorityV0,
+  type ArtifactCommitPublicationAuthorityV3,
   type ArtifactCommitStoreV0,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "../context/artifact-commit-v0.js";
 
-const pipelineWriterCommitAuthorityV0 = new AsyncLocalStorage<ArtifactCommitPublicationAuthorityV0 & { readonly runtime: WriterContextRuntimeV0 }>();
+type PipelineArtifactCommitAuthorityV0 =
+  | (ArtifactCommitPublicationAuthorityV0 & { readonly runtime: WriterContextRuntimeV0 })
+  | ({ readonly runtime: WriterContextRuntimeV0; readonly reviser: FormalReviserInvocationHandleV0; readonly draft: string });
+const pipelineWriterCommitAuthorityV0 = new AsyncLocalStorage<PipelineArtifactCommitAuthorityV0>();
 import {
   candidateTokensMatch,
   computeRiskBrief,
@@ -152,8 +164,23 @@ import {
   ruleWritebackTransactionId,
 } from "./rule-writeback-unit-of-work.js";
 import { ruleWritebackEntryId } from "../codex/rule-writeback-entry.js";
-import { existsSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  opendirSync,
+  readSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { join as joinPath, resolve as resolvePath } from "node:path";
+import { platform } from "node:os";
 import { planReconciliationPolicy } from "../codex/reconciliation-policy-plan.js";
 import { applyReconciliationAutoTransaction } from "../codex/reconciliation-policy-transaction.js";
 import {
@@ -234,10 +261,276 @@ import {
   validateLength,
 } from "./length-contract.js";
 import { phase1RequiredRefSetHash } from "../context/emergency-prompt-receipt.js";
+import type { ContentCasBackendV0 } from "../context/content-cas-v0.js";
 import {
   verifyPhase1RequiredContext,
   type Phase1RequiredContext,
 } from "../codex/required-codex-context.js";
+
+const PIPELINE_FORMAL_NAMESPACES = Object.freeze({
+  root: "formal-chain-roots",
+  stage: "formal-chain-stages",
+  authority: "formal-chain-authorities",
+  issue: "formal-audit-issues",
+  task: "formal-reviser-tasks",
+} as const);
+const pipelineFormalRootOwners = new Map<string, object>();
+const PIPELINE_FORMAL_HASH = /^sha256:[a-f0-9]{64}$/;
+const PIPELINE_FORMAL_MAX_BYTES = 8 * 1024 * 1024;
+const PIPELINE_FORMAL_MAX_DIRECTORY_ENTRIES = 100_000;
+
+class PipelineFormalPersistenceError extends Error {
+  readonly code: "CONTEXT_HASH_MISMATCH" | "CONTEXT_WORK_LIMIT" | "CONTRACT_EDGE_MISMATCH";
+  constructor(code: PipelineFormalPersistenceError["code"], message: string, options?: { cause?: unknown }) {
+    super(`${code}: ${message}`, options);
+    this.name = "PipelineFormalPersistenceError";
+    this.code = code;
+  }
+}
+
+function pipelineFormalFs<T>(message: string, operation: () => T): T {
+  try {
+    return operation();
+  } catch (cause) {
+    if (cause instanceof PipelineFormalPersistenceError) throw cause;
+    const errno = (cause as NodeJS.ErrnoException | undefined)?.code;
+    throw new PipelineFormalPersistenceError(
+      errno === "ENOSPC" || errno === "EDQUOT" || errno === "EFBIG"
+        ? "CONTEXT_WORK_LIMIT"
+        : "CONTEXT_HASH_MISMATCH",
+      `${message}${errno === undefined ? "" : ` (${errno})`}`,
+      { cause },
+    );
+  }
+}
+
+class PipelineFormalContentCasBackendV0 implements ContentCasBackendV0 {
+  readonly #rootKey: string;
+  readonly #directory: string;
+  readonly #owner: object;
+  readonly #fileOwner: FileSystemEpochLockGuardV0;
+
+  constructor(
+    rootKey: string,
+    namespace: typeof PIPELINE_FORMAL_NAMESPACES[keyof typeof PIPELINE_FORMAL_NAMESPACES],
+    owner: object,
+    fileOwner: FileSystemEpochLockGuardV0,
+  ) {
+    this.#rootKey = rootKey;
+    this.#owner = owner;
+    this.#fileOwner = fileOwner;
+    this.#assertOwned();
+    this.#directory = resolvePath(rootKey, namespace);
+    pipelineFormalFs("formal chain namespace create failed", () => {
+      mkdirSync(this.#directory, { recursive: true });
+      const root = lstatSync(this.#rootKey);
+      const directory = lstatSync(this.#directory);
+      if (!root.isDirectory() || root.isSymbolicLink() || !directory.isDirectory() || directory.isSymbolicLink()) {
+        throw new PipelineFormalPersistenceError(
+          "CONTEXT_HASH_MISMATCH",
+          "formal chain namespace must be a direct directory beneath a direct runtime root",
+        );
+      }
+    });
+  }
+
+  #assertOwned(): void {
+    if (pipelineFormalRootOwners.get(this.#rootKey) !== this.#owner) {
+      throw new PipelineFormalPersistenceError(
+        "CONTRACT_EDGE_MISMATCH",
+        "formal chain backend no longer owns this runtime root",
+      );
+    }
+    this.#fileOwner.assertOwned();
+  }
+
+  #path(key: Sha256): string {
+    if (!PIPELINE_FORMAL_HASH.test(key)) {
+      throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal chain content hash is invalid");
+    }
+    return joinPath(this.#directory, `${key.slice(7)}.json`);
+  }
+
+  read(key: Sha256): unknown {
+    this.#assertOwned();
+    const path = this.#path(key);
+    return pipelineFormalFs("formal chain content read failed", () => {
+      let before: ReturnType<typeof lstatSync>;
+      try { before = lstatSync(path); }
+      catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { state: "ABSENT" };
+        throw cause;
+      }
+      if (!before.isFile() || before.isSymbolicLink() || before.size > PIPELINE_FORMAL_MAX_BYTES) {
+        throw new PipelineFormalPersistenceError(
+          before.size > PIPELINE_FORMAL_MAX_BYTES ? "CONTEXT_WORK_LIMIT" : "CONTEXT_HASH_MISMATCH",
+          "formal chain content is not a bounded direct regular file",
+        );
+      }
+      const noFollow = "O_NOFOLLOW" in fsConstants
+        ? (fsConstants as typeof fsConstants & { readonly O_NOFOLLOW: number }).O_NOFOLLOW
+        : 0;
+      const handle = openSync(path, fsConstants.O_RDONLY | noFollow);
+      try {
+        const opened = fstatSync(handle);
+        const after = lstatSync(path);
+        if (
+          !opened.isFile() || after.isSymbolicLink() ||
+          before.dev !== opened.dev || before.ino !== opened.ino ||
+          after.dev !== opened.dev || after.ino !== opened.ino ||
+          opened.size !== before.size || after.size !== opened.size ||
+          opened.size > PIPELINE_FORMAL_MAX_BYTES
+        ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content identity changed during read");
+        const bytes = Buffer.alloc(opened.size);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = readSync(handle, bytes, offset, bytes.length - offset, offset);
+          if (count <= 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content is truncated");
+          offset += count;
+        }
+        let value: JsonValue;
+        try { value = JSON.parse(bytes.toString("utf8")) as JsonValue; }
+        catch (cause) { throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content is invalid JSON", { cause }); }
+        if (canonicalJsonStringify(value) !== bytes.toString("utf8")) {
+          throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content is not canonical JSON");
+        }
+        return { state: "PRESENT", value };
+      } finally {
+        closeSync(handle);
+      }
+    });
+  }
+
+  compareAndSetAbsent(key: Sha256, value: unknown): unknown {
+    this.#assertOwned();
+    const path = this.#path(key);
+    let canonical: string;
+    try { canonical = canonicalJsonStringify(value as JsonValue); }
+    catch (cause) { throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal chain content is not canonical JSON input", { cause }); }
+    const bytes = Buffer.from(canonical, "utf8");
+    if (bytes.length > PIPELINE_FORMAL_MAX_BYTES) {
+      throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal chain content exceeds the 8 MiB bound");
+    }
+    const tempPath = joinPath(this.#directory, `.formal-${process.pid}-${randomUUID()}.tmp`);
+    let handle: number | undefined;
+    let applied = false;
+    pipelineFormalFs("formal chain content CAS failed", () => {
+      try {
+        const noFollow = "O_NOFOLLOW" in fsConstants
+          ? (fsConstants as typeof fsConstants & { readonly O_NOFOLLOW: number }).O_NOFOLLOW
+          : 0;
+        handle = openSync(
+          tempPath,
+          fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | noFollow,
+          0o600,
+        );
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = writeSync(handle, bytes, offset, bytes.length - offset, offset);
+          if (count <= 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content write made no progress");
+          offset += count;
+        }
+        fsyncSync(handle);
+        closeSync(handle);
+        handle = undefined;
+        try {
+          linkSync(tempPath, path);
+          applied = true;
+          if (platform() !== "win32") {
+            const directoryHandle = openSync(this.#directory, fsConstants.O_RDONLY);
+            try { fsyncSync(directoryHandle); } finally { closeSync(directoryHandle); }
+          }
+        } catch (cause) {
+          if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+        }
+      } finally {
+        if (handle !== undefined) closeSync(handle);
+        if (existsSync(tempPath)) unlinkSync(tempPath);
+      }
+    });
+    const retained = this.read(key) as { readonly state: string; readonly value?: JsonValue };
+    if (retained.state !== "PRESENT") {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content CAS reread failed");
+    }
+    if (canonicalJsonStringify(retained.value as JsonValue) !== canonical) {
+      return { status: "CONFLICT", current: retained.value };
+    }
+    return { status: applied ? "APPLIED" : "IDEMPOTENT", current: retained.value };
+  }
+
+  listKeys(cursor: string | undefined, limit: number): unknown {
+    this.#assertOwned();
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1_000) {
+      throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal chain page limit must be 1..1000");
+    }
+    return pipelineFormalFs("formal chain enumeration failed", () => {
+      const directory = opendirSync(this.#directory);
+      const keys: Sha256[] = [];
+      let entries = 0;
+      try {
+        for (;;) {
+          const entry = directory.readSync();
+          if (entry === null) break;
+          entries += 1;
+          if (entries > PIPELINE_FORMAL_MAX_DIRECTORY_ENTRIES) {
+            throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal chain directory exceeds 100000 entries");
+          }
+          if (/^[a-f0-9]{64}\.json$/.test(entry.name)) keys.push(`sha256:${entry.name.slice(0, 64)}` as Sha256);
+        }
+      } finally {
+        directory.closeSync();
+      }
+      return keys.sort().filter((key) => cursor === undefined || key > cursor).slice(0, limit);
+    });
+  }
+}
+
+interface PipelineFormalPersistenceV0 {
+  readonly root: ContentCasBackendV0;
+  readonly stage: ContentCasBackendV0;
+  readonly authority: ContentCasBackendV0;
+  readonly issue: ContentCasBackendV0;
+  readonly task: ContentCasBackendV0;
+  readonly release: () => void;
+}
+
+function issuePipelineOwnedFormalChainPersistenceV0(rootDir: string): PipelineFormalPersistenceV0 {
+  const rootKey = resolvePath(rootDir);
+  if (pipelineFormalRootOwners.has(rootKey)) {
+    throw new Error("CONTRACT_EDGE_MISMATCH: formal chain runtime root is already owned by another Pipeline");
+  }
+  const owner = Object.freeze({ kind: "pipeline-formal-root-owner-v0" });
+  pipelineFormalRootOwners.set(rootKey, owner);
+  let fileOwner: FileSystemEpochLockGuardV0 | undefined;
+  let released = false;
+  try {
+    fileOwner = acquireFileSystemEpochLockV0(joinPath(rootKey, "formal-chain-runtime-owner"));
+    const open = (namespace: typeof PIPELINE_FORMAL_NAMESPACES[keyof typeof PIPELINE_FORMAL_NAMESPACES]) =>
+      new PipelineFormalContentCasBackendV0(rootKey, namespace, owner, fileOwner!);
+    return Object.freeze({
+      root: open(PIPELINE_FORMAL_NAMESPACES.root),
+      stage: open(PIPELINE_FORMAL_NAMESPACES.stage),
+      authority: open(PIPELINE_FORMAL_NAMESPACES.authority),
+      issue: open(PIPELINE_FORMAL_NAMESPACES.issue),
+      task: open(PIPELINE_FORMAL_NAMESPACES.task),
+      release: () => {
+        if (released) return;
+        if (pipelineFormalRootOwners.get(rootKey) !== owner) {
+          throw new Error("CONTRACT_EDGE_MISMATCH: formal chain runtime root release owner mismatched");
+        }
+        fileOwner!.release();
+        pipelineFormalRootOwners.delete(rootKey);
+        released = true;
+      },
+    });
+  } catch (cause) {
+    if (fileOwner !== undefined) {
+      try { fileOwner.release(); } catch { /* preserve construction failure */ }
+    }
+    if (pipelineFormalRootOwners.get(rootKey) === owner) pipelineFormalRootOwners.delete(rootKey);
+    throw cause;
+  }
+}
 
 /** TBO Ship1 B4 — classify a thrown stage error into a causeCategory.
  *  PiAiProviderError is a message-prefixed plain Error (pi-runner.ts). */
@@ -466,7 +759,12 @@ export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
   readonly loadAcceptedChapterSpec: (artifactId: string) => PipelineAcceptedChapterSpecV0;
   readonly snapshotWriterRoutes: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
   readonly loadReaderDisclosureState: (factId: string) => ReturnType<ArtifactCommitStoreV0["readReaderState"]>;
-}) => { readonly dependencies: WriterContextMaterializerDependenciesV0; readonly bindFormalWriterVerifier: (capability: RuntimeOwnedWriterVerifierCapabilityV0) => void };
+}) => {
+  readonly dependencies: PipelineWriterContextMaterializerDependenciesV0;
+  readonly bindFormalWriterVerifier: (capability: RuntimeOwnedWriterVerifierCapabilityV0) => void;
+  readonly bindFormalAuditorVerifier: (capability: import("../context/materialize-writer-context-v0.js").RuntimeOwnedAuditorVerifierCapabilityV0) => void;
+  readonly bindFormalReviserVerifier: (capability: import("../context/materialize-writer-context-v0.js").RuntimeOwnedReviserVerifierCapabilityV0) => void;
+};
 export type PipelineRouteOverride = Pick<
   ResolvedRoute,
   "provider" | "model" | "temperature"
@@ -533,6 +831,10 @@ export class Pipeline {
   readonly #writerContextRuntime: WriterContextRuntimeV0 | undefined;
   readonly #writerContextArtifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
   #readyWriterContext: VerifiedReadyWriterContextV0 | undefined;
+  #formalAuditorContext: FormalAuditorInvocationHandleV0 | undefined;
+  #formalReviserContext: FormalReviserInvocationHandleV0 | undefined;
+  #formalWriterDraft: string | undefined;
+  #formalRecoveredChain: FormalChainRecoveryV0 | undefined;
   readonly #committedWriterArtifacts = new Map<number, CommittedArtifactReceiptV0>();
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
@@ -779,11 +1081,26 @@ export class Pipeline {
       loadReaderDisclosureState: (factId: string) => loadReaderDisclosureStateV0(artifactCommitPersistence!, factId),
     }));
     if (writerComposition !== undefined) {
-      const materializer = new WriterContextMaterializerV0(writerComposition.dependencies, artifactCommitPersistence!);
-      bindArtifactCommitPublicationGuardV0(artifactCommitPersistence!, materializer, (authority) => exactPipelineWriterPublicationAuthorityV0(materializer, authority));
-      writerComposition.bindFormalWriterVerifier(materializer.writerVerifierCapability());
-      this.#writerContextRuntime = materializer;
-      this.#writerContextArtifactPersistence = artifactCommitPersistence!;
+      const formalPersistence = issuePipelineOwnedFormalChainPersistenceV0(options.writerContextRuntimeRootDir!);
+      try {
+        const materializer = new WriterContextMaterializerV0(
+          writerComposition.dependencies,
+          artifactCommitPersistence!,
+          formalPersistence,
+        );
+        bindArtifactCommitPublicationGuardV0(artifactCommitPersistence!, materializer, (authority) =>
+          "writerInvocationHash" in authority
+            ? exactPipelineWriterPublicationAuthorityV0(materializer, authority)
+            : exactPipelineReviserPublicationAuthorityV0(materializer, authority));
+        writerComposition.bindFormalWriterVerifier(materializer.writerVerifierCapability());
+        writerComposition.bindFormalAuditorVerifier(materializer.auditorVerifierCapability());
+        writerComposition.bindFormalReviserVerifier(materializer.reviserVerifierCapability());
+        this.#writerContextRuntime = materializer;
+        this.#writerContextArtifactPersistence = artifactCommitPersistence!;
+      } catch (cause) {
+        try { formalPersistence.release(); } catch { /* preserve exact composition failure */ }
+        throw cause;
+      }
     } else { this.#writerContextRuntime = undefined; this.#writerContextArtifactPersistence = undefined; }
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
@@ -2281,6 +2598,10 @@ export class Pipeline {
     this.pendingPlanMemo = undefined;
     this.pendingChapterSpecReceipt = undefined;
     this.#readyWriterContext = undefined;
+    this.#formalAuditorContext = undefined;
+    this.#formalReviserContext = undefined;
+    this.#formalWriterDraft = undefined;
+    this.#formalRecoveredChain = undefined;
     const { plannerInput, chapterSpecAttempt } = preparePipelineChapterSpecPlannerInvocation(this.#chapterSpecRuntimeOwner, this.enrichPlannerInputWithCodex(input), this.chapter());
     const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
     if (
@@ -2490,9 +2811,28 @@ export class Pipeline {
     if (this.#writerContextRuntime !== undefined) {
       const runId = this.activeRunId?.trim();
       const chapterSpecId = this.pendingChapterSpecReceipt?.artifactId;
-      if (!runId || chapterSpecId === undefined) {
+      const chapterSpecRevision = this.pendingChapterSpecReceipt?.revision;
+      if (!runId || chapterSpecId === undefined || chapterSpecRevision === undefined) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer materialization requires the active run and accepted ChapterSpec");
       }
+      const recovered = await this.#writerContextRuntime.recoverFormalChain({ runId, chapterSpecId, chapterSpecRevision });
+      if (recovered.status !== "ABSENT") {
+        this.#formalRecoveredChain = recovered;
+        this.#readyWriterContext = recovered.ready;
+        this.#formalWriterDraft = recovered.writerDraft;
+        this.#formalAuditorContext = recovered.status === "AWAITING_AUDITOR" || recovered.status === "AUDITOR_RESULT_PENDING"
+          ? recovered.auditor
+          : undefined;
+        this.#formalReviserContext = recovered.status === "AWAITING_REVISER"
+          ? recovered.reviser
+          : recovered.status === "COMMITTED" ? recovered.reviser : undefined;
+        this.sm.transitionTo("awaiting_write", "auto");
+        return Object.freeze({
+          formalWriterContextBuild: recovered.ready.result,
+          formalRecoveryStatus: recovered.status,
+        });
+      }
+      this.#formalRecoveredChain = undefined;
       this.#chapterSpecRuntimeOwner?.assertAcceptedArtifact(chapterSpecId);
       if (this.chapter() > 1) {
         const priorReceipt = requirePriorCommittedArtifactForRuntimeV0(this.#writerContextArtifactPersistence!, this.#writerContextRuntime, this.chapter() - 1);
@@ -2714,11 +3054,17 @@ export class Pipeline {
     this.assertNoFrozenTransaction("write");
     let writerInput: unknown;
     let frozenWriterRoute: ResolvedRoute | undefined;
-    if (this.#writerContextRuntime !== undefined) {
+    if (
+      this.#writerContextRuntime !== undefined &&
+      this.#formalRecoveredChain !== undefined &&
+      this.#formalRecoveredChain.status !== "ABSENT"
+    ) {
+      writerInput = input;
+    } else if (this.#writerContextRuntime !== undefined) {
       if (this.#readyWriterContext === undefined) {
         throw new Error("CONTEXT_HASH_MISMATCH: formal Writer runtime has no verified READY context");
       }
-      const verified = await this.#writerContextRuntime.verifyReadyWriterContext(this.#readyWriterContext);
+      const verified = await this.#writerContextRuntime.verifyReadyForWriterInvocation(this.#readyWriterContext);
       this.#readyWriterContext = verified;
       if (!isRecord(input)) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: Writer input must be an object");
@@ -2753,12 +3099,26 @@ export class Pipeline {
       this.latestExtractorCandidates = undefined;
       this.sm.transitionTo("awaiting_write", "user-invoke");
     }
-    if (this.#writerContextRuntime !== undefined && this.#readyWriterContext !== undefined) {
-      const invocationReady = await this.#writerContextRuntime.verifyReadyForWriterInvocation(this.#readyWriterContext);
-      this.#readyWriterContext = invocationReady;
-      writerInput = { ...(writerInput as Record<string, unknown>), formalWriterContext: invocationReady };
-    }
     this.sm.transitionTo("writing", "user-invoke");
+    if (this.#formalRecoveredChain !== undefined && this.#formalRecoveredChain.status !== "ABSENT") {
+      const recovered = this.#formalRecoveredChain;
+      const chapterText = recovered.status === "COMMITTED" ? recovered.finalDraft : recovered.writerDraft;
+      this.latestChapterText = chapterText;
+      if (recovered.status === "COMMITTED") {
+        this.#committedWriterArtifacts.set(this.chapter(), recovered.artifactCommit);
+      }
+      this.sm.transitionTo("awaiting_review", "auto");
+      return Object.freeze({
+        chapterText,
+        formalDraftStatus: recovered.status === "COMMITTED"
+          ? "COMMITTED"
+          : recovered.status === "AWAITING_REVISER"
+            ? "AWAITING_REVISER"
+            : "AWAITING_AUDITOR",
+        formalRecoveryStatus: recovered.status,
+        ...(recovered.status === "COMMITTED" ? { formalArtifactCommit: recovered.artifactCommit } : {}),
+      });
+    }
     if (this.phase1Guardrail !== undefined) {
       const {
         selectedRoute: _composerRoute,
@@ -2802,6 +3162,7 @@ export class Pipeline {
         this.#writerContextRuntime === undefined ? this.writerCodexReadToolHost() : undefined,
         {
           ...(frozenWriterRoute === undefined ? {} : { forcedRoute: frozenWriterRoute }),
+          ...(frozenWriterRoute === undefined ? {} : { formalInvocation: true as const }),
           onResolvedRoute: (route) => {
             selectedRoute = route;
             if (this.phase1Guardrail !== undefined) {
@@ -2856,22 +3217,16 @@ export class Pipeline {
     ) {
       const runtime = this.#writerContextRuntime;
       const ready = this.#readyWriterContext;
-      let formalCommit: Awaited<ReturnType<WriterContextRuntimeV0["finalizeWriterDraft"]>>;
+      const formalDraft = String((result as { chapterText: unknown }).chapterText);
       try {
-        formalCommit = await finalizePipelineWriterArtifactV0(runtime, this.#writerContextArtifactPersistence, ready, String((result as { chapterText: unknown }).chapterText));
+        this.#formalAuditorContext = await runtime.prepareFormalAuditor({ ready, draft: formalDraft });
+        this.#formalReviserContext = undefined;
+        this.#formalWriterDraft = formalDraft;
       } catch (error) {
         this.sm.transitionTo("awaiting_write", "auto");
         throw error;
       }
-      if (formalCommit.status === "BLOCKED") {
-        this.sm.transitionTo("awaiting_write", "auto");
-        throw Object.assign(new Error(`${formalCommit.code}: formal Writer artifact finalization blocked`), {
-          code: formalCommit.code,
-          artifactCommit: formalCommit,
-        });
-      }
-      this.#committedWriterArtifacts.set(this.chapter(), formalCommit);
-      result = Object.freeze({ ...result, formalArtifactCommit: formalCommit });
+      result = Object.freeze({ ...result, formalDraftStatus: "AWAITING_AUDITOR" as const });
     }
     const receipt = readEmergencyContextReceipt(result);
     if (this.phase1Guardrail !== undefined && receipt !== undefined) {
@@ -2902,7 +3257,7 @@ export class Pipeline {
         : undefined;
     // Ship 5: the writer's draft becomes the committed root attempt. Draft
     // writes are authoritative — failures propagate (fail loud, spec §6).
-    if (this.draftStore && typeof this.latestChapterText === "string"
+    if (this.#writerContextRuntime === undefined && this.draftStore && typeof this.latestChapterText === "string"
       && this.latestChapterText.trim().length > 0) {
       const parentAttemptId = this.resumeContinuationAttemptId;
       this.resumeContinuationAttemptId = undefined;
@@ -3238,6 +3593,83 @@ export class Pipeline {
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
     this.assertNoFrozenTransaction("audit");
+    if (this.#writerContextRuntime !== undefined) {
+      const runtime = this.#writerContextRuntime;
+      const recovered = this.#formalRecoveredChain;
+      if (
+        recovered !== undefined &&
+        (recovered.status === "AWAITING_REVISER" || recovered.status === "COMMITTED")
+      ) {
+        if (this.sm.phase() === "awaiting_review") this.sm.transitionTo("awaiting_audit", "user-invoke");
+        this.sm.transitionTo("auditing", "user-invoke");
+        if (recovered.status === "AWAITING_REVISER") {
+          this.#formalReviserContext = recovered.reviser;
+        } else {
+          this.#committedWriterArtifacts.set(this.chapter(), recovered.artifactCommit);
+          this.#formalReviserContext = recovered.producerAgent === "REVISER" ? recovered.reviser : undefined;
+        }
+        const report = formalAuditReportFromIssueSetV0(recovered.issueSet, this.chapter());
+        this.pendingAudit = report;
+        this.lastVerificationScope = undefined;
+        this.emitAuditLifecycleAndAdvance(report);
+        return report;
+      }
+      const auditor = this.#formalAuditorContext;
+      const ready = this.#readyWriterContext;
+      const draft = this.#formalWriterDraft;
+      if (auditor === undefined || ready === undefined || draft === undefined) {
+        throw new Error("CONTEXT_HASH_MISMATCH: formal Auditor runtime has no exact Writer draft intent");
+      }
+      if (this.sm.phase() === "awaiting_review") {
+        this.sm.transitionTo("awaiting_audit", "user-invoke");
+      }
+      this.sm.transitionTo("auditing", "user-invoke");
+      try {
+        let decision = await recoverPipelineFormalAuditorV0(
+          runtime,
+          this.#writerContextArtifactPersistence,
+          ready,
+          draft,
+          auditor,
+        );
+        if (decision === undefined) {
+          const frozenAuditorRoute = await runtime.resolveFormalAuditorRoute(auditor);
+          const raw = await this.invokeAgent(
+            "auditor",
+            "auditing",
+            { formalAuditorContext: auditor },
+            signal,
+            undefined,
+            { forcedRoute: frozenAuditorRoute, formalInvocation: true },
+          );
+          if (!isRecord(raw) || !("formalIssueDecision" in raw)) {
+            throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor returned no strict issue decision");
+          }
+          decision = await acceptPipelineFormalAuditorV0(
+            runtime,
+            this.#writerContextArtifactPersistence,
+            ready,
+            draft,
+            auditor,
+            raw.formalIssueDecision as FormalAuditProviderDecisionV0,
+          );
+        }
+        if (decision.status === "WRITER_ACCEPTED") {
+          this.#committedWriterArtifacts.set(this.chapter(), decision.artifactCommit);
+          this.#formalReviserContext = undefined;
+        } else {
+          this.#formalReviserContext = decision.reviser;
+        }
+        const report = formalAuditReportV0(decision, this.chapter());
+        this.pendingAudit = report;
+        this.lastVerificationScope = undefined;
+        this.emitAuditLifecycleAndAdvance(report);
+        return report;
+      } catch (error) {
+        if (this.sm.phase() === "auditing") this.sm.transitionTo("awaiting_review", "auto");
+        throw error;
+      }
+    }
     this.sm.transitionTo("auditing", "user-invoke");
     const auditorInput = this.enrichAuditorInputWithCodex(input);
     const result = (await this.invokeAgent(
@@ -3328,6 +3760,63 @@ export class Pipeline {
    */
   async revise(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.assertNoFrozenTransaction("revise");
+    if (this.#writerContextRuntime !== undefined) {
+      const runtime = this.#writerContextRuntime;
+      const reviser = this.#formalReviserContext;
+      if (reviser === undefined) throw new Error("CONTEXT_HASH_MISMATCH: formal Reviser runtime has no exact issue/task intent");
+      if (this.sm.phase() !== "awaiting_decisions") {
+        throw new Error(`Pipeline.revise: formal Reviser only allowed at awaiting_decisions, current phase is ${this.sm.phase()}`);
+      }
+      this.sm.transitionTo("awaiting_revise", "user-invoke");
+      this.sm.transitionTo("revising", "user-invoke");
+      let result: unknown;
+      try {
+        const retainedDraft = await runtime.readFormalReviserResultDraft({ reviser });
+        const frozenReviserRoute = retainedDraft === undefined
+          ? await runtime.resolveFormalReviserRoute(reviser)
+          : undefined;
+        result = retainedDraft === undefined
+          ? await this.invokeAgent(
+              "reviser",
+              "revising",
+              { formalReviserContext: reviser },
+              signal,
+              undefined,
+              { forcedRoute: frozenReviserRoute!, formalInvocation: true },
+            )
+          : Object.freeze({ revisedText: retainedDraft });
+      } catch (error) {
+        this.sm.transitionTo("awaiting_decisions", "auto");
+        throw error;
+      }
+      try {
+        if (!isRecord(result) || typeof result.revisedText !== "string") {
+          throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Reviser returned no exact revised draft");
+        }
+        const formalCommit = await finalizePipelineReviserArtifactV0(
+          runtime,
+          this.#writerContextArtifactPersistence,
+          reviser,
+          result.revisedText,
+        );
+        if (formalCommit.status === "BLOCKED") {
+          throw Object.assign(new Error(`${formalCommit.code}: formal Reviser artifact finalization blocked`), {
+            code: formalCommit.code,
+            artifactCommit: formalCommit,
+          });
+        }
+        this.#committedWriterArtifacts.set(this.chapter(), formalCommit);
+        this.latestChapterText = result.revisedText;
+        this.pendingAudit = undefined;
+        this.#formalReviserContext = undefined;
+        this.#formalRecoveredChain = undefined;
+        this.sm.transitionTo("awaiting_review", "auto");
+        return Object.freeze({ ...result, formalArtifactCommit: formalCommit });
+      } catch (error) {
+        if (this.sm.phase() === "revising") this.sm.transitionTo("awaiting_decisions", "auto");
+        throw error;
+      }
+    }
     const phase = this.sm.phase();
     const mode = extractMode(input);
     const isInstruct = mode === "instruct";
@@ -5812,14 +6301,21 @@ export class Pipeline {
       readonly skipHostGenerationReadiness?: boolean;
       readonly onResolvedRoute?: (route: ResolvedRoute) => void;
       readonly forcedRoute?: ResolvedRoute;
+      readonly formalInvocation?: true;
     },
   ): Promise<unknown> {
     // Host readiness unless nested under an entry that already ran it
     // (createBook → invokeAgent). Codex forensic always runs here as before.
-    if (!options?.skipHostGenerationReadiness) {
+    if (options?.formalInvocation && options.forcedRoute === undefined) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal frozen dispatch requires an exact frozen route");
+    }
+    if (options?.formalInvocation && toolHost !== undefined) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal invocation cannot receive a tool host");
+    }
+    if (!options?.formalInvocation && !options?.skipHostGenerationReadiness) {
       this.generationReadinessGuard?.();
     }
-    if (this.codexStore) {
+    if (!options?.formalInvocation && this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
     const handler = this.registry.require(name);
@@ -5835,8 +6331,8 @@ export class Pipeline {
       options?.forcedRoute === undefined && this.routeOverride === undefined
         ? this.router.alternates(queryArgs)
         : [];
-    const continuationFrom = this.resumeContinuation;
-    this.resumeContinuation = undefined;
+    const continuationFrom = options?.formalInvocation ? undefined : this.resumeContinuation;
+    if (!options?.formalInvocation) this.resumeContinuation = undefined;
     const ctx: AgentContext = {
       runtime: this.runtime,
       bus: this.bus,
@@ -6161,7 +6657,15 @@ export class Pipeline {
   private bumpChapterCycleNonce(): void {
     this.pendingChapterSpecReceipt = undefined;
     this.#readyWriterContext = undefined;
+    this.#formalAuditorContext = undefined;
+    this.#formalReviserContext = undefined;
+    this.#formalWriterDraft = undefined;
+    this.#formalRecoveredChain = undefined;
     this.chapterCycleNonce += 1;
+  }
+
+  disposeWriterContextRuntime(): void {
+    this.#writerContextRuntime?.disposeFormalChainPersistence();
   }
 
   /**
@@ -8292,7 +8796,7 @@ function exactPipelineWriterPublicationAuthorityV0(
   authority: ArtifactCommitPublicationAuthorityV0,
 ): boolean {
   const current = pipelineWriterCommitAuthorityV0.getStore();
-  return current?.runtime === runtime &&
+  return current !== undefined && "writerInvocationHash" in current && current.runtime === runtime &&
     current.executionContextId === authority.executionContextId &&
     current.invocationAuthorityHash === authority.invocationAuthorityHash &&
     current.writerInvocationHash === authority.writerInvocationHash &&
@@ -8302,6 +8806,19 @@ function exactPipelineWriterPublicationAuthorityV0(
     canonicalJsonStringify(current.retainedReadyAuthority as unknown as JsonValue) === canonicalJsonStringify(authority.retainedReadyAuthority as unknown as JsonValue);
 }
 
+function exactPipelineReviserPublicationAuthorityV0(
+  runtime: WriterContextRuntimeV0,
+  authority: ArtifactCommitPublicationAuthorityV3,
+): boolean {
+  const current = pipelineWriterCommitAuthorityV0.getStore();
+  return current !== undefined && "reviser" in current && current.runtime === runtime &&
+    runtime.isFormalReviserPublicationAuthority({
+      reviser: current.reviser,
+      draft: current.draft,
+      authority,
+    });
+}
+
 async function finalizePipelineWriterArtifactV0(
   runtime: WriterContextRuntimeV0,
   persistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined,
@@ -8309,7 +8826,23 @@ async function finalizePipelineWriterArtifactV0(
   draft: string,
 ): Promise<Awaited<ReturnType<WriterContextRuntimeV0["finalizeWriterDraft"]>>> {
   if (persistence === undefined) throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer artifact persistence is unavailable");
-  const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
+  const publicationAuthority = buildPipelineWriterPublicationAuthorityV0(ready, draft);
+  return pipelineWriterCommitAuthorityV0.run(
+    { runtime, ...publicationAuthority },
+    async () => {
+      const candidate = await runtime.finalizeWriterDraft({ ready, draft });
+      return candidate.status === "BLOCKED"
+        ? candidate
+        : verifyPipelineCommittedArtifactV0(persistence, runtime, publicationAuthority, candidate);
+    },
+  );
+}
+
+function buildPipelineWriterPublicationAuthorityV0(
+  ready: VerifiedReadyWriterContextV0,
+  draft: string,
+): ArtifactCommitPublicationAuthorityV0 {
+  return Object.freeze({
     executionContextId: ready.result.executionContextId,
     invocationAuthorityHash: ready.invocation.authorityHash,
     writerInvocationHash: ready.invocation.invocationHash,
@@ -8332,13 +8865,100 @@ async function finalizePipelineWriterArtifactV0(
       bundleHash: ready.readyManifest.bundleHash,
     }),
   });
-  return pipelineWriterCommitAuthorityV0.run(
-    { runtime, ...publicationAuthority },
-    async () => {
-      const candidate = await runtime.finalizeWriterDraft({ ready, draft });
-      return candidate.status === "BLOCKED"
-        ? candidate
-        : verifyPipelineCommittedArtifactV0(persistence, runtime, publicationAuthority, candidate);
+}
+
+async function acceptPipelineFormalAuditorV0(
+  runtime: WriterContextRuntimeV0,
+  persistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined,
+  ready: VerifiedReadyWriterContextV0,
+  draft: string,
+  auditor: FormalAuditorInvocationHandleV0,
+  decision: FormalAuditProviderDecisionV0,
+): Promise<Awaited<ReturnType<WriterContextRuntimeV0["acceptFormalAuditorResult"]>>> {
+  if (persistence === undefined) throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor artifact persistence is unavailable");
+  const publicationAuthority = buildPipelineWriterPublicationAuthorityV0(ready, draft);
+  return pipelineWriterCommitAuthorityV0.run({ runtime, ...publicationAuthority }, async () => {
+    const result = await runtime.acceptFormalAuditorResult({ auditor, decision });
+    if (result.status !== "WRITER_ACCEPTED") return result;
+    const artifactCommit = verifyPipelineCommittedArtifactV0(
+      persistence,
+      runtime,
+      publicationAuthority,
+      result.artifactCommit,
+    );
+    return Object.freeze({ ...result, artifactCommit });
+  });
+}
+
+async function recoverPipelineFormalAuditorV0(
+  runtime: WriterContextRuntimeV0,
+  persistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined,
+  ready: VerifiedReadyWriterContextV0,
+  draft: string,
+  auditor: FormalAuditorInvocationHandleV0,
+): Promise<Awaited<ReturnType<WriterContextRuntimeV0["recoverFormalAuditorResult"]>>> {
+  if (persistence === undefined) throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor artifact persistence is unavailable");
+  const publicationAuthority = buildPipelineWriterPublicationAuthorityV0(ready, draft);
+  return pipelineWriterCommitAuthorityV0.run({ runtime, ...publicationAuthority }, async () => {
+    const result = await runtime.recoverFormalAuditorResult({ auditor });
+    if (result === undefined || result.status !== "WRITER_ACCEPTED") return result;
+    const artifactCommit = verifyPipelineCommittedArtifactV0(
+      persistence,
+      runtime,
+      publicationAuthority,
+      result.artifactCommit,
+    );
+    return Object.freeze({ ...result, artifactCommit });
+  });
+}
+
+async function finalizePipelineReviserArtifactV0(
+  runtime: WriterContextRuntimeV0,
+  persistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined,
+  reviser: FormalReviserInvocationHandleV0,
+  draft: string,
+): Promise<Awaited<ReturnType<WriterContextRuntimeV0["finalizeFormalReviser"]>>> {
+  if (persistence === undefined) throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Reviser artifact persistence is unavailable");
+  return pipelineWriterCommitAuthorityV0.run({ runtime, reviser, draft }, async () => {
+    const candidate = await runtime.finalizeFormalReviser({ reviser, draft });
+    if (candidate.status === "BLOCKED") return candidate;
+    const publicationAuthority = runtime.formalReviserPublicationAuthority({ reviser, draft });
+    return verifyPipelineCommittedArtifactV3(persistence, runtime, publicationAuthority, candidate);
+  });
+}
+
+function formalAuditReportV0(
+  decision: Awaited<ReturnType<WriterContextRuntimeV0["acceptFormalAuditorResult"]>>,
+  chapter: number,
+): AuditReport {
+  return formalAuditReportFromIssueSetV0(decision.issueSet, chapter);
+}
+
+function formalAuditReportFromIssueSetV0(
+  issueSet: FormalAuditIssueSetEnvelopeV1,
+  chapter: number,
+): AuditReport {
+  const issues = issueSet.payload.issues.map((issue) => ({
+    id: issue.id,
+    severity: "block" as const,
+    dimension: "Formal Revision",
+    description: "The frozen formal audit requires the registered safe revision task.",
+    evidence: `draft-bytes:${issue.evidence[0]!.startUtf8Byte}-${issue.evidence[0]!.endUtf8Byte}:${issue.evidence[0]!.contentHash}`,
+    suggestion: "Apply the runtime-owned safe revision task.",
+  }));
+  const report: AuditReport = {
+    reportId: `formal-audit:${issueSet.issueSetHash}`,
+    generatedAt: nowIso(),
+    chapter,
+    passed: issues.length === 0,
+    issues,
+    summary: issues.length === 0 ? "Formal audit accepted the Writer draft." : "Formal audit requires one registered safe revision.",
+    generatedBy: {
+      agent: { name: "auditor" as const, version: "formal-v0" },
+      promptRef: { agent: "auditor" as const, version: "formal-v0", language: "zh", domain: "webnovel" },
+      model: "frozen-formal-route",
+      provider: "formal-runtime",
     },
-  );
+  };
+  return Object.freeze(report);
 }

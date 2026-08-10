@@ -13,6 +13,14 @@ import { compileContextV0, deriveRequiredPlan, verifyCompileContextV0 } from "./
 import { buildMinimalWriterContextInputV0 } from "./minimal-writer-context-input-v0.js";
 
 const hash = (value: unknown) => sha256CanonicalJson(value as JsonValue);
+const FORMAL_AGENT_CONFIG = Object.freeze({
+  auditorBundleId: "auditor-bundle-v0",
+  auditorPromptTemplateVersion: "auditor-template-v0",
+  auditorModelRoute: "mock/formal-auditor",
+  reviserBundleId: "reviser-bundle-v0",
+  reviserPromptTemplateVersion: "reviser-template-v0",
+  reviserModelRoute: "mock/formal-reviser",
+});
 
 function accepted() {
   const spec = {
@@ -93,7 +101,7 @@ describe("minimal production Writer context input", () => {
       artifact: value.artifact,
       unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support,
-      bundleId: "writer-bundle-v0", promptTemplateVersion: "writer-template-v0", modelRoute: "mock/model",
+      bundleId: "writer-bundle-v0", promptTemplateVersion: "writer-template-v0", modelRoute: "mock/model", ...FORMAL_AGENT_CONFIG,
     });
     expect(deriveRequiredPlan(built.compileInput)).toMatchObject({ requirements: [], blockers: [] });
     const compiled = compileContextV0(built.compileInput, built.frozenCandidateSet);
@@ -117,7 +125,7 @@ describe("minimal production Writer context input", () => {
     });
     expect(() => buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
-      validationSupportRegistry: value.support, bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      validationSupportRegistry: value.support, bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
   });
 
@@ -128,7 +136,7 @@ describe("minimal production Writer context input", () => {
       unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support,
       codexEntry: value.codexEntry,
-      bundleId: "writer-bundle-v0", promptTemplateVersion: "writer-template-v0", modelRoute: "mock/model",
+      bundleId: "writer-bundle-v0", promptTemplateVersion: "writer-template-v0", modelRoute: "mock/model", ...FORMAL_AGENT_CONFIG,
     });
     expect(built.frozenCandidateSet.candidates).toHaveLength(1);
     expect(built.validators.map((validator) => validator.validatorId)).toEqual([
@@ -282,14 +290,14 @@ describe("minimal production Writer context input", () => {
     expect(() => buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: value.codexEntry,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
     const wrongKind = { ...value.codexEntry, kind: "glossary", data: { fields: { maxLevel: "10" } } };
     value.artifact.spec.beats[0]!.proofCriteria.pop();
     expect(() => buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: wrongKind,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
   });
 
@@ -299,7 +307,7 @@ describe("minimal production Writer context input", () => {
     const built = buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: value.codexEntry,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     });
     expect(deriveRequiredPlan(built.compileInput).requirements).toMatchObject([{
       codexUseId: "use-scalar", effectiveRequired: true, status: "RESOLVED",
@@ -308,7 +316,7 @@ describe("minimal production Writer context input", () => {
     expect(() => buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: value.codexEntry,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
   });
 
@@ -323,13 +331,13 @@ describe("minimal production Writer context input", () => {
     expect(() => buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: metadata,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     })).not.toThrow();
     expect(() => buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support,
       codexEntry: { ...value.codexEntry, data: { ...value.codexEntry.data, sideEffects: [] } },
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     })).not.toThrow();
     for (const extra of [
       { currentLevel: 1 }, { progress: "正在升级" }, { abilities: ["越界能力"] },
@@ -339,14 +347,14 @@ describe("minimal production Writer context input", () => {
         artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
         validationSupportRegistry: value.support,
         codexEntry: { ...value.codexEntry, data: { ...value.codexEntry.data, ...extra } },
-        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
       })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
     }
     for (const extra of [{ revealChapter: 2 }, { visibilityRange: [1, 3] }]) {
       expect(() => buildMinimalWriterContextInputV0({
         artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
         validationSupportRegistry: value.support, codexEntry: { ...value.codexEntry, ...extra },
-        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
       })).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
     }
   });
@@ -356,7 +364,7 @@ describe("minimal production Writer context input", () => {
     const first = buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: value.codexEntry,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     });
     const genesis = first.compileInput.readerDisclosureStates[0]!;
     const payload = { ...genesis.payload, state: "EXPLICIT" as const, evidenceSpanRefs: [{
@@ -377,7 +385,7 @@ describe("minimal production Writer context input", () => {
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: value.codexEntry,
       readerDisclosureState: retained,
-      bundleId: "b2", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b2", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     });
     expect(second.compileInput.readerDisclosureStates).toEqual([retained]);
     expect(second.compileInput.proseProjectionAuthority.readerDisclosureStates).toEqual([retained]);
@@ -388,7 +396,7 @@ describe("minimal production Writer context input", () => {
       buildMinimalWriterContextInputV0({
         artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
         validationSupportRegistry: value.support, codexEntry,
-        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+        bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
       });
     expect(() => invoke(scalarAccepted(), null)).toThrow(expect.objectContaining({ code: "UNRESOLVED_REF" }));
     for (const status of ["draft"] as const) {
@@ -416,7 +424,7 @@ describe("minimal production Writer context input", () => {
     const built = buildMinimalWriterContextInputV0({
       artifact: value.artifact, unboundMentionReport: value.unboundMentionReport,
       validationSupportRegistry: value.support, codexEntry: value.codexEntry,
-      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r",
+      bundleId: "b", promptTemplateVersion: "p", modelRoute: "r", ...FORMAL_AGENT_CONFIG,
     });
     const variants = [
       (() => {
