@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Sha256 } from "@muses/writing-contracts";
 import { canonicalJsonStringify, sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { ContentCasStoreBoundaryV0, ExecutionManifestStoreBoundaryV0, type ContentCasCodecV0 } from "./content-cas-v0.js";
-import { createPipelineOwnedChapterSpecPersistenceV0, FileSystemChapterSpecHeadStoreV0, FileSystemContentCasBackendV0, FileSystemExecutionManifestStoreBackendV0 } from "./filesystem-content-cas-v0.js";
+import { createFileSystemArtifactCommitPersistenceV0, createPipelineOwnedChapterSpecPersistenceV0, FileSystemChapterSpecHeadStoreV0, FileSystemContentCasBackendV0, FileSystemExecutionManifestStoreBackendV0 } from "./filesystem-content-cas-v0.js";
+import { bindArtifactCommitPersistenceOwnerV0, requirePriorCommittedArtifactForRuntimeV0 } from "./artifact-commit-v0.js";
 import * as fileStores from "./filesystem-content-cas-v0.js";
 import * as publicCore from "../index.js";
 
@@ -71,13 +72,35 @@ describe("filesystem Writer context stores", () => {
   it("replays reader authority in one chronological pass with no historical rescans", () => {
     const source = readFileSync(join(process.cwd(), "src", "context", "filesystem-content-cas-v0.ts"), "utf8");
     const body = source.slice(
-      source.indexOf("#replayReaderAuthority("),
-      source.indexOf("compareAndSetPending(", source.indexOf("#replayReaderAuthority(")),
+      source.indexOf("#replayArtifactAuthority("),
+      source.indexOf("compareAndSetPending(", source.indexOf("#replayArtifactAuthority(")),
     );
     expect(body).toContain("for (const record of records)");
     expect(body).not.toContain("records.filter");
     expect(body).toContain("prior exact retained authority");
     expect(body.match(/for \(const record of records\)/g)).toHaveLength(1);
+  });
+  it("recognizes exact legacy artifact-v0 records narrowly without poisoning unrelated journal namespaces", () => {
+    const runtimeRoot = root();
+    const hash = `sha256:${"a".repeat(64)}`;
+    const unrelated = blob("still-readable");
+    writeAuthorityFixture(runtimeRoot, [
+      { kind: "content-cas-v0", namespace: "unrelated", key: unrelated.hash, value: unrelated } as unknown as JsonValue,
+      {
+        kind: "artifact-pending-v0", key: "legacy-artifact", value: {
+          schemaVersion: "artifact-pending-v0", artifactId: "legacy-artifact", chapterSpecArtifactId: "legacy-spec",
+          chapterNumber: 9, sourceDependency: null, lifecycle: "PENDING", draftContentHash: hash,
+          boundDraftIdentity: { artifactId: "legacy-artifact", draftContentHash: hash, executionContextId: hash, sourceBundleHash: hash, sourceAgentContextId: hash, producerContextHash: hash },
+          intendedArtifactCommitHash: hash, expectedChapterHead: null,
+        },
+      } as unknown as JsonValue,
+    ]);
+    const unrelatedStore = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, "unrelated"), codec);
+    expect(unrelatedStore.read(unrelated.hash)).toEqual({ state: "PRESENT", value: unrelated });
+    const capability = createFileSystemArtifactCommitPersistenceV0(runtimeRoot);
+    const owner = {};
+    bindArtifactCommitPersistenceOwnerV0(capability, owner);
+    expect(() => requirePriorCommittedArtifactForRuntimeV0(capability, owner, 9)).toThrow(/legacy chapter artifact authority is incompatible/);
   });
   it("reopens blob and PENDING crash orphans without implying READY", () => {
     const runtimeRoot = root();

@@ -382,6 +382,8 @@ export function validationImmutableInputHashV0(
 
 const SCALAR_BINDING_WINDOW_CODE_UNITS_V0 = 128;
 const SCALAR_MAX_LEVEL_CLAIM_PHRASE_V0 = "的最高等级是";
+const SCALAR_DRAFT_MAX_CODE_UNITS_V0 = 4 * 1024 * 1024;
+const SCALAR_DRAFT_MAX_UTF8_BYTES_V0 = 8 * 1024 * 1024;
 
 function isScalarClaimLeftBoundaryV0(value: string): boolean {
   return value === "" || /[\s，,。！？!?；;：:“”"'（）()\[\]{}]/u.test(value);
@@ -399,56 +401,91 @@ export interface ScalarDraftClaimEvidenceV0 {
   readonly textHash: Sha256;
 }
 
-function scalarDraftEvidenceV0(draft: string, entityLabel: string, expected: number) {
+export interface ScalarDraftEvidenceEvaluationV0 {
+  readonly expectedFound: boolean;
+  readonly contradictoryFound: boolean;
+  readonly claim?: ScalarDraftClaimEvidenceV0;
+}
+
+export function evaluateBoundScalarDraftEvidenceV0(draft: string, entityLabel: string, expected: number): ScalarDraftEvidenceEvaluationV0 {
+  if (draft.length > SCALAR_DRAFT_MAX_CODE_UNITS_V0) fail("CONTEXT_WORK_LIMIT", "Scalar draft exceeds the bounded claim-matcher work limit");
   const canonical = String(expected);
+  const prefix = `${entityLabel}${SCALAR_MAX_LEVEL_CLAIM_PHRASE_V0}`;
   let boundClaims = 0;
   let canonicalClaims = 0;
   let conflictingClaims = 0;
   let accepted: ScalarDraftClaimEvidenceV0 | undefined;
   let cursor = 0;
-  while (cursor <= draft.length - entityLabel.length) {
-    const index = draft.indexOf(entityLabel, cursor);
+  let utf8Cursor = 0;
+  let utf8Bytes = 0;
+  const advanceUtf8 = (target: number): number => {
+    while (utf8Cursor < target) {
+      const first = draft.charCodeAt(utf8Cursor);
+      if (first <= 0x7f) utf8Bytes += 1;
+      else if (first <= 0x7ff) utf8Bytes += 2;
+      else if (first >= 0xd800 && first <= 0xdbff && utf8Cursor + 1 < draft.length) {
+        const second = draft.charCodeAt(utf8Cursor + 1);
+        if (second >= 0xdc00 && second <= 0xdfff) { utf8Bytes += 4; utf8Cursor += 1; }
+        else utf8Bytes += 3;
+      } else utf8Bytes += 3;
+      utf8Cursor += 1;
+      if (utf8Bytes > SCALAR_DRAFT_MAX_UTF8_BYTES_V0) fail("CONTEXT_WORK_LIMIT", "Scalar draft exceeds the bounded UTF-8 claim-matcher work limit");
+    }
+    return utf8Bytes;
+  };
+  while (cursor <= draft.length - prefix.length) {
+    const index = draft.indexOf(prefix, cursor);
     if (index < 0) break;
-    const end = index + entityLabel.length;
     const left = index === 0 ? "" : draft[index - 1]!;
     if (isScalarClaimLeftBoundaryV0(left)) {
       const clauseEnd = Math.min(draft.length, index + SCALAR_BINDING_WINDOW_CODE_UNITS_V0);
-      const prefix = `${entityLabel}${SCALAR_MAX_LEVEL_CLAIM_PHRASE_V0}`;
-      if (draft.startsWith(prefix, index) && index + prefix.length < clauseEnd) {
+      if (index + prefix.length < clauseEnd) {
         const valueStart = index + prefix.length;
         let valueEnd = valueStart;
         while (valueEnd < clauseEnd && !isScalarClaimTerminatorV0(draft[valueEnd]!)) valueEnd += 1;
-        const token = draft.slice(valueStart, valueEnd);
+        const terminated = valueEnd < clauseEnd || valueEnd === draft.length;
+        const token = terminated ? draft.slice(valueStart, valueEnd) : "";
         boundClaims += 1;
         if (/^-?(?:0|[1-9]\d*)$/u.test(token) && token === canonical) {
           canonicalClaims += 1;
           const claimEnd = valueEnd;
+          const startUtf8Byte = advanceUtf8(index);
+          const endUtf8Byte = advanceUtf8(claimEnd);
           accepted = {
             startCodeUnit: index,
             endCodeUnit: claimEnd,
-            startUtf8Byte: Buffer.byteLength(draft.slice(0, index), "utf8"),
-            endUtf8Byte: Buffer.byteLength(draft.slice(0, claimEnd), "utf8"),
+            startUtf8Byte,
+            endUtf8Byte,
             textHash: sha256Utf8(draft.slice(index, claimEnd)),
           };
         }
         else conflictingClaims += 1;
       }
     }
-    cursor = index + Math.max(1, entityLabel.length);
+    cursor = index + Math.max(1, prefix.length);
   }
+  advanceUtf8(draft.length);
   return {
     expectedFound: boundClaims === 1 && canonicalClaims === 1 && conflictingClaims === 0,
     contradictoryFound: conflictingClaims !== 0 || boundClaims > 1,
-    claim: boundClaims === 1 && canonicalClaims === 1 && conflictingClaims === 0 ? accepted : undefined,
+    ...(boundClaims === 1 && canonicalClaims === 1 && conflictingClaims === 0 && accepted !== undefined ? { claim: accepted } : {}),
   };
+}
+
+export function evaluateScalarDraftEvidenceV0(
+  context: ValidationImmutable<ValidationContextPayload>,
+  draft: string,
+): ScalarDraftEvidenceEvaluationV0 {
+  const binding = scalarValidationBindingV0(context);
+  return deepFreeze(evaluateBoundScalarDraftEvidenceV0(draft, binding.projection.modelPayload.entityLabel.text, binding.atom.value));
 }
 
 export function extractScalarDraftClaimEvidenceV0(
   context: ValidationImmutable<ValidationContextPayload>,
   draft: string,
+  precomputed?: ScalarDraftEvidenceEvaluationV0,
 ): ScalarDraftClaimEvidenceV0 {
-  const binding = scalarValidationBindingV0(context);
-  const evidence = scalarDraftEvidenceV0(draft, binding.projection.modelPayload.entityLabel.text, binding.atom.value);
+  const evidence = precomputed ?? evaluateScalarDraftEvidenceV0(context, draft);
   if (!evidence.expectedFound || evidence.claim === undefined) fail("BEAT_MISSING", "Draft lacks one exact scalar disclosure claim");
   return deepFreeze(evidence.claim);
 }
@@ -457,6 +494,7 @@ export function executeImmutableValidatorV0(
   validator: ImmutableValidatorDescriptorV0,
   context: ValidationImmutable<ValidationContextPayload>,
   draft: string,
+  precomputedScalarEvidence?: ScalarDraftEvidenceEvaluationV0,
 ): ImmutableValidatorExecutionV0 {
   if (validator.validatorVersion !== "v0") fail("VALIDATION_PLAN_INCOMPLETE", "Unknown immutable validator version");
   let valid: boolean;
@@ -465,8 +503,8 @@ export function executeImmutableValidatorV0(
     valid = countLength(draft, context.lengthContract) >= context.lengthContract.minAcceptable;
     code = "LENGTH_FAIL";
   } else {
-    const binding = scalarValidationBindingV0(context);
-    const evidence = scalarDraftEvidenceV0(draft, binding.projection.modelPayload.entityLabel.text, binding.atom.value);
+    scalarValidationBindingV0(context);
+    const evidence = precomputedScalarEvidence ?? evaluateScalarDraftEvidenceV0(context, draft);
     if (validator.validatorId === "scalar-canon") {
       valid = !evidence.contradictoryFound;
       code = "CANON_CONFLICT";

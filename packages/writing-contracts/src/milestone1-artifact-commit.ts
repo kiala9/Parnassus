@@ -16,6 +16,7 @@ import {
   Sha256Schema,
   WriterContextErrorCodeSchema,
 } from "./writer-context-contract.js";
+import { CompilationKeySchema } from "./milestone1-execution-context.js";
 
 const MAX_ITEMS = 10_000;
 const NonBlankStringSchema = z.string().min(1).refine(
@@ -57,13 +58,22 @@ export const ArtifactChapterHeadPredecessorV0Schema = ArtifactChapterHeadV0Schem
 }).strict();
 export type ArtifactChapterHeadPredecessorV0 = z.infer<typeof ArtifactChapterHeadPredecessorV0Schema>;
 
-/** Self-hash-free complete authority payload for the one M1 commit transaction. */
-export const ArtifactCommitPayloadV0Schema = z.object({
-  schemaVersion: z.literal("artifact-commit-v0"),
+export const ArtifactPublicationAuthorityV1Schema = z.object({
+  schemaVersion: z.literal("artifact-publication-authority-v1"),
+  executionContextId: Sha256Schema,
+  compilationKey: CompilationKeySchema,
+  compilationKeyHash: Sha256Schema,
+  manuscriptSnapshotRevision: RevisionRefSchema,
+  sourceDependency: RevisionRefSchema.nullable(),
+  invocationAuthorityHash: Sha256Schema,
+  validationContextHash: Sha256Schema,
+  validationPlanHash: Sha256Schema,
+}).strict();
+export type ArtifactPublicationAuthorityV1 = z.infer<typeof ArtifactPublicationAuthorityV1Schema>;
+
+const ArtifactCommitPayloadFields = {
   artifactId: NonBlankStringSchema,
   chapterSpecArtifactId: NonBlankStringSchema,
-  chapterSpecRevision: RevisionRefSchema,
-  manuscriptSnapshotRevision: RevisionRefSchema,
   chapterNumber: z.number().int().positive(),
   sourceDependency: RevisionRefSchema.nullable(),
   expectedChapterHead: ArtifactChapterHeadPredecessorV0Schema.nullable(),
@@ -95,12 +105,20 @@ export const ArtifactCommitPayloadV0Schema = z.object({
   extractorVersion: NonBlankStringSchema,
   disclosureReducerVersion: NonBlankStringSchema,
   commitPolicyVersion: NonBlankStringSchema,
-}).strict().superRefine((payload, ctx) => {
+};
+
+function uniqueTransitions<T extends { readerStateTransitions: readonly { factId: string }[] }>(payload: T, ctx: z.RefinementCtx): void {
   const ids = payload.readerStateTransitions.map((transition) => transition.factId);
   if (new Set(ids).size !== ids.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "readerStateTransitions factId values must be unique" });
   }
-});
+}
+
+/** Exact pre-fix4 legacy shape. Recognized only for narrow incompatibility handling. */
+export const ArtifactCommitPayloadV0Schema = z.object({
+  schemaVersion: z.literal("artifact-commit-v0"),
+  ...ArtifactCommitPayloadFields,
+}).strict().superRefine(uniqueTransitions);
 export type ArtifactCommitPayloadV0 = z.infer<typeof ArtifactCommitPayloadV0Schema>;
 
 export const ArtifactCommitEnvelopeV0Schema = z.object({
@@ -109,12 +127,26 @@ export const ArtifactCommitEnvelopeV0Schema = z.object({
 }).strict();
 export type ArtifactCommitEnvelopeV0 = z.infer<typeof ArtifactCommitEnvelopeV0Schema>;
 
+/** Current authority payload. Its publication root is retained before PENDING. */
+export const ArtifactCommitPayloadV1Schema = z.object({
+  schemaVersion: z.literal("artifact-commit-v1"),
+  ...ArtifactCommitPayloadFields,
+  chapterSpecRevision: RevisionRefSchema,
+  manuscriptSnapshotRevision: RevisionRefSchema,
+  publicationAuthorityHash: Sha256Schema,
+}).strict().superRefine(uniqueTransitions);
+export type ArtifactCommitPayloadV1 = z.infer<typeof ArtifactCommitPayloadV1Schema>;
+
+export const ArtifactCommitEnvelopeV1Schema = z.object({
+  artifactCommitHash: Sha256Schema,
+  payload: ArtifactCommitPayloadV1Schema,
+}).strict();
+export type ArtifactCommitEnvelopeV1 = z.infer<typeof ArtifactCommitEnvelopeV1Schema>;
+
 export const ArtifactPendingRecordV0Schema = z.object({
   schemaVersion: z.literal("artifact-pending-v0"),
   artifactId: NonBlankStringSchema,
   chapterSpecArtifactId: NonBlankStringSchema,
-  chapterSpecRevision: RevisionRefSchema,
-  manuscriptSnapshotRevision: RevisionRefSchema,
   chapterNumber: z.number().int().positive(),
   sourceDependency: RevisionRefSchema.nullable(),
   lifecycle: z.literal("PENDING"),
@@ -125,6 +157,23 @@ export const ArtifactPendingRecordV0Schema = z.object({
   expectedChapterHead: ArtifactChapterHeadPredecessorV0Schema.nullable(),
 }).strict();
 export type ArtifactPendingRecordV0 = z.infer<typeof ArtifactPendingRecordV0Schema>;
+
+export const ArtifactPendingRecordV1Schema = z.object({
+  schemaVersion: z.literal("artifact-pending-v1"),
+  artifactId: NonBlankStringSchema,
+  chapterSpecArtifactId: NonBlankStringSchema,
+  chapterSpecRevision: RevisionRefSchema,
+  manuscriptSnapshotRevision: RevisionRefSchema,
+  publicationAuthorityHash: Sha256Schema,
+  chapterNumber: z.number().int().positive(),
+  sourceDependency: RevisionRefSchema.nullable(),
+  lifecycle: z.literal("PENDING"),
+  draftContentHash: Sha256Schema,
+  boundDraftIdentity: BoundDraftIdentitySchema,
+  intendedArtifactCommitHash: Sha256Schema,
+  expectedChapterHead: ArtifactChapterHeadPredecessorV0Schema.nullable(),
+}).strict();
+export type ArtifactPendingRecordV1 = z.infer<typeof ArtifactPendingRecordV1Schema>;
 
 export const BlockedArtifactCommitResultV0Schema = z.object({
   status: z.literal("BLOCKED"),

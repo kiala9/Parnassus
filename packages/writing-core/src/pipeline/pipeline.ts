@@ -8297,7 +8297,8 @@ function exactPipelineWriterPublicationAuthorityV0(
     current.invocationAuthorityHash === authority.invocationAuthorityHash &&
     current.draftContentHash === authority.draftContentHash &&
     canonicalJsonStringify(current.chapterSpecRevision as unknown as JsonValue) === canonicalJsonStringify(authority.chapterSpecRevision as unknown as JsonValue) &&
-    canonicalJsonStringify(current.manuscriptSnapshotRevision as unknown as JsonValue) === canonicalJsonStringify(authority.manuscriptSnapshotRevision as unknown as JsonValue);
+    canonicalJsonStringify(current.manuscriptSnapshotRevision as unknown as JsonValue) === canonicalJsonStringify(authority.manuscriptSnapshotRevision as unknown as JsonValue) &&
+    canonicalJsonStringify(current.retainedReadyAuthority as unknown as JsonValue) === canonicalJsonStringify(authority.retainedReadyAuthority as unknown as JsonValue);
 }
 
 async function finalizePipelineWriterArtifactV0(
@@ -8314,6 +8315,17 @@ async function finalizePipelineWriterArtifactV0(
     ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
     chapterSpecRevision: ready.result.compilationKey.chapterSpecRevision,
     manuscriptSnapshotRevision: ready.result.repeatableReadBases.manuscriptSnapshotRevision,
+    retainedReadyAuthority: Object.freeze({
+      schemaVersion: "artifact-publication-authority-v1" as const,
+      executionContextId: ready.result.executionContextId,
+      compilationKey: ready.result.compilationKey,
+      compilationKeyHash: ready.result.compilationKeyHash,
+      manuscriptSnapshotRevision: ready.result.repeatableReadBases.manuscriptSnapshotRevision,
+      sourceDependency: ready.sourceDependency ?? null,
+      invocationAuthorityHash: ready.invocation.authorityHash,
+      validationContextHash: ready.validationContext.validationSubjectHash,
+      validationPlanHash: ready.validationPlan.validationPlanHash,
+    }),
   });
   return pipelineWriterCommitAuthorityV0.run(
     { runtime, ...publicationAuthority },

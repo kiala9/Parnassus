@@ -5,6 +5,7 @@ import {
   ArtifactCommitPayloadV0Schema,
   ArtifactLifecycleStateV0Schema,
   ArtifactPendingRecordV0Schema,
+  ArtifactPendingRecordV1Schema,
   CommittedArtifactReceiptV0Schema,
 } from "./milestone1-artifact-commit.js";
 
@@ -20,12 +21,22 @@ describe("M1 artifact commit contracts", () => {
     expect(ArtifactLifecycleStateV0Schema.options).toEqual(["PENDING", "COMMITTED"]);
     expect(ArtifactPendingRecordV0Schema.safeParse({
       schemaVersion: "artifact-pending-v0", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
-      chapterSpecRevision: revision, manuscriptSnapshotRevision: { ...revision, artifactId: "manuscript-1" },
       chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH, boundDraftIdentity: identity,
       intendedArtifactCommitHash: HASH,
       sourceDependency: null,
       expectedChapterHead: null,
     }).success).toBe(true);
+    expect(ArtifactPendingRecordV1Schema.safeParse({
+      schemaVersion: "artifact-pending-v1", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
+      chapterSpecRevision: revision, manuscriptSnapshotRevision: { ...revision, artifactId: "manuscript-1" },
+      publicationAuthorityHash: HASH, chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH,
+      boundDraftIdentity: identity, intendedArtifactCommitHash: HASH, sourceDependency: null, expectedChapterHead: null,
+    }).success).toBe(true);
+    expect(ArtifactPendingRecordV0Schema.safeParse({
+      schemaVersion: "artifact-pending-v0", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
+      chapterSpecRevision: revision, manuscriptSnapshotRevision: revision, chapterNumber: 1, lifecycle: "PENDING",
+      draftContentHash: HASH, boundDraftIdentity: identity, intendedArtifactCommitHash: HASH, sourceDependency: null, expectedChapterHead: null,
+    }).success).toBe(false);
     expect(CommittedArtifactReceiptV0Schema.safeParse({
       status: "COMMITTED", artifactId: "draft-1", artifactCommitHash: HASH,
       draftContentHash: HASH, executionContextId: HASH, authority: "forbidden",

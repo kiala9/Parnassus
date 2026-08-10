@@ -72,6 +72,7 @@ import {
   buildValidationPlanEnvelopeV0,
   buildValidatorResultEnvelopeV0,
   executeImmutableValidatorV0,
+  evaluateScalarDraftEvidenceV0,
   extractScalarDraftClaimEvidenceV0,
   validationImmutableInputHashV0,
   verifyValidationContextEnvelopeV0,
@@ -971,8 +972,11 @@ export class WriterContextMaterializerV0 {
       sourceAgentContextId: ready.bundleEnvelope.agentContextId,
       producerContextHash: ready.invocation.authorityHash,
     };
+    const scalarEvidence = ready.validationContext.payload.canonicalAtoms.length === 1
+      ? evaluateScalarDraftEvidenceV0(ready.validationContext.payload, input.draft)
+      : undefined;
     const results = ready.validationPlan.payload.requiredValidators.map((validator) => {
-      const execution = executeImmutableValidatorV0(validator, ready.validationContext.payload, input.draft);
+      const execution = executeImmutableValidatorV0(validator, ready.validationContext.payload, input.draft, scalarEvidence);
       return buildValidatorResultEnvelopeV0({
         validatorId: validator.validatorId,
         validatorVersion: validator.validatorVersion,
@@ -1036,7 +1040,7 @@ export class WriterContextMaterializerV0 {
     });
     const claimEvidence = disclosureCandidates.length === 0
       ? undefined
-      : extractScalarDraftClaimEvidenceV0(ready.validationContext.payload, input.draft);
+      : extractScalarDraftClaimEvidenceV0(ready.validationContext.payload, input.draft, scalarEvidence);
     const evidenceSpanRefs = claimEvidence === undefined ? [] : [{
       authority: "writer-draft-scalar-claim-v0",
       artifactId: `${artifactId}:scalar-claim`,
@@ -1078,6 +1082,23 @@ export class WriterContextMaterializerV0 {
       expectedDisclosureReducerVersion: "disclosure-reducer-v0",
     }, "Writer disclosure authority");
     const disclosureDeltaAttestation = buildDisclosureDeltaAttestationV0(disclosureAuthority);
+    const sourceDependency = authority.snapshot.codexEntryPin === undefined ? null : {
+      authority: "codex-store-entry-v0" as const,
+      artifactId: authority.snapshot.codexEntryPin.entryId,
+      revision: `v${authority.snapshot.codexEntryPin.version}`,
+      contentHash: authority.snapshot.codexEntryPin.entryHash,
+    };
+    const retainedReadyAuthority = Object.freeze({
+      schemaVersion: "artifact-publication-authority-v1" as const,
+      executionContextId: ready.result.executionContextId,
+      compilationKey: ready.result.compilationKey,
+      compilationKeyHash: ready.result.compilationKeyHash,
+      manuscriptSnapshotRevision: disclosureManuscriptRevision,
+      sourceDependency,
+      invocationAuthorityHash: ready.invocation.authorityHash,
+      validationContextHash: ready.validationContext.validationSubjectHash,
+      validationPlanHash: ready.validationPlan.validationPlanHash,
+    });
     const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
       executionContextId: ready.result.executionContextId,
       invocationAuthorityHash: ready.invocation.authorityHash,
@@ -1085,6 +1106,7 @@ export class WriterContextMaterializerV0 {
       ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
       chapterSpecRevision: authority.snapshot.compileInput.expectedChapterSpecRevision,
       manuscriptSnapshotRevision: disclosureManuscriptRevision,
+      retainedReadyAuthority,
     });
     // The validators above are deliberately pure over the frozen context/plan.
     // Current-source freshness is fenced separately at the narrow last boundary
@@ -1100,12 +1122,7 @@ export class WriterContextMaterializerV0 {
       chapterSpecRevision: authority.snapshot.compileInput.expectedChapterSpecRevision,
       manuscriptSnapshotRevision: disclosureManuscriptRevision,
       chapterNumber: authority.compiled.routeSignals.chapterNumber,
-      ...(authority.snapshot.codexEntryPin === undefined ? {} : { sourceDependency: {
-        authority: "codex-store-entry-v0",
-        artifactId: authority.snapshot.codexEntryPin.entryId,
-        revision: `v${authority.snapshot.codexEntryPin.version}`,
-        contentHash: authority.snapshot.codexEntryPin.entryHash,
-      } }),
+      ...(sourceDependency === null ? {} : { sourceDependency }),
       draft: input.draft,
       boundDraftIdentity,
       writerInvocation: {
@@ -1124,6 +1141,7 @@ export class WriterContextMaterializerV0 {
       disclosureDeltaAttestation,
       disclosureAuthority,
       expectedCommitPolicyVersion: "artifact-commit-policy-v0",
+      publicationAuthority: retainedReadyAuthority,
         },
       ),
     );

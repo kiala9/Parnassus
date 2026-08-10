@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   ProjectedText,
@@ -19,6 +19,9 @@ import {
   buildValidationSupportRegistryEnvelopeV0,
   buildValidatorResultEnvelopeV0,
   executeImmutableValidatorV0,
+  evaluateScalarDraftEvidenceV0,
+  evaluateBoundScalarDraftEvidenceV0,
+  extractScalarDraftClaimEvidenceV0,
   verifyDisclosureDeltaAttestationV0,
   verifyDisclosureDeltaSetEnvelopeV0,
   verifyValidationAttestationForDraftV0,
@@ -333,6 +336,53 @@ describe("M1 frozen validation", () => {
         valid: false, blockingViolations: [{ code: "CANON_CONFLICT" }],
       });
     }
+  });
+
+  it("scans scalar claims linearly without repeated UTF-8 prefix measurement and preserves exact offsets", () => {
+    const context = scalarExecutorContext();
+    const byteLength = vi.spyOn(Buffer, "byteLength");
+    const indexOf = vi.spyOn(String.prototype, "indexOf");
+    try {
+      const prefix = "😀前文。";
+      const claim = "天演外挂的最高等级是10";
+      const suffix = "。".repeat(4_000);
+      const evidence = evaluateBoundScalarDraftEvidenceV0(`${prefix}${claim}${suffix}`, "天演外挂", 10);
+      expect(byteLength.mock.calls.length).toBeLessThanOrEqual(4);
+      expect(byteLength.mock.calls.every(([value]) => typeof value === "string" && value.length <= claim.length)).toBe(true);
+      expect(indexOf.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(evidence.claim).toEqual({
+        startCodeUnit: prefix.length,
+        endCodeUnit: prefix.length + claim.length,
+        startUtf8Byte: Buffer.from(prefix).byteLength,
+        endUtf8Byte: Buffer.from(`${prefix}${claim}`).byteLength,
+        textHash: sha256Utf8(claim),
+      });
+      expect(extractScalarDraftClaimEvidenceV0(context, `${prefix}${claim}${suffix}`, evidence)).toEqual(evidence.claim);
+    } finally {
+      byteLength.mockRestore();
+      indexOf.mockRestore();
+    }
+  });
+
+  it("bounds repeated-claim matcher work by one monotonic prefix lookup per claim", () => {
+    const context = scalarExecutorContext();
+    const unit = "天演外挂的最高等级是10。";
+    const counts: number[] = [];
+    for (const repetitions of [256, 512]) {
+      const indexOf = vi.spyOn(String.prototype, "indexOf");
+      try {
+        const evidence = evaluateBoundScalarDraftEvidenceV0(unit.repeat(repetitions), "天演外挂", 10);
+        expect(evidence.contradictoryFound).toBe(true);
+        counts.push(indexOf.mock.calls.length);
+      } finally { indexOf.mockRestore(); }
+    }
+    expect(counts[0]).toBeLessThanOrEqual(257);
+    expect(counts[1]).toBeLessThanOrEqual(513);
+    expect(counts[1]!).toBeLessThanOrEqual(counts[0]! * 2 + 1);
+    expectCode(
+      () => evaluateBoundScalarDraftEvidenceV0("文".repeat(4 * 1024 * 1024 + 1), "天演外挂", 10),
+      "CONTEXT_WORK_LIMIT",
+    );
   });
 
   it("requires executable pinned support for every beat proof criterion", () => {
