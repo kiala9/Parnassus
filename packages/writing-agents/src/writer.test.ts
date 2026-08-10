@@ -3,7 +3,6 @@ import type { AgentContext, AgentRuntimeRequest, VerifiedReadyWriterContextV0 } 
 import {
   ContractViolationError,
   EventBus,
-  WriterContextMaterializerV0,
   frozenResolvedRouteTokenV0,
 } from "@muses/writing-core";
 import type { RouteSpec, WriterCodexContext } from "@muses/writing-contracts";
@@ -144,30 +143,6 @@ function formalReady(): VerifiedReadyWriterContextV0 {
   }) as unknown as VerifiedReadyWriterContextV0;
 }
 
-function isolatedVerifierCapability() {
-  const store = Object.freeze({
-    read: () => Object.freeze({ state: "ABSENT" as const }),
-    compareAndSetAbsent: () => Object.freeze({ status: "APPLIED" as const }),
-    listKeys: () => Object.freeze([]),
-  });
-  class IsolatedTestMaterializer extends WriterContextMaterializerV0 {
-    override async verifyReadyWriterContext(candidate: VerifiedReadyWriterContextV0) {
-      return candidate;
-    }
-
-    override async verifyReadyForWriterInvocation(candidate: VerifiedReadyWriterContextV0) {
-      return candidate;
-    }
-  }
-  return new IsolatedTestMaterializer({
-    formalChainRootStore: store,
-    formalChainStageStore: store,
-    formalChainAuthorityStore: store,
-    formalAuditIssueStore: store,
-    formalReviserTaskStore: store,
-  } as never).writerVerifierCapability();
-}
-
 function cannedResponse(opts: {
   title?: string;
   chapterText: string;
@@ -184,36 +159,28 @@ function cannedResponse(opts: {
 }
 
 describe("WriterAgent — output completeness gate", () => {
-  it("uses only the verified formal bundle and invokes the provider with no tools", async () => {
+  it("keeps caller formal bundles and all legacy prose unreachable from the public Writer handler", async () => {
     const { ctx, provider } = buildHarness();
-    let request: AgentRuntimeRequest | undefined;
-    provider.whenAgent("你是一位专业的中文网文作家", (candidate) => {
-      request = candidate;
+    let providerCalls = 0;
+    provider.whenAgent("你是一位专业的中文网文作家", () => {
+      providerCalls += 1;
       return cannedResponse({ chapterText: "字".repeat(100), includeEnd: true });
     });
 
-    const agent = new WriterAgent(isolatedVerifierCapability());
-    const output = await agent.invoke(buildInput({
-      formalWriterContext: formalReady(),
-      memo: "LEGACY_MEMO_MUST_NOT_APPEAR",
-      context: {
-        ...buildComposerOutput(),
-        contextPackage: {
-          ...buildComposerOutput().contextPackage,
-          relevantFacts: [{ name: "LEGACY_FACT_MUST_NOT_APPEAR", content: "legacy" }],
+    const agent = new WriterAgent();
+    await expect(agent.invoke(buildInput({
+        formalWriterContext: formalReady(),
+        memo: "LEGACY_MEMO_MUST_NOT_APPEAR",
+        context: {
+          ...buildComposerOutput(),
+          contextPackage: {
+            ...buildComposerOutput().contextPackage,
+            relevantFacts: [{ name: "LEGACY_FACT_MUST_NOT_APPEAR", content: "legacy" }],
+          },
         },
-      },
-    }), ctx);
-
-    expect(output.emergencyContextReceipt).toBeUndefined();
-    expect(request?.tools ?? []).toEqual([]);
-    expect(request?.toolChoice ?? "none").toBe("none");
-    const prompt = request?.messages.map((message) => message.content).join("\n") ?? "";
-    expect(prompt).toContain("FORMAL_ONLY_OBJECTIVE");
-    expect(prompt).toContain("FORMAL_ONLY_CONSTRAINT");
-    expect(prompt).not.toContain("LEGACY_MEMO_MUST_NOT_APPEAR");
-    expect(prompt).not.toContain("LEGACY_FACT_MUST_NOT_APPEAR");
-    expect(prompt).not.toContain("READY_TO_WRITE");
+      }), ctx))
+      .rejects.toThrow("CONTRACT_EDGE_MISMATCH: formal Writer is dispatched only by Pipeline");
+    expect(providerCalls).toBe(0);
   });
 
   it("rejects raw and shape-forged formal verifier capabilities before any provider call", async () => {
@@ -228,20 +195,25 @@ describe("WriterAgent — output completeness gate", () => {
         return cannedResponse({ chapterText: "字".repeat(100), includeEnd: true });
       });
       await expect(agent.invoke(buildInput({ formalWriterContext: formalReady() }), ctx))
-        .rejects.toThrow("CONTEXT_HASH_MISMATCH");
+        .rejects.toThrow("CONTRACT_EDGE_MISMATCH: formal Writer is dispatched only by Pipeline");
       expect(providerCalls).toBe(0);
     }
   });
 
-  it("uses the reverified formal length floor even when the caller supplies targetWords=1", async () => {
+  it("does not let caller targetWords make the public Writer handler consume a formal context", async () => {
     const { ctx, provider } = buildHarness();
+    let providerCalls = 0;
     provider.whenAgent(
       "你是一位专业的中文网文作家",
-      cannedResponse({ chapterText: "字".repeat(84), includeEnd: true }),
+      () => {
+        providerCalls += 1;
+        return cannedResponse({ chapterText: "字".repeat(84), includeEnd: true });
+      },
     );
-    const agent = new WriterAgent(isolatedVerifierCapability());
+    const agent = new WriterAgent();
     await expect(agent.invoke(buildInput({ formalWriterContext: formalReady(), targetWords: 1, softMin: 1 }), ctx))
-      .rejects.toBeInstanceOf(ContractViolationError);
+      .rejects.toThrow("CONTRACT_EDGE_MISMATCH: formal Writer is dispatched only by Pipeline");
+    expect(providerCalls).toBe(0);
   });
 
   it("rejects CHAPTER_CONTENT that reaches EOF without CHAPTER_END", async () => {

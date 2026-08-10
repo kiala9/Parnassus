@@ -8,6 +8,7 @@ import {
   ArtifactCommitResultV0Schema,
   FormalAuditProviderDecisionV0Schema,
   FormalAuditIssueSetEnvelopeV1Schema,
+  ReviserTaskResolutionAttestationV0Schema,
   ReviserTaskSetEnvelopeSchema,
   WriterContextErrorCodeSchema,
   WriterContextBuildResultV0Schema,
@@ -29,6 +30,7 @@ import {
   type FormalChainRootPointerV0,
   type FormalChainStageRecordV0,
   type ReviserTaskSetEnvelope,
+  type ReviserTaskResolutionAttestationV0,
   type RevisionRef,
   type TypedRouteSignalsV0,
   type ValidationContextEnvelopeV0,
@@ -86,6 +88,8 @@ import {
   formalChainRootLookupHashV0,
   formalChainStageSlotHashV0,
   projectFormalReviserTaskSetV0,
+  buildReviserTaskResolutionAttestationV0,
+  verifyReviserTaskResolutionAttestationV0,
   verifyFormalChainRootPointerV0,
   verifyFormalChainStageRecordV0,
 } from "./formal-draft-chain-v0.js";
@@ -117,11 +121,14 @@ import {
   bindArtifactCommitPersistenceOwnerV0,
   commitArtifactForRuntimeV0,
   commitArtifactForRuntimeV3,
-  recoverCommittedArtifactForRuntimeV0,
+  probeCommittedArtifactForRuntimeV3,
+  recoverCommittedArtifactForRuntimeV2,
+  recoverCommittedArtifactForRuntimeV3,
   type ArtifactCommitPublicationAuthorityV0,
   type ArtifactCommitPublicationAuthorityV3,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "./artifact-commit-v0.js";
+import { consumePipelineWriterContextConstructionAuthorityV0 } from "../pipeline/pipeline.js";
 
 const MAX_MATERIALIZER_BYTES = 32 * 1024 * 1024;
 const MAX_MATERIALIZER_NODES = 200_000;
@@ -350,6 +357,11 @@ export interface WriterContextMaterializerDependenciesV0 {
       | "BEFORE_AUDITOR_INVOCATION"
       | "BEFORE_REVISER_INVOCATION",
   ) => void | Promise<void>;
+  readonly runUnderCurrentInvocationPinFence?: <T>(
+    snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
+    stage: "BEFORE_WRITER_INVOCATION" | "BEFORE_AUDITOR_INVOCATION" | "BEFORE_REVISER_INVOCATION",
+    invoke: () => T,
+  ) => T;
   readonly commitUnderSourcePublicationFence: <T>(
     snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
     publish: () => T,
@@ -398,6 +410,16 @@ interface PipelineOwnedFormalPersistenceV0 {
   readonly issue: PipelineOwnedFormalContentBackendV0;
   readonly task: PipelineOwnedFormalContentBackendV0;
   readonly release: () => void;
+  readonly assertLegacyCommittedReviserV0: (input: {
+    readonly root: FormalChainRootV0;
+    readonly resultStage: FormalChainStageRecordV0;
+    readonly committedStage: FormalChainStageRecordV0;
+  }) => void;
+  readonly assertLegacyPendingReviserV0?: (input: {
+    readonly root: FormalChainRootV0;
+    readonly resultStage: FormalChainStageRecordV0;
+  }) => void;
+  readonly resolveLegacyPendingReviserV0ArtifactState?: (state: "ABSENT" | "COMMITTED") => void;
 }
 
 function requirePipelineOwnedFormalPersistenceV0(candidate: unknown): PipelineOwnedFormalPersistenceV0 {
@@ -422,16 +444,23 @@ function requirePipelineOwnedFormalPersistenceV0(candidate: unknown): PipelineOw
   if (typeof value.release !== "function") {
     throw new Error("CONTRACT_EDGE_MISMATCH: formal persistence release authority is invalid");
   }
+  if (typeof value.assertLegacyCommittedReviserV0 !== "function") {
+    throw new Error("CONTRACT_EDGE_MISMATCH: formal persistence legacy-origin verifier is invalid");
+  }
   return candidate as PipelineOwnedFormalPersistenceV0;
 }
 
 function resolveFormalChainStoresV0(
-  dependencies: WriterContextMaterializerDependenciesV0 | PipelineWriterContextMaterializerDependenciesV0,
-  pipelineOwnedPersistence?: unknown,
-): Readonly<{ stores: FormalChainStoresV0; release?: () => void }> {
-  if (pipelineOwnedPersistence !== undefined) {
-    const backends = requirePipelineOwnedFormalPersistenceV0(pipelineOwnedPersistence);
-    const stores: FormalChainStoresV0 = Object.freeze({
+  pipelineOwnedPersistence: unknown,
+): Readonly<{
+  stores: FormalChainStoresV0;
+  release: () => void;
+  assertLegacyCommittedReviserV0: PipelineOwnedFormalPersistenceV0["assertLegacyCommittedReviserV0"];
+  assertLegacyPendingReviserV0: NonNullable<PipelineOwnedFormalPersistenceV0["assertLegacyPendingReviserV0"]>;
+  resolveLegacyPendingReviserV0ArtifactState: NonNullable<PipelineOwnedFormalPersistenceV0["resolveLegacyPendingReviserV0ArtifactState"]>;
+}> {
+  const backends = requirePipelineOwnedFormalPersistenceV0(pipelineOwnedPersistence);
+  const stores: FormalChainStoresV0 = Object.freeze({
       formalChainRootStore: new ContentCasStoreBoundaryV0<FormalChainRootPointerV0>(backends.root, {
         label: "formal chain root pointer",
         key: (pointer) => formalChainRootLookupHashV0(pointer.root),
@@ -469,27 +498,16 @@ function resolveFormalChainStoresV0(
           return taskSet;
         },
       }),
-    });
-    return Object.freeze({ stores, release: backends.release });
-  }
-  if (!("formalChainRootStore" in dependencies)) {
-    throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal persistence requires exact Pipeline issuance");
-  }
-  const root = dependencies.formalChainRootStore;
-  const stage = dependencies.formalChainStageStore;
-  const authority = dependencies.formalChainAuthorityStore;
-  const issue = dependencies.formalAuditIssueStore;
-  const task = dependencies.formalReviserTaskStore;
-  if (root === undefined || stage === undefined || authority === undefined || issue === undefined || task === undefined) {
-    throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal persistence requires one complete store set");
-  }
-  return Object.freeze({ stores: Object.freeze({
-    formalChainRootStore: root,
-    formalChainStageStore: stage,
-    formalChainAuthorityStore: authority,
-    formalAuditIssueStore: issue,
-    formalReviserTaskStore: task,
-  }) });
+  });
+  return Object.freeze({
+    stores,
+    release: backends.release,
+    assertLegacyCommittedReviserV0: backends.assertLegacyCommittedReviserV0,
+    assertLegacyPendingReviserV0: backends.assertLegacyPendingReviserV0 ?? (() =>
+      fail("CONTEXT_HASH_MISMATCH", "historical pending Reviser v0 recovery lacks its Pipeline origin verifier")),
+    resolveLegacyPendingReviserV0ArtifactState: backends.resolveLegacyPendingReviserV0ArtifactState ?? (() =>
+      fail("CONTEXT_HASH_MISMATCH", "historical pending Reviser v0 recovery lacks its Pipeline state resolver")),
+  });
 }
 
 export type PipelineWriterContextMaterializerDependenciesV0 = Omit<
@@ -599,6 +617,24 @@ export interface WriterContextRuntimeV0 {
   verifyReadyForWriterInvocation(
     candidate: VerifiedReadyWriterContextV0,
   ): Promise<VerifiedReadyWriterContextV0>;
+  verifyFormalAuditorInvocation(
+    candidate: FormalAuditorInvocationHandleV0,
+  ): Promise<VerifiedFormalAuditorInvocationV0>;
+  verifyFormalReviserInvocation(
+    candidate: FormalReviserInvocationHandleV0,
+  ): Promise<VerifiedFormalReviserInvocationV0>;
+  readonly invokeFormalWriterUnderCurrentPinFence?: <T>(
+    candidate: VerifiedReadyWriterContextV0,
+    invoke: (verified: VerifiedReadyWriterContextV0) => T | Promise<T>,
+  ) => Promise<T>;
+  readonly invokeFormalAuditorUnderCurrentPinFence?: <T>(
+    candidate: FormalAuditorInvocationHandleV0,
+    invoke: (verified: VerifiedFormalAuditorInvocationV0) => T | Promise<T>,
+  ) => Promise<T>;
+  readonly invokeFormalReviserUnderCurrentPinFence?: <T>(
+    candidate: FormalReviserInvocationHandleV0,
+    invoke: (verified: VerifiedFormalReviserInvocationV0) => T | Promise<T>,
+  ) => Promise<T>;
   finalizeWriterDraft(input: {
     readonly ready: VerifiedReadyWriterContextV0;
     readonly draft: string;
@@ -642,63 +678,6 @@ export interface WriterContextRuntimeV0 {
     readonly draft: string;
   }): ArtifactCommitPublicationAuthorityV3;
   disposeFormalChainPersistence(): void;
-}
-
-/** Opaque authority whose identity, rather than its public shape, binds a Writer to one materializer. */
-export interface RuntimeOwnedWriterVerifierCapabilityV0 {
-  readonly kind: "runtime-owned-writer-verifier-v0";
-}
-
-const runtimeOwnedWriterVerifiers = new WeakMap<
-  RuntimeOwnedWriterVerifierCapabilityV0,
-  (candidate: VerifiedReadyWriterContextV0) => Promise<VerifiedReadyWriterContextV0>
->();
-
-export interface RuntimeOwnedAuditorVerifierCapabilityV0 {
-  readonly kind: "runtime-owned-auditor-verifier-v0";
-}
-
-export interface RuntimeOwnedReviserVerifierCapabilityV0 {
-  readonly kind: "runtime-owned-reviser-verifier-v0";
-}
-
-const runtimeOwnedAuditorVerifiers = new WeakMap<
-  RuntimeOwnedAuditorVerifierCapabilityV0,
-  (candidate: FormalAuditorInvocationHandleV0) => Promise<VerifiedFormalAuditorInvocationV0>
->();
-
-const runtimeOwnedReviserVerifiers = new WeakMap<
-  RuntimeOwnedReviserVerifierCapabilityV0,
-  (candidate: FormalReviserInvocationHandleV0) => Promise<VerifiedFormalReviserInvocationV0>
->();
-
-export async function verifyRuntimeOwnedAuditorContextV0(
-  capability: RuntimeOwnedAuditorVerifierCapabilityV0,
-  candidate: FormalAuditorInvocationHandleV0,
-): Promise<VerifiedFormalAuditorInvocationV0> {
-  const verifier = runtimeOwnedAuditorVerifiers.get(capability);
-  if (verifier === undefined) fail("CONTEXT_HASH_MISMATCH", "formal Auditor verifier capability is not runtime-owned");
-  return verifier(candidate);
-}
-
-export async function verifyRuntimeOwnedReviserContextV0(
-  capability: RuntimeOwnedReviserVerifierCapabilityV0,
-  candidate: FormalReviserInvocationHandleV0,
-): Promise<VerifiedFormalReviserInvocationV0> {
-  const verifier = runtimeOwnedReviserVerifiers.get(capability);
-  if (verifier === undefined) fail("CONTEXT_HASH_MISMATCH", "formal Reviser verifier capability is not runtime-owned");
-  return verifier(candidate);
-}
-
-export async function verifyRuntimeOwnedWriterContextV0(
-  capability: RuntimeOwnedWriterVerifierCapabilityV0,
-  candidate: VerifiedReadyWriterContextV0,
-): Promise<VerifiedReadyWriterContextV0> {
-  const verifier = runtimeOwnedWriterVerifiers.get(capability);
-  if (verifier === undefined) {
-    fail("CONTEXT_HASH_MISMATCH", "formal Writer verifier capability is not runtime-owned");
-  }
-  return verifier(candidate);
 }
 
 export type MaterializedWriterContextV0 =
@@ -930,6 +909,18 @@ interface FormalReviserIntentAuthorityBlobV0 {
   readonly reviserInvocation: BuiltAgentInvocationV0;
 }
 
+interface FormalReviserResultAuthorityBlobV1 {
+  readonly schemaVersion: "formal-reviser-result-authority-v1";
+  readonly root: Immutable<FormalChainRootV0>;
+  readonly reviserIntentAuthorityHash: Sha256;
+  readonly producerAgent: "REVISER";
+  readonly parentDraftHash: Sha256;
+  readonly producerContextHash: Sha256;
+  readonly draft: string;
+  readonly draftContentHash: Sha256;
+  readonly resolutionAttestation: ReviserTaskResolutionAttestationV0;
+}
+
 interface FormalReviserResultAuthorityBlobV0 {
   readonly schemaVersion: "formal-reviser-result-authority-v0";
   readonly root: Immutable<FormalChainRootV0>;
@@ -955,68 +946,39 @@ export class WriterContextMaterializerV0 {
   readonly #dependencies: ResolvedWriterContextMaterializerDependenciesV0;
   readonly #artifactCommitPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
   readonly #releaseFormalChainPersistence: (() => void) | undefined;
+  readonly #assertLegacyCommittedReviserV0: PipelineOwnedFormalPersistenceV0["assertLegacyCommittedReviserV0"];
+  readonly #assertLegacyPendingReviserV0: NonNullable<PipelineOwnedFormalPersistenceV0["assertLegacyPendingReviserV0"]>;
+  readonly #resolveLegacyPendingReviserV0ArtifactState: NonNullable<PipelineOwnedFormalPersistenceV0["resolveLegacyPendingReviserV0ArtifactState"]>;
   #formalChainPersistenceReleased = false;
   readonly #readyAuthorities = new Map<Sha256, ReadyWriterAuthorityV0>();
-  readonly #writerVerifierCapability: RuntimeOwnedWriterVerifierCapabilityV0;
-  readonly #auditorVerifierCapability: RuntimeOwnedAuditorVerifierCapabilityV0;
-  readonly #reviserVerifierCapability: RuntimeOwnedReviserVerifierCapabilityV0;
   readonly #preverifiedWriterInvocations = new WeakSet<object>();
 
   constructor(
-    dependencies: WriterContextMaterializerDependenciesV0 | PipelineWriterContextMaterializerDependenciesV0,
-    artifactCommitPersistence?: RuntimeOwnedArtifactCommitPersistenceV0,
-    pipelineOwnedFormalPersistence?: unknown,
+    dependencies: PipelineWriterContextMaterializerDependenciesV0,
+    artifactCommitPersistence: RuntimeOwnedArtifactCommitPersistenceV0,
+    pipelineConstructionAuthority: object,
   ) {
-    const formalPersistence = resolveFormalChainStoresV0(dependencies, pipelineOwnedFormalPersistence);
+    const formalPersistence = resolveFormalChainStoresV0(
+      consumePipelineWriterContextConstructionAuthorityV0(pipelineConstructionAuthority),
+    );
     this.#dependencies = Object.freeze({
       ...dependencies,
       ...formalPersistence.stores,
     });
     this.#releaseFormalChainPersistence = formalPersistence.release;
+    this.#assertLegacyCommittedReviserV0 = formalPersistence.assertLegacyCommittedReviserV0;
+    this.#assertLegacyPendingReviserV0 = formalPersistence.assertLegacyPendingReviserV0;
+    this.#resolveLegacyPendingReviserV0ArtifactState = formalPersistence.resolveLegacyPendingReviserV0ArtifactState;
     this.#artifactCommitPersistence = artifactCommitPersistence;
     if (artifactCommitPersistence !== undefined) {
       bindArtifactCommitPersistenceOwnerV0(artifactCommitPersistence, this);
     }
-    this.#writerVerifierCapability = Object.freeze({
-      kind: "runtime-owned-writer-verifier-v0",
-    });
-    runtimeOwnedWriterVerifiers.set(
-      this.#writerVerifierCapability,
-      async (candidate) => {
-        if (this.#preverifiedWriterInvocations.delete(candidate)) return candidate;
-        const verified = await this.verifyReadyForWriterInvocation(candidate);
-        this.#preverifiedWriterInvocations.delete(verified);
-        return verified;
-      },
-    );
-    this.#auditorVerifierCapability = Object.freeze({ kind: "runtime-owned-auditor-verifier-v0" });
-    this.#reviserVerifierCapability = Object.freeze({ kind: "runtime-owned-reviser-verifier-v0" });
-    runtimeOwnedAuditorVerifiers.set(
-      this.#auditorVerifierCapability,
-      (candidate) => this.#verifyFormalAuditorInvocation(candidate, true),
-    );
-    runtimeOwnedReviserVerifiers.set(
-      this.#reviserVerifierCapability,
-      (candidate) => this.#verifyFormalReviserInvocation(candidate, true),
-    );
   }
 
   disposeFormalChainPersistence(): void {
     if (this.#formalChainPersistenceReleased) return;
     this.#formalChainPersistenceReleased = true;
     this.#releaseFormalChainPersistence?.();
-  }
-
-  writerVerifierCapability(): RuntimeOwnedWriterVerifierCapabilityV0 {
-    return this.#writerVerifierCapability;
-  }
-
-  auditorVerifierCapability(): RuntimeOwnedAuditorVerifierCapabilityV0 {
-    return this.#auditorVerifierCapability;
-  }
-
-  reviserVerifierCapability(): RuntimeOwnedReviserVerifierCapabilityV0 {
-    return this.#reviserVerifierCapability;
   }
 
   async materializeWriterContext(input: {
@@ -1334,6 +1296,45 @@ export class WriterContextMaterializerV0 {
     return verified;
   }
 
+  async invokeFormalWriterUnderCurrentPinFence<T>(
+    candidate: VerifiedReadyWriterContextV0,
+    invoke: (verified: VerifiedReadyWriterContextV0) => T | Promise<T>,
+  ): Promise<T> {
+    const verified = await this.verifyReadyWriterContext(candidate);
+    const authority = this.#readyAuthorities.get(verified.result.executionContextId);
+    if (authority === undefined) fail("CONTEXT_HASH_MISMATCH", "formal Writer source authority is unavailable");
+    const fence = this.#dependencies.runUnderCurrentInvocationPinFence;
+    if (fence === undefined) fail("CONTRACT_EDGE_MISMATCH", "formal Writer invocation lacks one synchronous current-pin fence");
+    return fence(authority.snapshot, "BEFORE_WRITER_INVOCATION", () => {
+      this.#preverifiedWriterInvocations.add(verified);
+      return invoke(verified);
+    });
+  }
+
+  async invokeFormalAuditorUnderCurrentPinFence<T>(
+    candidate: FormalAuditorInvocationHandleV0,
+    invoke: (verified: VerifiedFormalAuditorInvocationV0) => T | Promise<T>,
+  ): Promise<T> {
+    const verified = await this.#verifyFormalAuditorInvocation(candidate, false);
+    const intent = this.#loadAuditorIntentAuthority(verified.handle.authorityHash);
+    const fence = this.#dependencies.runUnderCurrentInvocationPinFence;
+    if (fence === undefined) fail("CONTRACT_EDGE_MISMATCH", "formal Auditor invocation lacks one synchronous current-pin fence");
+    return fence(intent.readyAuthority.snapshot, "BEFORE_AUDITOR_INVOCATION", () => invoke(verified));
+  }
+
+  async invokeFormalReviserUnderCurrentPinFence<T>(
+    candidate: FormalReviserInvocationHandleV0,
+    invoke: (verified: VerifiedFormalReviserInvocationV0) => T | Promise<T>,
+  ): Promise<T> {
+    const verified = await this.#verifyFormalReviserInvocation(candidate, false);
+    const reviserIntent = this.#loadReviserIntentAuthority(verified.handle.authorityHash);
+    const auditorResult = this.#loadAuditorResultAuthority(reviserIntent.auditorResultAuthorityHash);
+    const auditorIntent = this.#loadAuditorIntentAuthority(auditorResult.auditorIntentAuthorityHash);
+    const fence = this.#dependencies.runUnderCurrentInvocationPinFence;
+    if (fence === undefined) fail("CONTRACT_EDGE_MISMATCH", "formal Reviser invocation lacks one synchronous current-pin fence");
+    return fence(auditorIntent.readyAuthority.snapshot, "BEFORE_REVISER_INVOCATION", () => invoke(verified));
+  }
+
   async prepareFormalAuditor(input: {
     readonly ready: VerifiedReadyWriterContextV0;
     readonly draft: string;
@@ -1552,13 +1553,72 @@ export class WriterContextMaterializerV0 {
       formalChainStageSlotHashV0(pointer.root, "COMMITTED"),
     );
 
+    if (committedRead.state === "ABSENT" && reviserResultRead.state === "PRESENT") {
+      const rawResult = this.#readFormalAuthority(reviserResultRead.value.authorityHash);
+      const rawSchemaVersion = rawResult !== null && typeof rawResult === "object" && !Array.isArray(rawResult)
+        ? (rawResult as { readonly schemaVersion?: unknown }).schemaVersion
+        : undefined;
+      if (rawSchemaVersion === "formal-reviser-result-authority-v0") {
+        if (reviserStageRead.state !== "PRESENT" || issueSet.payload.issues.length !== 1) {
+          fail("CONTEXT_HASH_MISMATCH", "Historical pending Reviser v0 result lacks its exact intent and issue authority");
+        }
+        const reviserIntent = this.#loadReviserIntentAuthority(reviserStageRead.value.authorityHash);
+        const reviser = this.#reviserHandle(reviserStageRead.value, reviserIntent.reviserInvocation.invocationHash);
+        const verifiedReviser = await this.#verifyFormalReviserInvocation(reviser, false);
+        const reviserResult = this.#loadCommittedReviserResultAuthority(reviserResultRead.value.authorityHash, {
+          root: pointer.root,
+          resultStage: reviserResultRead.value,
+        });
+        if (reviserResult.schemaVersion !== "formal-reviser-result-authority-v0") {
+          fail("CONTEXT_HASH_MISMATCH", "Historical pending Reviser result changed version during recovery");
+        }
+        const publicationAuthority = this.#formalReviserPublicationAuthority(
+          { reviser, draft: reviserResult.draft },
+          true,
+        );
+        const durable = this.#artifactCommitPersistence === undefined
+          ? fail("INCOMPLETE_CONTEXT_CONTRACT", "Historical pending Reviser artifact persistence is unavailable")
+          : probeCommittedArtifactForRuntimeV3(this.#artifactCommitPersistence, this, publicationAuthority);
+        if (durable.state !== "COMMITTED") {
+          this.#resolveLegacyPendingReviserV0ArtifactState("ABSENT");
+          return this.recoverFormalChain(input);
+        }
+        this.#resolveLegacyPendingReviserV0ArtifactState("COMMITTED");
+        if (
+          reviserResult.reviserIntentAuthorityHash !== reviserStageRead.value.authorityHash ||
+          reviserResult.parentDraftHash !== sha256Utf8(auditorIntent.writerDraft) ||
+          reviserResult.producerContextHash !== verifiedReviser.invocation.authorityHash ||
+          durable.commit.payload.draftContentHash !== reviserResult.draftContentHash ||
+          durable.commit.payload.parentDraftHash !== reviserResult.parentDraftHash ||
+          durable.commit.payload.producerContextHash !== reviserResult.producerContextHash ||
+          durable.commit.payload.formalChainAuthorityHash !== reviserResultRead.value.authorityHash
+        ) fail("CONTEXT_HASH_MISMATCH", "Historical crash-gap V3 artifact has mismatched Reviser provenance");
+        return Object.freeze({
+          status: "COMMITTED",
+          ready: auditorIntent.ready,
+          writerDraft: auditorIntent.writerDraft,
+          finalDraft: reviserResult.draft,
+          issueSet,
+          producerAgent: "REVISER",
+          reviser,
+          artifactCommit: durable.receipt,
+        });
+      }
+    }
+
     if (committedRead.state === "PRESENT") {
       const committed = this.#loadCommittedAuthority(committedRead.value.authorityHash);
       if (!canonicalEqual(committed.root, pointer.root)) fail("CONTEXT_HASH_MISMATCH", "Formal COMMITTED authority is outside the discovered root");
-      const durable = this.#artifactCommitPersistence === undefined
-        ? fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal restart artifact persistence is unavailable")
-        : recoverCommittedArtifactForRuntimeV0(this.#artifactCommitPersistence, this, committed.artifactCommit);
       if (committed.producerAgent === "WRITER") {
+        const publicationAuthority = this.#writerPublicationAuthorityFromAuditorIntent(auditorIntent);
+        const durable = this.#artifactCommitPersistence === undefined
+          ? fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal restart artifact persistence is unavailable")
+          : recoverCommittedArtifactForRuntimeV2(
+              this.#artifactCommitPersistence,
+              this,
+              publicationAuthority,
+              committed.artifactCommit,
+            );
         if (
           issueSet.payload.issues.length !== 0 || reviserStageRead.state === "PRESENT" || reviserResultRead.state === "PRESENT" ||
           committed.parentDraftHash !== null || committed.producerContextHash !== auditorIntent.ready.invocation.authorityHash ||
@@ -1577,7 +1637,23 @@ export class WriterContextMaterializerV0 {
       const reviserIntent = this.#loadReviserIntentAuthority(reviserStageRead.value.authorityHash);
       const reviser = this.#reviserHandle(reviserStageRead.value, reviserIntent.reviserInvocation.invocationHash);
       const verifiedReviser = await this.#verifyFormalReviserInvocation(reviser, false);
-      const reviserResult = this.#loadReviserResultAuthority(reviserResultRead.value.authorityHash);
+      const reviserResult = this.#loadCommittedReviserResultAuthority(reviserResultRead.value.authorityHash, {
+        root: pointer.root,
+        resultStage: reviserResultRead.value,
+        committedStage: committedRead.value,
+      });
+      if (reviserResult.schemaVersion === "formal-reviser-result-authority-v1") {
+        this.#verifyReviserResultResolution(reviserResult, verifiedReviser.targetDraft, verifiedReviser.invocation.invocationHash, reviserIntent, auditorResult);
+      }
+      const publicationAuthority = this.formalReviserPublicationAuthority({ reviser, draft: reviserResult.draft });
+      const durable = this.#artifactCommitPersistence === undefined
+        ? fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal restart artifact persistence is unavailable")
+        : recoverCommittedArtifactForRuntimeV3(
+            this.#artifactCommitPersistence,
+            this,
+            publicationAuthority,
+            committed.artifactCommit,
+          );
       if (
         reviserResult.reviserIntentAuthorityHash !== reviserStageRead.value.authorityHash ||
         reviserResult.parentDraftHash !== sha256Utf8(auditorIntent.writerDraft) ||
@@ -1607,9 +1683,10 @@ export class WriterContextMaterializerV0 {
     if (issueSet.payload.issues.length !== 1) fail("CONTEXT_HASH_MISMATCH", "Formal Reviser intent cannot follow an empty issue set");
     const reviserIntent = this.#loadReviserIntentAuthority(reviserStageRead.value.authorityHash);
     const reviser = this.#reviserHandle(reviserStageRead.value, reviserIntent.reviserInvocation.invocationHash);
-    await this.#verifyFormalReviserInvocation(reviser, false);
+    const verifiedReviser = await this.#verifyFormalReviserInvocation(reviser, false);
     if (reviserResultRead.state === "PRESENT") {
       const retained = this.#loadReviserResultAuthority(reviserResultRead.value.authorityHash);
+      this.#verifyReviserResultResolution(retained, verifiedReviser.targetDraft, verifiedReviser.invocation.invocationHash, reviserIntent, auditorResult);
       if (
         retained.reviserIntentAuthorityHash !== reviserStageRead.value.authorityHash ||
         retained.parentDraftHash !== sha256Utf8(auditorIntent.writerDraft) ||
@@ -1728,6 +1805,12 @@ export class WriterContextMaterializerV0 {
     return resolvedRouteFromFrozenTokenV0(verified.invocation.payload.payload.modelRoute);
   }
 
+  async verifyFormalAuditorInvocation(
+    candidate: FormalAuditorInvocationHandleV0,
+  ): Promise<VerifiedFormalAuditorInvocationV0> {
+    return this.#verifyFormalAuditorInvocation(candidate, true);
+  }
+
   async recoverFormalAuditorResult(input: {
     readonly auditor: FormalAuditorInvocationHandleV0;
   }): Promise<FormalAuditorDecisionV0 | undefined> {
@@ -1736,7 +1819,42 @@ export class WriterContextMaterializerV0 {
     const result = this.#dependencies.formalChainStageStore.read(
       formalChainStageSlotHashV0(intent.root, "AUDITOR_RESULT"),
     );
-    if (result.state !== "PRESENT") return undefined;
+    if (result.state !== "PRESENT") {
+      const keys = this.#dependencies.formalAuditIssueStore.listKeys(undefined, 1_000);
+      if (keys.length === 1_000 && this.#dependencies.formalAuditIssueStore.listKeys(keys[999], 1).length !== 0) {
+        fail("CONTEXT_WORK_LIMIT", "Formal Auditor result recovery exceeds the bounded issue-set journal");
+      }
+      const matches: FormalAuditIssueSetEnvelopeV1[] = [];
+      for (const key of keys) {
+        const read = this.#dependencies.formalAuditIssueStore.read(key);
+        if (read.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "Formal Auditor issue-set key became absent during recovery");
+        const payload = read.value.payload;
+        if (
+          payload.auditorInvocationHash !== verified.invocation.invocationHash ||
+          payload.auditedDraftIdentityHash !== verified.auditedDraft.identityHash ||
+          payload.executionContextId !== verified.invocation.executionContextId ||
+          payload.auditorAgentContextId !== verified.invocation.agentContextId ||
+          payload.auditorBundleHash !== verified.invocation.bundleHash ||
+          payload.writerProducerContextHash !== intent.ready.invocation.authorityHash
+        ) continue;
+        const exact = this.#verifyRetainedFormalIssueSet(intent, read.value);
+        matches.push(FormalAuditIssueSetEnvelopeV1Schema.parse(
+          JSON.parse(canonicalJsonStringify(exact as unknown as JsonValue)),
+        ));
+      }
+      if (matches.length === 0) return undefined;
+      if (matches.length !== 1) {
+        fail("CONTRACT_EDGE_MISMATCH", "Formal Auditor invocation has conflicting durable result candidates");
+      }
+      const issueSet = matches[0]!;
+      const recoveredStage = this.#publishFormalStage(intent.root, "AUDITOR_RESULT", {
+        schemaVersion: "formal-auditor-result-authority-v0",
+        root: intent.root,
+        auditorIntentAuthorityHash: verified.handle.authorityHash,
+        issueSet,
+      } as unknown as JsonValue);
+      return this.#completeFormalAuditorResult(verified, intent, recoveredStage, issueSet);
+    }
     const retained = this.#loadAuditorResultAuthority(result.value.authorityHash);
     if (
       retained.auditorIntentAuthorityHash !== verified.handle.authorityHash ||
@@ -1885,6 +2003,7 @@ export class WriterContextMaterializerV0 {
     );
     if (priorResult.state === "PRESENT") {
       const retained = this.#loadReviserResultAuthority(priorResult.value.authorityHash);
+      this.#verifyReviserResultResolution(retained, verified.targetDraft, verified.invocation.invocationHash, reviserIntent, auditorResult);
       if (
         retained.reviserIntentAuthorityHash !== verified.handle.authorityHash ||
         retained.draft !== input.draft || retained.draftContentHash !== sha256Utf8(input.draft) ||
@@ -1894,8 +2013,15 @@ export class WriterContextMaterializerV0 {
       ) fail("CONTRACT_EDGE_MISMATCH", "Formal Reviser provider response conflicts with the canonical durable result");
       return this.#completeFormalReviserResult(verified, auditorIntent, priorResult.value, retained);
     }
+    const resolutionAttestation = buildReviserTaskResolutionAttestationV0({
+      issueSet: auditorResult.issueSet,
+      taskSet: reviserIntent.taskSet,
+      sourceDraft: verified.targetDraft,
+      revisedDraft: input.draft,
+      reviserInvocationHash: verified.invocation.invocationHash,
+    });
     const resultStage = this.#publishFormalStage(auditorIntent.root, "REVISER_RESULT", {
-      schemaVersion: "formal-reviser-result-authority-v0",
+      schemaVersion: "formal-reviser-result-authority-v1",
       root: auditorIntent.root,
       reviserIntentAuthorityHash: verified.handle.authorityHash,
       producerAgent: "REVISER",
@@ -1903,6 +2029,7 @@ export class WriterContextMaterializerV0 {
       producerContextHash: verified.invocation.authorityHash,
       draft: input.draft,
       draftContentHash: sha256Utf8(input.draft),
+      resolutionAttestation,
     } as unknown as JsonValue);
     const resultAuthority = this.#loadReviserResultAuthority(resultStage.authorityHash);
     return this.#completeFormalReviserResult(verified, auditorIntent, resultStage, resultAuthority);
@@ -1918,8 +2045,45 @@ export class WriterContextMaterializerV0 {
     const result = this.#dependencies.formalChainStageStore.read(
       formalChainStageSlotHashV0(auditorIntent.root, "REVISER_RESULT"),
     );
-    if (result.state !== "PRESENT") return undefined;
+    if (result.state !== "PRESENT") {
+      const keys = this.#dependencies.formalChainAuthorityStore.listKeys(undefined, 1_000);
+      if (keys.length === 1_000 && this.#dependencies.formalChainAuthorityStore.listKeys(keys[999], 1).length !== 0) {
+        fail("CONTEXT_WORK_LIMIT", "Formal Reviser result recovery exceeds the bounded authority journal");
+      }
+      const matches: FormalReviserResultAuthorityBlobV1[] = [];
+      for (const key of keys) {
+        const read = this.#dependencies.formalChainAuthorityStore.read(key);
+        if (read.state !== "PRESENT") fail("CONTEXT_HASH_MISMATCH", "Formal Reviser authority key became absent during recovery");
+        if (
+          read.value === null || typeof read.value !== "object" || Array.isArray(read.value) ||
+          (read.value as { readonly schemaVersion?: unknown }).schemaVersion !== "formal-reviser-result-authority-v1"
+        ) continue;
+        const candidate = this.#loadReviserResultAuthority(key);
+        if (
+          candidate.reviserIntentAuthorityHash !== verified.handle.authorityHash ||
+          candidate.parentDraftHash !== sha256Utf8(auditorIntent.writerDraft) ||
+          candidate.producerContextHash !== verified.invocation.authorityHash ||
+          !canonicalEqual(candidate.root, auditorIntent.root)
+        ) continue;
+        this.#verifyReviserResultResolution(
+          candidate,
+          verified.targetDraft,
+          verified.invocation.invocationHash,
+          reviserIntent,
+          auditorResult,
+        );
+        matches.push(candidate);
+      }
+      if (matches.length === 0) return undefined;
+      if (matches.length !== 1) {
+        fail("CONTRACT_EDGE_MISMATCH", "Formal Reviser invocation has conflicting durable result candidates");
+      }
+      const retained = matches[0]!;
+      this.#publishFormalStage(auditorIntent.root, "REVISER_RESULT", retained as unknown as JsonValue);
+      return retained.draft;
+    }
     const retained = this.#loadReviserResultAuthority(result.value.authorityHash);
+    this.#verifyReviserResultResolution(retained, verified.targetDraft, verified.invocation.invocationHash, reviserIntent, auditorResult);
     if (
       retained.reviserIntentAuthorityHash !== verified.handle.authorityHash ||
       retained.parentDraftHash !== sha256Utf8(auditorIntent.writerDraft) ||
@@ -1936,11 +2100,17 @@ export class WriterContextMaterializerV0 {
     return resolvedRouteFromFrozenTokenV0(verified.invocation.payload.payload.modelRoute);
   }
 
+  async verifyFormalReviserInvocation(
+    candidate: FormalReviserInvocationHandleV0,
+  ): Promise<VerifiedFormalReviserInvocationV0> {
+    return this.#verifyFormalReviserInvocation(candidate, true);
+  }
+
   async #completeFormalReviserResult(
     verified: VerifiedFormalReviserInvocationV0,
     auditorIntent: FormalAuditorIntentAuthorityBlobV0,
     resultStage: Immutable<FormalChainStageRecordV0>,
-    resultAuthority: FormalReviserResultAuthorityBlobV0,
+    resultAuthority: FormalReviserResultAuthorityBlobV1,
   ): Promise<ArtifactCommitResultV0> {
     if (
       resultStage.stage !== "REVISER_RESULT" ||
@@ -1966,10 +2136,64 @@ export class WriterContextMaterializerV0 {
     return artifactCommit;
   }
 
+  #writerPublicationAuthorityFromAuditorIntent(
+    auditorIntent: FormalAuditorIntentAuthorityBlobV0,
+  ): ArtifactCommitPublicationAuthorityV0 {
+    const ready = auditorIntent.ready;
+    const snapshot = auditorIntent.readyAuthority.snapshot;
+    const candidates = ready.validationContext.payload.disclosurePolicies.map((policy) =>
+      snapshot.compileInput.readerDisclosureStates.find((candidate) => candidate.payload.factId === policy.factId));
+    if (candidates.some((candidate) => candidate === undefined)) {
+      return fail("DISCLOSURE_COVERAGE_UNAVAILABLE", "Recovered Writer publication lacks disclosure reader state");
+    }
+    const manuscriptSnapshotRevision = candidates[0]?.payload.manuscriptSnapshotRevision
+      ?? snapshot.repeatableReadBases.manuscriptSnapshotRevision;
+    if (candidates.some((candidate) => !canonicalEqual(candidate!.payload.manuscriptSnapshotRevision, manuscriptSnapshotRevision))) {
+      return fail("DELTA_ATTESTATION_STALE", "Recovered Writer publication has mixed manuscript bases");
+    }
+    const sourceDependency = snapshot.codexEntryPin === undefined ? null : {
+      authority: "codex-store-entry-v0" as const,
+      artifactId: snapshot.codexEntryPin.entryId,
+      revision: `v${snapshot.codexEntryPin.version}`,
+      contentHash: snapshot.codexEntryPin.entryHash,
+    };
+    const retainedReadyAuthority = {
+      schemaVersion: "artifact-publication-authority-v2" as const,
+      executionContextId: ready.result.executionContextId,
+      compilationKey: ready.result.compilationKey,
+      compilationKeyHash: ready.result.compilationKeyHash,
+      manuscriptSnapshotRevision,
+      sourceDependency,
+      invocationAuthorityHash: ready.invocation.authorityHash,
+      validationContextHash: ready.validationContext.validationSubjectHash,
+      validationPlanHash: ready.validationPlan.validationPlanHash,
+      writerAgentContextId: ready.readyManifest.writerAgentContextId,
+      machineTokenAuthorityHash: ready.readyManifest.machineTokenAuthorityHash,
+      bundleHash: ready.readyManifest.bundleHash,
+    };
+    return deepFreeze({
+      executionContextId: ready.result.executionContextId,
+      invocationAuthorityHash: ready.invocation.authorityHash,
+      writerInvocationHash: ready.invocation.invocationHash,
+      draftContentHash: sha256Utf8(auditorIntent.writerDraft),
+      ...(sourceDependency === null ? {} : { sourceDependency }),
+      chapterSpecRevision: snapshot.compileInput.expectedChapterSpecRevision,
+      manuscriptSnapshotRevision,
+      retainedReadyAuthority,
+    });
+  }
+
   formalReviserPublicationAuthority(input: {
     readonly reviser: FormalReviserInvocationHandleV0;
     readonly draft: string;
   }): ArtifactCommitPublicationAuthorityV3 {
+    return this.#formalReviserPublicationAuthority(input, false);
+  }
+
+  #formalReviserPublicationAuthority(input: {
+    readonly reviser: FormalReviserInvocationHandleV0;
+    readonly draft: string;
+  }, allowLegacyV0WithoutCommittedStage: boolean): ArtifactCommitPublicationAuthorityV3 {
       if (typeof input.draft !== "string") return fail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Reviser publication draft must be an exact string");
       const handle = canonicalClone<FormalReviserInvocationHandleV0>(input.reviser, "formal Reviser publication handle");
       if (handle.schemaVersion !== "formal-reviser-invocation-handle-v0" || handle.stageSlotHash !== formalChainStageSlotHashV0(handle.root, "REVISER_INTENT")) return fail("CONTEXT_HASH_MISMATCH", "Formal Reviser publication handle is stale");
@@ -1982,7 +2206,39 @@ export class WriterContextMaterializerV0 {
       const resultSlot = formalChainStageSlotHashV0(handle.root, "REVISER_RESULT");
       const resultStage = this.#dependencies.formalChainStageStore.read(resultSlot);
       if (resultStage.state !== "PRESENT" || resultStage.value.stage !== "REVISER_RESULT" || !canonicalEqual(resultStage.value.root, handle.root)) return fail("CONTEXT_HASH_MISMATCH", "Formal Reviser publication result is unavailable");
-      const result = this.#loadReviserResultAuthority(resultStage.value.authorityHash);
+      const retainedCommittedStage = this.#dependencies.formalChainStageStore.read(
+        formalChainStageSlotHashV0(handle.root, "COMMITTED"),
+      );
+      const result = this.#loadCommittedReviserResultAuthority(
+        resultStage.value.authorityHash,
+        retainedCommittedStage.state === "PRESENT"
+          ? { root: handle.root, resultStage: resultStage.value, committedStage: retainedCommittedStage.value }
+          : allowLegacyV0WithoutCommittedStage
+            ? { root: handle.root, resultStage: resultStage.value }
+            : undefined,
+      );
+      if (result.schemaVersion === "formal-reviser-result-authority-v1") {
+        this.#verifyReviserResultResolution(
+          result,
+          auditorIntent.reviserTargetDraft,
+          reviserIntent.reviserInvocation.invocationHash,
+          reviserIntent,
+          auditorResult,
+        );
+      } else {
+        if (
+          !allowLegacyV0WithoutCommittedStage &&
+          (retainedCommittedStage.state !== "PRESENT" || retainedCommittedStage.value.stage !== "COMMITTED")
+        ) {
+          return fail("CONTEXT_HASH_MISMATCH", "Historical formal Reviser v0 publication authority is not read-only COMMITTED state");
+        }
+        if (retainedCommittedStage.state === "PRESENT") {
+          const committed = this.#loadCommittedAuthority(retainedCommittedStage.value.authorityHash);
+          if (committed.producerAgent !== "REVISER" || committed.resultAuthorityHash !== resultStage.value.authorityHash) {
+            return fail("CONTEXT_HASH_MISMATCH", "Historical formal Reviser v0 publication authority is cross-spliced");
+          }
+        }
+      }
       if (
         result.reviserIntentAuthorityHash !== handle.authorityHash || result.draft !== input.draft ||
         result.draftContentHash !== sha256Utf8(input.draft) || result.parentDraftHash !== sha256Utf8(auditorIntent.writerDraft) ||
@@ -2338,8 +2594,15 @@ export class WriterContextMaterializerV0 {
 
   #verifyRetainedFormalIssueSet(
     intent: FormalAuditorIntentAuthorityBlobV0,
-    candidate: FormalAuditIssueSetEnvelopeV1,
+    candidate: unknown,
   ): FormalAuditIssueSetEnvelopeV1 {
+    let decoded: unknown;
+    try { decoded = JSON.parse(canonicalJsonStringify(candidate as JsonValue)); }
+    catch { return fail("CONTEXT_HASH_MISMATCH", "Formal Auditor retained issue set is not canonical JSON"); }
+    const parsed = FormalAuditIssueSetEnvelopeV1Schema.safeParse(decoded);
+    if (!parsed.success || !canonicalEqual(parsed.data, candidate)) {
+      return fail("CONTEXT_HASH_MISMATCH", "Formal Auditor retained issue set requires exact no-repair data");
+    }
     const writerProducer = this.#writerProducerBinding(intent.ready);
     const authority: FormalAuditIssueSetAuthorityV1 = {
       auditorEnvelope: intent.auditorBundleEnvelope,
@@ -2349,13 +2612,13 @@ export class WriterContextMaterializerV0 {
       auditorInvocationIssuanceHash: intent.auditorInvocation.authorityHash,
     };
     const verified = buildFormalAuditIssueSetEnvelopeV1(
-      candidate.payload,
+      parsed.data.payload,
       authority,
       intent.readyAuthority.snapshot.projectionAuditSnapshot,
       intent.readyAuthority.snapshot.machineTokenAuthorityHash,
     );
     const read = this.#dependencies.formalAuditIssueStore.read(verified.issueSetHash);
-    if (read.state !== "PRESENT" || !canonicalEqual(read.value, verified) || !canonicalEqual(verified, candidate)) {
+    if (read.state !== "PRESENT" || !canonicalEqual(read.value, verified) || !canonicalEqual(verified, parsed.data)) {
       fail("CONTEXT_HASH_MISMATCH", "Formal Auditor result lacks its exact verified issue-set blob");
     }
     return verified;
@@ -2406,18 +2669,76 @@ export class WriterContextMaterializerV0 {
     return value as unknown as FormalReviserIntentAuthorityBlobV0;
   }
 
-  #loadReviserResultAuthority(hash: Sha256): FormalReviserResultAuthorityBlobV0 {
+  #loadReviserResultAuthority(hash: Sha256): FormalReviserResultAuthorityBlobV1 {
     const value = this.#readFormalAuthority(hash);
+    const record = value as { readonly [key: string]: JsonValue };
+    if (
+      value === null || Array.isArray(value) || typeof value !== "object" ||
+      Object.keys(value).sort().join("|") !== "draft|draftContentHash|parentDraftHash|producerAgent|producerContextHash|resolutionAttestation|reviserIntentAuthorityHash|root|schemaVersion" ||
+      record.schemaVersion !== "formal-reviser-result-authority-v1" || record.producerAgent !== "REVISER" ||
+      typeof record.draft !== "string"
+    ) fail("CONTEXT_HASH_MISMATCH", "Formal Reviser result authority has an invalid exact shape");
+    const result = value as unknown as FormalReviserResultAuthorityBlobV1;
+    if (sha256Utf8(result.draft) !== result.draftContentHash) fail("CONTEXT_HASH_MISMATCH", "Formal Reviser result draft hash is stale");
+    ReviserTaskResolutionAttestationV0Schema.parse(result.resolutionAttestation);
+    return result;
+  }
+
+  #loadCommittedReviserResultAuthority(
+    hash: Sha256,
+    legacyOrigin?: Readonly<{
+      root: FormalChainRootV0;
+      resultStage: FormalChainStageRecordV0;
+      committedStage?: FormalChainStageRecordV0;
+    }>,
+  ): FormalReviserResultAuthorityBlobV0 | FormalReviserResultAuthorityBlobV1 {
+    const value = this.#readFormalAuthority(hash);
+    const schemaVersion = value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as { readonly schemaVersion?: unknown }).schemaVersion
+      : undefined;
+    if (schemaVersion === "formal-reviser-result-authority-v1") {
+      return this.#loadReviserResultAuthority(hash);
+    }
+    if (legacyOrigin === undefined) {
+      fail("CONTEXT_HASH_MISMATCH", "Historical formal Reviser result lacks its exact legacy COMMITTED origin");
+    }
+    if (legacyOrigin.committedStage === undefined) {
+      this.#assertLegacyPendingReviserV0({ root: legacyOrigin.root, resultStage: legacyOrigin.resultStage });
+    } else {
+      this.#assertLegacyCommittedReviserV0({
+        root: legacyOrigin.root,
+        resultStage: legacyOrigin.resultStage,
+        committedStage: legacyOrigin.committedStage,
+      });
+    }
     const record = value as { readonly [key: string]: JsonValue };
     if (
       value === null || Array.isArray(value) || typeof value !== "object" ||
       Object.keys(value).sort().join("|") !== "draft|draftContentHash|parentDraftHash|producerAgent|producerContextHash|reviserIntentAuthorityHash|root|schemaVersion" ||
       record.schemaVersion !== "formal-reviser-result-authority-v0" || record.producerAgent !== "REVISER" ||
       typeof record.draft !== "string"
-    ) fail("CONTEXT_HASH_MISMATCH", "Formal Reviser result authority has an invalid exact shape");
+    ) fail("CONTEXT_HASH_MISMATCH", "Historical formal Reviser result authority has an invalid exact shape");
     const result = value as unknown as FormalReviserResultAuthorityBlobV0;
-    if (sha256Utf8(result.draft) !== result.draftContentHash) fail("CONTEXT_HASH_MISMATCH", "Formal Reviser result draft hash is stale");
+    if (sha256Utf8(result.draft) !== result.draftContentHash) {
+      fail("CONTEXT_HASH_MISMATCH", "Historical formal Reviser result draft hash is stale");
+    }
     return result;
+  }
+
+  #verifyReviserResultResolution(
+    result: FormalReviserResultAuthorityBlobV1,
+    targetDraft: BoundDraftInput<"PROSE_GENERATOR">,
+    reviserInvocationHash: Sha256,
+    reviserIntent: FormalReviserIntentAuthorityBlobV0,
+    auditorResult: FormalAuditorResultAuthorityBlobV0,
+  ): void {
+    verifyReviserTaskResolutionAttestationV0(result.resolutionAttestation, {
+      issueSet: auditorResult.issueSet,
+      taskSet: reviserIntent.taskSet,
+      sourceDraft: targetDraft,
+      revisedDraft: result.draft,
+      reviserInvocationHash,
+    });
   }
 
   #auditorHandle(

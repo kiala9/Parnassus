@@ -53,8 +53,11 @@ import type {
   CommittedArtifactReceiptV0,
   FormalAuditProviderDecisionV0,
   FormalAuditIssueSetEnvelopeV1,
+  FormalChainRootV0,
+  FormalChainStageRecordV0,
 } from "@muses/writing-contracts";
 import {
+  frozenResolvedRouteTokenV0,
   resolvedRouteFromFrozenTokenV0,
   WriterContextMaterializerV0,
   type VerifiedReadyWriterContextV0,
@@ -62,32 +65,70 @@ import {
   type FormalReviserInvocationHandleV0,
   type FormalChainRecoveryV0,
   type PipelineWriterContextMaterializerDependenciesV0,
+  type FrozenWriterContextMaterializationInputV0,
   type WriterContextRuntimeV0,
-  type RuntimeOwnedWriterVerifierCapabilityV0,
+  type VerifiedFormalAuditorInvocationV0,
+  type VerifiedFormalReviserInvocationV0,
 } from "../context/materialize-writer-context-v0.js";
+import { buildMinimalWriterContextInputV0 } from "../context/minimal-writer-context-input-v0.js";
 import {
   createFileSystemArtifactCommitPersistenceV0,
   createPipelineOwnedChapterSpecPersistenceV0,
   acquireFileSystemEpochLockV0,
+  FileSystemAgentBundleStoreBackendV0,
+  FileSystemContentCasBackendV0,
+  FileSystemExecutionManifestStoreBackendV0,
   type ChapterSpecHeadRecordV0,
   type FileSystemEpochLockGuardV0,
 } from "../context/filesystem-content-cas-v0.js";
 import {
   bindArtifactCommitPublicationGuardV0,
+  buildFormalJournalMonotonicHeadV1,
+  compareAndSetFormalJournalHeadForRuntimeV1,
   loadReaderDisclosureStateV0,
+  readFormalJournalHeadForRuntimeV1,
   requirePriorCommittedArtifactForRuntimeV0,
   verifyPipelineCommittedArtifactV0,
   verifyPipelineCommittedArtifactV3,
   type ArtifactCommitPublicationAuthorityV0,
   type ArtifactCommitPublicationAuthorityV3,
-  type ArtifactCommitStoreV0,
+  type FormalJournalMonotonicHeadV1,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "../context/artifact-commit-v0.js";
+import { AgentBundleStoreBoundaryV0 } from "../context/execution-context-v0.js";
+import {
+  ContentCasStoreBoundaryV0,
+  ExecutionManifestStoreBoundaryV0,
+  validationContextStoreCodecV0,
+  validationPlanStoreCodecV0,
+} from "../context/content-cas-v0.js";
 
 type PipelineArtifactCommitAuthorityV0 =
   | (ArtifactCommitPublicationAuthorityV0 & { readonly runtime: WriterContextRuntimeV0 })
-  | ({ readonly runtime: WriterContextRuntimeV0; readonly reviser: FormalReviserInvocationHandleV0; readonly draft: string });
+  | ({ readonly runtime: WriterContextRuntimeV0; readonly reviser: FormalReviserInvocationHandleV0; readonly draft: string })
+  | ({ readonly runtime: WriterContextRuntimeV0; readonly recovery: "FORMAL_CHAIN_RECOVERY_V0" });
 const pipelineWriterCommitAuthorityV0 = new AsyncLocalStorage<PipelineArtifactCommitAuthorityV0>();
+const pipelineActiveArtifactCommitPersistencesV0 = new WeakSet<object>();
+const pipelineWriterContextConstructionAuthoritiesV0 = new WeakMap<object, PipelineFormalPersistenceV0>();
+
+/** Verifier-only physical seam used by runtime commit entrypoints. There is no
+ * public marker/issuer; Pipeline revokes the exact capability on dispose. */
+export function verifyPipelineOwnedArtifactCommitPersistenceV0(candidate: object): void {
+  if (!pipelineActiveArtifactCommitPersistencesV0.has(candidate)) {
+    throw new Error("CONTRACT_EDGE_MISMATCH: artifact commit persistence is not one active Pipeline issuance");
+  }
+}
+
+/** One-shot verifier-only Materializer construction seam. The token is minted
+ * lexically by Pipeline, consumed exactly once, and never returned to callers. */
+export function consumePipelineWriterContextConstructionAuthorityV0(token: object): unknown {
+  const persistence = pipelineWriterContextConstructionAuthoritiesV0.get(token);
+  if (persistence === undefined) {
+    throw new Error("CONTRACT_EDGE_MISMATCH: WriterContextMaterializer construction is not one active Pipeline issuance");
+  }
+  pipelineWriterContextConstructionAuthoritiesV0.delete(token);
+  return persistence;
+}
 import {
   candidateTokensMatch,
   computeRiskBrief,
@@ -115,6 +156,12 @@ import {
   UnboundMentionV0Schema,
   UnboundMentionReportV0Schema,
   ValidationSupportRegistryEnvelopeV0Schema,
+  ValidationContextEnvelopeV0Schema,
+  ValidationPlanEnvelopeSchema,
+  FormalAuditIssueSetEnvelopeV1Schema,
+  ProseGeneratorBoundDraftInputSchema,
+  ReviserTaskSetEnvelopeSchema,
+  FormalAuditProviderDecisionV0Schema,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
@@ -168,19 +215,19 @@ import {
   closeSync,
   constants as fsConstants,
   existsSync,
+  ftruncateSync,
   fstatSync,
   fsyncSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   opendirSync,
   readSync,
-  unlinkSync,
+  realpathSync,
   writeSync,
 } from "node:fs";
-import { join as joinPath, resolve as resolvePath } from "node:path";
 import { platform } from "node:os";
+import { dirname as dirnamePath, join as joinPath, resolve as resolvePath } from "node:path";
 import { planReconciliationPolicy } from "../codex/reconciliation-policy-plan.js";
 import { applyReconciliationAutoTransaction } from "../codex/reconciliation-policy-transaction.js";
 import {
@@ -263,6 +310,17 @@ import {
 import { phase1RequiredRefSetHash } from "../context/emergency-prompt-receipt.js";
 import type { ContentCasBackendV0 } from "../context/content-cas-v0.js";
 import {
+  buildFormalChainStageRecordV0,
+  buildReviserTaskResolutionAttestationV0,
+  formalAuditIssueStoreCodecV1,
+  formalChainAuthorityStoreCodecV0,
+  formalChainRootLookupHashV0,
+  formalChainRootStoreCodecV0,
+  formalChainStageSlotHashV0,
+  formalChainStageStoreCodecV0,
+  formalReviserTaskStoreCodecV0,
+} from "../context/formal-draft-chain-v0.js";
+import {
   verifyPhase1RequiredContext,
   type Phase1RequiredContext,
 } from "../codex/required-codex-context.js";
@@ -277,10 +335,159 @@ const PIPELINE_FORMAL_NAMESPACES = Object.freeze({
 const pipelineFormalRootOwners = new Map<string, object>();
 const PIPELINE_FORMAL_HASH = /^sha256:[a-f0-9]{64}$/;
 const PIPELINE_FORMAL_MAX_BYTES = 8 * 1024 * 1024;
-const PIPELINE_FORMAL_MAX_DIRECTORY_ENTRIES = 100_000;
+const PIPELINE_FORMAL_MAX_JOURNAL_BYTES = 256 * 1024 * 1024;
+const PIPELINE_FORMAL_MAX_LEGACY_ENTRIES = 100_000;
+const PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES = 4 * 1024;
+const PIPELINE_FORMAL_CHECKPOINT_BYTES = PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES * 2;
+const PIPELINE_FORMAL_ZERO_HASH = `sha256:${"0".repeat(64)}` as Sha256;
+type PipelineFormalNamespaceV1 = keyof typeof PIPELINE_FORMAL_NAMESPACES;
+type PipelineFormalPersistenceBoundaryV1 =
+  | "BEFORE_ACCEPTED_FRAME"
+  | "AFTER_FRAME_FSYNC"
+  | "AFTER_CHECKPOINT_FSYNC"
+  | "AFTER_LOCAL_HEAD_FSYNC"
+  | "AFTER_TASK15_HEAD_CAS"
+  | "BEFORE_TASK15_HEAD_READ"
+  | "AFTER_FULL_JOURNAL_REPARSE";
+interface PipelineFormalPersistenceBoundaryEventV1 {
+  readonly boundary: PipelineFormalPersistenceBoundaryV1;
+  readonly namespace: PipelineFormalNamespaceV1;
+  readonly sequence: number;
+  readonly acceptedTransition: boolean;
+}
+
+interface PipelineFormalJournalRecordV1 {
+  readonly schemaVersion: "pipeline-formal-journal-record-v1";
+  readonly namespace: PipelineFormalNamespaceV1;
+  readonly key: Sha256;
+  readonly valueHash: Sha256;
+  readonly value: JsonValue;
+  readonly readyExecutionContextId: Sha256;
+  readonly readyManifestHash: Sha256;
+}
+
+interface PipelineFormalReadyBindingV1 {
+  readonly readyExecutionContextId: Sha256;
+  readonly readyManifestHash: Sha256;
+}
+
+interface PipelineFormalJournalFrameV1 {
+  readonly schemaVersion: "pipeline-formal-journal-frame-v1";
+  readonly sequence: number;
+  readonly previousFrameHash: Sha256;
+  readonly record: PipelineFormalJournalRecordV1;
+  readonly frameHash: Sha256;
+}
+
+interface PipelineFormalJournalCheckpointV1 {
+  readonly schemaVersion: "pipeline-formal-journal-checkpoint-v1";
+  readonly sequence: number;
+  readonly committedOffset: number;
+  readonly frameHash: Sha256;
+  readonly previousFrameHash: Sha256;
+  readonly checksum: Sha256;
+}
+
+interface PipelineFormalCommittedStateV1 {
+  readonly checkpoint: PipelineFormalJournalCheckpointV1;
+  readonly cacheKey: string;
+  readonly journalSize: number;
+}
+
+interface PipelineFormalVerifiedSnapshotCacheV1 {
+  readonly cacheKey: string;
+  readonly records: ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>>;
+}
+
+interface PipelineFormalVerifiedReadScopeV1 {
+  readonly journal: PipelineFormalAuthorityJournalV1;
+  readonly snapshot: Readonly<{
+    checkpoint: PipelineFormalJournalCheckpointV1;
+    records: ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>>;
+  }>;
+  invalidated: boolean;
+}
+
+const pipelineFormalVerifiedReadScopeV1 = new AsyncLocalStorage<PipelineFormalVerifiedReadScopeV1>();
+
+function parseFormalTaggedDraftV0(
+  raw: string,
+  openingTag: "CHAPTER_CONTENT" | "REVISED_CONTENT",
+  closingTag: "CHAPTER_END" | "REVISION_END",
+  label: string,
+): string {
+  const pattern = new RegExp(
+    `^\\s*===\\s*${openingTag}\\s*===\\s*\\r?\\n([\\s\\S]*?)\\r?\\n===\\s*${closingTag}\\s*===\\s*$`,
+  );
+  const match = pattern.exec(raw);
+  const draft = match?.[1]?.trim();
+  if (draft === undefined || draft.length === 0) {
+    throw new Error(`INCOMPLETE_CONTEXT_CONTRACT: ${label} response is not one exact nonempty ${openingTag}/${closingTag} envelope`);
+  }
+  return draft;
+}
+
+function parseFormalWriterResponseV0(raw: string): Readonly<{
+  chapterTitle: string;
+  chapterText: string;
+  rawResponse: string;
+}> {
+  const pattern = /^\s*===\s*CHAPTER_TITLE\s*===\s*\r?\n([\s\S]*?)\r?\n===\s*CHAPTER_CONTENT\s*===\s*\r?\n([\s\S]*?)\r?\n===\s*CHAPTER_END\s*===\s*$/;
+  const match = pattern.exec(raw);
+  const chapterTitle = match?.[1]?.trim();
+  const chapterText = match?.[2]?.trim();
+  if (chapterTitle === undefined || chapterTitle.length === 0 || chapterText === undefined || chapterText.length === 0) {
+    throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer response is not one exact nonempty chapter envelope");
+  }
+  return Object.freeze({ chapterTitle, chapterText, rawResponse: raw });
+}
+
+function stitchFormalWriterContinuationV0(accumulated: string, chunk: string): string {
+  const window = Math.min(500, accumulated.length, chunk.length);
+  for (let length = window; length > 0; length -= 1) {
+    if (accumulated.endsWith(chunk.slice(0, length))) return accumulated + chunk.slice(length);
+  }
+  return accumulated + chunk;
+}
+
+function formalWriterContinuationAllowedV0(response: {
+  readonly stopReason?: string;
+}): boolean {
+  const reason = response.stopReason?.toLowerCase();
+  return reason === "length" || reason === "missing_finish_reason" || reason === "stream_closed_without_done";
+}
+
+function parseFormalAuditorResponseV0(rawResponse: string): FormalAuditProviderDecisionV0 {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawResponse) as unknown;
+  } catch {
+    throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor response is not one strict JSON object");
+  }
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && Array.isArray((raw as { readonly issues?: unknown }).issues)) {
+    for (const issue of (raw as { readonly issues: readonly unknown[] }).issues) {
+      if (issue === null || typeof issue !== "object" || Array.isArray(issue)) continue;
+      const unknownIssueFields = Object.keys(issue).filter((key) => key !== "id" && key !== "kind" && key !== "evidence");
+      if (unknownIssueFields.length > 0) {
+        throw Object.assign(
+          new Error("PROJECTION_PERIMETER_VIOLATION: formal Auditor issue contains raw or authority-bearing fields"),
+          { code: "PROJECTION_PERIMETER_VIOLATION" as const },
+        );
+      }
+    }
+  }
+  const parsed = FormalAuditProviderDecisionV0Schema.safeParse(raw);
+  if (
+    !parsed.success ||
+    canonicalJsonStringify(parsed.data as unknown as JsonValue) !== canonicalJsonStringify(raw as JsonValue)
+  ) {
+    throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor response requires exact no-repair parsing");
+  }
+  return Object.freeze(parsed.data);
+}
 
 class PipelineFormalPersistenceError extends Error {
-  readonly code: "CONTEXT_HASH_MISMATCH" | "CONTEXT_WORK_LIMIT" | "CONTRACT_EDGE_MISMATCH";
+  readonly code: "CONTEXT_HASH_MISMATCH" | "CONTEXT_WORK_LIMIT" | "CONTRACT_EDGE_MISMATCH" | "INCOMPLETE_CONTEXT_CONTRACT";
   constructor(code: PipelineFormalPersistenceError["code"], message: string, options?: { cause?: unknown }) {
     super(`${code}: ${message}`, options);
     this.name = "PipelineFormalPersistenceError";
@@ -304,37 +511,691 @@ function pipelineFormalFs<T>(message: string, operation: () => T): T {
   }
 }
 
-class PipelineFormalContentCasBackendV0 implements ContentCasBackendV0 {
+function pipelineFormalSamePath(left: string, right: string): boolean {
+  return platform() === "win32"
+    ? left.toLocaleLowerCase("en-US") === right.toLocaleLowerCase("en-US")
+    : left === right;
+}
+
+function pipelineFormalEnsureDirectRuntimeRootV1(rootDir: string): string {
+  const rootKey = resolvePath(rootDir);
+  return pipelineFormalFs("formal journal runtime root verification failed", () => {
+    const missing: string[] = [];
+    let cursor = rootKey;
+    while (true) {
+      try {
+        const retained = lstatSync(cursor);
+        if (!retained.isDirectory() || retained.isSymbolicLink()) {
+          throw new PipelineFormalPersistenceError(
+            "CONTEXT_HASH_MISMATCH",
+            "formal journal runtime root ancestry must contain direct directories only",
+          );
+        }
+        const actual = resolvePath(realpathSync.native(cursor));
+        if (!pipelineFormalSamePath(actual, cursor)) {
+          throw new PipelineFormalPersistenceError(
+            "CONTEXT_HASH_MISMATCH",
+            "formal journal runtime root ancestry cannot traverse links or junctions",
+          );
+        }
+        break;
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw cause;
+        missing.push(cursor);
+        const parent = dirnamePath(cursor);
+        if (parent === cursor) throw cause;
+        cursor = parent;
+      }
+    }
+    for (const path of missing.reverse()) {
+      mkdirSync(path);
+      const retained = lstatSync(path);
+      if (!retained.isDirectory() || retained.isSymbolicLink()) {
+        throw new PipelineFormalPersistenceError(
+          "CONTEXT_HASH_MISMATCH",
+          "formal journal runtime root creation did not produce one direct directory",
+        );
+      }
+    }
+    const retained = lstatSync(rootKey);
+    const actual = resolvePath(realpathSync.native(rootKey));
+    if (!retained.isDirectory() || retained.isSymbolicLink() || !pipelineFormalSamePath(actual, rootKey)) {
+      throw new PipelineFormalPersistenceError(
+        "CONTEXT_HASH_MISMATCH",
+        "formal journal runtime root must be one direct directory",
+      );
+    }
+    return rootKey;
+  });
+}
+
+function pipelineFormalFsIdentityV1(stat: Readonly<{ dev: bigint; ino: bigint }>): string {
+  return `${stat.dev.toString()}:${stat.ino.toString()}`;
+}
+
+function pipelineFormalExactKeys(candidate: object, expected: readonly string[], label: string): void {
+  const actual = Object.keys(candidate).sort();
+  const sorted = [...expected].sort();
+  if (actual.length !== sorted.length || actual.some((key, index) => key !== sorted[index])) {
+    throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", `${label} has unknown or missing fields`);
+  }
+}
+
+function pipelineFormalWriteAll(handle: number, bytes: Buffer, position: number): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const count = writeSync(handle, bytes, offset, bytes.length - offset, position + offset);
+    if (count <= 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal write made no progress");
+    offset += count;
+  }
+}
+
+function pipelineFormalReadExact(handle: number, length: number, position: number): Buffer {
+  const bytes = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const count = readSync(handle, bytes, offset, length - offset, position + offset);
+    if (count <= 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal read was truncated");
+    offset += count;
+  }
+  return bytes;
+}
+
+function pipelineFormalCheckpointBase(
+  checkpoint: Omit<PipelineFormalJournalCheckpointV1, "checksum">,
+): PipelineFormalJournalCheckpointV1 {
+  return Object.freeze({
+    ...checkpoint,
+    checksum: sha256CanonicalJson(checkpoint as unknown as JsonValue),
+  });
+}
+
+function pipelineFormalSameCheckpoint(
+  left: PipelineFormalJournalCheckpointV1,
+  right: PipelineFormalJournalCheckpointV1,
+): boolean {
+  return canonicalJsonStringify(left as unknown as JsonValue) === canonicalJsonStringify(right as unknown as JsonValue);
+}
+
+function pipelineFormalReadyBindingFromValue(value: unknown): PipelineFormalReadyBindingV1 | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const candidate = value as {
+    readonly schemaVersion?: unknown;
+    readonly ready?: { readonly readyManifest?: unknown };
+  };
+  if (candidate.schemaVersion !== "formal-auditor-intent-authority-v0") return undefined;
+  const manifest = candidate.ready?.readyManifest;
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal Auditor intent lacks exact READY authority");
+  }
+  const ready = manifest as { readonly state?: unknown; readonly executionContextId?: unknown };
+  if (ready.state !== "READY" || typeof ready.executionContextId !== "string" || !PIPELINE_FORMAL_HASH.test(ready.executionContextId)) {
+    throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal Auditor intent READY authority is invalid");
+  }
+  return Object.freeze({
+    readyExecutionContextId: ready.executionContextId as Sha256,
+    readyManifestHash: sha256CanonicalJson(manifest as JsonValue),
+  });
+}
+
+function pipelineFormalRecordRequiresAnchorV1(
+  namespace: PipelineFormalNamespaceV1,
+  value: unknown,
+): boolean {
+  if (namespace === "root" || namespace === "stage" || namespace === "issue") return true;
+  return namespace === "authority" && value !== null && typeof value === "object" && !Array.isArray(value) &&
+    (value as { readonly schemaVersion?: unknown }).schemaVersion === "formal-reviser-result-authority-v1";
+}
+
+function pipelineFormalLegacyPromotionRankV0(record: Readonly<{
+  namespace: PipelineFormalNamespaceV1;
+  value: JsonValue;
+}>): number {
+  if (record.namespace === "root") return 10;
+  if (record.namespace === "issue") return 30;
+  if (record.namespace === "task") return 60;
+  if (record.namespace === "stage") {
+    const stage = record.value !== null && typeof record.value === "object" && !Array.isArray(record.value)
+      ? (record.value as { readonly stage?: unknown }).stage
+      : undefined;
+    return ({ AUDITOR_INTENT: 20, AUDITOR_RESULT: 50, REVISER_INTENT: 80, REVISER_RESULT: 100, COMMITTED: 120 } as const)[stage as "AUDITOR_INTENT"] ?? 1_000;
+  }
+  const schemaVersion = record.value !== null && typeof record.value === "object" && !Array.isArray(record.value)
+    ? (record.value as { readonly schemaVersion?: unknown }).schemaVersion
+    : undefined;
+  return ({
+    "formal-auditor-intent-authority-v0": 0,
+    "formal-auditor-result-authority-v0": 40,
+    "formal-reviser-intent-authority-v0": 70,
+    "formal-reviser-result-authority-v0": 90,
+    "formal-reviser-result-authority-v1": 90,
+    "formal-chain-committed-authority-v0": 110,
+  } as const)[schemaVersion as "formal-auditor-intent-authority-v0"] ?? 15;
+}
+
+type PipelineFormalLegacySnapshotV0 = ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>>;
+type PipelineFormalLegacyRecoveryInputV0 = Readonly<{
+  runId: string;
+  chapterSpecId: string;
+  chapterSpecRevision: RevisionRef;
+}>;
+type PipelineFormalLegacyRecoveryModeV0 =
+  | "NONE"
+  | "MIGRATABLE"
+  | "PENDING_V0_ARTIFACT_PROBE"
+  | "COMMITTED_V0_READ_ONLY"
+  | "COMMITTED_V0_ARTIFACT_READ_ONLY";
+
+function upgradePendingPipelineFormalLegacyReviserResultV0(input: {
+  readonly snapshot: PipelineFormalLegacySnapshotV0;
+  readonly resultStage: ReturnType<ReturnType<typeof formalChainStageStoreCodecV0>["verify"]>;
+}): ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> {
+    const overrides = new Map<PipelineFormalNamespaceV1, Map<Sha256, JsonValue>>(
+      (Object.keys(PIPELINE_FORMAL_NAMESPACES) as PipelineFormalNamespaceV1[]).map((namespace) => [namespace, new Map()]),
+    );
+    const authorities = input.snapshot.get("authority")!;
+    const stages = input.snapshot.get("stage")!;
+    const resultStage = input.resultStage;
+    const candidate = authorities.get(resultStage.authorityHash);
+    if (
+      candidate === undefined || candidate === null || typeof candidate !== "object" || Array.isArray(candidate) ||
+      (candidate as { readonly schemaVersion?: unknown }).schemaVersion !== "formal-reviser-result-authority-v0"
+    ) return overrides;
+    const result = candidate as Readonly<Record<string, unknown>>;
+    const exactResultKeys = [
+      "draft", "draftContentHash", "parentDraftHash", "producerAgent", "producerContextHash",
+      "reviserIntentAuthorityHash", "root", "schemaVersion",
+    ];
+    if (
+      Object.keys(result).sort().join("|") !== exactResultKeys.sort().join("|") ||
+      result.producerAgent !== "REVISER" || typeof result.draft !== "string" ||
+      Sha256Schema.safeParse(result.draftContentHash).success === false ||
+      sha256Utf8(result.draft) !== result.draftContentHash ||
+      canonicalJsonStringify(result.root as JsonValue) !== canonicalJsonStringify(resultStage.root as unknown as JsonValue)
+    ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Reviser result v0 has an invalid exact shape");
+    const reviserIntentHash = Sha256Schema.parse(result.reviserIntentAuthorityHash);
+    const reviserIntentStageValue = stages.get(formalChainStageSlotHashV0(resultStage.root, "REVISER_INTENT"));
+    const reviserIntentStage = reviserIntentStageValue === undefined
+      ? undefined
+      : formalChainStageStoreCodecV0().verify(reviserIntentStageValue);
+    if (reviserIntentStage === undefined || reviserIntentStage.authorityHash !== reviserIntentHash) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Reviser result v0 lacks one exact Reviser intent");
+    }
+    const reviserIntentValue = authorities.get(reviserIntentHash);
+    if (reviserIntentValue === undefined || reviserIntentValue === null || typeof reviserIntentValue !== "object" || Array.isArray(reviserIntentValue)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Reviser intent authority is absent");
+    }
+    const reviserIntent = reviserIntentValue as Readonly<Record<string, unknown>>;
+    if (reviserIntent.schemaVersion !== "formal-reviser-intent-authority-v0") {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Reviser intent version is unsupported");
+    }
+    const auditorResultHash = Sha256Schema.parse(reviserIntent.auditorResultAuthorityHash);
+    const auditorResultValue = authorities.get(auditorResultHash);
+    if (auditorResultValue === undefined || auditorResultValue === null || typeof auditorResultValue !== "object" || Array.isArray(auditorResultValue)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Auditor result authority is absent");
+    }
+    const auditorResult = auditorResultValue as Readonly<Record<string, unknown>>;
+    if (auditorResult.schemaVersion !== "formal-auditor-result-authority-v0") {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Auditor result version is unsupported");
+    }
+    const auditorIntentHash = Sha256Schema.parse(auditorResult.auditorIntentAuthorityHash);
+    const auditorIntentValue = authorities.get(auditorIntentHash);
+    if (auditorIntentValue === undefined || auditorIntentValue === null || typeof auditorIntentValue !== "object" || Array.isArray(auditorIntentValue)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Auditor intent authority is absent");
+    }
+    const auditorIntent = auditorIntentValue as Readonly<Record<string, unknown>>;
+    if (auditorIntent.schemaVersion !== "formal-auditor-intent-authority-v0") {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Auditor intent version is unsupported");
+    }
+    try {
+      const resolutionAttestation = buildReviserTaskResolutionAttestationV0({
+        issueSet: FormalAuditIssueSetEnvelopeV1Schema.parse(auditorResult.issueSet),
+        taskSet: ReviserTaskSetEnvelopeSchema.parse(reviserIntent.taskSet),
+        sourceDraft: ProseGeneratorBoundDraftInputSchema.parse(auditorIntent.reviserTargetDraft),
+        revisedDraft: result.draft,
+        reviserInvocationHash: Sha256Schema.parse(
+          (reviserIntent.reviserInvocation as { readonly invocationHash?: unknown } | undefined)?.invocationHash,
+        ),
+      });
+      const upgraded = JSON.parse(canonicalJsonStringify({
+        ...result,
+        schemaVersion: "formal-reviser-result-authority-v1",
+        resolutionAttestation,
+      } as unknown as JsonValue)) as JsonValue;
+      const upgradedHash = sha256CanonicalJson(upgraded);
+      const upgradedStage = buildFormalChainStageRecordV0({
+        root: resultStage.root,
+        stage: "REVISER_RESULT",
+        authority: upgraded,
+      });
+      if (upgradedStage.slotHash !== resultStage.slotHash) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy Reviser result migration changed its durable stage slot");
+      }
+      overrides.get("authority")!.set(upgradedHash, upgraded);
+      overrides.get("stage")!.set(resultStage.slotHash, upgradedStage as unknown as JsonValue);
+    } catch (cause) {
+      if (cause instanceof PipelineFormalPersistenceError) throw cause;
+      throw new PipelineFormalPersistenceError(
+        "INCOMPLETE_CONTEXT_CONTRACT",
+        "legacy formal Reviser result v0 cannot prove the code-owned resolution rule; restart the revision from the retained Reviser intent",
+        { cause },
+      );
+    }
+    return overrides;
+}
+
+function loadPipelineFormalLegacySnapshotV0(rootKey: string): PipelineFormalLegacySnapshotV0 {
+  const empty = () => new Map<Sha256, JsonValue>();
+  const records = new Map<PipelineFormalNamespaceV1, Map<Sha256, JsonValue>>(
+    (Object.keys(PIPELINE_FORMAL_NAMESPACES) as PipelineFormalNamespaceV1[]).map((namespace) => [namespace, empty()]),
+  );
+  const directories = (Object.entries(PIPELINE_FORMAL_NAMESPACES) as readonly (readonly [PipelineFormalNamespaceV1, string])[])
+    .map(([namespace, directory]) => ({ namespace, path: joinPath(rootKey, directory), present: existsSync(joinPath(rootKey, directory)) }));
+  if (directories.every((entry) => !entry.present)) return records;
+  if (!directories.every((entry) => entry.present)) {
+    throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal namespace set is incomplete");
+  }
+  const rootStat = pipelineFormalFs("legacy formal root verification failed", () => lstatSync(rootKey));
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal root is not one direct directory");
+  }
+  const noFollow = "O_NOFOLLOW" in fsConstants
+    ? (fsConstants as typeof fsConstants & { readonly O_NOFOLLOW: number }).O_NOFOLLOW
+    : 0;
+  let entryCount = 0;
+  let totalBytes = 0;
+  const codecs = {
+    root: formalChainRootStoreCodecV0(),
+    stage: formalChainStageStoreCodecV0(),
+    authority: formalChainAuthorityStoreCodecV0(),
+    issue: formalAuditIssueStoreCodecV1(),
+    task: formalReviserTaskStoreCodecV0(),
+  } as const;
+  for (const entry of directories) {
+    const directoryStat = pipelineFormalFs("legacy formal namespace verification failed", () => lstatSync(entry.path));
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal namespace is not one direct directory");
+    }
+    const directory = pipelineFormalFs("legacy formal namespace enumeration failed", () => opendirSync(entry.path));
+    try {
+      for (;;) {
+        const child = pipelineFormalFs("legacy formal namespace enumeration failed", () => directory.readSync());
+        if (child === null) break;
+        entryCount += 1;
+        if (entryCount > PIPELINE_FORMAL_MAX_LEGACY_ENTRIES) {
+          throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "legacy formal namespace set exceeds 100000 entries");
+        }
+        const match = /^([a-f0-9]{64})\.json$/.exec(child.name);
+        if (match === null || !child.isFile() || child.isSymbolicLink()) {
+          throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal namespace contains an ambiguous entry");
+        }
+        const key = `sha256:${match[1]}` as Sha256;
+        const path = joinPath(entry.path, child.name);
+        const before = pipelineFormalFs("legacy formal record verification failed", () => lstatSync(path));
+        if (!before.isFile() || before.isSymbolicLink() || before.size > PIPELINE_FORMAL_MAX_BYTES) {
+          throw new PipelineFormalPersistenceError(
+            before.size > PIPELINE_FORMAL_MAX_BYTES ? "CONTEXT_WORK_LIMIT" : "CONTEXT_HASH_MISMATCH",
+            "legacy formal record is not one bounded direct file",
+          );
+        }
+        totalBytes += before.size;
+        if (totalBytes > PIPELINE_FORMAL_MAX_JOURNAL_BYTES) {
+          throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "legacy formal record set exceeds 256 MiB");
+        }
+        const handle = pipelineFormalFs("legacy formal record open failed", () => openSync(path, fsConstants.O_RDONLY | noFollow));
+        try {
+          const opened = pipelineFormalFs("legacy formal record identity read failed", () => fstatSync(handle));
+          const after = pipelineFormalFs("legacy formal record identity reread failed", () => lstatSync(path));
+          if (
+            !opened.isFile() || after.isSymbolicLink() ||
+            before.dev !== opened.dev || before.ino !== opened.ino ||
+            after.dev !== opened.dev || after.ino !== opened.ino ||
+            before.size !== opened.size || opened.size !== after.size
+          ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal record identity changed while snapshotting");
+          const bytes = pipelineFormalReadExact(handle, opened.size, 0);
+          let raw: unknown;
+          try { raw = JSON.parse(bytes.toString("utf8")) as unknown; }
+          catch (cause) { throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal record JSON is invalid", { cause }); }
+          if (canonicalJsonStringify(raw as JsonValue) !== bytes.toString("utf8")) {
+            throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal record is not canonical JSON");
+          }
+          const verified = codecs[entry.namespace].verify(raw) as JsonValue;
+          if (codecs[entry.namespace].key(verified as never) !== key) {
+            throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal record filename/key binding is stale");
+          }
+          records.get(entry.namespace)!.set(key, JSON.parse(canonicalJsonStringify(verified)) as JsonValue);
+        } finally {
+          closeSync(handle);
+        }
+      }
+    } finally {
+      pipelineFormalFs("legacy formal namespace close failed", () => directory.closeSync());
+    }
+  }
+  return records;
+}
+
+class PipelineFormalLegacyOverlayV0 {
+  readonly #snapshot: PipelineFormalLegacySnapshotV0;
+  readonly #accessed = new Map<PipelineFormalNamespaceV1, Set<Sha256>>();
+  #overrides = new Map<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>>();
+  #mode: PipelineFormalLegacyRecoveryModeV0 = "NONE";
+  #pendingV0ResultStage: FormalChainStageRecordV0 | undefined;
+  constructor(snapshot: PipelineFormalLegacySnapshotV0) {
+    this.#snapshot = snapshot;
+    for (const namespace of Object.keys(PIPELINE_FORMAL_NAMESPACES) as PipelineFormalNamespaceV1[]) {
+      this.#accessed.set(namespace, new Set());
+    }
+  }
+  beginRecovery(
+    input: PipelineFormalLegacyRecoveryInputV0,
+    journalContains: ((namespace: PipelineFormalNamespaceV1, key: Sha256) => boolean) | undefined,
+  ): PipelineFormalLegacyRecoveryModeV0 {
+    for (const values of this.#accessed.values()) values.clear();
+    this.#overrides = new Map(
+      (Object.keys(PIPELINE_FORMAL_NAMESPACES) as PipelineFormalNamespaceV1[]).map((namespace) => [namespace, new Map()]),
+    );
+    this.#mode = "NONE";
+    this.#pendingV0ResultStage = undefined;
+    const lookup = formalChainRootLookupHashV0({ runId: input.runId, chapterSpecArtifactId: input.chapterSpecId });
+    const pointerValue = this.#snapshot.get("root")!.get(lookup);
+    if (pointerValue === undefined) return this.#mode;
+    const pointer = formalChainRootStoreCodecV0().verify(pointerValue);
+    if (
+      canonicalJsonStringify(pointer.chapterSpecRevision as unknown as JsonValue) !==
+        canonicalJsonStringify(input.chapterSpecRevision as unknown as JsonValue)
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal root is outside the requested ChapterSpec revision");
+    }
+    const stage = (name: "AUDITOR_INTENT" | "AUDITOR_RESULT" | "REVISER_INTENT" | "REVISER_RESULT" | "COMMITTED") => {
+      const value = this.#snapshot.get("stage")!.get(formalChainStageSlotHashV0(pointer.root, name));
+      return value === undefined ? undefined : formalChainStageStoreCodecV0().verify(value);
+    };
+    const resultStage = stage("REVISER_RESULT");
+    if (resultStage === undefined) {
+      this.#mode = "MIGRATABLE";
+      return this.#mode;
+    }
+    const result = this.#snapshot.get("authority")!.get(resultStage.authorityHash);
+    const isV0 = result !== undefined && result !== null && typeof result === "object" && !Array.isArray(result) &&
+      (result as { readonly schemaVersion?: unknown }).schemaVersion === "formal-reviser-result-authority-v0";
+    if (!isV0) {
+      this.#mode = "MIGRATABLE";
+      return this.#mode;
+    }
+    const committedStage = stage("COMMITTED");
+    if (committedStage === undefined) {
+      this.#pendingV0ResultStage = resultStage;
+      this.#mode = "PENDING_V0_ARTIFACT_PROBE";
+      return this.#mode;
+    }
+    const requiredStages = [stage("AUDITOR_INTENT"), stage("AUDITOR_RESULT"), stage("REVISER_INTENT"), resultStage, committedStage];
+    if (requiredStages.some((candidate) => candidate === undefined)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 graph lacks one exact required stage");
+    }
+    for (const required of requiredStages) {
+      const authority = this.#snapshot.get("authority")!.get(required!.authorityHash);
+      if (authority === undefined) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 graph lacks one exact required authority");
+      }
+      formalChainAuthorityStoreCodecV0().verify(authority);
+    }
+    const auditorIntent = this.#snapshot.get("authority")!.get(requiredStages[0]!.authorityHash) as Readonly<Record<string, unknown>>;
+    const auditorResult = this.#snapshot.get("authority")!.get(requiredStages[1]!.authorityHash) as Readonly<Record<string, unknown>>;
+    const reviserIntent = this.#snapshot.get("authority")!.get(requiredStages[2]!.authorityHash) as Readonly<Record<string, unknown>>;
+    const committed = this.#snapshot.get("authority")!.get(committedStage.authorityHash) as Readonly<Record<string, unknown>>;
+    if (
+      pointer.auditorIntentAuthorityHash !== requiredStages[0]!.authorityHash ||
+      auditorResult.auditorIntentAuthorityHash !== requiredStages[0]!.authorityHash ||
+      reviserIntent.auditorResultAuthorityHash !== requiredStages[1]!.authorityHash ||
+      (result as Readonly<Record<string, unknown>>).reviserIntentAuthorityHash !== requiredStages[2]!.authorityHash ||
+      committed.resultAuthorityHash !== resultStage.authorityHash ||
+      [auditorIntent, auditorResult, reviserIntent, result as Readonly<Record<string, unknown>>, committed].some((authority) =>
+        canonicalJsonStringify(authority.root as JsonValue) !== canonicalJsonStringify(pointer.root as unknown as JsonValue))
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 graph is cross-spliced");
+    }
+    const issueSet = auditorResult.issueSet as JsonValue;
+    const taskSet = reviserIntent.taskSet as JsonValue;
+    const issueKey = formalAuditIssueStoreCodecV1().key(formalAuditIssueStoreCodecV1().verify(issueSet));
+    const taskKey = formalReviserTaskStoreCodecV0().key(formalReviserTaskStoreCodecV0().verify(taskSet));
+    const retainedIssue = this.#snapshot.get("issue")!.get(issueKey);
+    const retainedTask = this.#snapshot.get("task")!.get(taskKey);
+    if (
+      retainedIssue === undefined || retainedTask === undefined ||
+      canonicalJsonStringify(retainedIssue) !== canonicalJsonStringify(issueSet) ||
+      canonicalJsonStringify(retainedTask) !== canonicalJsonStringify(taskSet)
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 graph lacks its exact issue/task authority");
+    }
+    const targetKeys: readonly Readonly<{ namespace: PipelineFormalNamespaceV1; key: Sha256 }>[] = [
+      { namespace: "root", key: lookup },
+      ...requiredStages.map((required) => ({ namespace: "stage" as const, key: required!.slotHash })),
+      ...requiredStages.map((required) => ({ namespace: "authority" as const, key: required!.authorityHash })),
+      { namespace: "issue", key: issueKey },
+      { namespace: "task", key: taskKey },
+    ];
+    if (journalContains !== undefined && targetKeys.some(({ namespace, key }) => journalContains(namespace, key))) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 graph is mixed with same-target journal authority");
+    }
+    this.#mode = "COMMITTED_V0_READ_ONLY";
+    return this.#mode;
+  }
+  read(namespace: PipelineFormalNamespaceV1, key: Sha256): JsonValue | undefined {
+    const value = this.#overrides.get(namespace)?.get(key) ?? this.#snapshot.get(namespace)!.get(key);
+    if (value !== undefined) this.#accessed.get(namespace)!.add(key);
+    return value;
+  }
+  keys(namespace: PipelineFormalNamespaceV1): readonly Sha256[] {
+    return [...new Set([...this.#snapshot.get(namespace)!.keys(), ...(this.#overrides.get(namespace)?.keys() ?? [])])];
+  }
+  accessedRecords(): readonly Readonly<{ namespace: PipelineFormalNamespaceV1; key: Sha256; value: JsonValue }>[] {
+    const out: Array<Readonly<{ namespace: PipelineFormalNamespaceV1; key: Sha256; value: JsonValue }>> = [];
+    for (const namespace of Object.keys(PIPELINE_FORMAL_NAMESPACES) as PipelineFormalNamespaceV1[]) {
+      for (const key of this.#accessed.get(namespace)!) {
+        const value = this.#overrides.get(namespace)?.get(key) ?? this.#snapshot.get(namespace)!.get(key);
+        if (value === undefined) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal recovery access disappeared");
+        if (
+          namespace === "authority" && value !== null && typeof value === "object" && !Array.isArray(value) &&
+          (value as { readonly schemaVersion?: unknown }).schemaVersion === "formal-reviser-result-authority-v0"
+        ) continue;
+        out.push(Object.freeze({ namespace, key, value }));
+      }
+    }
+    return out;
+  }
+  mode(): PipelineFormalLegacyRecoveryModeV0 {
+    return this.#mode;
+  }
+  assertPendingV0Origin(input: Readonly<{
+    root: FormalChainRootV0;
+    resultStage: FormalChainStageRecordV0;
+  }>): void {
+    if (
+      this.#mode !== "PENDING_V0_ARTIFACT_PROBE" &&
+      this.#mode !== "COMMITTED_V0_ARTIFACT_READ_ONLY"
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "historical pending Reviser v0 result is outside its selected legacy recovery");
+    }
+    const retained = this.#pendingV0ResultStage;
+    const authority = this.#snapshot.get("authority")!.get(input.resultStage.authorityHash);
+    if (
+      retained === undefined ||
+      canonicalJsonStringify(retained as unknown as JsonValue) !== canonicalJsonStringify(input.resultStage as unknown as JsonValue) ||
+      canonicalJsonStringify(retained.root as unknown as JsonValue) !== canonicalJsonStringify(input.root as unknown as JsonValue) ||
+      authority === undefined || authority === null || typeof authority !== "object" || Array.isArray(authority) ||
+      (authority as { readonly schemaVersion?: unknown }).schemaVersion !== "formal-reviser-result-authority-v0"
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "historical pending Reviser v0 result is not one exact legacy snapshot edge");
+    }
+  }
+  resolvePendingV0ArtifactState(state: "ABSENT" | "COMMITTED"): void {
+    if (this.#mode !== "PENDING_V0_ARTIFACT_PROBE" || this.#pendingV0ResultStage === undefined) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "historical pending Reviser v0 artifact probe is outside its selected request");
+    }
+    if (state === "COMMITTED") {
+      this.#mode = "COMMITTED_V0_ARTIFACT_READ_ONLY";
+      return;
+    }
+    this.#overrides = new Map(upgradePendingPipelineFormalLegacyReviserResultV0({
+      snapshot: this.#snapshot,
+      resultStage: this.#pendingV0ResultStage,
+    }));
+    this.#mode = "MIGRATABLE";
+  }
+  assertCommittedV0Origin(input: Readonly<{
+    root: FormalChainRootV0;
+    resultStage: FormalChainStageRecordV0;
+    committedStage: FormalChainStageRecordV0;
+  }>): void {
+    if (this.#mode !== "COMMITTED_V0_READ_ONLY") {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "historical Reviser v0 result is outside the selected read-only legacy recovery");
+    }
+    const resultSlot = formalChainStageSlotHashV0(input.root, "REVISER_RESULT");
+    const committedSlot = formalChainStageSlotHashV0(input.root, "COMMITTED");
+    const retainedResultStage = this.#snapshot.get("stage")!.get(resultSlot);
+    const retainedCommittedStage = this.#snapshot.get("stage")!.get(committedSlot);
+    if (
+      retainedResultStage === undefined || retainedCommittedStage === undefined ||
+      canonicalJsonStringify(retainedResultStage) !== canonicalJsonStringify(input.resultStage as unknown as JsonValue) ||
+      canonicalJsonStringify(retainedCommittedStage) !== canonicalJsonStringify(input.committedStage as unknown as JsonValue)
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "historical Reviser v0 stage origin is not the selected legacy overlay");
+    }
+    const result = this.#snapshot.get("authority")!.get(input.resultStage.authorityHash);
+    const committed = this.#snapshot.get("authority")!.get(input.committedStage.authorityHash);
+    if (
+      result === undefined || committed === undefined || result === null || typeof result !== "object" || Array.isArray(result) ||
+      committed === null || typeof committed !== "object" || Array.isArray(committed) ||
+      (result as { readonly schemaVersion?: unknown }).schemaVersion !== "formal-reviser-result-authority-v0" ||
+      (committed as { readonly resultAuthorityHash?: unknown }).resultAuthorityHash !== input.resultStage.authorityHash
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "historical Reviser v0 authority origin is cross-spliced");
+    }
+  }
+}
+
+class PipelineFormalAuthorityJournalV1 {
   readonly #rootKey: string;
-  readonly #directory: string;
+  readonly #rootIdentity: string;
   readonly #owner: object;
   readonly #fileOwner: FileSystemEpochLockGuardV0;
+  readonly #fixedPaths: readonly [string, string, string];
+  readonly #fixedIdentities: readonly [string, string, string];
+  readonly #journalHandle: number;
+  readonly #checkpointHandle: number;
+  readonly #headHandle: number;
+  readonly #boundary: ((event: PipelineFormalPersistenceBoundaryEventV1) => void) | undefined;
+  #task15Anchor: {
+    readonly read: () => { readonly state: "ABSENT" } | { readonly state: "PRESENT"; readonly head: FormalJournalMonotonicHeadV1 };
+    readonly compareAndSet: (head: FormalJournalMonotonicHeadV1) => "APPLIED" | "IDEMPOTENT" | "CONFLICT";
+  } | undefined;
+  #latestReadyBinding: PipelineFormalReadyBindingV1 | undefined;
+  #verifiedCheckpoints = new Map<number, PipelineFormalJournalCheckpointV1>();
+  #verifiedReadyBindings = new Map<number, PipelineFormalReadyBindingV1>();
+  #acceptedNamespaces = new Map<number, PipelineFormalNamespaceV1>();
+  #acceptedCheckpoints: readonly PipelineFormalJournalCheckpointV1[] = [];
+  #latestAcceptedCheckpoint: PipelineFormalJournalCheckpointV1 | undefined;
+  #highestVerifiedSequence = 0;
+  #highestVerifiedHash = PIPELINE_FORMAL_ZERO_HASH;
+  #verifiedSnapshotCache: PipelineFormalVerifiedSnapshotCacheV1 | undefined;
+  #closed = false;
 
   constructor(
     rootKey: string,
-    namespace: typeof PIPELINE_FORMAL_NAMESPACES[keyof typeof PIPELINE_FORMAL_NAMESPACES],
     owner: object,
     fileOwner: FileSystemEpochLockGuardV0,
+    boundary: ((event: PipelineFormalPersistenceBoundaryEventV1) => void) | undefined,
   ) {
     this.#rootKey = rootKey;
     this.#owner = owner;
     this.#fileOwner = fileOwner;
+    this.#boundary = boundary;
     this.#assertOwned();
-    this.#directory = resolvePath(rootKey, namespace);
-    pipelineFormalFs("formal chain namespace create failed", () => {
-      mkdirSync(this.#directory, { recursive: true });
-      const root = lstatSync(this.#rootKey);
-      const directory = lstatSync(this.#directory);
-      if (!root.isDirectory() || root.isSymbolicLink() || !directory.isDirectory() || directory.isSymbolicLink()) {
-        throw new PipelineFormalPersistenceError(
-          "CONTEXT_HASH_MISMATCH",
-          "formal chain namespace must be a direct directory beneath a direct runtime root",
-        );
+    const opened: number[] = [];
+    let journalHandle: number | undefined;
+    let checkpointHandle: number | undefined;
+    let headHandle: number | undefined;
+    try {
+      const rootIdentity = pipelineFormalFs("formal journal root verification failed", () => {
+        const root = lstatSync(this.#rootKey, { bigint: true });
+        if (!root.isDirectory() || root.isSymbolicLink()) {
+          throw new PipelineFormalPersistenceError(
+            "CONTEXT_HASH_MISMATCH",
+            "formal journal runtime root must be one direct directory",
+          );
+        }
+        const actual = resolvePath(realpathSync.native(this.#rootKey));
+        if (!pipelineFormalSamePath(actual, this.#rootKey)) {
+          throw new PipelineFormalPersistenceError(
+            "CONTEXT_HASH_MISMATCH",
+            "formal journal runtime root cannot traverse links or junctions",
+          );
+        }
+        return pipelineFormalFsIdentityV1(root);
+      });
+      this.#rootIdentity = rootIdentity;
+      const noFollow = "O_NOFOLLOW" in fsConstants
+        ? (fsConstants as typeof fsConstants & { readonly O_NOFOLLOW: number }).O_NOFOLLOW
+        : 0;
+      const paths = [
+        joinPath(this.#rootKey, "formal-chain.authority.journal"),
+        joinPath(this.#rootKey, "formal-chain.authority.checkpoint"),
+        joinPath(this.#rootKey, "formal-chain.authority.head"),
+      ] as const;
+      const existing = paths.map((path) => pipelineFormalFs("formal journal fixed-file inspection failed", () => {
+        try {
+          const retained = lstatSync(path, { bigint: true });
+          if (!retained.isFile() || retained.isSymbolicLink() || retained.nlink !== 1n) {
+            throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal authority must be direct regular files");
+          }
+          return retained;
+        } catch (cause) {
+          if ((cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return undefined;
+          throw cause;
+        }
+      }));
+      if (existing.some(Boolean) && !existing.every(Boolean)) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal fixed-file set is incomplete");
       }
-    });
+      const fresh = existing.every((value) => value === undefined);
+      const flags = fresh
+        ? fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_RDWR | noFollow
+        : fsConstants.O_RDWR | noFollow;
+      journalHandle = openSync(paths[0], flags, 0o600); opened.push(journalHandle);
+      checkpointHandle = openSync(paths[1], flags, 0o600); opened.push(checkpointHandle);
+      headHandle = openSync(paths[2], flags, 0o600); opened.push(headHandle);
+      const identities = opened.map((handle, index) => {
+        const openedStat = fstatSync(handle, { bigint: true });
+        const linkedStat = lstatSync(paths[index]!, { bigint: true });
+        if (
+          !openedStat.isFile() || !linkedStat.isFile() || linkedStat.isSymbolicLink() ||
+          openedStat.nlink !== 1n || linkedStat.nlink !== 1n ||
+          pipelineFormalFsIdentityV1(openedStat) !== pipelineFormalFsIdentityV1(linkedStat)
+        ) {
+          throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal authority path does not match its opened regular file");
+        }
+        return pipelineFormalFsIdentityV1(openedStat);
+      }) as [string, string, string];
+      this.#journalHandle = journalHandle;
+      this.#checkpointHandle = checkpointHandle;
+      this.#headHandle = headHandle;
+      this.#fixedPaths = paths;
+      this.#fixedIdentities = identities;
+      if (fresh) this.#provisionGenesis();
+      else this.#recoverAndVerify();
+    } catch (cause) {
+      for (const handle of opened.reverse()) {
+        try { closeSync(handle); } catch { /* preserve construction cause */ }
+      }
+      throw cause;
+    }
   }
 
   #assertOwned(): void {
+    if (this.#closed) {
+      throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal journal is closed");
+    }
     if (pipelineFormalRootOwners.get(this.#rootKey) !== this.#owner) {
       throw new PipelineFormalPersistenceError(
         "CONTRACT_EDGE_MISMATCH",
@@ -344,144 +1205,746 @@ class PipelineFormalContentCasBackendV0 implements ContentCasBackendV0 {
     this.#fileOwner.assertOwned();
   }
 
-  #path(key: Sha256): string {
+  #assertFixedFilesLinked(): void {
+    this.#assertOwned();
+    pipelineFormalFs("formal journal fixed-file identity verification failed", () => {
+      const root = lstatSync(this.#rootKey, { bigint: true });
+      if (
+        !root.isDirectory() || root.isSymbolicLink() ||
+        pipelineFormalFsIdentityV1(root) !== this.#rootIdentity ||
+        !pipelineFormalSamePath(resolvePath(realpathSync.native(this.#rootKey)), this.#rootKey)
+      ) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal runtime root identity changed");
+      }
+      const handles = [this.#journalHandle, this.#checkpointHandle, this.#headHandle] as const;
+      for (let index = 0; index < handles.length; index += 1) {
+        const linked = lstatSync(this.#fixedPaths[index]!, { bigint: true });
+        const opened = fstatSync(handles[index]!, { bigint: true });
+        if (
+          !linked.isFile() || linked.isSymbolicLink() || !opened.isFile() ||
+          linked.nlink !== 1n || opened.nlink !== 1n ||
+          pipelineFormalFsIdentityV1(linked) !== this.#fixedIdentities[index] ||
+          pipelineFormalFsIdentityV1(opened) !== this.#fixedIdentities[index]
+        ) {
+          throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal fixed-file link identity changed");
+        }
+      }
+    });
+  }
+
+  #assertKey(key: Sha256): void {
     if (!PIPELINE_FORMAL_HASH.test(key)) {
       throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal chain content hash is invalid");
     }
-    return joinPath(this.#directory, `${key.slice(7)}.json`);
   }
 
-  read(key: Sha256): unknown {
-    this.#assertOwned();
-    const path = this.#path(key);
-    return pipelineFormalFs("formal chain content read failed", () => {
-      let before: ReturnType<typeof lstatSync>;
-      try { before = lstatSync(path); }
-      catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { state: "ABSENT" };
-        throw cause;
-      }
-      if (!before.isFile() || before.isSymbolicLink() || before.size > PIPELINE_FORMAL_MAX_BYTES) {
-        throw new PipelineFormalPersistenceError(
-          before.size > PIPELINE_FORMAL_MAX_BYTES ? "CONTEXT_WORK_LIMIT" : "CONTEXT_HASH_MISMATCH",
-          "formal chain content is not a bounded direct regular file",
-        );
-      }
-      const noFollow = "O_NOFOLLOW" in fsConstants
-        ? (fsConstants as typeof fsConstants & { readonly O_NOFOLLOW: number }).O_NOFOLLOW
-        : 0;
-      const handle = openSync(path, fsConstants.O_RDONLY | noFollow);
+  #encodeCheckpoint(checkpoint: PipelineFormalJournalCheckpointV1): Buffer {
+    const canonical = Buffer.from(canonicalJsonStringify(checkpoint as unknown as JsonValue), "utf8");
+    if (canonical.length > PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES) {
+      throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal checkpoint exceeds fixed slot");
+    }
+    const slot = Buffer.alloc(PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES);
+    canonical.copy(slot);
+    return slot;
+  }
+
+  #decodeCheckpointSlot(handle: number, position: number): PipelineFormalJournalCheckpointV1 | undefined {
+    const slot = pipelineFormalReadExact(handle, PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES, position);
+    const nul = slot.indexOf(0);
+    const payload = slot.subarray(0, nul < 0 ? slot.length : nul);
+    if (payload.length === 0) return undefined;
+    try {
+      const parsed = JSON.parse(payload.toString("utf8")) as PipelineFormalJournalCheckpointV1;
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+      pipelineFormalExactKeys(parsed, ["schemaVersion", "sequence", "committedOffset", "frameHash", "previousFrameHash", "checksum"], "formal checkpoint");
+      if (
+        parsed.schemaVersion !== "pipeline-formal-journal-checkpoint-v1" ||
+        !Number.isSafeInteger(parsed.sequence) || parsed.sequence < 0 ||
+        !Number.isSafeInteger(parsed.committedOffset) || parsed.committedOffset < 0 ||
+        !PIPELINE_FORMAL_HASH.test(parsed.frameHash) || !PIPELINE_FORMAL_HASH.test(parsed.previousFrameHash) ||
+        !PIPELINE_FORMAL_HASH.test(parsed.checksum)
+      ) return undefined;
+      const { checksum: _checksum, ...base } = parsed;
+      if (parsed.checksum !== sha256CanonicalJson(base as unknown as JsonValue)) return undefined;
+      if (canonicalJsonStringify(parsed as unknown as JsonValue) !== payload.toString("utf8")) return undefined;
+      return Object.freeze(parsed);
+    } catch {
+      return undefined;
+    }
+  }
+
+  #readReplica(handle: number, label: string, journalSize: number): PipelineFormalJournalCheckpointV1 {
+    if (fstatSync(handle).size !== PIPELINE_FORMAL_CHECKPOINT_BYTES) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", `${label} fixed size changed`);
+    }
+    const slots = [
+      this.#decodeCheckpointSlot(handle, 0),
+      this.#decodeCheckpointSlot(handle, PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES),
+    ].filter((value): value is PipelineFormalJournalCheckpointV1 => value !== undefined);
+    if (slots.length === 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", `${label} has no authenticated slot`);
+    if (slots.length === 2 && pipelineFormalSameCheckpoint(slots[0]!, slots[1]!)) return slots[0]!;
+    const exact = slots.filter((slot) => slot.committedOffset === journalSize).sort((a, b) => b.sequence - a.sequence);
+    if (exact.length === 1) return exact[0]!;
+    throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", `${label} slots are ambiguous with the journal suffix`);
+  }
+
+  #writeReplica(handle: number, checkpoint: PipelineFormalJournalCheckpointV1): void {
+    const slot = this.#encodeCheckpoint(checkpoint);
+    this.#assertFixedFilesLinked();
+    pipelineFormalWriteAll(handle, slot, 0);
+    fsyncSync(handle);
+    this.#assertFixedFilesLinked();
+    pipelineFormalWriteAll(handle, slot, PIPELINE_FORMAL_CHECKPOINT_SLOT_BYTES);
+    fsyncSync(handle);
+    this.#assertFixedFilesLinked();
+  }
+
+  #provisionGenesis(): void {
+    this.#assertFixedFilesLinked();
+    ftruncateSync(this.#journalHandle, 0);
+    ftruncateSync(this.#checkpointHandle, PIPELINE_FORMAL_CHECKPOINT_BYTES);
+    ftruncateSync(this.#headHandle, PIPELINE_FORMAL_CHECKPOINT_BYTES);
+    fsyncSync(this.#journalHandle);
+    const genesis = pipelineFormalCheckpointBase({
+      schemaVersion: "pipeline-formal-journal-checkpoint-v1",
+      sequence: 0,
+      committedOffset: 0,
+      frameHash: PIPELINE_FORMAL_ZERO_HASH,
+      previousFrameHash: PIPELINE_FORMAL_ZERO_HASH,
+    });
+    this.#writeReplica(this.#checkpointHandle, genesis);
+    this.#writeReplica(this.#headHandle, genesis);
+    this.#assertFixedFilesLinked();
+    if (platform() !== "win32") {
+      const directoryHandle = openSync(this.#rootKey, fsConstants.O_RDONLY);
       try {
-        const opened = fstatSync(handle);
-        const after = lstatSync(path);
-        if (
-          !opened.isFile() || after.isSymbolicLink() ||
-          before.dev !== opened.dev || before.ino !== opened.ino ||
-          after.dev !== opened.dev || after.ino !== opened.ino ||
-          opened.size !== before.size || after.size !== opened.size ||
-          opened.size > PIPELINE_FORMAL_MAX_BYTES
-        ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content identity changed during read");
-        const bytes = Buffer.alloc(opened.size);
-        let offset = 0;
-        while (offset < bytes.length) {
-          const count = readSync(handle, bytes, offset, bytes.length - offset, offset);
-          if (count <= 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content is truncated");
-          offset += count;
+        const directory = fstatSync(directoryHandle);
+        if (!directory.isDirectory()) {
+          throw new PipelineFormalPersistenceError(
+            "CONTEXT_HASH_MISMATCH",
+            "formal journal parent descriptor is not a directory",
+          );
         }
-        let value: JsonValue;
-        try { value = JSON.parse(bytes.toString("utf8")) as JsonValue; }
-        catch (cause) { throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content is invalid JSON", { cause }); }
-        if (canonicalJsonStringify(value) !== bytes.toString("utf8")) {
-          throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content is not canonical JSON");
-        }
-        return { state: "PRESENT", value };
+        fsyncSync(directoryHandle);
       } finally {
-        closeSync(handle);
+        closeSync(directoryHandle);
       }
+    }
+    this.#highestVerifiedSequence = 0;
+    this.#highestVerifiedHash = PIPELINE_FORMAL_ZERO_HASH;
+  }
+
+  #journalFingerprint(): { readonly key: string; readonly size: number } {
+    const stat = fstatSync(this.#journalHandle, { bigint: true });
+    const size = Number(stat.size);
+    if (!Number.isSafeInteger(size)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal journal size is not safely representable");
+    }
+    return {
+      key: [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map((value) => value.toString()).join(":"),
+      size,
+    };
+  }
+
+  #readCommittedState(): PipelineFormalCommittedStateV1 {
+    const before = this.#journalFingerprint();
+    const journalSize = before.size;
+    if (journalSize > PIPELINE_FORMAL_MAX_JOURNAL_BYTES) {
+      throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal journal exceeds 256 MiB bound");
+    }
+    const checkpoint = this.#readReplica(this.#checkpointHandle, "formal checkpoint", journalSize);
+    let head = this.#readReplica(this.#headHandle, "formal monotonic head", journalSize);
+    if (!pipelineFormalSameCheckpoint(checkpoint, head) && checkpoint.sequence === head.sequence + 1 && checkpoint.committedOffset === journalSize) {
+      this.#writeReplica(this.#headHandle, checkpoint);
+      head = checkpoint;
+    } else if (!pipelineFormalSameCheckpoint(checkpoint, head)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal checkpoint/head rollback or divergence detected");
+    }
+    const after = this.#journalFingerprint();
+    if (before.key !== after.key) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal changed while reading its authenticated head");
+    }
+    return Object.freeze({
+      checkpoint,
+      journalSize,
+      cacheKey: [
+        canonicalJsonStringify(checkpoint as unknown as JsonValue),
+        canonicalJsonStringify(head as unknown as JsonValue),
+        after.key,
+      ].join("\n"),
     });
   }
 
-  compareAndSetAbsent(key: Sha256, value: unknown): unknown {
-    this.#assertOwned();
-    const path = this.#path(key);
-    let canonical: string;
-    try { canonical = canonicalJsonStringify(value as JsonValue); }
-    catch (cause) { throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal chain content is not canonical JSON input", { cause }); }
-    const bytes = Buffer.from(canonical, "utf8");
-    if (bytes.length > PIPELINE_FORMAL_MAX_BYTES) {
-      throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal chain content exceeds the 8 MiB bound");
+  #parseFrame(candidate: unknown): PipelineFormalJournalFrameV1 {
+    if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame is not an object");
     }
-    const tempPath = joinPath(this.#directory, `.formal-${process.pid}-${randomUUID()}.tmp`);
-    let handle: number | undefined;
-    let applied = false;
-    pipelineFormalFs("formal chain content CAS failed", () => {
-      try {
-        const noFollow = "O_NOFOLLOW" in fsConstants
-          ? (fsConstants as typeof fsConstants & { readonly O_NOFOLLOW: number }).O_NOFOLLOW
-          : 0;
-        handle = openSync(
-          tempPath,
-          fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | noFollow,
-          0o600,
-        );
-        let offset = 0;
-        while (offset < bytes.length) {
-          const count = writeSync(handle, bytes, offset, bytes.length - offset, offset);
-          if (count <= 0) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content write made no progress");
-          offset += count;
-        }
-        fsyncSync(handle);
-        closeSync(handle);
-        handle = undefined;
-        try {
-          linkSync(tempPath, path);
-          applied = true;
-          if (platform() !== "win32") {
-            const directoryHandle = openSync(this.#directory, fsConstants.O_RDONLY);
-            try { fsyncSync(directoryHandle); } finally { closeSync(directoryHandle); }
+    const frame = candidate as PipelineFormalJournalFrameV1;
+    pipelineFormalExactKeys(frame, ["schemaVersion", "sequence", "previousFrameHash", "record", "frameHash"], "formal journal frame");
+    if (frame.schemaVersion !== "pipeline-formal-journal-frame-v1" || !Number.isSafeInteger(frame.sequence) || frame.sequence < 1) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame header is invalid");
+    }
+    if (frame.record === null || typeof frame.record !== "object" || Array.isArray(frame.record)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal record is invalid");
+    }
+    pipelineFormalExactKeys(frame.record, ["schemaVersion", "namespace", "key", "valueHash", "value", "readyExecutionContextId", "readyManifestHash"], "formal journal record");
+    if (
+      frame.record.schemaVersion !== "pipeline-formal-journal-record-v1" ||
+      !(frame.record.namespace in PIPELINE_FORMAL_NAMESPACES) ||
+      !PIPELINE_FORMAL_HASH.test(frame.record.key) ||
+      !PIPELINE_FORMAL_HASH.test(frame.record.valueHash) ||
+      !PIPELINE_FORMAL_HASH.test(frame.record.readyExecutionContextId) ||
+      !PIPELINE_FORMAL_HASH.test(frame.record.readyManifestHash) ||
+      !PIPELINE_FORMAL_HASH.test(frame.previousFrameHash) || !PIPELINE_FORMAL_HASH.test(frame.frameHash) ||
+      sha256CanonicalJson(frame.record.value) !== frame.record.valueHash
+    ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal record authority is stale");
+    if (
+      frame.record.namespace === "authority" && frame.record.value !== null &&
+      typeof frame.record.value === "object" && !Array.isArray(frame.record.value) &&
+      (frame.record.value as { readonly schemaVersion?: unknown }).schemaVersion === "formal-reviser-result-authority-v0"
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Reviser result v0 cannot enter the authenticated journal");
+    }
+    const { frameHash: _frameHash, ...base } = frame;
+    if (sha256CanonicalJson(base as unknown as JsonValue) !== frame.frameHash) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame hash is stale");
+    }
+    return frame;
+  }
+
+  #parseCommitted(checkpoint: PipelineFormalJournalCheckpointV1): ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> {
+    if (checkpoint.committedOffset > fstatSync(this.#journalHandle).size) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal checkpoint points beyond journal bytes");
+    }
+    const bytes = pipelineFormalReadExact(this.#journalHandle, checkpoint.committedOffset, 0);
+    const mutable = new Map<PipelineFormalNamespaceV1, Map<Sha256, JsonValue>>(
+      (Object.keys(PIPELINE_FORMAL_NAMESPACES) as PipelineFormalNamespaceV1[]).map((namespace) => [namespace, new Map()]),
+    );
+    let cursor = 0;
+    let sequence = 0;
+    let previous = PIPELINE_FORMAL_ZERO_HASH;
+    let previousPrevious = PIPELINE_FORMAL_ZERO_HASH;
+    let latestReadyBinding: PipelineFormalReadyBindingV1 | undefined;
+    const verifiedCheckpoints = new Map<number, PipelineFormalJournalCheckpointV1>();
+    const verifiedReadyBindings = new Map<number, PipelineFormalReadyBindingV1>();
+    const acceptedCheckpoints: PipelineFormalJournalCheckpointV1[] = [];
+    const acceptedNamespaces = new Map<number, PipelineFormalNamespaceV1>();
+    let latestAcceptedCheckpoint: PipelineFormalJournalCheckpointV1 | undefined;
+    while (cursor < bytes.length) {
+      if (cursor + 4 > bytes.length) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame length is truncated");
+      const length = bytes.readUInt32BE(cursor); cursor += 4;
+      if (length < 2 || length > PIPELINE_FORMAL_MAX_BYTES || cursor + length > bytes.length) {
+        throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal journal frame length is invalid");
+      }
+      const encoded = bytes.subarray(cursor, cursor + length); cursor += length;
+      let raw: unknown;
+      try { raw = JSON.parse(encoded.toString("utf8")); }
+      catch (cause) { throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame JSON is invalid", { cause }); }
+      if (canonicalJsonStringify(raw as JsonValue) !== encoded.toString("utf8")) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame is not canonical JSON");
+      }
+      const frame = this.#parseFrame(raw);
+      sequence += 1;
+      if (frame.sequence !== sequence || frame.previousFrameHash !== previous) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal hash chain is discontinuous");
+      }
+      const namespace = mutable.get(frame.record.namespace)!;
+      const retained = namespace.get(frame.record.key);
+      if (retained !== undefined && canonicalJsonStringify(retained) !== canonicalJsonStringify(frame.record.value)) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal contains conflicting duplicate authority");
+      }
+      namespace.set(frame.record.key, frame.record.value);
+      const embedded = pipelineFormalReadyBindingFromValue(frame.record.value);
+      if (
+        embedded !== undefined &&
+        (embedded.readyExecutionContextId !== frame.record.readyExecutionContextId ||
+          embedded.readyManifestHash !== frame.record.readyManifestHash)
+      ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal frame READY binding is stale");
+      latestReadyBinding = Object.freeze({
+        readyExecutionContextId: frame.record.readyExecutionContextId,
+        readyManifestHash: frame.record.readyManifestHash,
+      });
+      previousPrevious = previous;
+      previous = frame.frameHash;
+      const frameCheckpoint = pipelineFormalCheckpointBase({
+        schemaVersion: "pipeline-formal-journal-checkpoint-v1",
+        sequence: frame.sequence,
+        committedOffset: cursor,
+        frameHash: frame.frameHash,
+        previousFrameHash: frame.previousFrameHash,
+      });
+      verifiedCheckpoints.set(frame.sequence, frameCheckpoint);
+      verifiedReadyBindings.set(frame.sequence, latestReadyBinding);
+      if (pipelineFormalRecordRequiresAnchorV1(frame.record.namespace, frame.record.value)) {
+        acceptedCheckpoints.push(frameCheckpoint);
+        acceptedNamespaces.set(frame.sequence, frame.record.namespace);
+        latestAcceptedCheckpoint = frameCheckpoint;
+      }
+    }
+    if (
+      cursor !== checkpoint.committedOffset || sequence !== checkpoint.sequence ||
+      previous !== checkpoint.frameHash || previousPrevious !== checkpoint.previousFrameHash
+    ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal checkpoint does not bind the exact journal chain");
+    if (
+      checkpoint.sequence < this.#highestVerifiedSequence ||
+      (checkpoint.sequence === this.#highestVerifiedSequence && checkpoint.frameHash !== this.#highestVerifiedHash)
+    ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal rolled back behind verified authority");
+    this.#highestVerifiedSequence = checkpoint.sequence;
+    this.#highestVerifiedHash = checkpoint.frameHash;
+    this.#latestReadyBinding = latestReadyBinding;
+    this.#verifiedCheckpoints = verifiedCheckpoints;
+    this.#verifiedReadyBindings = verifiedReadyBindings;
+    this.#acceptedCheckpoints = Object.freeze(acceptedCheckpoints);
+    this.#acceptedNamespaces = acceptedNamespaces;
+    this.#latestAcceptedCheckpoint = latestAcceptedCheckpoint;
+    return mutable;
+  }
+
+  #fullReparse(state: PipelineFormalCommittedStateV1): ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> {
+    const records = this.#parseCommitted(state.checkpoint);
+    const confirmed = this.#readCommittedState();
+    if (confirmed.cacheKey !== state.cacheKey) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal changed during full verification");
+    }
+    this.#verifiedSnapshotCache = Object.freeze({ cacheKey: confirmed.cacheKey, records });
+    this.#boundary?.({
+      boundary: "AFTER_FULL_JOURNAL_REPARSE",
+      namespace: "authority",
+      sequence: confirmed.checkpoint.sequence,
+      acceptedTransition: false,
+    });
+    return records;
+  }
+
+  #recordsForState(state: PipelineFormalCommittedStateV1): ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> {
+    return this.#verifiedSnapshotCache?.cacheKey === state.cacheKey
+      ? this.#verifiedSnapshotCache.records
+      : this.#fullReparse(state);
+  }
+
+  #advanceVerifiedSnapshot(
+    prior: ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>>,
+    frame: PipelineFormalJournalFrameV1,
+    checkpoint: PipelineFormalJournalCheckpointV1,
+    state: PipelineFormalCommittedStateV1,
+  ): ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> {
+    if (
+      frame.sequence !== this.#highestVerifiedSequence + 1 ||
+      frame.previousFrameHash !== this.#highestVerifiedHash ||
+      state.journalSize !== checkpoint.committedOffset ||
+      !pipelineFormalSameCheckpoint(state.checkpoint, checkpoint)
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal append did not advance the exact verified journal head");
+    }
+    const records = new Map<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>>(
+      [...prior.entries()].map(([namespace, entries]) => [namespace, new Map(entries)]),
+    );
+    const namespace = new Map(records.get(frame.record.namespace)!);
+    namespace.set(frame.record.key, frame.record.value);
+    records.set(frame.record.namespace, namespace);
+
+    const ready = Object.freeze({
+      readyExecutionContextId: frame.record.readyExecutionContextId,
+      readyManifestHash: frame.record.readyManifestHash,
+    });
+    const checkpoints = new Map(this.#verifiedCheckpoints);
+    checkpoints.set(frame.sequence, checkpoint);
+    const bindings = new Map(this.#verifiedReadyBindings);
+    bindings.set(frame.sequence, ready);
+    const acceptedNamespaces = new Map(this.#acceptedNamespaces);
+    let acceptedCheckpoints = this.#acceptedCheckpoints;
+    let latestAcceptedCheckpoint = this.#latestAcceptedCheckpoint;
+    if (pipelineFormalRecordRequiresAnchorV1(frame.record.namespace, frame.record.value)) {
+      acceptedCheckpoints = Object.freeze([...acceptedCheckpoints, checkpoint]);
+      acceptedNamespaces.set(frame.sequence, frame.record.namespace);
+      latestAcceptedCheckpoint = checkpoint;
+    }
+
+    this.#highestVerifiedSequence = checkpoint.sequence;
+    this.#highestVerifiedHash = checkpoint.frameHash;
+    this.#latestReadyBinding = ready;
+    this.#verifiedCheckpoints = checkpoints;
+    this.#verifiedReadyBindings = bindings;
+    this.#acceptedCheckpoints = acceptedCheckpoints;
+    this.#acceptedNamespaces = acceptedNamespaces;
+    this.#latestAcceptedCheckpoint = latestAcceptedCheckpoint;
+    return records;
+  }
+
+  #verifyTask15HeadAncestor():
+    | { readonly state: "ABSENT" }
+    | { readonly state: "PRESENT"; readonly head: FormalJournalMonotonicHeadV1 } {
+    const anchor = this.#task15Anchor;
+    if (anchor === undefined) {
+      if (this.#highestVerifiedSequence !== 0) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal authority is not tied to the Task15 READY journal");
+      }
+      return { state: "ABSENT" };
+    }
+    this.#boundary?.({
+      boundary: "BEFORE_TASK15_HEAD_READ",
+      namespace: this.#acceptedNamespaces.get(this.#latestAcceptedCheckpoint?.sequence ?? 0) ?? "authority",
+      sequence: this.#highestVerifiedSequence,
+      acceptedTransition: false,
+    });
+    const retained = anchor.read();
+    if (this.#highestVerifiedSequence === 0) {
+      if (retained.state === "PRESENT") {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal files rolled back behind the Task15 monotonic head");
+      }
+      return retained;
+    }
+    if (retained.state === "PRESENT") {
+      const local = this.#verifiedCheckpoints.get(retained.head.sequence);
+      const binding = this.#verifiedReadyBindings.get(retained.head.sequence);
+      if (
+        local === undefined || binding === undefined ||
+        retained.head.committedOffset !== local.committedOffset ||
+        retained.head.frameHash !== local.frameHash ||
+        retained.head.previousFrameHash !== local.previousFrameHash ||
+        retained.head.readyExecutionContextId !== binding.readyExecutionContextId ||
+        retained.head.readyManifestHash !== binding.readyManifestHash
+      ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal checkpoint/head rollback or divergence detected");
+    }
+    const anchoredSequence = retained.state === "PRESENT" ? retained.head.sequence : 0;
+    const pendingAccepted = this.#acceptedCheckpoints.filter((candidate) => candidate.sequence > anchoredSequence);
+    if (
+      pendingAccepted.length > 1 ||
+      (pendingAccepted.length === 1 && pendingAccepted[0]!.sequence !== this.#highestVerifiedSequence)
+    ) {
+      throw new PipelineFormalPersistenceError(
+        "CONTEXT_HASH_MISMATCH",
+        "formal journal contains more than one unanchored accepted transition",
+      );
+    }
+    return retained;
+  }
+
+  #anchorTask15Head(
+    checkpoint: PipelineFormalJournalCheckpointV1,
+    verifiedRetained?:
+      | { readonly state: "ABSENT" }
+      | { readonly state: "PRESENT"; readonly head: FormalJournalMonotonicHeadV1 },
+  ): void {
+    const anchor = this.#task15Anchor;
+    if (anchor === undefined) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal authority is not tied to the Task15 READY journal");
+    }
+    const retained = verifiedRetained ?? this.#verifyTask15HeadAncestor();
+    if (retained.state === "PRESENT" && retained.head.sequence === checkpoint.sequence) return;
+    const binding = this.#verifiedReadyBindings.get(checkpoint.sequence);
+    if (binding === undefined) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal accepted transition lacks a READY binding");
+    }
+    const next = buildFormalJournalMonotonicHeadV1({
+      sequence: checkpoint.sequence,
+      committedOffset: checkpoint.committedOffset,
+      frameHash: checkpoint.frameHash,
+      previousFrameHash: checkpoint.previousFrameHash,
+      readyExecutionContextId: binding.readyExecutionContextId,
+      readyManifestHash: binding.readyManifestHash,
+      previousHeadHash: retained.state === "PRESENT" ? retained.head.headHash : null,
+    });
+    const outcome = anchor.compareAndSet(next);
+    if (outcome === "CONFLICT") {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "Task15 formal journal head CAS conflicted");
+    }
+    const reread = anchor.read();
+    if (reread.state !== "PRESENT" || canonicalJsonStringify(reread.head as unknown as JsonValue) !== canonicalJsonStringify(next as unknown as JsonValue)) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "Task15 formal journal head reread failed");
+    }
+    this.#boundary?.({
+      boundary: "AFTER_TASK15_HEAD_CAS",
+      namespace: this.#acceptedNamespaces.get(checkpoint.sequence)!,
+      sequence: checkpoint.sequence,
+      acceptedTransition: true,
+    });
+  }
+
+  bindTask15Anchor(capability: RuntimeOwnedArtifactCommitPersistenceV0, owner: object): void {
+    this.#assertOwned();
+    if (this.#task15Anchor !== undefined) {
+      throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal journal Task15 anchor cannot be rebound");
+    }
+    this.#task15Anchor = Object.freeze({
+      read: () => readFormalJournalHeadForRuntimeV1(capability, owner),
+      compareAndSet: (head: FormalJournalMonotonicHeadV1) =>
+        compareAndSetFormalJournalHeadForRuntimeV1(capability, owner, head),
+    });
+    const state = this.#readCommittedState();
+    this.#recordsForState(state);
+    const retained = this.#verifyTask15HeadAncestor();
+    if (
+      this.#latestAcceptedCheckpoint !== undefined &&
+      (retained.state === "ABSENT" || retained.head.sequence !== this.#latestAcceptedCheckpoint.sequence)
+    ) {
+      this.#anchorTask15Head(this.#latestAcceptedCheckpoint, retained);
+    }
+  }
+
+  #recoverAndVerify(): void {
+    if (
+      fstatSync(this.#checkpointHandle).size !== PIPELINE_FORMAL_CHECKPOINT_BYTES ||
+      fstatSync(this.#headHandle).size !== PIPELINE_FORMAL_CHECKPOINT_BYTES
+    ) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal replicas have invalid fixed size");
+    const state = this.#readCommittedState();
+    const records = this.#fullReparse(state);
+    if (state.journalSize > state.checkpoint.committedOffset) {
+      ftruncateSync(this.#journalHandle, state.checkpoint.committedOffset);
+      fsyncSync(this.#journalHandle);
+      const truncated = this.#readCommittedState();
+      if (!pipelineFormalSameCheckpoint(truncated.checkpoint, state.checkpoint)) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal head changed while truncating an orphan tail");
+      }
+      this.#verifiedSnapshotCache = Object.freeze({ cacheKey: truncated.cacheKey, records });
+    }
+  }
+
+  #freshSnapshot(): { readonly checkpoint: PipelineFormalJournalCheckpointV1; readonly records: ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> } {
+    this.#assertFixedFilesLinked();
+    const state = this.#readCommittedState();
+    const checkpoint = state.checkpoint;
+    const records = this.#recordsForState(state);
+    const retained = this.#verifyTask15HeadAncestor();
+    if (
+      this.#latestAcceptedCheckpoint !== undefined &&
+      (retained.state === "ABSENT" || retained.head.sequence !== this.#latestAcceptedCheckpoint.sequence)
+    ) {
+      this.#anchorTask15Head(this.#latestAcceptedCheckpoint, retained);
+    }
+    return { checkpoint, records };
+  }
+
+  #snapshot(): { readonly checkpoint: PipelineFormalJournalCheckpointV1; readonly records: ReadonlyMap<PipelineFormalNamespaceV1, ReadonlyMap<Sha256, JsonValue>> } {
+    const scope = pipelineFormalVerifiedReadScopeV1.getStore();
+    if (scope?.journal === this && !scope.invalidated) return scope.snapshot;
+    return this.#freshSnapshot();
+  }
+
+  runVerifiedReadScope<T>(read: () => T): T {
+    this.#assertOwned();
+    const retained = pipelineFormalVerifiedReadScopeV1.getStore();
+    if (retained?.journal === this && !retained.invalidated) return read();
+    const scope: PipelineFormalVerifiedReadScopeV1 = {
+      journal: this,
+      snapshot: Object.freeze(this.#freshSnapshot()),
+      invalidated: false,
+    };
+    return pipelineFormalVerifiedReadScopeV1.run(scope, read);
+  }
+
+  #invalidateVerifiedReadScope(): void {
+    const scope = pipelineFormalVerifiedReadScopeV1.getStore();
+    if (scope?.journal === this) scope.invalidated = true;
+  }
+
+  read(namespace: PipelineFormalNamespaceV1, key: Sha256): unknown {
+    this.#assertKey(key);
+    return pipelineFormalFs("formal journal read failed", () => {
+      const retained = this.#snapshot().records.get(namespace)!.get(key);
+      return retained === undefined ? { state: "ABSENT" } : { state: "PRESENT", value: retained };
+    });
+  }
+
+  compareAndSetAbsent(namespace: PipelineFormalNamespaceV1, key: Sha256, value: unknown): unknown {
+    this.#assertKey(key);
+    return pipelineFormalFs("formal journal CAS failed", () => {
+      this.#invalidateVerifiedReadScope();
+      this.#assertFixedFilesLinked();
+      if (
+        namespace === "authority" && value !== null && typeof value === "object" && !Array.isArray(value) &&
+        (value as { readonly schemaVersion?: unknown }).schemaVersion === "formal-reviser-result-authority-v0"
+      ) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal Reviser result v0 cannot enter the authenticated journal");
+      }
+      let canonical: string;
+      try { canonical = canonicalJsonStringify(value as JsonValue); }
+      catch (cause) { throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal journal value is not canonical JSON", { cause }); }
+      const valueBytes = Buffer.from(canonical, "utf8");
+      if (valueBytes.length > PIPELINE_FORMAL_MAX_BYTES) {
+        throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal journal value exceeds 8 MiB");
+      }
+      const snapshot = this.#snapshot();
+      const retained = snapshot.records.get(namespace)!.get(key);
+      if (retained !== undefined) {
+        return canonicalJsonStringify(retained) === canonical
+          ? { status: "IDEMPOTENT", current: retained }
+          : { status: "CONFLICT", current: retained };
+      }
+      const record: PipelineFormalJournalRecordV1 = Object.freeze({
+        schemaVersion: "pipeline-formal-journal-record-v1",
+        namespace,
+        key,
+        valueHash: sha256CanonicalJson(value as JsonValue),
+        value: JSON.parse(canonical) as JsonValue,
+        ...(() => {
+          const ready = pipelineFormalReadyBindingFromValue(value) ?? this.#latestReadyBinding;
+          if (ready === undefined) {
+            throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal journal write lacks its exact READY authority");
           }
-        } catch (cause) {
-          if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
-        }
-      } finally {
-        if (handle !== undefined) closeSync(handle);
-        if (existsSync(tempPath)) unlinkSync(tempPath);
+          return ready;
+        })(),
+      });
+      const base = {
+        schemaVersion: "pipeline-formal-journal-frame-v1" as const,
+        sequence: snapshot.checkpoint.sequence + 1,
+        previousFrameHash: snapshot.checkpoint.frameHash,
+        record,
+      };
+      const frame: PipelineFormalJournalFrameV1 = Object.freeze({
+        ...base,
+        frameHash: sha256CanonicalJson(base as unknown as JsonValue),
+      });
+      const encoded = Buffer.from(canonicalJsonStringify(frame as unknown as JsonValue), "utf8");
+      const framed = Buffer.alloc(4 + encoded.length);
+      framed.writeUInt32BE(encoded.length, 0);
+      encoded.copy(framed, 4);
+      const nextOffset = snapshot.checkpoint.committedOffset + framed.length;
+      if (nextOffset > PIPELINE_FORMAL_MAX_JOURNAL_BYTES) {
+        throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal journal exceeds 256 MiB bound");
       }
+      const acceptedTransition = pipelineFormalRecordRequiresAnchorV1(namespace, record.value);
+      if (acceptedTransition) {
+        this.#boundary?.({
+          boundary: "BEFORE_ACCEPTED_FRAME",
+          namespace,
+          sequence: frame.sequence,
+          acceptedTransition,
+        });
+      }
+      this.#assertFixedFilesLinked();
+      pipelineFormalWriteAll(this.#journalHandle, framed, snapshot.checkpoint.committedOffset);
+      fsyncSync(this.#journalHandle);
+      this.#boundary?.({
+        boundary: "AFTER_FRAME_FSYNC",
+        namespace,
+        sequence: frame.sequence,
+        acceptedTransition,
+      });
+      this.#assertFixedFilesLinked();
+      const checkpoint = pipelineFormalCheckpointBase({
+        schemaVersion: "pipeline-formal-journal-checkpoint-v1",
+        sequence: frame.sequence,
+        committedOffset: nextOffset,
+        frameHash: frame.frameHash,
+        previousFrameHash: frame.previousFrameHash,
+      });
+      this.#writeReplica(this.#checkpointHandle, checkpoint);
+      this.#boundary?.({
+        boundary: "AFTER_CHECKPOINT_FSYNC",
+        namespace,
+        sequence: frame.sequence,
+        acceptedTransition,
+      });
+      this.#writeReplica(this.#headHandle, checkpoint);
+      this.#boundary?.({
+        boundary: "AFTER_LOCAL_HEAD_FSYNC",
+        namespace,
+        sequence: frame.sequence,
+        acceptedTransition,
+      });
+      this.#assertFixedFilesLinked();
+      const persistedFrame = pipelineFormalReadExact(this.#journalHandle, framed.length, snapshot.checkpoint.committedOffset);
+      if (!persistedFrame.equals(framed)) {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal append read-back did not match the exact frame bytes");
+      }
+      const committedState = this.#readCommittedState();
+      const advancedRecords = this.#advanceVerifiedSnapshot(snapshot.records, frame, checkpoint, committedState);
+      if (acceptedTransition) {
+        this.#anchorTask15Head(checkpoint);
+      } else {
+        this.#verifyTask15HeadAncestor();
+      }
+      this.#verifiedSnapshotCache = Object.freeze({ cacheKey: committedState.cacheKey, records: advancedRecords });
+      return { status: "APPLIED", current: record.value };
     });
-    const retained = this.read(key) as { readonly state: string; readonly value?: JsonValue };
-    if (retained.state !== "PRESENT") {
-      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain content CAS reread failed");
-    }
-    if (canonicalJsonStringify(retained.value as JsonValue) !== canonical) {
-      return { status: "CONFLICT", current: retained.value };
-    }
-    return { status: applied ? "APPLIED" : "IDEMPOTENT", current: retained.value };
   }
 
-  listKeys(cursor: string | undefined, limit: number): unknown {
-    this.#assertOwned();
+  listKeys(namespace: PipelineFormalNamespaceV1, cursor: string | undefined, limit: number): unknown {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1_000) {
       throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal chain page limit must be 1..1000");
     }
-    return pipelineFormalFs("formal chain enumeration failed", () => {
-      const directory = opendirSync(this.#directory);
-      const keys: Sha256[] = [];
-      let entries = 0;
-      try {
-        for (;;) {
-          const entry = directory.readSync();
-          if (entry === null) break;
-          entries += 1;
-          if (entries > PIPELINE_FORMAL_MAX_DIRECTORY_ENTRIES) {
-            throw new PipelineFormalPersistenceError("CONTEXT_WORK_LIMIT", "formal chain directory exceeds 100000 entries");
-          }
-          if (/^[a-f0-9]{64}\.json$/.test(entry.name)) keys.push(`sha256:${entry.name.slice(0, 64)}` as Sha256);
-        }
-      } finally {
-        directory.closeSync();
-      }
-      return keys.sort().filter((key) => cursor === undefined || key > cursor).slice(0, limit);
+    return [...this.#snapshot().records.get(namespace)!.keys()]
+      .sort()
+      .filter((key) => cursor === undefined || key > cursor)
+      .slice(0, limit);
+  }
+
+  promoteLegacyRecords(records: readonly Readonly<{
+    namespace: PipelineFormalNamespaceV1;
+    key: Sha256;
+    value: JsonValue;
+  }>[]): boolean {
+    if (records.length === 0) return false;
+    const ordered = [...records].sort((left, right) => {
+      const rank = pipelineFormalLegacyPromotionRankV0(left) - pipelineFormalLegacyPromotionRankV0(right);
+      return rank !== 0 ? rank : left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
     });
+    for (const record of ordered) {
+      const outcome = this.compareAndSetAbsent(record.namespace, record.key, record.value) as { readonly status: string };
+      if (outcome.status !== "APPLIED" && outcome.status !== "IDEMPOTENT") {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy formal record conflicts with the authenticated journal");
+      }
+    }
+    return true;
+  }
+
+  close(): void {
+    if (this.#closed) return;
+    this.#assertOwned();
+    closeSync(this.#headHandle);
+    closeSync(this.#checkpointHandle);
+    closeSync(this.#journalHandle);
+    this.#closed = true;
+  }
+}
+
+class PipelineFormalJournalBackendV1 implements ContentCasBackendV0 {
+  readonly #journal: () => PipelineFormalAuthorityJournalV1 | undefined;
+  readonly #ensureJournal: () => PipelineFormalAuthorityJournalV1;
+  readonly #namespace: PipelineFormalNamespaceV1;
+  readonly #legacy: PipelineFormalLegacyOverlayV0;
+  constructor(
+    journal: () => PipelineFormalAuthorityJournalV1 | undefined,
+    ensureJournal: () => PipelineFormalAuthorityJournalV1,
+    namespace: PipelineFormalNamespaceV1,
+    legacy: PipelineFormalLegacyOverlayV0,
+  ) {
+    this.#journal = journal;
+    this.#ensureJournal = ensureJournal;
+    this.#namespace = namespace;
+    this.#legacy = legacy;
+  }
+  read(key: Sha256): unknown {
+    const retained = this.#journal()?.read(this.#namespace, key) as { readonly state: "ABSENT" | "PRESENT"; readonly value?: JsonValue } | undefined;
+    if (retained?.state === "PRESENT") return retained;
+    const legacy = this.#legacy.read(this.#namespace, key);
+    return legacy === undefined ? (retained ?? Object.freeze({ state: "ABSENT" as const })) : Object.freeze({ state: "PRESENT" as const, value: legacy });
+  }
+  compareAndSetAbsent(key: Sha256, value: unknown): unknown {
+    if (
+      this.#legacy.mode() === "COMMITTED_V0_READ_ONLY" ||
+      this.#legacy.mode() === "COMMITTED_V0_ARTIFACT_READ_ONLY"
+    ) {
+      throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 recovery is read-only");
+    }
+    const retained = this.#journal()?.read(this.#namespace, key) as { readonly state: "ABSENT" | "PRESENT"; readonly value?: JsonValue } | undefined;
+    if (retained === undefined || retained.state === "ABSENT") {
+      const legacy = this.#legacy.read(this.#namespace, key);
+      if (legacy !== undefined) {
+        return canonicalJsonStringify(legacy) === canonicalJsonStringify(value as JsonValue)
+          ? Object.freeze({ status: "IDEMPOTENT" as const, current: legacy })
+          : Object.freeze({ status: "CONFLICT" as const, current: legacy });
+      }
+    }
+    return this.#ensureJournal().compareAndSetAbsent(this.#namespace, key, value);
+  }
+  listKeys(cursor: string | undefined, limit: number): unknown {
+    const current = (this.#journal()?.listKeys(this.#namespace, cursor, limit) ?? []) as readonly Sha256[];
+    return [...new Set([...current, ...this.#legacy.keys(this.#namespace)])]
+      .sort()
+      .filter((key) => cursor === undefined || key > cursor)
+      .slice(0, limit);
   }
 }
 
@@ -492,10 +1955,31 @@ interface PipelineFormalPersistenceV0 {
   readonly issue: ContentCasBackendV0;
   readonly task: ContentCasBackendV0;
   readonly release: () => void;
+  readonly bindTask15Anchor: (
+    capability: RuntimeOwnedArtifactCommitPersistenceV0,
+    owner: object,
+  ) => void;
+  readonly beginLegacyRecovery: (input: PipelineFormalLegacyRecoveryInputV0) => PipelineFormalLegacyRecoveryModeV0;
+  readonly runVerifiedReadScope: <T>(read: () => T) => T;
+  readonly promoteVerifiedLegacyReads: () => boolean;
+  readonly isLegacyCommittedReadOnly: () => boolean;
+  readonly assertLegacyCommittedReviserV0: (input: {
+    readonly root: FormalChainRootV0;
+    readonly resultStage: FormalChainStageRecordV0;
+    readonly committedStage: FormalChainStageRecordV0;
+  }) => void;
+  readonly assertLegacyPendingReviserV0: (input: {
+    readonly root: FormalChainRootV0;
+    readonly resultStage: FormalChainStageRecordV0;
+  }) => void;
+  readonly resolveLegacyPendingReviserV0ArtifactState: (state: "ABSENT" | "COMMITTED") => void;
 }
 
-function issuePipelineOwnedFormalChainPersistenceV0(rootDir: string): PipelineFormalPersistenceV0 {
-  const rootKey = resolvePath(rootDir);
+function issuePipelineOwnedFormalChainPersistenceV0(
+  rootDir: string,
+  boundary: ((event: PipelineFormalPersistenceBoundaryEventV1) => void) | undefined,
+): PipelineFormalPersistenceV0 {
+  const rootKey = pipelineFormalEnsureDirectRuntimeRootV1(rootDir);
   if (pipelineFormalRootOwners.has(rootKey)) {
     throw new Error("CONTRACT_EDGE_MISMATCH: formal chain runtime root is already owned by another Pipeline");
   }
@@ -505,24 +1989,134 @@ function issuePipelineOwnedFormalChainPersistenceV0(rootDir: string): PipelineFo
   let released = false;
   try {
     fileOwner = acquireFileSystemEpochLockV0(joinPath(rootKey, "formal-chain-runtime-owner"));
-    const open = (namespace: typeof PIPELINE_FORMAL_NAMESPACES[keyof typeof PIPELINE_FORMAL_NAMESPACES]) =>
-      new PipelineFormalContentCasBackendV0(rootKey, namespace, owner, fileOwner!);
-    return Object.freeze({
-      root: open(PIPELINE_FORMAL_NAMESPACES.root),
-      stage: open(PIPELINE_FORMAL_NAMESPACES.stage),
-      authority: open(PIPELINE_FORMAL_NAMESPACES.authority),
-      issue: open(PIPELINE_FORMAL_NAMESPACES.issue),
-      task: open(PIPELINE_FORMAL_NAMESPACES.task),
+    const legacy = new PipelineFormalLegacyOverlayV0(loadPipelineFormalLegacySnapshotV0(rootKey));
+    let journal: PipelineFormalAuthorityJournalV1 | undefined;
+    let task15Binding: Readonly<{ capability: RuntimeOwnedArtifactCommitPersistenceV0; owner: object }> | undefined;
+    const journalPaths = ["journal", "checkpoint", "head"].map((suffix) => joinPath(rootKey, `formal-chain.authority.${suffix}`));
+    const existingJournal = (): boolean => journalPaths.some((path) => existsSync(path));
+    const ensureJournal = (): PipelineFormalAuthorityJournalV1 => {
+      if (released) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain persistence owner was released");
+      if (legacy.mode() === "COMMITTED_V0_READ_ONLY" || legacy.mode() === "COMMITTED_V0_ARTIFACT_READ_ONLY") {
+        throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "legacy committed Reviser v0 recovery cannot create a formal journal");
+      }
+      if (journal === undefined) {
+        journal = new PipelineFormalAuthorityJournalV1(rootKey, owner, fileOwner!, boundary);
+        if (task15Binding !== undefined) journal.bindTask15Anchor(task15Binding.capability, task15Binding.owner);
+      }
+      return journal;
+    };
+    const open = (namespace: PipelineFormalNamespaceV1) => new PipelineFormalJournalBackendV1(
+      () => journal,
+      ensureJournal,
+      namespace,
+      legacy,
+    );
+    const issued = {
+      root: open("root"),
+      stage: open("stage"),
+      authority: open("authority"),
+      issue: open("issue"),
+      task: open("task"),
       release: () => {
         if (released) return;
         if (pipelineFormalRootOwners.get(rootKey) !== owner) {
           throw new Error("CONTRACT_EDGE_MISMATCH: formal chain runtime root release owner mismatched");
         }
+        journal?.close();
         fileOwner!.release();
         pipelineFormalRootOwners.delete(rootKey);
         released = true;
       },
+    } as Omit<PipelineFormalPersistenceV0, "bindTask15Anchor" | "beginLegacyRecovery" | "runVerifiedReadScope" | "promoteVerifiedLegacyReads" | "isLegacyCommittedReadOnly" | "assertLegacyCommittedReviserV0" | "assertLegacyPendingReviserV0" | "resolveLegacyPendingReviserV0ArtifactState"> &
+      Partial<Pick<PipelineFormalPersistenceV0, "bindTask15Anchor" | "beginLegacyRecovery" | "runVerifiedReadScope" | "promoteVerifiedLegacyReads" | "isLegacyCommittedReadOnly" | "assertLegacyCommittedReviserV0" | "assertLegacyPendingReviserV0" | "resolveLegacyPendingReviserV0ArtifactState">>;
+    Object.defineProperty(issued, "bindTask15Anchor", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: (capability: RuntimeOwnedArtifactCommitPersistenceV0, runtimeOwner: object) => {
+        task15Binding = Object.freeze({ capability, owner: runtimeOwner });
+        journal?.bindTask15Anchor(capability, runtimeOwner);
+      },
     });
+    Object.defineProperty(issued, "beginLegacyRecovery", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: (input: PipelineFormalLegacyRecoveryInputV0) => {
+        const hasJournal = existingJournal();
+        const retainedJournal = hasJournal ? ensureJournal() : undefined;
+        return legacy.beginRecovery(
+          input,
+          retainedJournal === undefined
+            ? undefined
+            : (namespace, key) => (retainedJournal.read(namespace, key) as { readonly state: string }).state === "PRESENT",
+        );
+      },
+    });
+    Object.defineProperty(issued, "runVerifiedReadScope", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: <T>(read: () => T): T => {
+        if (released) throw new PipelineFormalPersistenceError("CONTEXT_HASH_MISMATCH", "formal chain persistence owner was released");
+        const retainedJournal = journal ?? (existingJournal() ? ensureJournal() : undefined);
+        if (retainedJournal !== undefined) return retainedJournal.runVerifiedReadScope(read);
+        if (task15Binding === undefined) {
+          throw new PipelineFormalPersistenceError("CONTRACT_EDGE_MISMATCH", "formal recovery lacks its Task15 monotonic-head binding");
+        }
+        boundary?.({
+          boundary: "BEFORE_TASK15_HEAD_READ",
+          namespace: "root",
+          sequence: 0,
+          acceptedTransition: false,
+        });
+        const retainedHead = readFormalJournalHeadForRuntimeV1(task15Binding.capability, task15Binding.owner);
+        if (retainedHead.state === "PRESENT") {
+          throw new PipelineFormalPersistenceError(
+            "CONTEXT_HASH_MISMATCH",
+            "formal journal files rolled back behind the Task15 monotonic head",
+          );
+        }
+        return read();
+      },
+    });
+    Object.defineProperty(issued, "promoteVerifiedLegacyReads", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: () => {
+        if (legacy.mode() === "COMMITTED_V0_READ_ONLY" || legacy.mode() === "COMMITTED_V0_ARTIFACT_READ_ONLY") return false;
+        const records = legacy.accessedRecords();
+        return records.length === 0 ? false : ensureJournal().promoteLegacyRecords(records);
+      },
+    });
+    Object.defineProperty(issued, "isLegacyCommittedReadOnly", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: () => legacy.mode() === "COMMITTED_V0_READ_ONLY" || legacy.mode() === "COMMITTED_V0_ARTIFACT_READ_ONLY",
+    });
+    Object.defineProperty(issued, "assertLegacyCommittedReviserV0", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: (input: Parameters<PipelineFormalPersistenceV0["assertLegacyCommittedReviserV0"]>[0]) =>
+        legacy.assertCommittedV0Origin(input),
+    });
+    Object.defineProperty(issued, "assertLegacyPendingReviserV0", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: (input: Parameters<PipelineFormalPersistenceV0["assertLegacyPendingReviserV0"]>[0]) =>
+        legacy.assertPendingV0Origin(input),
+    });
+    Object.defineProperty(issued, "resolveLegacyPendingReviserV0ArtifactState", {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: (state: "ABSENT" | "COMMITTED") => legacy.resolvePendingV0ArtifactState(state),
+    });
+    return Object.freeze(issued) as PipelineFormalPersistenceV0;
   } catch (cause) {
     if (fileOwner !== undefined) {
       try { fileOwner.release(); } catch { /* preserve construction failure */ }
@@ -737,10 +2331,15 @@ export interface PipelineOptions {
    */
   readonly generationReadinessGuard?: () => void;
   readonly chapterSpecRuntimeDependencies?: PipelineChapterSpecRuntimeDependenciesV0;
-  /** Production composition factory bound once to this Pipeline's private accepted-artifact repository. */
-  readonly writerContextRuntimeFactory?: PipelineWriterContextRuntimeFactoryV0;
-  /** Durable root is consumed only inside Pipeline composition; it is never exposed through the package barrel. */
+  /** Durable root enables Pipeline-owned Writer-context composition. */
   readonly writerContextRuntimeRootDir?: string;
+  /** Non-authorizing durability fault seam. It exposes no bytes, stores, or capability. */
+  readonly formalPersistenceBoundary?: (event: Readonly<{
+    readonly boundary: PipelineFormalPersistenceBoundaryV1;
+    readonly namespace: PipelineFormalNamespaceV1;
+    readonly sequence: number;
+    readonly acceptedTransition: boolean;
+  }>) => void;
 }
 
 export interface PipelineAcceptedChapterSpecV0 {
@@ -755,16 +2354,6 @@ export interface PipelineWriterRouteAuthoritySnapshotV0 {
   readonly routes: Readonly<Record<"planner" | "writer" | "reviser" | "auditor", ResolvedRoute>>;
 }
 
-export type PipelineWriterContextRuntimeFactoryV0 = (authority: {
-  readonly loadAcceptedChapterSpec: (artifactId: string) => PipelineAcceptedChapterSpecV0;
-  readonly snapshotWriterRoutes: (chapterNumber: number) => PipelineWriterRouteAuthoritySnapshotV0;
-  readonly loadReaderDisclosureState: (factId: string) => ReturnType<ArtifactCommitStoreV0["readReaderState"]>;
-}) => {
-  readonly dependencies: PipelineWriterContextMaterializerDependenciesV0;
-  readonly bindFormalWriterVerifier: (capability: RuntimeOwnedWriterVerifierCapabilityV0) => void;
-  readonly bindFormalAuditorVerifier: (capability: import("../context/materialize-writer-context-v0.js").RuntimeOwnedAuditorVerifierCapabilityV0) => void;
-  readonly bindFormalReviserVerifier: (capability: import("../context/materialize-writer-context-v0.js").RuntimeOwnedReviserVerifierCapabilityV0) => void;
-};
 export type PipelineRouteOverride = Pick<
   ResolvedRoute,
   "provider" | "model" | "temperature"
@@ -830,6 +2419,7 @@ export class Pipeline {
   readonly #chapterSpecRuntimeOwner: PipelineChapterSpecRuntimeOwnerV0 | undefined;
   readonly #writerContextRuntime: WriterContextRuntimeV0 | undefined;
   readonly #writerContextArtifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
+  readonly #writerContextFormalPersistence: PipelineFormalPersistenceV0 | undefined;
   #readyWriterContext: VerifiedReadyWriterContextV0 | undefined;
   #formalAuditorContext: FormalAuditorInvocationHandleV0 | undefined;
   #formalReviserContext: FormalReviserInvocationHandleV0 | undefined;
@@ -1039,19 +2629,22 @@ export class Pipeline {
     this.#chapterSpecRuntimeOwner = options.chapterSpecRuntimeDependencies === undefined
       ? undefined
       : createPipelineChapterSpecRuntimeOwner(this.bookId, options.chapterSpecRuntimeDependencies);
-    const artifactCommitPersistence = options.writerContextRuntimeFactory === undefined
+    const writerContextRuntimeRoot = options.writerContextRuntimeRootDir === undefined
       ? undefined
-      : options.writerContextRuntimeRootDir === undefined
-        ? (() => { throw new TypeError("Formal Writer runtime composition requires a durable Pipeline-owned root"); })()
-        : createFileSystemArtifactCommitPersistenceV0(options.writerContextRuntimeRootDir);
-    const writerComposition = options.writerContextRuntimeFactory?.(Object.freeze({
-      loadAcceptedChapterSpec: (artifactId: string) => {
+      : pipelineFormalEnsureDirectRuntimeRootV1(options.writerContextRuntimeRootDir);
+    const artifactCommitPersistence = writerContextRuntimeRoot === undefined
+      ? undefined
+      : createFileSystemArtifactCommitPersistenceV0(writerContextRuntimeRoot);
+    if (artifactCommitPersistence !== undefined) {
+      pipelineActiveArtifactCommitPersistencesV0.add(artifactCommitPersistence);
+    }
+    const loadPipelineAcceptedChapterSpec = (artifactId: string): PipelineAcceptedChapterSpecV0 => {
         if (this.#chapterSpecRuntimeOwner === undefined) {
           return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer runtime requires the Pipeline ChapterSpec owner");
         }
         return this.#chapterSpecRuntimeOwner.loadAcceptedArtifact(artifactId);
-      },
-      snapshotWriterRoutes: (chapterNumber: number) => {
+    };
+    const snapshotPipelineWriterRoutes = (chapterNumber: number): PipelineWriterRouteAuthoritySnapshotV0 => {
         const router = this.router;
         const override = this.routeOverride === undefined ? undefined : Object.freeze({ ...this.routeOverride });
         const agents = ["planner", "writer", "reviser", "auditor"] as const;
@@ -1077,31 +2670,249 @@ export class Pipeline {
         });
         router.emitCaptured(captured);
         return authority;
-      },
-      loadReaderDisclosureState: (factId: string) => loadReaderDisclosureStateV0(artifactCommitPersistence!, factId),
-    }));
-    if (writerComposition !== undefined) {
-      const formalPersistence = issuePipelineOwnedFormalChainPersistenceV0(options.writerContextRuntimeRootDir!);
+    };
+    if (writerContextRuntimeRoot !== undefined) {
+      let formalPersistence: PipelineFormalPersistenceV0;
       try {
-        const materializer = new WriterContextMaterializerV0(
-          writerComposition.dependencies,
-          artifactCommitPersistence!,
-          formalPersistence,
+        formalPersistence = issuePipelineOwnedFormalChainPersistenceV0(
+          writerContextRuntimeRoot,
+          options.formalPersistenceBoundary,
         );
+      } catch (cause) {
+        pipelineActiveArtifactCommitPersistencesV0.delete(artifactCommitPersistence!);
+        throw cause;
+      }
+      try {
+        const bundleStore = new AgentBundleStoreBoundaryV0(
+          new FileSystemAgentBundleStoreBackendV0(writerContextRuntimeRoot),
+        );
+        const validationContextStore = new ContentCasStoreBoundaryV0(
+          new FileSystemContentCasBackendV0(writerContextRuntimeRoot, "validation-contexts"),
+          validationContextStoreCodecV0((candidate) => {
+            const envelope = ValidationContextEnvelopeV0Schema.parse(candidate);
+            if (envelope.validationSubjectHash !== sha256CanonicalJson(envelope.payload as unknown as JsonValue)) {
+              throw Object.assign(new Error("CONTEXT_HASH_MISMATCH: validation context content hash is stale"), { code: "CONTEXT_HASH_MISMATCH" as const });
+            }
+            return envelope;
+          }),
+        );
+        const validationPlanStore = new ContentCasStoreBoundaryV0(
+          new FileSystemContentCasBackendV0(writerContextRuntimeRoot, "validation-plans"),
+          validationPlanStoreCodecV0((candidate) => {
+            const envelope = ValidationPlanEnvelopeSchema.parse(candidate);
+            if (envelope.validationPlanHash !== sha256CanonicalJson(envelope.payload as unknown as JsonValue)) {
+              throw Object.assign(new Error("CONTEXT_HASH_MISMATCH: validation plan content hash is stale"), { code: "CONTEXT_HASH_MISMATCH" as const });
+            }
+            return envelope;
+          }),
+        );
+        const executionManifestStore = new ExecutionManifestStoreBoundaryV0(
+          new FileSystemExecutionManifestStoreBackendV0(writerContextRuntimeRoot),
+        );
+        const initialLedgerBase = (kind: "disclosure-ledger" | "character-knowledge"): RevisionRef => {
+          const payload = { schemaVersion: `${kind}-base-v0`, bookId: this.bookId, entries: [] };
+          return Object.freeze({
+            authority: `pipeline:${this.bookId}:writer-context`,
+            artifactId: `${kind}:${this.bookId}`,
+            revision: "0",
+            contentHash: sha256CanonicalJson(payload as unknown as JsonValue),
+          });
+        };
+        const initialLedgerBases = Object.freeze({
+          disclosureLedgerBaseRevision: initialLedgerBase("disclosure-ledger"),
+          characterKnowledgeBaseRevision: initialLedgerBase("character-knowledge"),
+        });
+        const buildPipelineFrozenInput = (chapterSpecId: string): FrozenWriterContextMaterializationInputV0 => {
+          const accepted = loadPipelineAcceptedChapterSpec(chapterSpecId);
+          const chapterNumber = accepted.artifact.spec.chapterNumber;
+          const routeAuthority = snapshotPipelineWriterRoutes(chapterNumber);
+          const codexUse = accepted.artifact.spec.codexUses.length === 1
+            ? accepted.artifact.spec.codexUses[0]
+            : undefined;
+          const codexEntry = codexUse === undefined
+            ? undefined
+            : this.codexStore?.get(codexUse.entityId) ?? undefined;
+          if (codexUse !== undefined && codexEntry === undefined) {
+            throw Object.assign(
+              new Error("STALE_CONTEXT: accepted Writer Codex entry is no longer available"),
+              { code: "STALE_CONTEXT" as const },
+            );
+          }
+          const readerState = codexEntry === undefined
+            ? undefined
+            : loadReaderDisclosureStateV0(artifactCommitPersistence!, `fact:${codexEntry.id}:data.maxLevel`);
+          const writerRoute = resolvedRouteFromFrozenTokenV0(
+            frozenResolvedRouteTokenV0(routeAuthority.routes.writer),
+          );
+          const built = buildMinimalWriterContextInputV0({
+            ...accepted,
+            bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
+            promptTemplateVersion: "writer-template-v0",
+            modelRoute: frozenResolvedRouteTokenV0(writerRoute),
+            auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
+            auditorPromptTemplateVersion: "auditor-template-v0",
+            auditorModelRoute: frozenResolvedRouteTokenV0(routeAuthority.routes.auditor),
+            reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
+            reviserPromptTemplateVersion: "reviser-template-v0",
+            reviserModelRoute: frozenResolvedRouteTokenV0(routeAuthority.routes.reviser),
+            codexEntry,
+            ...(readerState?.state === "PRESENT"
+              ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
+              : {}),
+          });
+          return {
+            runProtocolFence: {
+              contextContractVersion: "writer-context-v0",
+              routingPolicyVersion: routeAuthority.routingPolicyVersion,
+              validationPolicyVersion: accepted.validationSupportRegistry.payload.registryVersion,
+              persistenceProtocolVersion: "writer-context-cas-v0",
+            },
+            planningRoutePlan: {
+              stage: "PLANNING" as const,
+              ruleSetVersion: routeAuthority.routingPolicyVersion,
+              decisions: [{
+                agent: "planner" as const,
+                route: frozenResolvedRouteTokenV0(routeAuthority.routes.planner),
+                reasons: ["runtime-owned-route"],
+              }],
+            },
+            repeatableReadBases: {
+              ...initialLedgerBases,
+              manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
+            },
+            compileInput: built.compileInput,
+            frozenCandidateSet: built.frozenCandidateSet,
+            writerBundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
+            auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
+            reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
+            projectionAuditSnapshot: built.projectionAuditSnapshot,
+            machineTokenAuthorityHash: built.machineTokenAuthorityHash,
+            promptTemplateVersion: "writer-template-v0",
+            auditorPromptTemplateVersion: "auditor-template-v0",
+            reviserPromptTemplateVersion: "reviser-template-v0",
+            validators: built.validators,
+            ...(built.codexEntryPin === undefined ? {} : { codexEntryPin: built.codexEntryPin }),
+          };
+        };
+        const authenticateFrozenInput = <T extends Parameters<PipelineWriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[0]>(
+          input: T,
+        ): T => {
+          const accepted = loadPipelineAcceptedChapterSpec(input.compileInput.chapterSpec.artifactId);
+          const routeAuthority = snapshotPipelineWriterRoutes(accepted.artifact.spec.chapterNumber);
+          if (
+            canonicalJsonStringify(input.compileInput.chapterSpec as unknown as JsonValue) !==
+              canonicalJsonStringify(accepted.artifact as unknown as JsonValue) ||
+            canonicalJsonStringify(input.compileInput.expectedChapterSpecRevision as unknown as JsonValue) !==
+              canonicalJsonStringify(accepted.artifact.revision as unknown as JsonValue) ||
+            canonicalJsonStringify(input.compileInput.unboundMentionReport as unknown as JsonValue) !==
+              canonicalJsonStringify(accepted.unboundMentionReport as unknown as JsonValue) ||
+            canonicalJsonStringify(input.compileInput.validationSupportRegistry as unknown as JsonValue) !==
+              canonicalJsonStringify(accepted.validationSupportRegistry as unknown as JsonValue) ||
+            input.runProtocolFence.routingPolicyVersion !== routeAuthority.routingPolicyVersion
+          ) {
+            throw Object.assign(
+              new Error("STALE_CONTEXT: supplied Writer dependencies do not match Pipeline accepted ChapterSpec authority"),
+              { code: "STALE_CONTEXT" as const },
+            );
+          }
+          return input;
+        };
+        const assertPipelineWriterPinsCurrent = (
+          snapshot: Parameters<PipelineWriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[0],
+          stage: Parameters<PipelineWriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[1],
+        ): void => {
+          authenticateFrozenInput(snapshot);
+          if (snapshot.codexEntryPin !== undefined) {
+            if (this.codexStore === undefined) {
+              throw Object.assign(new Error("STALE_CONTEXT: pinned Codex store is unavailable"), { code: "STALE_CONTEXT" as const });
+            }
+            this.codexStore.assertEntryCurrent({
+              id: snapshot.codexEntryPin.entryId,
+              version: snapshot.codexEntryPin.version,
+              contentHash: snapshot.codexEntryPin.entryHash,
+            });
+          }
+          const rebuilt = buildPipelineFrozenInput(snapshot.compileInput.chapterSpec.artifactId);
+          if (
+            canonicalJsonStringify(snapshot as unknown as JsonValue) !==
+              canonicalJsonStringify(rebuilt as unknown as JsonValue)
+          ) {
+            throw Object.assign(
+              new Error(`STALE_CONTEXT: Writer materialization pins changed before ${stage}`),
+              { code: "STALE_CONTEXT" as const },
+            );
+          }
+          authenticateFrozenInput(snapshot);
+        };
+        const authenticatedDependencies: PipelineWriterContextMaterializerDependenciesV0 = Object.freeze({
+          bundleStore,
+          validationContextStore,
+          validationPlanStore,
+          executionManifestStore,
+          loadFrozenInput: async (input) => authenticateFrozenInput(buildPipelineFrozenInput(input.chapterSpecId)),
+          assertPinsCurrent: assertPipelineWriterPinsCurrent,
+          runUnderCurrentInvocationPinFence: (snapshot, stage, invoke) => {
+            assertPipelineWriterPinsCurrent(snapshot, stage);
+            return invoke();
+          },
+          commitUnderSourcePublicationFence: (snapshot, publish) => {
+            authenticateFrozenInput(snapshot);
+            if (snapshot.codexEntryPin === undefined) return publish();
+            if (this.codexStore === undefined) {
+              throw Object.assign(new Error("STALE_CONTEXT: pinned Codex store is unavailable"), { code: "STALE_CONTEXT" as const });
+            }
+            return this.codexStore.publishIfEntryCurrent({
+              id: snapshot.codexEntryPin.entryId,
+              version: snapshot.codexEntryPin.version,
+              contentHash: snapshot.codexEntryPin.entryHash,
+            }, publish);
+          },
+          derivePostPlanRoutePlan: (signals, fence) => {
+            const authority = snapshotPipelineWriterRoutes(signals.chapterNumber);
+            if (fence.routingPolicyVersion !== authority.routingPolicyVersion) {
+              throw Object.assign(new Error("STALE_CONTEXT: supplied route plan does not match Pipeline route authority"), { code: "STALE_CONTEXT" as const });
+            }
+            return {
+              stage: "POST_PLAN" as const,
+              ruleSetVersion: authority.routingPolicyVersion,
+              decisions: (["writer", "reviser", "auditor"] as const).map((agent) => ({
+                agent,
+                route: frozenResolvedRouteTokenV0(authority.routes[agent]),
+                reasons: ["typed-compiler-signals"],
+              })),
+            };
+          },
+        });
+        const constructionAuthority = Object.freeze({ kind: "pipeline-writer-context-construction-v0" });
+        pipelineWriterContextConstructionAuthoritiesV0.set(constructionAuthority, formalPersistence);
+        let materializer: WriterContextMaterializerV0;
+        try {
+          materializer = new WriterContextMaterializerV0(
+            authenticatedDependencies,
+            artifactCommitPersistence!,
+            constructionAuthority,
+          );
+        } finally {
+          pipelineWriterContextConstructionAuthoritiesV0.delete(constructionAuthority);
+        }
+        formalPersistence.bindTask15Anchor(artifactCommitPersistence!, materializer);
         bindArtifactCommitPublicationGuardV0(artifactCommitPersistence!, materializer, (authority) =>
           "writerInvocationHash" in authority
             ? exactPipelineWriterPublicationAuthorityV0(materializer, authority)
             : exactPipelineReviserPublicationAuthorityV0(materializer, authority));
-        writerComposition.bindFormalWriterVerifier(materializer.writerVerifierCapability());
-        writerComposition.bindFormalAuditorVerifier(materializer.auditorVerifierCapability());
-        writerComposition.bindFormalReviserVerifier(materializer.reviserVerifierCapability());
         this.#writerContextRuntime = materializer;
         this.#writerContextArtifactPersistence = artifactCommitPersistence!;
+        this.#writerContextFormalPersistence = formalPersistence;
       } catch (cause) {
         try { formalPersistence.release(); } catch { /* preserve exact composition failure */ }
+        pipelineActiveArtifactCommitPersistencesV0.delete(artifactCommitPersistence!);
         throw cause;
       }
-    } else { this.#writerContextRuntime = undefined; this.#writerContextArtifactPersistence = undefined; }
+    } else {
+      this.#writerContextRuntime = undefined;
+      this.#writerContextArtifactPersistence = undefined;
+      this.#writerContextFormalPersistence = undefined;
+    }
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -2815,7 +4626,7 @@ export class Pipeline {
       if (!runId || chapterSpecId === undefined || chapterSpecRevision === undefined) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer materialization requires the active run and accepted ChapterSpec");
       }
-      const recovered = await this.#writerContextRuntime.recoverFormalChain({ runId, chapterSpecId, chapterSpecRevision });
+      const recovered = await this.recoverPipelineFormalChainV0({ runId, chapterSpecId, chapterSpecRevision });
       if (recovered.status !== "ABSENT") {
         this.#formalRecoveredChain = recovered;
         this.#readyWriterContext = recovered.ready;
@@ -3050,8 +4861,232 @@ export class Pipeline {
       .filter((a) => a.excerpt.length > 0);
   }
 
+  private async invokeFormalWriterV0(
+    ready: VerifiedReadyWriterContextV0,
+    signal: AbortSignal | undefined,
+  ): Promise<Readonly<{ chapterTitle: string; chapterText: string; rawResponse: string }>> {
+    const invocation = ready.invocation;
+    if (
+      ready.result.status !== "READY" ||
+      invocation.payload.targetAgent !== "WRITER" ||
+      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
+      invocation.executionContextId !== ready.result.executionContextId ||
+      invocation.agentContextId !== ready.result.agentContextId ||
+      invocation.bundleHash !== ready.result.bundleHash ||
+      ready.bundleEnvelope.bundleHash !== ready.result.bundleHash ||
+      ready.validationPlan.validationPlanHash !== ready.result.validationPlanHash ||
+      ready.validationPlan.payload.validationSubjectHash !== ready.validationContext.validationSubjectHash ||
+      !Object.isFrozen(ready.result) || !Object.isFrozen(invocation)
+    ) {
+      throw new Error("CONTEXT_HASH_MISMATCH: formal Writer context is not one exact verified READY issuance");
+    }
+    const route = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
+    const baseMessages = [
+        {
+          role: "system" as const,
+          content: "你是冻结上下文正文生成器。只能依据所给 WRITER bundle 写作；不得检索、调用工具、读取当前数据或输出任何后置状态。",
+        },
+        {
+          role: "user" as const,
+          content: [
+            `FROZEN_BUNDLE_ID=${ready.bundleEnvelope.bundleId}`,
+            canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as JsonValue),
+            "只输出 === CHAPTER_TITLE ===、=== CHAPTER_CONTENT === 两个区块和最终 === CHAPTER_END === 哨兵。",
+          ].join("\n\n"),
+        },
+      ] as const;
+    let accumulated = "";
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const messages = attempt === 0
+        ? baseMessages
+        : [
+            ...baseMessages,
+            { role: "assistant" as const, content: accumulated },
+            {
+              role: "user" as const,
+              content: "继续完成同一冻结 WRITER invocation。不得重复已输出内容；只补完正文并以独立一行 === CHAPTER_END === 结束。",
+            },
+          ];
+      const response = await this.runtime.execute({
+        agent: "writer",
+        stage: "writing",
+        bookId: this.bookId,
+        ...(this.chapter() > 0 ? { chapter: this.chapter() } : {}),
+        messages,
+        route,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      if ((response.toolCalls?.length ?? 0) !== 0) {
+        throw new Error("PROJECTION_PERIMETER_VIOLATION: formal Writer provider emitted a tool call");
+      }
+      accumulated = stitchFormalWriterContinuationV0(accumulated, response.content);
+      try {
+        return parseFormalWriterResponseV0(accumulated);
+      } catch (cause) {
+        if (attempt === 3 || !formalWriterContinuationAllowedV0(response)) throw cause;
+      }
+    }
+    throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer exhausted its bounded continuation budget");
+  }
+
+  private async recoverPipelineFormalChainV0(input: {
+    readonly runId: string;
+    readonly chapterSpecId: string;
+    readonly chapterSpecRevision: RevisionRef;
+  }): Promise<FormalChainRecoveryV0> {
+    const runtime = this.#writerContextRuntime;
+    const persistence = this.#writerContextFormalPersistence;
+    if (runtime === undefined || persistence === undefined) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal recovery requires one active Pipeline runtime");
+    }
+    const recover = () => {
+      persistence.beginLegacyRecovery(input);
+      return persistence.runVerifiedReadScope(async () => {
+      return pipelineWriterCommitAuthorityV0.run(
+        { runtime, recovery: "FORMAL_CHAIN_RECOVERY_V0" },
+        () => runtime.recoverFormalChain(input),
+      );
+      });
+    };
+    const recovered = await recover();
+    if (persistence.isLegacyCommittedReadOnly()) return recovered;
+    if (!persistence.promoteVerifiedLegacyReads()) return recovered;
+    const journalOnly = await recover();
+    if (canonicalJsonStringify(journalOnly as unknown as JsonValue) !== canonicalJsonStringify(recovered as unknown as JsonValue)) {
+      throw new Error("CONTEXT_HASH_MISMATCH: migrated formal chain does not reproduce the exact legacy recovery authority");
+    }
+    if (persistence.promoteVerifiedLegacyReads()) {
+      throw new Error("CONTEXT_HASH_MISMATCH: migrated formal chain still depends on legacy fixed-file authority");
+    }
+    return journalOnly;
+  }
+
+  private async invokeFormalAuditorV0(
+    verified: VerifiedFormalAuditorInvocationV0,
+    signal: AbortSignal | undefined,
+  ): Promise<FormalAuditProviderDecisionV0> {
+    const invocation = verified.invocation;
+    if (
+      invocation.payload.targetAgent !== "AUDITOR" ||
+      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
+      invocation.bundleHash !== verified.bundleEnvelope.bundleHash ||
+      invocation.agentContextId !== verified.bundleEnvelope.agentContextId ||
+      invocation.executionContextId !== verified.handle.root.executionContextId
+    ) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Auditor invocation authority is inconsistent");
+    }
+    const route = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
+    const response = await this.runtime.execute({
+      agent: "auditor",
+      stage: "auditing",
+      bookId: this.bookId,
+      ...(this.chapter() > 0 ? { chapter: this.chapter() } : {}),
+      messages: [
+        {
+          role: "system",
+          content: "你是冻结上下文审计器。只输出一个严格 JSON 对象，形状必须完全匹配 formal-audit-provider-decision-v0；只能给出已注册问题 ID/种类和正文 UTF-8 字节范围，不得输出审计说明、原始秘密、哈希、authority、修订任务、模板或提示词，不得检索、调用工具或输出额外文本。",
+        },
+        {
+          role: "user",
+          content: canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as JsonValue),
+        },
+      ],
+      route,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if ((response.toolCalls?.length ?? 0) !== 0) {
+      throw Object.assign(
+        new Error("PROJECTION_PERIMETER_VIOLATION: formal Auditor provider emitted a tool call"),
+        { code: "PROJECTION_PERIMETER_VIOLATION" as const },
+      );
+    }
+    return parseFormalAuditorResponseV0(response.content);
+  }
+
+  private async invokeFormalReviserV0(
+    verified: VerifiedFormalReviserInvocationV0,
+    signal: AbortSignal | undefined,
+  ): Promise<Readonly<{ revisedText: string; rawResponse: string }>> {
+    const invocation = verified.invocation;
+    if (
+      invocation.payload.targetAgent !== "REVISER" ||
+      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
+      invocation.bundleHash !== verified.bundleEnvelope.bundleHash ||
+      invocation.agentContextId !== verified.bundleEnvelope.agentContextId ||
+      invocation.executionContextId !== verified.handle.root.executionContextId
+    ) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Reviser invocation authority is inconsistent");
+    }
+    const route = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
+    const response = await this.runtime.execute({
+      agent: "reviser",
+      stage: "revising",
+      bookId: this.bookId,
+      ...(this.chapter() > 0 ? { chapter: this.chapter() } : {}),
+      messages: [
+        {
+          role: "system",
+          content: "你是冻结上下文修订器。不得检索或调用工具；只能依据所给 PROSE_GENERATOR bundle 修订全文。",
+        },
+        {
+          role: "user",
+          content: [
+            canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as JsonValue),
+            "只输出 === REVISED_CONTENT === 区块和最终 === REVISION_END === 哨兵。",
+          ].join("\n\n"),
+        },
+      ],
+      route,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if ((response.toolCalls?.length ?? 0) !== 0) {
+      throw new Error("PROJECTION_PERIMETER_VIOLATION: formal Reviser provider emitted a tool call");
+    }
+    return Object.freeze({
+      revisedText: parseFormalTaggedDraftV0(response.content, "REVISED_CONTENT", "REVISION_END", "formal Reviser"),
+      rawResponse: response.content,
+    });
+  }
+
   async write(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.assertNoFrozenTransaction("write");
+    if (
+      this.#writerContextRuntime !== undefined &&
+      this.#formalWriterDraft !== undefined &&
+      (this.#formalAuditorContext !== undefined || this.#formalReviserContext !== undefined)
+    ) {
+      const runId = this.activeRunId?.trim();
+      const chapterSpecId = this.pendingChapterSpecReceipt?.artifactId;
+      const chapterSpecRevision = this.pendingChapterSpecReceipt?.revision;
+      if (!runId || chapterSpecId === undefined || chapterSpecRevision === undefined) {
+        throw new Error("INCOMPLETE_CONTEXT_CONTRACT: retained formal Writer intent lacks its exact recovery identity");
+      }
+      const recovered = await this.recoverPipelineFormalChainV0({ runId, chapterSpecId, chapterSpecRevision });
+      if (recovered.status === "ABSENT") {
+        throw new Error("CONTEXT_HASH_MISMATCH: accepted formal Writer intent cannot become absent on same-process retry");
+      }
+      this.#formalRecoveredChain = recovered;
+      this.#readyWriterContext = recovered.ready;
+      this.#formalWriterDraft = recovered.writerDraft;
+      this.#formalAuditorContext = recovered.status === "AWAITING_AUDITOR" || recovered.status === "AUDITOR_RESULT_PENDING"
+        ? recovered.auditor
+        : undefined;
+      this.#formalReviserContext = recovered.status === "AWAITING_REVISER"
+        ? recovered.reviser
+        : recovered.status === "COMMITTED" ? recovered.reviser : undefined;
+      if (this.sm.phase() === "awaiting_write") {
+        this.sm.transitionTo("writing", "user-invoke");
+        this.sm.transitionTo("awaiting_review", "auto");
+      }
+      return Object.freeze({
+        chapterText: recovered.status === "COMMITTED" ? recovered.finalDraft : recovered.writerDraft,
+        formalDraftStatus: recovered.status === "COMMITTED"
+          ? "COMMITTED"
+          : recovered.status === "AWAITING_REVISER" ? "AWAITING_REVISER" : "AWAITING_AUDITOR",
+        formalRecoveryStatus: recovered.status,
+        ...(recovered.status === "COMMITTED" ? { formalArtifactCommit: recovered.artifactCommit } : {}),
+      });
+    }
     let writerInput: unknown;
     let frozenWriterRoute: ResolvedRoute | undefined;
     if (
@@ -3064,7 +5099,7 @@ export class Pipeline {
       if (this.#readyWriterContext === undefined) {
         throw new Error("CONTEXT_HASH_MISMATCH: formal Writer runtime has no verified READY context");
       }
-      const verified = await this.#writerContextRuntime.verifyReadyForWriterInvocation(this.#readyWriterContext);
+      const verified = await this.#writerContextRuntime.verifyReadyWriterContext(this.#readyWriterContext);
       this.#readyWriterContext = verified;
       if (!isRecord(input)) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: Writer input must be an object");
@@ -3154,24 +5189,37 @@ export class Pipeline {
     });
     let result: unknown;
     try {
-      result = await this.invokeAgent(
-        "writer",
-        "writing",
-        writerInput,
-        signal,
-        this.#writerContextRuntime === undefined ? this.writerCodexReadToolHost() : undefined,
-        {
-          ...(frozenWriterRoute === undefined ? {} : { forcedRoute: frozenWriterRoute }),
-          ...(frozenWriterRoute === undefined ? {} : { formalInvocation: true as const }),
-          onResolvedRoute: (route) => {
-            selectedRoute = route;
-            if (this.phase1Guardrail !== undefined) {
-              this.emitPhase1Guardrail({ ...this.phase1Guardrail, selectedRoute: route });
-            }
+      if (this.#writerContextRuntime !== undefined) {
+        const invokeUnderFence = this.#writerContextRuntime.invokeFormalWriterUnderCurrentPinFence;
+        if (invokeUnderFence === undefined) {
+          throw new Error("CONTRACT_EDGE_MISMATCH: formal Writer runtime lacks one synchronous current-pin invocation fence");
+        }
+        result = await this.#writerContextRuntime.invokeFormalWriterUnderCurrentPinFence!(
+          this.#readyWriterContext!,
+          (verified) => this.invokeFormalWriterV0(verified, signal),
+        );
+        selectedRoute = frozenWriterRoute;
+      } else {
+        result = await this.invokeAgent(
+          "writer",
+          "writing",
+          writerInput,
+          signal,
+          this.writerCodexReadToolHost(),
+          {
+            onResolvedRoute: (route) => {
+              selectedRoute = route;
+              if (this.phase1Guardrail !== undefined) {
+                this.emitPhase1Guardrail({ ...this.phase1Guardrail, selectedRoute: route });
+              }
+            },
           },
-        },
-      );
+        );
+      }
     } catch (error) {
+      if (this.#writerContextRuntime !== undefined && this.sm.phase() === "writing") {
+        this.sm.transitionTo("awaiting_write", "auto");
+      }
       if (this.phase1Guardrail !== undefined && isEmergencyReceiptMismatch(error)) {
         this.emitPhase1Guardrail({
           ...this.phase1Guardrail,
@@ -3633,25 +5681,21 @@ export class Pipeline {
           auditor,
         );
         if (decision === undefined) {
-          const frozenAuditorRoute = await runtime.resolveFormalAuditorRoute(auditor);
-          const raw = await this.invokeAgent(
-            "auditor",
-            "auditing",
-            { formalAuditorContext: auditor },
-            signal,
-            undefined,
-            { forcedRoute: frozenAuditorRoute, formalInvocation: true },
-          );
-          if (!isRecord(raw) || !("formalIssueDecision" in raw)) {
-            throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Auditor returned no strict issue decision");
+          const invokeUnderFence = runtime.invokeFormalAuditorUnderCurrentPinFence;
+          if (invokeUnderFence === undefined) {
+            throw new Error("CONTRACT_EDGE_MISMATCH: formal Auditor runtime lacks one synchronous current-pin invocation fence");
           }
+          const formalIssueDecision = await runtime.invokeFormalAuditorUnderCurrentPinFence!(
+            auditor,
+            (verified) => this.invokeFormalAuditorV0(verified, signal),
+          );
           decision = await acceptPipelineFormalAuditorV0(
             runtime,
             this.#writerContextArtifactPersistence,
             ready,
             draft,
             auditor,
-            raw.formalIssueDecision as FormalAuditProviderDecisionV0,
+            formalIssueDecision,
           );
         }
         if (decision.status === "WRITER_ACCEPTED") {
@@ -3772,19 +5816,18 @@ export class Pipeline {
       let result: unknown;
       try {
         const retainedDraft = await runtime.readFormalReviserResultDraft({ reviser });
-        const frozenReviserRoute = retainedDraft === undefined
-          ? await runtime.resolveFormalReviserRoute(reviser)
-          : undefined;
-        result = retainedDraft === undefined
-          ? await this.invokeAgent(
-              "reviser",
-              "revising",
-              { formalReviserContext: reviser },
-              signal,
-              undefined,
-              { forcedRoute: frozenReviserRoute!, formalInvocation: true },
-            )
-          : Object.freeze({ revisedText: retainedDraft });
+        if (retainedDraft === undefined) {
+          const invokeUnderFence = runtime.invokeFormalReviserUnderCurrentPinFence;
+          if (invokeUnderFence === undefined) {
+            throw new Error("CONTRACT_EDGE_MISMATCH: formal Reviser runtime lacks one synchronous current-pin invocation fence");
+          }
+          result = await runtime.invokeFormalReviserUnderCurrentPinFence!(
+            reviser,
+            (verified) => this.invokeFormalReviserV0(verified, signal),
+          );
+        } else {
+          result = Object.freeze({ revisedText: retainedDraft });
+        }
       } catch (error) {
         this.sm.transitionTo("awaiting_decisions", "auto");
         throw error;
@@ -6300,40 +8343,32 @@ export class Pipeline {
     options?: {
       readonly skipHostGenerationReadiness?: boolean;
       readonly onResolvedRoute?: (route: ResolvedRoute) => void;
-      readonly forcedRoute?: ResolvedRoute;
-      readonly formalInvocation?: true;
     },
   ): Promise<unknown> {
     // Host readiness unless nested under an entry that already ran it
     // (createBook → invokeAgent). Codex forensic always runs here as before.
-    if (options?.formalInvocation && options.forcedRoute === undefined) {
-      throw new Error("CONTRACT_EDGE_MISMATCH: formal frozen dispatch requires an exact frozen route");
-    }
-    if (options?.formalInvocation && toolHost !== undefined) {
-      throw new Error("CONTRACT_EDGE_MISMATCH: formal invocation cannot receive a tool host");
-    }
-    if (!options?.formalInvocation && !options?.skipHostGenerationReadiness) {
+    if (!options?.skipHostGenerationReadiness) {
       this.generationReadinessGuard?.();
     }
-    if (!options?.formalInvocation && this.codexStore) {
+    if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
     }
     const handler = this.registry.require(name);
     const queryArgs: Parameters<Router["resolve"]>[0] = { agent: name };
     if (this.chapter() > 0) queryArgs.chapterNumber = this.chapter();
-    const route = options?.forcedRoute ?? this.resolveRoute(queryArgs);
+    const route = this.resolveRoute(queryArgs);
     options?.onResolvedRoute?.(route);
     // Ship4 B2: reroute candidates for content-filter rejections. Skipped
     // while a per-run route override pins the model (the override IS the
     // user's explicit choice — silently touring other providers would
     // violate it).
     const alternateRoutes =
-      options?.forcedRoute === undefined && this.routeOverride === undefined
+      this.routeOverride === undefined
         ? this.router.alternates(queryArgs)
         : [];
-    const continuationFrom = options?.formalInvocation ? undefined : this.resumeContinuation;
-    if (!options?.formalInvocation) this.resumeContinuation = undefined;
-    const ctx: AgentContext = {
+    const continuationFrom = this.resumeContinuation;
+    this.resumeContinuation = undefined;
+    const ctx: AgentContext = Object.freeze({
       runtime: this.runtime,
       bus: this.bus,
       bookId: this.bookId,
@@ -6345,7 +8380,7 @@ export class Pipeline {
       ...(this.streamSink ? { onAgentDelta: this.streamSink } : {}),
       ...(continuationFrom !== undefined ? { continuationFrom } : {}),
       ...(toolHost !== undefined ? { toolHost } : {}),
-    };
+    });
     try {
       return await handler.invoke(input, ctx);
     } catch (e) {
@@ -6665,7 +8700,13 @@ export class Pipeline {
   }
 
   disposeWriterContextRuntime(): void {
-    this.#writerContextRuntime?.disposeFormalChainPersistence();
+    try {
+      this.#writerContextRuntime?.disposeFormalChainPersistence();
+    } finally {
+      if (this.#writerContextArtifactPersistence !== undefined) {
+        pipelineActiveArtifactCommitPersistencesV0.delete(this.#writerContextArtifactPersistence);
+      }
+    }
   }
 
   /**
@@ -8796,6 +10837,7 @@ function exactPipelineWriterPublicationAuthorityV0(
   authority: ArtifactCommitPublicationAuthorityV0,
 ): boolean {
   const current = pipelineWriterCommitAuthorityV0.getStore();
+  if (current !== undefined && "recovery" in current && current.runtime === runtime) return true;
   return current !== undefined && "writerInvocationHash" in current && current.runtime === runtime &&
     current.executionContextId === authority.executionContextId &&
     current.invocationAuthorityHash === authority.invocationAuthorityHash &&
@@ -8811,6 +10853,7 @@ function exactPipelineReviserPublicationAuthorityV0(
   authority: ArtifactCommitPublicationAuthorityV3,
 ): boolean {
   const current = pipelineWriterCommitAuthorityV0.getStore();
+  if (current !== undefined && "recovery" in current && current.runtime === runtime) return true;
   return current !== undefined && "reviser" in current && current.runtime === runtime &&
     runtime.isFormalReviserPublicationAuthority({
       reviser: current.reviser,

@@ -3,6 +3,7 @@ import {
   FormalChainRootV0Schema,
   FormalChainRootPointerV0Schema,
   FormalChainStageRecordV0Schema,
+  ReviserTaskResolutionAttestationV0Schema,
   ReviserTaskSetEnvelopeSchema,
   type AgentBundleProjectionAuditSnapshotV0,
   type BoundDraftInput,
@@ -12,6 +13,7 @@ import {
   type FormalChainStageNameV0,
   type FormalChainStageRecordV0,
   type ReviserTaskSetEnvelope,
+  type ReviserTaskResolutionAttestationV0,
   type Sha256,
   type WriterContextErrorCode,
 } from "@muses/writing-contracts";
@@ -28,6 +30,7 @@ import {
   canonicalJsonStringify,
   measureCanonicalJsonUtf8V0,
   sha256CanonicalJson,
+  sha256Utf8,
   type JsonValue,
 } from "./canonical-json.js";
 import type { ContentCasCodecV0 } from "./content-cas-v0.js";
@@ -298,4 +301,110 @@ export function projectFormalReviserTaskSetV0(input: {
       allowedEvidenceSpanIds: issue.evidence.map((span) => span.evidenceSpanId),
     }],
   }, authority, input.projectionAuditSnapshot, input.machineTokenAuthorityHash);
+}
+
+/**
+ * Code-owned V0 completion rule for SAFE_REVISION_REQUIRED_V0. The Reviser may
+ * replace only the exact A-bound evidence span: the complete prefix and suffix
+ * must remain byte-identical, and the replacement must be nonempty and differ
+ * from the audited evidence bytes. No provider-supplied claim participates in
+ * this proof.
+ */
+export function buildReviserTaskResolutionAttestationV0(input: {
+  readonly issueSet: FormalAuditIssueSetEnvelopeV1;
+  readonly taskSet: ReviserTaskSetEnvelope;
+  readonly sourceDraft: BoundDraftInput<"PROSE_GENERATOR">;
+  readonly revisedDraft: string;
+  readonly reviserInvocationHash: Sha256;
+}): Immutable<ReviserTaskResolutionAttestationV0> {
+  const issueSet = FormalAuditIssueSetEnvelopeV1Schema.parse(
+    canonicalClone(input.issueSet, "resolution issue set"),
+  );
+  const taskSet = ReviserTaskSetEnvelopeSchema.parse(
+    canonicalClone(input.taskSet, "resolution task set"),
+  );
+  const sourceDraft = canonicalClone<BoundDraftInput<"PROSE_GENERATOR">>(input.sourceDraft, "resolution source draft");
+  if (issueSet.issueSetHash !== sha256CanonicalJson(issueSet.payload as unknown as JsonValue)) {
+    return fail("CONTEXT_HASH_MISMATCH", "Resolution issue-set hash is stale");
+  }
+  if (taskSet.taskSetHash !== sha256CanonicalJson(taskSet.payload as unknown as JsonValue)) {
+    return fail("CONTEXT_HASH_MISMATCH", "Resolution task-set hash is stale");
+  }
+  if (
+    issueSet.payload.issues.length !== 1 || taskSet.payload.tasks.length !== 1 ||
+    taskSet.payload.sourceIssueSetHash !== issueSet.issueSetHash ||
+    taskSet.payload.targetDraftIdentityHash !== sourceDraft.identityHash ||
+    sourceDraft.identity.draftContentHash !== sha256Utf8(sourceDraft.content.text) ||
+    issueSet.payload.auditedDraftContentHash !== sourceDraft.identity.draftContentHash
+  ) return fail("CONTRACT_EDGE_MISMATCH", "Resolution inputs do not bind one exact source draft/issue/task");
+  const issue = issueSet.payload.issues[0]!;
+  const task = taskSet.payload.tasks[0]!;
+  const evidence = issue.evidence[0]!;
+  if (
+    issue.kind !== "SAFE_REVISION_REQUIRED_V0" ||
+    task.sourceIssueId !== issue.id ||
+    task.allowedEvidenceSpanIds.length !== 1 ||
+    task.allowedEvidenceSpanIds[0] !== evidence.evidenceSpanId
+  ) return fail("CONTRACT_EDGE_MISMATCH", "Resolution task is not the code-owned projection of its issue");
+  const sourceBytes = Buffer.from(sourceDraft.content.text, "utf8");
+  const revisedBytes = Buffer.from(input.revisedDraft, "utf8");
+  if (evidence.endUtf8Byte > sourceBytes.length) {
+    return fail("CONTEXT_HASH_MISMATCH", "Resolution evidence span exceeds source draft bytes");
+  }
+  const originalEvidence = sourceBytes.subarray(evidence.startUtf8Byte, evidence.endUtf8Byte);
+  if (sha256Utf8(originalEvidence.toString("utf8")) !== evidence.contentHash) {
+    return fail("CONTEXT_HASH_MISMATCH", "Resolution evidence bytes do not match the Auditor-bound hash");
+  }
+  const prefix = sourceBytes.subarray(0, evidence.startUtf8Byte);
+  const suffix = sourceBytes.subarray(evidence.endUtf8Byte);
+  if (
+    revisedBytes.length <= prefix.length + suffix.length ||
+    !revisedBytes.subarray(0, prefix.length).equals(prefix) ||
+    !revisedBytes.subarray(revisedBytes.length - suffix.length).equals(suffix)
+  ) return fail("PROJECTION_PERIMETER_VIOLATION", "Reviser changed bytes outside the allowed evidence span");
+  const replacement = revisedBytes.subarray(prefix.length, revisedBytes.length - suffix.length);
+  if (replacement.equals(originalEvidence)) {
+    return fail("INCOMPLETE_CONTEXT_CONTRACT", "Reviser did not change the required evidence span");
+  }
+  const payload = {
+    schemaVersion: "reviser-task-resolution-attestation-payload-v0" as const,
+    resolutionRuleVersion: "safe-revision-evidence-replacement-v0" as const,
+    issueSetHash: issueSet.issueSetHash,
+    taskSetHash: taskSet.taskSetHash,
+    sourceDraftIdentityHash: sourceDraft.identityHash as Sha256,
+    sourceDraftContentHash: sourceDraft.identity.draftContentHash,
+    revisedDraftContentHash: sha256Utf8(input.revisedDraft),
+    reviserInvocationHash: input.reviserInvocationHash,
+    resolutions: [{
+      taskId: task.taskId,
+      sourceIssueId: issue.id,
+      evidenceSpanId: evidence.evidenceSpanId,
+      sourceStartUtf8Byte: evidence.startUtf8Byte,
+      sourceEndUtf8Byte: evidence.endUtf8Byte,
+      sourceEvidenceContentHash: evidence.contentHash,
+      replacementContentHash: sha256Utf8(replacement.toString("utf8")),
+      replacementUtf8ByteLength: replacement.length,
+    }],
+  };
+  return deepFreeze(ReviserTaskResolutionAttestationV0Schema.parse({
+    schemaVersion: "reviser-task-resolution-attestation-v0",
+    resolutionAttestationHash: sha256CanonicalJson(payload as unknown as JsonValue),
+    payload,
+  }));
+}
+
+export function verifyReviserTaskResolutionAttestationV0(
+  candidate: unknown,
+  input: Parameters<typeof buildReviserTaskResolutionAttestationV0>[0],
+): Immutable<ReviserTaskResolutionAttestationV0> {
+  const cloned = canonicalClone<unknown>(candidate, "Reviser task resolution attestation");
+  const parsed = ReviserTaskResolutionAttestationV0Schema.safeParse(cloned);
+  if (!parsed.success || !canonicalEqual(parsed.data, cloned)) {
+    return fail("CONTEXT_HASH_MISMATCH", "Reviser task resolution attestation requires exact no-repair data");
+  }
+  const expected = buildReviserTaskResolutionAttestationV0(input);
+  if (!canonicalEqual(parsed.data, expected)) {
+    return fail("CONTEXT_HASH_MISMATCH", "Reviser task resolution attestation conflicts with code-owned evidence proof");
+  }
+  return deepFreeze(parsed.data);
 }

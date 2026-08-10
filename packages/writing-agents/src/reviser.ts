@@ -18,12 +18,6 @@ import type {
   AgentContext,
   AgentMessage,
   FormalReviserInvocationHandleV0,
-  RuntimeOwnedReviserVerifierCapabilityV0,
-} from "@muses/writing-core";
-import {
-  canonicalJsonStringify,
-  resolvedRouteFromFrozenTokenV0,
-  verifyRuntimeOwnedReviserContextV0,
 } from "@muses/writing-core";
 import {
   BaseAgent,
@@ -147,13 +141,9 @@ const CONTINUITY_PATCH_FIRST_ATTEMPT_BUDGET_MS = 160_000;
 
 export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
   override readonly name: AgentName = "reviser";
-  private readonly formalVerifierCapability: RuntimeOwnedReviserVerifierCapabilityV0 | undefined;
 
-  constructor(options?: RuntimeOwnedReviserVerifierCapabilityV0 | Record<string, never>) {
+  constructor(_options?: Record<string, never>) {
     super();
-    this.formalVerifierCapability = options !== undefined && "kind" in options
-      ? options as RuntimeOwnedReviserVerifierCapabilityV0
-      : undefined;
   }
 
   protected override get streamsText(): boolean {
@@ -162,7 +152,7 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
 
   override async invoke(input: ReviserInput | FormalReviserInputV0, ctx: AgentContext): Promise<ReviserOutput> {
     if ("formalReviserContext" in input) {
-      return this.invokeFormal(input.formalReviserContext, ctx);
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Reviser is dispatched only by Pipeline");
     }
     if (input.mode === "instruct") return super.invoke(input, ctx);
 
@@ -207,69 +197,6 @@ export class ReviserAgent extends BaseAgent<ReviserInput, ReviserOutput> {
         ? { continuityPatchGuard: continuityOutput.continuityPatchGuard }
         : {}),
     };
-  }
-
-  private async invokeFormal(
-    candidate: FormalReviserInvocationHandleV0,
-    ctx: AgentContext,
-  ): Promise<ReviserOutput> {
-    if (this.formalVerifierCapability === undefined) {
-      throw new Error("CONTEXT_HASH_MISMATCH: formal Reviser is not bound to a runtime-owned verifier");
-    }
-    if (ctx.toolHost !== undefined) {
-      throw new Error("CONTRACT_EDGE_MISMATCH: formal Reviser tool host must be absent");
-    }
-    const verified = await verifyRuntimeOwnedReviserContextV0(this.formalVerifierCapability, candidate);
-    const invocation = verified.invocation;
-    const frozenRoute = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
-    if (
-      invocation.payload.targetAgent !== "REVISER" ||
-      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
-      invocation.bundleHash !== verified.bundleEnvelope.bundleHash ||
-      invocation.agentContextId !== verified.bundleEnvelope.agentContextId ||
-      invocation.executionContextId !== candidate.root.executionContextId ||
-      canonicalJsonStringify(ctx.route as unknown as import("@muses/writing-core").JsonValue) !==
-        canonicalJsonStringify(frozenRoute as unknown as import("@muses/writing-core").JsonValue)
-    ) {
-      throw new Error("CONTRACT_EDGE_MISMATCH: formal Reviser invocation route/authority mismatch");
-    }
-    const result = await ctx.runtime.execute({
-      agent: "reviser",
-      stage: ctx.stage,
-      bookId: ctx.bookId,
-      ...(ctx.chapter > 0 ? { chapter: ctx.chapter } : {}),
-      messages: [
-        {
-          role: "system",
-          content: "你是冻结上下文修订器。不得检索或调用工具；只能依据所给 PROSE_GENERATOR bundle 修订全文。",
-        },
-        {
-          role: "user",
-          content: [
-            canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as import("@muses/writing-core").JsonValue),
-            "只输出 === REVISED_CONTENT === 区块和最终 === REVISION_END === 哨兵。",
-          ].join("\n\n"),
-        },
-      ],
-      route: frozenRoute,
-      ...(ctx.signal ? { signal: ctx.signal } : {}),
-    });
-    const revisedText = extractSectionUntilRequiredEnd(
-      result.content,
-      "REVISED_CONTENT",
-      "REVISION_END",
-      "Formal ReviserAgent",
-    ).trim();
-    if (revisedText.length === 0) {
-      throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Reviser returned an empty revised draft");
-    }
-    return Object.freeze({
-      mode: "auto",
-      fixedIssueIds: verified.taskSet.payload.tasks.map((task) => task.sourceIssueId),
-      revisedText,
-      notes: [],
-      rawResponse: result.content,
-    });
   }
 
   private async invokeToolLoop(

@@ -33,7 +33,22 @@ export {
   type FileSystemWriterContextFaultHooksV0,
   type ChapterSpecHeadRecordV0,
 } from "./context/filesystem-content-cas-v0.js";
-export * from "./context/materialize-writer-context-v0.js";
+export {
+  frozenResolvedRouteTokenV0,
+  resolvedRouteFromFrozenTokenV0,
+  type WriterContextValidatorDescriptorV0,
+  type FrozenWriterContextMaterializationInputV0,
+  type WriterContextMaterializationBoundaryV0,
+  type VerifiedReadyWriterContextV0,
+  type FormalAuditorInvocationHandleV0,
+  type FormalReviserInvocationHandleV0,
+  type VerifiedFormalAuditorInvocationV0,
+  type VerifiedFormalReviserInvocationV0,
+  type FormalAuditorDecisionV0,
+  type FormalChainRecoveryV0,
+  type WriterContextRuntimeV0,
+  type MaterializedWriterContextV0,
+} from "./context/materialize-writer-context-v0.js";
 export {
   ArtifactCommitV0Error,
   buildArtifactPendingRecordV0,

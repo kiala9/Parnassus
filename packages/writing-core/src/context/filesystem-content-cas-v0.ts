@@ -9,12 +9,15 @@ import {
   mkdirSync,
   openSync,
   opendirSync,
+  readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
 import { createHash, randomUUID, type Hash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -63,9 +66,11 @@ import {
   verifyArtifactDraftPublicationGrantV2,
   verifyArtifactDraftPublicationGrantV3,
   verifyArtifactChapterHeadV0,
+  verifyFormalJournalMonotonicHeadV1,
   isScalarReaderGenesisTransitionV0,
   type ArtifactCommitAtomicRequestV0,
   type ArtifactCommitStoreV0,
+  type FormalJournalMonotonicHeadV1,
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "./artifact-commit-v0.js";
 
@@ -92,6 +97,7 @@ const MAX_LOCK_EPOCHS = 100_000;
 const MAX_LOCK_DIRECTORY_ENTRIES = 200_000;
 const ZERO_HASH = "0".repeat(64);
 const PROCESS_OWNER_TOKEN = `${process.pid}:${Math.floor(Date.now() - process.uptime() * 1000)}:${randomUUID()}`;
+let currentProcessIdentity: string | undefined;
 
 class FileSystemWriterContextStoreError extends Error {
   readonly code: "CONTEXT_HASH_MISMATCH" | "CONTEXT_WORK_LIMIT" | "CONTRACT_EDGE_MISMATCH";
@@ -116,6 +122,45 @@ function fsCall<T>(message: string, action: () => T): T {
     if (cause instanceof FileSystemWriterContextStoreError || (cause as Error).message?.startsWith("crash:")) throw cause;
     throw mappedFsError(message, cause);
   }
+}
+
+function verifyDirectRuntimeRoot(rootDir: string): string {
+  const directory = resolve(rootDir);
+  fsCall("journal directory verification failed", () => {
+    const samePath = (left: string, right: string): boolean => platform() === "win32"
+      ? left.toLowerCase() === right.toLowerCase()
+      : left === right;
+    const assertDirectDirectory = (candidate: string): void => {
+      const retained = lstatSync(candidate);
+      const actual = resolve(realpathSync.native(candidate));
+      if (!retained.isDirectory() || retained.isSymbolicLink() || !samePath(actual, candidate)) {
+        throw new FileSystemWriterContextStoreError(
+          "CONTEXT_HASH_MISMATCH",
+          "journal runtime root must be one direct directory without links or junctions",
+        );
+      }
+    };
+    const missing: string[] = [];
+    let cursor = directory;
+    for (;;) {
+      try {
+        assertDirectDirectory(cursor);
+        break;
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw cause;
+        missing.push(cursor);
+        const parent = dirname(cursor);
+        if (parent === cursor) throw cause;
+        cursor = parent;
+      }
+    }
+    for (const candidate of missing.reverse()) {
+      mkdirSync(candidate);
+      assertDirectDirectory(candidate);
+    }
+    assertDirectDirectory(directory);
+  });
+  return directory;
 }
 
 function hashHex(hash: Sha256): string {
@@ -155,15 +200,37 @@ function fsyncParentPosix(path: string): void {
   }
 }
 
-function openExistingRegular(path: string, flags: number | "r+"): number {
+function assertSingleLinkedMutableFile(path: string, handle: number): void {
+  const linked = fsCall(`mutable authority path inspect failed: ${path}`, () => lstatSync(path));
+  const opened = fsCall(`mutable authority file inspect failed: ${path}`, () => fstatSync(handle));
+  if (
+    linked.isSymbolicLink() || !linked.isFile() || !opened.isFile() ||
+    linked.nlink !== 1 || opened.nlink !== 1 ||
+    linked.dev !== opened.dev || linked.ino !== opened.ino || linked.size !== opened.size
+  ) {
+    throw new FileSystemWriterContextStoreError(
+      "CONTEXT_HASH_MISMATCH",
+      `mutable authority file is not one exact single-linked path: ${path}`,
+    );
+  }
+}
+
+function openExistingRegular(path: string, flags: number | "r+", requireSingleLink = false): number {
   let handle: number | undefined;
   try {
     const before = fsCall(`persisted path inspect failed: ${path}`, () => lstatSync(path));
-    if (before.isSymbolicLink() || !before.isFile()) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path is not a direct regular file: ${path}`);
+    if (before.isSymbolicLink() || !before.isFile() || (requireSingleLink && before.nlink !== 1)) {
+      throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path is not a direct regular file: ${path}`);
+    }
     handle = fsCall(`persisted file open failed: ${path}`, () => openSync(path, flags));
     const opened = fsCall(`persisted file fstat failed: ${path}`, () => fstatSync(handle!));
     const after = fsCall(`persisted path re-inspect failed: ${path}`, () => lstatSync(path));
-    if (!opened.isFile() || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino) {
+    if (
+      !opened.isFile() || after.isSymbolicLink() ||
+      before.dev !== opened.dev || before.ino !== opened.ino || before.size !== opened.size ||
+      after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size ||
+      (requireSingleLink && (opened.nlink !== 1 || after.nlink !== 1))
+    ) {
       throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path identity changed during safe open: ${path}`);
     }
     return handle;
@@ -282,17 +349,93 @@ type LockEpochClaim = {
   readonly pid: number;
   readonly token: string;
   readonly previousToken: string | null;
+  readonly processIdentity: string | null;
 };
 function parseLockEpochClaim(value: unknown, expectedEpoch: number): LockEpochClaim {
   if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch claim is null");
-  exactKeys(value, ["epoch", "state", "pid", "token", "previousToken"], "journal lock epoch claim");
-  const claim = value as Partial<LockEpochClaim>;
-  if (claim.epoch !== expectedEpoch || (claim.state !== "ACTIVE" && claim.state !== "RELEASED") || !Number.isInteger(claim.pid) || Number(claim.pid) <= 0 || typeof claim.token !== "string" || claim.token.length < 8 || (claim.previousToken !== null && (typeof claim.previousToken !== "string" || claim.previousToken.length < 8))) {
+  const keys = Object.keys(value).sort();
+  const legacyKeys = ["epoch", "pid", "previousToken", "state", "token"];
+  const currentKeys = [...legacyKeys, "processIdentity"].sort();
+  const isLegacy = keys.length === legacyKeys.length && keys.every((key, index) => key === legacyKeys[index]);
+  if (!isLegacy && (keys.length !== currentKeys.length || keys.some((key, index) => key !== currentKeys[index]))) {
+    throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "journal lock epoch claim has unknown or missing fields");
+  }
+  const candidate = value as Partial<LockEpochClaim>;
+  const claim: Partial<LockEpochClaim> = isLegacy ? { ...candidate, processIdentity: null } : candidate;
+  if (
+    claim.epoch !== expectedEpoch || (claim.state !== "ACTIVE" && claim.state !== "RELEASED") ||
+    !Number.isInteger(claim.pid) || Number(claim.pid) <= 0 ||
+    typeof claim.token !== "string" || claim.token.length < 8 ||
+    (claim.previousToken !== null && (typeof claim.previousToken !== "string" || claim.previousToken.length < 8)) ||
+    (claim.processIdentity !== null && (typeof claim.processIdentity !== "string" || claim.processIdentity.length < 3))
+  ) {
     throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch claim is invalid");
   }
   return claim as LockEpochClaim;
 }
 function processIsAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (cause) { return (cause as NodeJS.ErrnoException).code !== "ESRCH"; } }
+function readProcessIdentity(pid: number): string | undefined {
+  try {
+    if (platform() === "linux") {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const commandEnd = stat.lastIndexOf(")");
+      if (commandEnd < 0) return undefined;
+      const fieldsFromState = stat.slice(commandEnd + 2).trim().split(/\s+/);
+      const startTicks = fieldsFromState[19];
+      return startTicks !== undefined && /^\d+$/.test(startTicks) ? `linux-proc-start:${startTicks}` : undefined;
+    }
+    if (platform() === "win32") {
+      const output = execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+        ],
+        { encoding: "utf8", timeout: 5_000, windowsHide: true },
+      ).trim();
+      return /^\d+$/.test(output) ? `windows-start-ticks:${output}` : undefined;
+    }
+    const output = execFileSync(
+      "ps",
+      ["-o", "lstart=", "-p", String(pid)],
+      { encoding: "utf8", timeout: 5_000, windowsHide: true },
+    ).trim();
+    return output.length > 0 ? `${platform()}-process-start:${output}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function ownProcessIdentity(): string {
+  currentProcessIdentity ??= readProcessIdentity(process.pid);
+  if (currentProcessIdentity === undefined) {
+    throw new FileSystemWriterContextStoreError(
+      "CONTEXT_HASH_MISMATCH",
+      "journal lock cannot establish the current process incarnation",
+    );
+  }
+  return currentProcessIdentity;
+}
+function lockClaimIsLive(claim: LockEpochClaim | undefined): boolean {
+  if (claim?.state !== "ACTIVE" || !processIsAlive(claim.pid)) return false;
+  if (claim.processIdentity === null) {
+    return claim.pid === process.pid ? claim.token.startsWith(`${PROCESS_OWNER_TOKEN}:`) : true;
+  }
+  let observed = claim.pid === process.pid ? ownProcessIdentity() : readProcessIdentity(claim.pid);
+  if (observed === undefined) {
+    if (!processIsAlive(claim.pid)) return false;
+    observed = readProcessIdentity(claim.pid);
+  }
+  if (observed === undefined) {
+    if (!processIsAlive(claim.pid)) return false;
+    throw new FileSystemWriterContextStoreError(
+      "CONTEXT_HASH_MISMATCH",
+      "journal lock owner process incarnation cannot be verified",
+    );
+  }
+  return observed === claim.processIdentity;
+}
 export type FileSystemEpochLockGuardV0 = { readonly assertOwned: () => void; readonly release: () => void };
 type LockGuard = FileSystemEpochLockGuardV0;
 function lockEpochPath(prefix: string, epoch: number): string { return `${prefix}-epoch-${epoch.toString().padStart(6, "0")}`; }
@@ -333,13 +476,20 @@ function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const claims = readLockEpochs(prefix);
     const latest = claims.at(-1);
-    if (latest?.state === "ACTIVE" && processIsAlive(latest.pid)) { Atomics.wait(LOCK_WAIT, 0, 0, 5); continue; }
+    if (lockClaimIsLive(latest)) { Atomics.wait(LOCK_WAIT, 0, 0, 5); continue; }
     hooks?.beforeLockEpochPublish?.();
     const verified = readLockEpochs(prefix).at(-1);
-    if (verified?.token !== latest?.token || verified?.epoch !== latest?.epoch || (verified?.state === "ACTIVE" && processIsAlive(verified.pid))) continue;
+    if (verified?.token !== latest?.token || verified?.epoch !== latest?.epoch || lockClaimIsLive(verified)) continue;
     const epoch = (latest?.epoch ?? 0) + 1;
     if (epoch > MAX_LOCK_EPOCHS) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch cap exceeded");
-    const owner: LockEpochClaim = { epoch, state: "ACTIVE", pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}`, previousToken: latest?.token ?? null };
+    const owner: LockEpochClaim = {
+      epoch,
+      state: "ACTIVE",
+      pid: process.pid,
+      token: `${PROCESS_OWNER_TOKEN}:${randomUUID()}`,
+      previousToken: latest?.token ?? null,
+      processIdentity: ownProcessIdentity(),
+    };
     if (publishImmutable(lockEpochPath(prefix, epoch), owner) === "APPLIED") {
       hooks?.afterLockEpochPublished?.();
       const assertOwned = (): void => {
@@ -350,7 +500,14 @@ function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0
         assertOwned,
         release: () => {
           assertOwned();
-          const release: LockEpochClaim = { epoch: owner.epoch + 1, state: "RELEASED", pid: process.pid, token: `${PROCESS_OWNER_TOKEN}:released:${randomUUID()}`, previousToken: owner.token };
+          const release: LockEpochClaim = {
+            epoch: owner.epoch + 1,
+            state: "RELEASED",
+            pid: process.pid,
+            token: `${PROCESS_OWNER_TOKEN}:released:${randomUUID()}`,
+            previousToken: owner.token,
+            processIdentity: ownProcessIdentity(),
+          };
           if (release.epoch > MAX_LOCK_EPOCHS || publishImmutable(lockEpochPath(prefix, release.epoch), release) !== "APPLIED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release lost ownership");
           const current = readLockEpochs(prefix).at(-1);
           if (current?.epoch !== release.epoch || current.token !== release.token || current.state !== "RELEASED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release cannot be verified");
@@ -384,7 +541,8 @@ type LegacyArtifactCommitV1JournalRecord = { readonly kind: "artifact-commit-v1"
 type LegacyArtifactPendingJournalRecord = { readonly kind: "artifact-pending-v0"; readonly key: string; readonly value: ArtifactPendingRecordV0 };
 type LegacyArtifactCommitJournalRecord = { readonly kind: "artifact-commit-v0"; readonly key: string; readonly value: ArtifactCommitEnvelopeV0; readonly head: ArtifactChapterHeadV0 };
 type ReaderStateBaseJournalRecord = { readonly kind: "reader-state-base-v0"; readonly key: string; readonly value: { readonly revision: RevisionRef; readonly state: ReaderDisclosureStateTransitionV0["nextState"] } };
-type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord | ArtifactPublicationGrantJournalRecord | ArtifactPublicationGrantV3JournalRecord | ArtifactPendingJournalRecord | ArtifactPendingV3JournalRecord | ArtifactCommitJournalRecord | ArtifactCommitV3JournalRecord | LegacyArtifactPendingV1JournalRecord | LegacyArtifactCommitV1JournalRecord | LegacyArtifactPendingJournalRecord | LegacyArtifactCommitJournalRecord | ReaderStateBaseJournalRecord;
+type FormalJournalHeadRecord = { readonly kind: "formal-journal-head-v1"; readonly key: Sha256; readonly value: FormalJournalMonotonicHeadV1 };
+type AuthorityRecord = ContentRecord | ManifestRecord | HeadRecord | ArtifactPublicationGrantJournalRecord | ArtifactPublicationGrantV3JournalRecord | ArtifactPendingJournalRecord | ArtifactPendingV3JournalRecord | ArtifactCommitJournalRecord | ArtifactCommitV3JournalRecord | LegacyArtifactPendingV1JournalRecord | LegacyArtifactCommitV1JournalRecord | LegacyArtifactPendingJournalRecord | LegacyArtifactCommitJournalRecord | ReaderStateBaseJournalRecord | FormalJournalHeadRecord;
 type ArtifactReplayIndex = {
   readonly states: Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }>;
   readonly authorityBlobs: Map<Sha256, JsonValue>;
@@ -456,6 +614,13 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
     } else throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "manifest journal state is invalid");
     if ((record.value as { executionContextId?: unknown }).executionContextId !== record.key) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "manifest journal identity is stale");
     return record;
+  }
+  if (kind === "formal-journal-head-v1") {
+    exactKeys(value, ["kind", "key", "value"], "formal journal head record");
+    const record = value as FormalJournalHeadRecord;
+    const head = verifyFormalJournalMonotonicHeadV1(record.value);
+    if (record.key !== head.headHash) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "formal journal head record key is stale");
+    return { kind, key: head.headHash, value: head };
   }
   if (kind === "chapter-spec-head-v0") {
     exactKeys(value, ["kind", "key", "value"], "ChapterSpec head journal record");
@@ -616,8 +781,7 @@ class WriterContextAuthorityJournal {
   readonly #lockPath: string;
   #verified?: VerifiedJournalSnapshot;
   constructor(rootDir: string, private readonly hooks?: FileSystemWriterContextFaultHooksV0) {
-    const directory = resolve(rootDir);
-    fsCall("journal directory create failed", () => mkdirSync(directory, { recursive: true }));
+    const directory = verifyDirectRuntimeRoot(rootDir);
     this.#journalPath = join(directory, "writer-context.authority.journal");
     this.#checkpointPath = join(directory, "writer-context.authority.checkpoint");
     this.#lockPath = join(directory, "writer-context.authority.lock");
@@ -631,11 +795,14 @@ class WriterContextAuthorityJournal {
     let journal: number | undefined;
     try {
       try { journal = openSync(this.#journalPath, "wx+", 0o600); createdJournal = true; }
-      catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal create failed", cause); journal = openExistingRegular(this.#journalPath, "r+"); }
+      catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal create failed", cause); journal = openExistingRegular(this.#journalPath, "r+", true); }
+      assertSingleLinkedMutableFile(this.#journalPath, journal);
       if (createdJournal) this.hooks?.afterJournalProvision?.();
       guard.assertOwned();
+      assertSingleLinkedMutableFile(this.#journalPath, journal);
       fsCall("journal provision fsync failed", () => fsyncSync(journal!));
       guard.assertOwned();
+      assertSingleLinkedMutableFile(this.#journalPath, journal);
       journalSize = fsCall("journal provision fstat failed", () => fstatSync(journal!)).size;
     } finally { if (journal !== undefined) fsCall("journal provision close failed", () => closeSync(journal!)); }
     let createdCheckpoint = false;
@@ -647,8 +814,9 @@ class WriterContextAuthorityJournal {
         if (journalSize !== 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint disappeared after journal authority was committed");
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("checkpoint create failed", cause);
-        checkpoint = openExistingRegular(this.#checkpointPath, "r+");
+        checkpoint = openExistingRegular(this.#checkpointPath, "r+", true);
       }
+      assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
       const checkpointSize = fsCall("checkpoint provision fstat failed", () => fstatSync(checkpoint!)).size;
       let blankCheckpoint = false;
       if (journalSize === 0 && checkpointSize === CHECKPOINT_BYTES) {
@@ -658,10 +826,12 @@ class WriterContextAuthorityJournal {
         guard.assertOwned();
         fsCall("checkpoint size provision failed", () => ftruncateSync(checkpoint!, CHECKPOINT_BYTES));
         this.hooks?.afterCheckpointTruncate?.();
+        assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
         const genesis = this.#encodeCheckpoint({ sequence: 0, committedOffset: 0, frameHash: ZERO_HASH, prevFrameHash: ZERO_HASH });
         writeAll(checkpoint!, genesis, 0, this.hooks?.maxWriteChunkBytes);
         this.hooks?.afterFirstGenesisSlotWrite?.();
         guard.assertOwned();
+        assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
         writeAll(checkpoint!, genesis, CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
         fsCall("checkpoint genesis fsync failed", () => fsyncSync(checkpoint!));
         guard.assertOwned();
@@ -670,6 +840,7 @@ class WriterContextAuthorityJournal {
       }
       fsCall("checkpoint provision fsync failed", () => fsyncSync(checkpoint!));
       guard.assertOwned();
+      assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
     } finally { if (checkpoint !== undefined) fsCall("checkpoint provision close failed", () => closeSync(checkpoint!)); }
     if (createdJournal || createdCheckpoint) fsyncParentPosix(directory);
   }
@@ -707,14 +878,17 @@ class WriterContextAuthorityJournal {
     const normalized: CheckpointBase = { sequence: base.sequence, committedOffset: base.committedOffset, frameHash: base.frameHash, prevFrameHash: base.prevFrameHash };
     const encoded = this.#encodeCheckpoint(normalized);
     guard.assertOwned();
+    assertSingleLinkedMutableFile(this.#checkpointPath, handle);
     writeAll(handle, encoded, 0, this.hooks?.maxWriteChunkBytes);
     fsCall("checkpoint first-slot fsync failed", () => fsyncSync(handle));
     if (invokeHooks) this.hooks?.afterFirstCheckpointSlotFsync?.();
     guard.assertOwned();
+    assertSingleLinkedMutableFile(this.#checkpointPath, handle);
     writeAll(handle, encoded, CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
     fsCall("checkpoint second-slot fsync failed", () => fsyncSync(handle));
     if (invokeHooks) this.hooks?.afterCheckpointFsync?.();
     guard.assertOwned();
+    assertSingleLinkedMutableFile(this.#checkpointPath, handle);
   }
   #readCheckpoint(journal: number, handle: number, guard: LockGuard): Checkpoint {
     const slots = this.#readCheckpointSlots(handle);
@@ -829,6 +1003,8 @@ class WriterContextAuthorityJournal {
     return { records, hashes };
   }
   #loadVerified(journal: number, checkpointHandle: number, guard: LockGuard): VerifiedJournalSnapshot {
+    assertSingleLinkedMutableFile(this.#journalPath, journal);
+    assertSingleLinkedMutableFile(this.#checkpointPath, checkpointHandle);
     const checkpoint = this.#readCheckpoint(journal, checkpointHandle, guard);
     const stat = this.#statIdentity(journal);
     const size = Number(stat.size);
@@ -872,11 +1048,13 @@ class WriterContextAuthorityJournal {
     let result: T | undefined;
     let failure: unknown;
     try {
-      journal = openExistingRegular(this.#journalPath, "r+");
-      checkpoint = openExistingRegular(this.#checkpointPath, "r+");
+      journal = openExistingRegular(this.#journalPath, "r+", true);
+      checkpoint = openExistingRegular(this.#checkpointPath, "r+", true);
       guard.assertOwned();
       result = action(journal, checkpoint, guard);
       guard.assertOwned();
+      assertSingleLinkedMutableFile(this.#journalPath, journal);
+      assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
     } catch (cause) { failure = cause; }
     for (const cleanup of [
       () => { if (checkpoint !== undefined) fsCall("checkpoint close failed", () => closeSync(checkpoint!)); },
@@ -916,15 +1094,18 @@ class WriterContextAuthorityJournal {
       if (actualSize !== checkpoint.committedOffset) {
         this.hooks?.beforeJournalMutation?.();
         guard.assertOwned();
+        assertSingleLinkedMutableFile(this.#journalPath, journal);
         fsCall("uncommitted journal suffix truncate failed", () => ftruncateSync(journal, checkpoint.committedOffset));
         fsCall("journal suffix truncate fsync failed", () => fsyncSync(journal));
       }
       this.hooks?.beforeJournalMutation?.();
       guard.assertOwned();
+      assertSingleLinkedMutableFile(this.#journalPath, journal);
       writeAll(journal, frame, checkpoint.committedOffset, this.hooks?.maxWriteChunkBytes);
       this.hooks?.afterFrameWriteBeforeFsync?.();
       guard.assertOwned();
       fsCall("journal append fsync failed", () => fsyncSync(journal));
+      assertSingleLinkedMutableFile(this.#journalPath, journal);
       const nextBase: CheckpointBase = { sequence: envelope.sequence, committedOffset: checkpoint.committedOffset + frame.length, frameHash: digest, prevFrameHash: checkpoint.frameHash };
       this.#writeCheckpointSlots(checkpointHandle, nextBase, guard, true);
       const verifiedCheckpoint = this.#readCheckpoint(journal, checkpointHandle, guard);
@@ -955,6 +1136,7 @@ export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
     if (rootDir.trim().length === 0 || !NAMESPACE.test(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "invalid content CAS root/namespace");
     if (RESERVED_CONTENT_NAMESPACES.has(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "content CAS namespace is reserved for private runtime publication authority");
     if (options?.maxDirectoryEntries !== undefined && (!Number.isInteger(options.maxDirectoryEntries) || options.maxDirectoryEntries < 1 || options.maxDirectoryEntries > MAX_JOURNAL_FRAMES)) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "invalid content CAS scan cap");
+    verifyDirectRuntimeRoot(rootKey);
     this.#directory = resolve(rootKey, namespace);
     fsCall("content cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
     this.#journal = new WriterContextAuthorityJournal(rootDir, options?.faultHooks);
@@ -998,6 +1180,7 @@ export class FileSystemAgentBundleStoreBackendV0 implements AgentBundleStoreBack
 export class FileSystemExecutionManifestStoreBackendV0 implements ExecutionManifestStoreBackendV0 {
   readonly #directory: string; readonly #journal: WriterContextAuthorityJournal;
   constructor(rootDir: string, private readonly hooks?: { readonly beforeReplace?: () => void; readonly afterReplace?: () => void; readonly faultHooks?: FileSystemWriterContextFaultHooksV0 }) {
+    verifyDirectRuntimeRoot(rootDir);
     this.#directory = resolve(rootDir, "execution-manifests");
     fsCall("manifest cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
     this.#journal = new WriterContextAuthorityJournal(rootDir, hooks?.faultHooks);
@@ -1109,6 +1292,52 @@ class FileSystemArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       const status = this.#journal.appendUnique(record, (candidate) => candidate.kind === "reader-state-base-v0" && candidate.key === record.key);
       if (status === "CONFLICT") throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "reader-state base conflicts with durable authority");
     }
+  }
+  #formalJournalHead(records: readonly AuthorityRecord[]): FormalJournalMonotonicHeadV1 | undefined {
+    let current: FormalJournalMonotonicHeadV1 | undefined;
+    for (const record of records) {
+      if (record.kind !== "formal-journal-head-v1") continue;
+      const head = verifyFormalJournalMonotonicHeadV1(record.value);
+      if (
+        record.key !== head.headHash ||
+        (current === undefined && head.previousHeadHash !== null) ||
+        (current !== undefined && (
+          head.sequence <= current.sequence ||
+          head.previousHeadHash !== current.headHash
+        ))
+      ) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "formal journal monotonic head chain is discontinuous");
+      current = head;
+    }
+    return current;
+  }
+  compareAndSetFormalJournalHead(candidate: FormalJournalMonotonicHeadV1): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const head = verifyFormalJournalMonotonicHeadV1(candidate);
+    const record: FormalJournalHeadRecord = { kind: "formal-journal-head-v1", key: head.headHash, value: head };
+    return this.#journal.appendUnique(record, (prior) => prior.kind === "formal-journal-head-v1" && prior.key === head.headHash, (records) => {
+      const current = this.#formalJournalHead(records);
+      if (current !== undefined && canonicalJsonStringify(current as unknown as JsonValue) === canonicalJsonStringify(head as unknown as JsonValue)) return;
+      if (
+        (current === undefined && head.previousHeadHash !== null) ||
+        (current !== undefined && (
+          head.sequence <= current.sequence ||
+          head.previousHeadHash !== current.headHash
+        ))
+      ) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "formal journal monotonic head conflicts with retained head");
+      const ready = [...records].reverse().find((prior): prior is ManifestRecord =>
+        prior.kind === "manifest-transition-v0" &&
+        prior.key === head.readyExecutionContextId &&
+        (prior.value as { state?: unknown }).state === "READY");
+      if (
+        ready === undefined ||
+        `sha256:${sha256Hex(canonicalJsonStringify(ready.value))}` !== head.readyManifestHash
+      ) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "formal journal head lacks its exact prior READY authority");
+    });
+  }
+  readFormalJournalHead(): ReturnType<ArtifactCommitStoreV0["readFormalJournalHead"]> {
+    const head = this.#formalJournalHead(this.#journal.records());
+    return head === undefined
+      ? Object.freeze({ state: "ABSENT" as const })
+      : Object.freeze({ state: "PRESENT" as const, head });
   }
   compareAndSetPublicationGrant(candidate: ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const key = `sha256:${sha256Hex(canonicalJsonStringify(candidate as unknown as JsonValue))}` as Sha256;
@@ -1357,6 +1586,8 @@ export function createFileSystemArtifactCommitPersistenceV0(
     return concrete;
   };
   const lazy: ArtifactCommitStoreV0 = {
+    compareAndSetFormalJournalHead: (head) => store().compareAndSetFormalJournalHead(head),
+    readFormalJournalHead: () => store().readFormalJournalHead(),
     compareAndSetPublicationGrant: (grant) => store().compareAndSetPublicationGrant(grant),
     compareAndSetAuthorityBlob: (key, value) => store().compareAndSetAuthorityBlob(key, value),
     readAuthorityBlob: (key) => store().readAuthorityBlob(key),

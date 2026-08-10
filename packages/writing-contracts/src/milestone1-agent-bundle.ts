@@ -903,6 +903,44 @@ export const ReviserTaskSetEnvelopeSchema = z
   .strict();
 export type ReviserTaskSetEnvelope = z.infer<typeof ReviserTaskSetEnvelopeSchema>;
 
+export const ReviserTaskResolutionV0Schema = z.object({
+  taskId: NonBlankStringSchema,
+  sourceIssueId: NonBlankStringSchema,
+  evidenceSpanId: NonBlankStringSchema,
+  sourceStartUtf8Byte: z.number().int().nonnegative(),
+  sourceEndUtf8Byte: z.number().int().positive(),
+  sourceEvidenceContentHash: Sha256Schema,
+  replacementContentHash: Sha256Schema,
+  replacementUtf8ByteLength: z.number().int().positive(),
+}).strict().superRefine((resolution, ctx) => {
+  if (resolution.sourceEndUtf8Byte <= resolution.sourceStartUtf8Byte) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Resolution evidence span must be ordered", path: ["sourceEndUtf8Byte"] });
+  }
+});
+export type ReviserTaskResolutionV0 = z.infer<typeof ReviserTaskResolutionV0Schema>;
+
+export const ReviserTaskResolutionAttestationPayloadV0Schema = z.object({
+  schemaVersion: z.literal("reviser-task-resolution-attestation-payload-v0"),
+  resolutionRuleVersion: z.literal("safe-revision-evidence-replacement-v0"),
+  issueSetHash: Sha256Schema,
+  taskSetHash: Sha256Schema,
+  sourceDraftIdentityHash: Sha256Schema,
+  sourceDraftContentHash: Sha256Schema,
+  revisedDraftContentHash: Sha256Schema,
+  reviserInvocationHash: Sha256Schema,
+  resolutions: z.array(ReviserTaskResolutionV0Schema).length(1),
+}).strict();
+export type ReviserTaskResolutionAttestationPayloadV0 = z.infer<
+  typeof ReviserTaskResolutionAttestationPayloadV0Schema
+>;
+
+export const ReviserTaskResolutionAttestationV0Schema = z.object({
+  schemaVersion: z.literal("reviser-task-resolution-attestation-v0"),
+  resolutionAttestationHash: Sha256Schema,
+  payload: ReviserTaskResolutionAttestationPayloadV0Schema,
+}).strict();
+export type ReviserTaskResolutionAttestationV0 = z.infer<typeof ReviserTaskResolutionAttestationV0Schema>;
+
 export const ReviserBundlePayloadSchema = z
   .object({
     schemaVersion: NonBlankStringSchema,

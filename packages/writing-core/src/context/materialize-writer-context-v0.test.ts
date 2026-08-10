@@ -15,6 +15,10 @@ vi.mock("./compile-context-v0.js", () => ({
   compileContextV0: vi.fn(() => compilerState.result),
   verifyCompileContextV0: vi.fn((candidate) => candidate),
 }));
+vi.mock("../pipeline/pipeline.js", () => ({
+  consumePipelineWriterContextConstructionAuthorityV0: (candidate: unknown) => candidate,
+  verifyPipelineOwnedArtifactCommitPersistenceV0: () => {},
+}));
 
 import { sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
 import {
@@ -31,10 +35,8 @@ import {
 } from "./content-cas-v0.js";
 import {
   WriterContextMaterializerV0,
-  verifyRuntimeOwnedAuditorContextV0,
-  verifyRuntimeOwnedReviserContextV0,
   type FrozenWriterContextMaterializationInputV0,
-  type WriterContextMaterializerDependenciesV0,
+  type PipelineWriterContextMaterializerDependenciesV0,
 } from "./materialize-writer-context-v0.js";
 import {
   buildValidationSupportRegistryEnvelopeV0,
@@ -68,6 +70,16 @@ import {
 const POLICY = sha256Utf8("policy");
 const SPAN = "span-v0";
 const DERIVATION = "renderer-v0";
+
+function freezeCurrentFormalPersistenceFixture<T extends object>(candidate: T): Readonly<T> {
+  Object.defineProperty(candidate, "assertLegacyCommittedReviserV0", {
+    enumerable: false,
+    value: () => {
+      throw new Error("CONTEXT_HASH_MISMATCH: isolated current-protocol fixture has no legacy committed origin");
+    },
+  });
+  return Object.freeze(candidate);
+}
 
 function projected(text: string) {
   return {
@@ -312,7 +324,7 @@ function readyResult(snapshot: FrozenWriterContextMaterializationInputV0, beatEn
 
 function harness(options: {
   readonly boundaryCrash?: string;
-  readonly pins?: (stage: Parameters<WriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[1]) => void;
+  readonly pins?: (stage: Parameters<PipelineWriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[1]) => void;
   readonly commitFence?: <T>(publish: () => T) => T;
   readonly missingReadyBlob?: "bundle" | "validation-context" | "validation-plan";
   readonly onBoundary?: (boundary: string) => Promise<void> | void;
@@ -433,7 +445,7 @@ function harness(options: {
           ? "AFTER_AUDITOR_RESULT_AUTHORITY"
           : schemaVersion === "formal-reviser-intent-authority-v0"
             ? "AFTER_REVISER_INTENT_AUTHORITY"
-            : schemaVersion === "formal-reviser-result-authority-v0"
+            : schemaVersion === "formal-reviser-result-authority-v1"
               ? "AFTER_REVISER_RESULT_AUTHORITY"
               : schemaVersion === "formal-chain-committed-authority-v0"
                 ? "AFTER_COMMITTED_AUTHORITY"
@@ -461,7 +473,7 @@ function harness(options: {
     },
     listKeys: (cursor?: string, limit?: number) => formalReviserTaskStore.listKeys(cursor, limit),
   };
-  const deps: WriterContextMaterializerDependenciesV0 = {
+  const deps: PipelineWriterContextMaterializerDependenciesV0 = {
     loadFrozenInput: () => snapshot,
     assertPinsCurrent: (_snapshot, stage) => options.pins?.(stage),
     commitUnderSourcePublicationFence: (_snapshot, publish) => {
@@ -502,11 +514,6 @@ function harness(options: {
         return outcome;
       },
     },
-    formalChainRootStore: formalRootBoundary,
-    formalChainStageStore: formalStageBoundary,
-    formalChainAuthorityStore: formalAuthorityBoundary,
-    formalAuditIssueStore: formalIssueBoundary,
-    formalReviserTaskStore: formalTaskBoundary,
     afterBoundary: (boundary) => {
       boundaries.push(boundary);
       if (boundary === "AFTER_PENDING_MANIFEST" && options.missingReadyBlob !== undefined) {
@@ -520,7 +527,29 @@ function harness(options: {
       return options.onBoundary?.(boundary);
     },
   };
-  const materializer = new WriterContextMaterializerV0(deps, artifactCommitPersistence);
+  const asBackend = <T>(boundary: {
+    readonly read: (key: Sha256) => unknown;
+    readonly compareAndSetAbsent: (value: T) => unknown;
+    readonly listKeys: (cursor?: string, limit?: number) => unknown;
+  }) => ({
+    read: (key: Sha256) => boundary.read(key),
+    compareAndSetAbsent: (_key: Sha256, value: unknown) => boundary.compareAndSetAbsent(value as T),
+    listKeys: (cursor: string | undefined, limit: number) => boundary.listKeys(cursor, limit),
+  });
+  const formalPersistenceCandidate = {
+    root: asBackend(formalRootBoundary),
+    stage: asBackend(formalStageBoundary),
+    authority: asBackend(formalAuthorityBoundary),
+    issue: asBackend(formalIssueBoundary),
+    task: asBackend(formalTaskBoundary),
+    release: () => undefined,
+  };
+  const formalPersistence = freezeCurrentFormalPersistenceFixture(formalPersistenceCandidate);
+  const materializer = new WriterContextMaterializerV0(
+    deps,
+    artifactCommitPersistence,
+    formalPersistence,
+  );
   if (options.enablePublicationGuard === true) {
     bindArtifactCommitPublicationGuardV0(artifactCommitPersistence, materializer, () => true);
   }
@@ -539,6 +568,7 @@ function harness(options: {
     formalReviserTaskStore,
     artifactStore,
     deps,
+    formalPersistence,
     snapshot,
   };
 }
@@ -546,19 +576,11 @@ function harness(options: {
 describe("WriterContextMaterializerV0", () => {
   it("has no public formal root fallback and rejects the retired caller root seam before publication", () => {
     const h = harness();
-    const {
-      formalChainRootStore: _root,
-      formalChainStageStore: _stage,
-      formalChainAuthorityStore: _authority,
-      formalAuditIssueStore: _issue,
-      formalReviserTaskStore: _task,
-      ...publicDependencies
-    } = h.deps;
     expect(() => new WriterContextMaterializerV0({
-      ...publicDependencies,
+      ...h.deps,
       formalChainPersistenceRootDir: "caller-production-root-must-not-open",
-    } as unknown as WriterContextMaterializerDependenciesV0)).toThrow(
-      /formal persistence requires exact Pipeline issuance/,
+    } as unknown as PipelineWriterContextMaterializerDependenciesV0)).toThrow(
+      /formal persistence is not one exact Pipeline issuance/,
     );
     expect(h.bundleBackendValues.size).toBe(0);
     expect(h.contextBackend.listKeys(undefined, 10)).toEqual([]);
@@ -920,7 +942,7 @@ describe("WriterContextMaterializerV0", () => {
         await expect(h.materializer.prepareFormalAuditor({ ready: materialized, draft: `${draft}异` }))
           .rejects.toThrow(/Formal chain root pointer content CAS conflicted/);
       }
-      const noCurrentDeps: WriterContextMaterializerDependenciesV0 = {
+      const noCurrentDeps: PipelineWriterContextMaterializerDependenciesV0 = {
         ...h.deps,
         loadFrozenInput: () => { throw new Error("restart must not load or compile current input"); },
         assertPinsCurrent: () => { throw new Error("restart must not read current pins"); },
@@ -929,6 +951,7 @@ describe("WriterContextMaterializerV0", () => {
       const restarted = new WriterContextMaterializerV0(
         noCurrentDeps,
         createArtifactCommitPersistenceCapabilityV0(h.artifactStore),
+        h.formalPersistence,
       );
       const recovered = await restarted.recoverFormalChain({
         runId: `run-root-${formalStageCrash}`,
@@ -949,12 +972,13 @@ describe("WriterContextMaterializerV0", () => {
     const missingAuthority = new WriterContextMaterializerV0({
       ...h.deps,
       loadFrozenInput: () => { throw new Error("must not replan"); },
-      formalChainAuthorityStore: {
+    }, createArtifactCommitPersistenceCapabilityV0(h.artifactStore), freezeCurrentFormalPersistenceFixture({
+      ...h.formalPersistence,
+      authority: {
+        ...h.formalPersistence.authority,
         read: () => ({ state: "ABSENT" as const }),
-        compareAndSetAbsent: (value) => h.deps.formalChainAuthorityStore.compareAndSetAbsent(value),
-        listKeys: (cursor, limit) => h.deps.formalChainAuthorityStore.listKeys(cursor, limit),
       },
-    }, createArtifactCommitPersistenceCapabilityV0(h.artifactStore));
+    }));
     const recoveryIdentity = {
       runId: "run-root-tamper",
       chapterSpecId: "chapter-spec-v0",
@@ -970,15 +994,16 @@ describe("WriterContextMaterializerV0", () => {
     const mismatchedPointer = new WriterContextMaterializerV0({
       ...h.deps,
       loadFrozenInput: () => { throw new Error("must not replan"); },
-      formalChainRootStore: {
+    }, createArtifactCommitPersistenceCapabilityV0(h.artifactStore), freezeCurrentFormalPersistenceFixture({
+      ...h.formalPersistence,
+      root: {
+        ...h.formalPersistence.root,
         read: () => ({
           state: "PRESENT" as const,
           value: { ...retained.value, compilationKeyHash: sha256Utf8("forged-compilation") },
         }),
-        compareAndSetAbsent: (value) => h.deps.formalChainRootStore.compareAndSetAbsent(value),
-        listKeys: (cursor, limit) => h.deps.formalChainRootStore.listKeys(cursor, limit),
       },
-    }, createArtifactCommitPersistenceCapabilityV0(h.artifactStore));
+    }));
     await expect(mismatchedPointer.recoverFormalChain(recoveryIdentity))
       .rejects.toThrow(/root pointer differs from the retained READY/);
     await expect(h.materializer.recoverFormalChain({
@@ -1058,7 +1083,11 @@ describe("WriterContextMaterializerV0", () => {
       .map((key) => h.formalChainAuthorityStore.read(key))
       .find((entry) => entry.state === "PRESENT" &&
         (entry.value as { readonly schemaVersion?: unknown }).schemaVersion === "formal-reviser-intent-authority-v0");
-    const retried = await h.materializer.acceptFormalAuditorResult({ auditor, decision: safeDecision });
+    const retried = formalCrashPoint === "AFTER_ISSUE" || formalCrashPoint === "AFTER_AUDITOR_RESULT_AUTHORITY"
+      ? await h.materializer.recoverFormalAuditorResult({ auditor })
+      : await h.materializer.acceptFormalAuditorResult({ auditor, decision: safeDecision });
+    expect(retried).toBeDefined();
+    if (retried === undefined) return;
     expect(retried.status).toBe("REVISER_READY");
     if (retried.status !== "REVISER_READY") return;
     if (retainedIntent?.state === "PRESENT") {
@@ -1133,9 +1162,13 @@ describe("WriterContextMaterializerV0", () => {
     });
     expect(decision.status).toBe("REVISER_READY");
     if (decision.status !== "REVISER_READY") return;
-    const draft = "文".repeat(2_000);
+    const draft = `文${"字".repeat(1_999)}`;
     await expect(h.materializer.finalizeFormalReviser({ reviser: decision.reviser, draft }))
       .rejects.toThrow(`crash:${formalCrashPoint}`);
+    if (formalCrashPoint === "AFTER_REVISER_RESULT_AUTHORITY") {
+      await expect(h.materializer.readFormalReviserResultDraft({ reviser: decision.reviser }))
+        .resolves.toBe(draft);
+    }
     const retried = await h.materializer.finalizeFormalReviser({ reviser: decision.reviser, draft });
     expect(retried).toMatchObject({ status: "COMMITTED", draftContentHash: sha256Utf8(draft) });
     expect(h.formalChainStageStore.listKeys(undefined, 100)).toHaveLength(5);
@@ -1169,7 +1202,7 @@ describe("WriterContextMaterializerV0", () => {
     });
     expect(decision.status).toBe("REVISER_READY");
     if (decision.status !== "REVISER_READY") return;
-    const canonicalDraft = "文".repeat(2_000);
+    const canonicalDraft = `文${"字".repeat(1_999)}`;
     await expect(h.materializer.finalizeFormalReviser({ reviser: decision.reviser, draft: canonicalDraft }))
       .rejects.toThrow(/crash:AFTER_REVISER_RESULT_STAGE/);
     await expect(h.materializer.finalizeFormalReviser({
@@ -1221,14 +1254,8 @@ describe("WriterContextMaterializerV0", () => {
     const bytes = "字".repeat(2_000);
     const leftHandle = await h.materializer.prepareFormalAuditor({ ready: leftReady, draft: bytes });
     const rightHandle = await h.materializer.prepareFormalAuditor({ ready: rightReady, draft: bytes });
-    const left = await verifyRuntimeOwnedAuditorContextV0(
-      h.materializer.auditorVerifierCapability(),
-      leftHandle,
-    );
-    const right = await verifyRuntimeOwnedAuditorContextV0(
-      h.materializer.auditorVerifierCapability(),
-      rightHandle,
-    );
+    const left = await h.materializer.verifyFormalAuditorInvocation(leftHandle);
+    const right = await h.materializer.verifyFormalAuditorInvocation(rightHandle);
     expect(left.auditedDraft.content.text).toBe(right.auditedDraft.content.text);
     expect(left.auditedDraft.identity.draftContentHash).toBe(right.auditedDraft.identity.draftContentHash);
     expect(left.auditedDraft.identity.executionContextId).not.toBe(right.auditedDraft.identity.executionContextId);
@@ -1309,11 +1336,11 @@ describe("WriterContextMaterializerV0", () => {
     expect(decision.status).toBe("REVISER_READY");
     if (decision.status !== "REVISER_READY") return;
     expect(h.artifactStore.readChapterArtifact(1)).toEqual({ state: "ABSENT" });
-    const verifiedReviser = await verifyRuntimeOwnedReviserContextV0(h.materializer.reviserVerifierCapability(), decision.reviser);
+    const verifiedReviser = await h.materializer.verifyFormalReviserInvocation(decision.reviser);
     const taskText = verifiedReviser.taskSet.payload.tasks[0]!.instruction.text;
     expect(taskText).not.toContain("仅供审计");
     expect(verifiedReviser.invocation.payload.payload.frozenToolCatalog).toEqual([]);
-    const revisedDraft = "文".repeat(2_000);
+    const revisedDraft = `文${"字".repeat(1_999)}`;
     const receipt = await h.materializer.finalizeFormalReviser({ reviser: decision.reviser, draft: revisedDraft });
     expect(receipt.status).toBe("COMMITTED");
     if (receipt.status !== "COMMITTED") return;

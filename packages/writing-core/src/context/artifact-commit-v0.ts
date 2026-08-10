@@ -42,6 +42,7 @@ import {
   type DisclosureDeltaAttestationAuthorityV0,
   type ValidationAttestationAuthorityV0,
 } from "./validation-v0.js";
+import { verifyPipelineOwnedArtifactCommitPersistenceV0 } from "../pipeline/pipeline.js";
 const MAX_SAFE_NODES = 50_000;
 const MAX_CONTAINER_WIDTH = 10_000;
 const MAX_STRING_BYTES = 16_384;
@@ -336,7 +337,67 @@ export interface ArtifactCommitAtomicRequestV0 {
   readonly chapterHead: ArtifactChapterHeadV0;
 }
 
+/** Replicated monotonic anchor for the private formal-chain journal. The
+ * authoritative writer-context journal accepts it only after the exact READY
+ * manifest has already been retained. */
+export interface FormalJournalMonotonicHeadV1 {
+  readonly schemaVersion: "formal-journal-monotonic-head-v1";
+  readonly sequence: number;
+  readonly committedOffset: number;
+  readonly frameHash: Sha256;
+  readonly previousFrameHash: Sha256;
+  readonly readyExecutionContextId: Sha256;
+  readonly readyManifestHash: Sha256;
+  readonly previousHeadHash: Sha256 | null;
+  readonly headHash: Sha256;
+}
+
+export function buildFormalJournalMonotonicHeadV1(
+  input: Omit<FormalJournalMonotonicHeadV1, "schemaVersion" | "headHash">,
+): Readonly<FormalJournalMonotonicHeadV1> {
+  const base = cloneFreeze({ schemaVersion: "formal-journal-monotonic-head-v1" as const, ...input });
+  const hashes = [base.frameHash, base.previousFrameHash, base.readyExecutionContextId, base.readyManifestHash];
+  if (
+    !Number.isSafeInteger(base.sequence) || base.sequence < 1 ||
+    !Number.isSafeInteger(base.committedOffset) || base.committedOffset <= 0 ||
+    hashes.some((value) => !/^sha256:[a-f0-9]{64}$/.test(value)) ||
+    (base.previousHeadHash !== null && !/^sha256:[a-f0-9]{64}$/.test(base.previousHeadHash))
+  ) return fail("CONTEXT_HASH_MISMATCH", "formal journal monotonic head identity is invalid");
+  return cloneFreeze({ ...base, headHash: sha256CanonicalJson(base as unknown as JsonValue) });
+}
+
+export function verifyFormalJournalMonotonicHeadV1(candidate: unknown): Readonly<FormalJournalMonotonicHeadV1> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(canonical(candidate, "formal journal monotonic head")); }
+  catch { return fail("CONTEXT_HASH_MISMATCH", "formal journal monotonic head is not strict canonical JSON"); }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return fail("CONTEXT_HASH_MISMATCH", "formal journal monotonic head is invalid");
+  }
+  const keys = Object.keys(parsed).sort();
+  const expected = ["committedOffset", "frameHash", "headHash", "previousFrameHash", "previousHeadHash", "readyExecutionContextId", "readyManifestHash", "schemaVersion", "sequence"].sort();
+  if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) {
+    return fail("CONTEXT_HASH_MISMATCH", "formal journal monotonic head has unknown or missing fields");
+  }
+  const value = parsed as FormalJournalMonotonicHeadV1;
+  if (value.schemaVersion !== "formal-journal-monotonic-head-v1") {
+    return fail("CONTEXT_HASH_MISMATCH", "formal journal monotonic head version is invalid");
+  }
+  const rebuilt = buildFormalJournalMonotonicHeadV1({
+    sequence: value.sequence,
+    committedOffset: value.committedOffset,
+    frameHash: value.frameHash,
+    previousFrameHash: value.previousFrameHash,
+    readyExecutionContextId: value.readyExecutionContextId,
+    readyManifestHash: value.readyManifestHash,
+    previousHeadHash: value.previousHeadHash,
+  });
+  if (!same(value, rebuilt)) return fail("CONTEXT_HASH_MISMATCH", "formal journal monotonic head is stale");
+  return rebuilt;
+}
+
 export interface ArtifactCommitStoreV0 {
+  compareAndSetFormalJournalHead(head: FormalJournalMonotonicHeadV1): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
+  readFormalJournalHead(): { readonly state: "ABSENT" } | { readonly state: "PRESENT"; readonly head: FormalJournalMonotonicHeadV1 };
   compareAndSetPublicationGrant(grant: ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
   compareAndSetAuthorityBlob(key: Sha256, value: JsonValue): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
   readAuthorityBlob(key: Sha256): { readonly state: "ABSENT" } | { readonly state: "PRESENT"; readonly value: JsonValue };
@@ -439,9 +500,41 @@ export function createArtifactCommitPersistenceCapabilityV0(store: ArtifactCommi
 }
 
 export function bindArtifactCommitPersistenceOwnerV0(capability: RuntimeOwnedArtifactCommitPersistenceV0, owner: object): void {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const entry = runtimeOwnedArtifactCommitStores.get(capability);
   if (entry === undefined || (entry.owner !== undefined && entry.owner !== owner)) fail("CONTEXT_HASH_MISMATCH", "artifact persistence cannot be rebound");
   entry.owner = owner;
+}
+
+/** Internal formal-journal replication seam. The exact already-bound
+ * materializer owner is required; a structural capability or physical import
+ * cannot read or advance a production head. */
+export function readFormalJournalHeadForRuntimeV1(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+): ReturnType<ArtifactCommitStoreV0["readFormalJournalHead"]> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || entry.owner !== owner) {
+    return fail("CONTEXT_HASH_MISMATCH", "formal journal head read is outside the exact runtime owner");
+  }
+  const result = entry.store.readFormalJournalHead();
+  return result.state === "ABSENT"
+    ? Object.freeze({ state: "ABSENT" as const })
+    : Object.freeze({ state: "PRESENT" as const, head: verifyFormalJournalMonotonicHeadV1(result.head) });
+}
+
+export function compareAndSetFormalJournalHeadForRuntimeV1(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  candidate: unknown,
+): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
+  const entry = runtimeOwnedArtifactCommitStores.get(capability);
+  if (entry === undefined || entry.owner !== owner) {
+    return fail("CONTEXT_HASH_MISMATCH", "formal journal head write is outside the exact runtime owner");
+  }
+  return entry.store.compareAndSetFormalJournalHead(verifyFormalJournalMonotonicHeadV1(candidate));
 }
 
 /** Composition-only read seam. It exposes one pinned state, never the store/capability. */
@@ -449,6 +542,7 @@ export function loadReaderDisclosureStateV0(
   capability: RuntimeOwnedArtifactCommitPersistenceV0,
   factId: string,
 ): ReturnType<ArtifactCommitStoreV0["readReaderState"]> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const entry = runtimeOwnedArtifactCommitStores.get(capability);
   if (entry === undefined || factId.trim().length === 0) fail("CONTEXT_HASH_MISMATCH", "reader-state composition authority is unavailable");
   return entry.store.readReaderState(factId);
@@ -460,6 +554,7 @@ export function bindArtifactCommitPublicationGuardV0(
   owner: object,
   guard: (authority: Readonly<ArtifactCommitPublicationAuthorityV0 | ArtifactCommitPublicationAuthorityV3>) => boolean,
 ): void {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const entry = runtimeOwnedArtifactCommitStores.get(capability);
   if (entry === undefined || entry.owner !== owner || entry.publicationGuard !== undefined) {
     fail("CONTEXT_HASH_MISMATCH", "artifact publication guard cannot be installed or replaced");
@@ -704,6 +799,8 @@ function artifactCommitStoreForRuntimeV0(
   };
   requirePublication();
   const guarded: ArtifactCommitStoreV0 = {
+    compareAndSetFormalJournalHead: () => fail("CONTEXT_HASH_MISMATCH", "formal journal head cannot enter an artifact publication scope"),
+    readFormalJournalHead: () => fail("CONTEXT_HASH_MISMATCH", "formal journal head cannot enter an artifact publication scope"),
     compareAndSetPublicationGrant: (candidate) => {
       requirePublication();
       const grant = verifyArtifactDraftPublicationGrantV2(candidate);
@@ -790,6 +887,8 @@ function artifactCommitStoreForRuntimeV3(
   };
   requirePublication();
   const guarded: ArtifactCommitStoreV0 = {
+    compareAndSetFormalJournalHead: () => fail("CONTEXT_HASH_MISMATCH", "formal journal head cannot enter an artifact publication scope"),
+    readFormalJournalHead: () => fail("CONTEXT_HASH_MISMATCH", "formal journal head cannot enter an artifact publication scope"),
     compareAndSetPublicationGrant: (candidate) => {
       requirePublication();
       if (candidate.schemaVersion !== "artifact-draft-publication-grant-v3") fail("CONTEXT_HASH_MISMATCH", "Writer V2 grant cannot enter the Reviser V3 publication scope");
@@ -1615,6 +1714,7 @@ export function commitArtifactForRuntimeV0(
   publicationAuthority: ArtifactCommitPublicationAuthorityV0,
   authorityCandidate: Omit<ArtifactCommitAuthorityV0, "expectedChapterHead">,
 ): Readonly<CommittedArtifactReceiptV0> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
   const authority = cloneFreeze(authorityCandidate);
   assertBoundDraftPublicationAuthorityV0(authority.boundDraftIdentity, publicationAuthority);
@@ -1664,6 +1764,7 @@ export function commitArtifactForRuntimeV3(
   publicationAuthority: ArtifactCommitPublicationAuthorityV3,
   authorityCandidate: Omit<ArtifactCommitAuthorityV3, "expectedChapterHead">,
 ): Readonly<CommittedArtifactReceiptV0> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const store = artifactCommitStoreForRuntimeV3(capability, owner, publicationAuthority);
   const authority = cloneFreeze(authorityCandidate);
   assertBoundDraftPublicationAuthorityV3(authority.boundDraftIdentity, publicationAuthority);
@@ -1742,22 +1843,99 @@ function compareReceiptToCommitV0(
   ) fail("CONTEXT_HASH_MISMATCH", "structural receipt differs from exact durable COMMITTED authority");
 }
 
-/** Internal restart seam. It returns only a fully reverified durable envelope;
- * callers must still bind its producer fields to their own retained authority. */
-export function recoverCommittedArtifactForRuntimeV0(
+/** Internal V2 restart seam with the same complete publication-tuple fence as
+ * the original commit path. */
+export function recoverCommittedArtifactForRuntimeV2(
   capability: RuntimeOwnedArtifactCommitPersistenceV0,
   owner: object,
+  publicationAuthority: ArtifactCommitPublicationAuthorityV0,
   receiptCandidate: unknown,
 ): Readonly<{
   receipt: CommittedArtifactReceiptV0;
-  commit: ArtifactCommitEnvelopeV2 | ArtifactCommitEnvelopeV3;
+  commit: ArtifactCommitEnvelopeV2;
 }> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const receipt = parseCommittedReceiptV0(receiptCandidate);
-  const store = artifactCommitStoreForOwnerV0(capability, owner);
+  if (
+    receipt.artifactId !== publicationArtifactIdV0(publicationAuthority) ||
+    receipt.executionContextId !== publicationAuthority.executionContextId ||
+    receipt.draftContentHash !== publicationAuthority.draftContentHash
+  ) fail("CONTEXT_HASH_MISMATCH", "historical V2 receipt is outside its exact retained publication tuple");
+  const store = artifactCommitStoreForRuntimeV0(capability, owner, publicationAuthority);
   const reread = store.readArtifact(receipt.artifactId);
-  if (reread.state !== "COMMITTED") fail("CONTEXT_HASH_MISMATCH", "formal restart receipt lacks durable COMMITTED authority");
-  compareReceiptToCommitV0(receipt, reread.commit);
-  return Object.freeze({ receipt, commit: cloneFreeze(reread.commit) });
+  if (reread.state !== "COMMITTED" || reread.commit.payload.schemaVersion !== "artifact-commit-v2") {
+    fail("CONTEXT_HASH_MISMATCH", "historical V2 receipt lacks one exact durable COMMITTED authority");
+  }
+  const commit = verifyArtifactCommitEnvelopeV0(reread.commit);
+  assertEnvelopePublicationAuthorityV0(commit, publicationAuthority);
+  compareReceiptToCommitV0(receipt, commit);
+  return Object.freeze({ receipt, commit });
+}
+
+/** Internal V3 restart seam. Unlike the historical structural reader, this
+ * rebinds every durable V3 field to the exact publication authority rebuilt
+ * from the retained formal chain before returning a receipt. */
+export function recoverCommittedArtifactForRuntimeV3(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  publicationAuthority: ArtifactCommitPublicationAuthorityV3,
+  receiptCandidate: unknown,
+): Readonly<{
+  receipt: CommittedArtifactReceiptV0;
+  commit: ArtifactCommitEnvelopeV3;
+}> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
+  const receipt = parseCommittedReceiptV0(receiptCandidate);
+  if (
+    receipt.artifactId !== publicationArtifactIdV3(publicationAuthority) ||
+    receipt.executionContextId !== publicationAuthority.executionContextId ||
+    receipt.draftContentHash !== publicationAuthority.draftContentHash
+  ) fail("CONTEXT_HASH_MISMATCH", "historical V3 receipt is outside its exact retained publication tuple");
+  const store = artifactCommitStoreForRuntimeV3(capability, owner, publicationAuthority);
+  const reread = store.readArtifact(receipt.artifactId);
+  if (reread.state !== "COMMITTED" || reread.commit.payload.schemaVersion !== "artifact-commit-v3") {
+    fail("CONTEXT_HASH_MISMATCH", "historical V3 receipt lacks one exact durable COMMITTED authority");
+  }
+  const commit = verifyArtifactCommitEnvelopeV3(reread.commit);
+  assertEnvelopePublicationAuthorityV3(commit, publicationAuthority);
+  compareReceiptToCommitV0(receipt, commit);
+  return Object.freeze({ receipt, commit });
+}
+
+/** Internal historical probe used only while recovering an exact legacy
+ * Reviser-result v0 graph whose artifact COMMITTED CAS may have preceded the
+ * formal COMMITTED stage. The guarded store rebinds the complete V3 envelope
+ * to the reconstructed publication tuple before any state is returned. */
+export function probeCommittedArtifactForRuntimeV3(
+  capability: RuntimeOwnedArtifactCommitPersistenceV0,
+  owner: object,
+  publicationAuthority: ArtifactCommitPublicationAuthorityV3,
+):
+  | Readonly<{ state: "ABSENT" }>
+  | Readonly<{ state: "PENDING" }>
+  | Readonly<{
+      state: "COMMITTED";
+      receipt: CommittedArtifactReceiptV0;
+      commit: ArtifactCommitEnvelopeV3;
+    }> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
+  const store = artifactCommitStoreForRuntimeV3(capability, owner, publicationAuthority);
+  const retained = store.readArtifact(publicationArtifactIdV3(publicationAuthority));
+  if (retained.state === "ABSENT") return Object.freeze({ state: "ABSENT" });
+  if (retained.state === "PENDING") return Object.freeze({ state: "PENDING" });
+  if (retained.commit.payload.schemaVersion !== "artifact-commit-v3") {
+    return fail("CONTEXT_HASH_MISMATCH", "historical Reviser v0 publication resolved to a non-V3 artifact");
+  }
+  const commit = ArtifactCommitEnvelopeV3Schema.parse(retained.commit);
+  const receipt = parseCommittedReceiptV0({
+    status: "COMMITTED",
+    artifactId: commit.payload.artifactId,
+    artifactCommitHash: commit.artifactCommitHash,
+    draftContentHash: commit.payload.draftContentHash,
+    executionContextId: commit.payload.producerExecutionContextId,
+  });
+  compareReceiptToCommitV0(receipt, commit);
+  return Object.freeze({ state: "COMMITTED", receipt, commit });
 }
 
 /** Pipeline-only acceptance check. It must execute inside the same exact publication scope. */
@@ -1767,6 +1945,7 @@ export function verifyPipelineCommittedArtifactV0(
   publicationAuthority: ArtifactCommitPublicationAuthorityV0,
   receiptCandidate: unknown,
 ): Readonly<CommittedArtifactReceiptV0> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const intended = receiptCandidate !== null && typeof receiptCandidate === "object"
     ? pipelineIntendedArtifactCommits.get(receiptCandidate)
     : undefined;
@@ -1805,6 +1984,7 @@ export function verifyPipelineCommittedArtifactV3(
   publicationAuthority: ArtifactCommitPublicationAuthorityV3,
   receiptCandidate: unknown,
 ): Readonly<CommittedArtifactReceiptV0> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const intended = receiptCandidate !== null && typeof receiptCandidate === "object"
     ? pipelineIntendedArtifactCommits.get(receiptCandidate)
     : undefined;
@@ -1836,6 +2016,7 @@ export function requirePriorCommittedArtifactForRuntimeV0(
   owner: object,
   chapterNumber: number,
 ): Readonly<CommittedArtifactReceiptV0> {
+  verifyPipelineOwnedArtifactCommitPersistenceV0(capability);
   const prior = artifactCommitStoreForOwnerV0(capability, owner).readChapterArtifact(chapterNumber);
   if (prior.state !== "COMMITTED") fail("CONTEXT_HASH_MISMATCH", `Prior chapter ${chapterNumber} is not exact COMMITTED authority`);
   const receipt = parseCommittedReceiptV0({
@@ -1852,6 +2033,7 @@ export function requirePriorCommittedArtifactForRuntimeV0(
 }
 
 export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
+  #formalJournalHead: FormalJournalMonotonicHeadV1 | undefined;
   readonly #artifacts = new Map<string, ArtifactPendingRecordV2 | ArtifactPendingRecordV3 | ArtifactCommitEnvelopeV2 | ArtifactCommitEnvelopeV3>();
   readonly #publicationGrants = new Map<Sha256, ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3>();
   readonly #authorityBlobs = new Map<Sha256, JsonValue>();
@@ -1864,6 +2046,25 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       }
       this.#readerStates.set(entry.value.factId, cloneFreeze(entry));
     }
+  }
+  compareAndSetFormalJournalHead(candidate: FormalJournalMonotonicHeadV1): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const head = verifyFormalJournalMonotonicHeadV1(candidate);
+    const current = this.#formalJournalHead;
+    if (current !== undefined && same(current, head)) return "IDEMPOTENT";
+    if (
+      (current === undefined && head.previousHeadHash !== null) ||
+      (current !== undefined && (
+        head.sequence <= current.sequence ||
+        head.previousHeadHash !== current.headHash
+      ))
+    ) return "CONFLICT";
+    this.#formalJournalHead = head;
+    return "APPLIED";
+  }
+  readFormalJournalHead(): ReturnType<ArtifactCommitStoreV0["readFormalJournalHead"]> {
+    return this.#formalJournalHead === undefined
+      ? Object.freeze({ state: "ABSENT" as const })
+      : Object.freeze({ state: "PRESENT" as const, head: cloneFreeze(this.#formalJournalHead) });
   }
   compareAndSetPublicationGrant(candidate: ArtifactDraftPublicationGrantV2 | ArtifactDraftPublicationGrantV3): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const grant = candidate.schemaVersion === "artifact-draft-publication-grant-v2"

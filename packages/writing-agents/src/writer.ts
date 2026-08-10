@@ -18,22 +18,18 @@ import type {
   FinalizedEmergencyPrompt,
   FrozenRequiredProjection,
   Phase1RequiredContext,
-  RuntimeOwnedWriterVerifierCapabilityV0,
   Tool,
   VerifiedReadyWriterContextV0,
 } from "@muses/writing-core";
 import {
-  canonicalJsonStringify,
   ContractViolationError,
   countLength,
   createDefaultLengthContract,
   createEmptyPhase1RequiredContext,
   finalizeEmergencyPrompt,
   PHASE1_REQUIRED_PROJECTION_RENDERERS,
-  resolvedRouteFromFrozenTokenV0,
   verifyEmergencyContextReceipt,
   verifyPhase1RequiredContext,
-  verifyRuntimeOwnedWriterContextV0,
 } from "@muses/writing-core";
 import {
   BaseAgent,
@@ -77,13 +73,9 @@ export class EmergencyReceiptMismatchError extends Error {
 
 export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
   override readonly name: AgentName = "writer";
-  private readonly formalVerifierCapability: RuntimeOwnedWriterVerifierCapabilityV0 | undefined;
 
-  constructor(options?: RuntimeOwnedWriterVerifierCapabilityV0 | Record<string, never>) {
+  constructor(_options?: Record<string, never>) {
     super();
-    this.formalVerifierCapability = options !== undefined && "kind" in options
-      ? options as RuntimeOwnedWriterVerifierCapabilityV0
-      : undefined;
   }
 
   protected override get streamsText(): boolean {
@@ -113,7 +105,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
 
   override async invoke(input: WriterInput, ctx: AgentContext): Promise<WriterOutput> {
     if (input.formalWriterContext !== undefined) {
-      return this.invokeFormal(input, ctx, input.formalWriterContext);
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Writer is dispatched only by Pipeline");
     }
     const finalized = this.buildVerifiedEmergencyPrompt(input);
     const prompt = this.loadOwnPrompt();
@@ -133,62 +125,6 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
         ];
     const parsed = await this.executeAndParseMessages(input, ctx, messages);
     return { ...parsed, emergencyContextReceipt: finalized.receipt };
-  }
-
-  private async invokeFormal(
-    input: WriterInput,
-    ctx: AgentContext,
-    candidate: VerifiedReadyWriterContextV0,
-  ): Promise<WriterOutput> {
-    if (this.formalVerifierCapability === undefined) {
-      throw new Error("CONTEXT_HASH_MISMATCH: formal Writer is not bound to a runtime-owned verifier");
-    }
-    const ready = await verifyRuntimeOwnedWriterContextV0(this.formalVerifierCapability, candidate);
-    const invocation = ready.invocation;
-    const frozenRoute = resolvedRouteFromFrozenTokenV0(invocation.payload.payload.modelRoute);
-    if (
-      ready.result.status !== "READY" ||
-      invocation.payload.targetAgent !== "WRITER" ||
-      invocation.payload.payload.frozenToolCatalog.length !== 0 ||
-      invocation.executionContextId !== ready.result.executionContextId ||
-      invocation.agentContextId !== ready.result.agentContextId ||
-      invocation.bundleHash !== ready.result.bundleHash ||
-      ready.bundleEnvelope.bundleHash !== ready.result.bundleHash ||
-      ready.validationPlan.validationPlanHash !== ready.result.validationPlanHash ||
-      ready.validationPlan.payload.validationSubjectHash !== ready.validationContext.validationSubjectHash ||
-      !Object.isFrozen(ready.result) || !Object.isFrozen(invocation) ||
-      canonicalJsonStringify(ctx.route as unknown as import("@muses/writing-core").JsonValue) !==
-        canonicalJsonStringify(frozenRoute as unknown as import("@muses/writing-core").JsonValue)
-    ) {
-      throw new Error("CONTEXT_HASH_MISMATCH: formal Writer context is not one exact verified READY issuance");
-    }
-    const verifiedInput: WriterInput = Object.freeze({
-      ...input,
-      formalWriterContext: ready,
-      targetWords: ready.validationContext.payload.lengthContract.target,
-      softMin: ready.validationContext.payload.lengthContract.minAcceptable,
-      softMax: ready.validationContext.payload.lengthContract.target,
-    });
-    const prompt = this.loadOwnPrompt();
-    const formalPrompt = [
-      "请严格依据下列冻结 WRITER bundle 写作。不得检索、补载或改写上下文权限。",
-      canonicalJsonStringify(invocation.payload.payload.bundlePayload as unknown as import("@muses/writing-core").JsonValue),
-    ].join("\n\n");
-    const baseMessages: AgentMessage[] = [
-      { role: "system", content: prompt.systemPrompt },
-      { role: "user", content: formalPrompt },
-    ];
-    const continuationFrom = (
-      ctx as AgentContext & { readonly continuationFrom?: string }
-    ).continuationFrom;
-    const messages = continuationFrom === undefined
-      ? baseMessages
-      : [
-          ...baseMessages,
-          { role: "assistant" as const, content: continuationFrom },
-          { role: "user" as const, content: this.buildContinuationMessage(verifiedInput) },
-        ];
-    return this.executeAndParseMessages(verifiedInput, ctx, messages);
   }
 
   protected buildEmergencyPrompt(
@@ -240,12 +176,7 @@ export class WriterAgent extends BaseAgent<WriterInput, WriterParsedOutput> {
 
   protected override buildUserMessage(input: WriterInput): string {
     if (input.formalWriterContext !== undefined) {
-      return [
-        "请严格依据下列冻结 WRITER bundle 写作。不得检索、补载或改写上下文权限。",
-        canonicalJsonStringify(
-          input.formalWriterContext.invocation.payload.payload.bundlePayload as unknown as import("@muses/writing-core").JsonValue,
-        ),
-      ].join("\n\n");
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal Writer is dispatched only by Pipeline");
     }
     return this.buildVerifiedEmergencyPrompt(input).finalPrompt;
   }

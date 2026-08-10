@@ -4,7 +4,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AgentRegistry,
-  AgentBundleStoreBoundaryV0,
   BookTransactionCoordinator,
   BookTransactionManifestStore,
   ChapterSpecV0Error,
@@ -26,18 +25,7 @@ import {
   Pipeline,
   Router,
   buildValidationSupportRegistryEnvelopeV0,
-  buildMinimalWriterContextInputV0,
-  ContentCasStoreBoundaryV0,
-  ExecutionManifestStoreBoundaryV0,
-  FileSystemAgentBundleStoreBackendV0,
-  FileSystemContentCasBackendV0,
-  FileSystemExecutionManifestStoreBackendV0,
   FileSystemChapterSpecAuthorityReaderV0,
-  frozenResolvedRouteTokenV0,
-  validationContextStoreCodecV0,
-  validationPlanStoreCodecV0,
-  verifyValidationContextEnvelopeV0,
-  verifyValidationPlanEnvelopeV0,
   sha256CanonicalJson,
   surfaceProjectionRegistrySnapshotV0,
   type AgentHandler,
@@ -46,12 +34,6 @@ import {
   type JsonValue,
   type PipelineChapterSpecRuntimeDependenciesV0,
   type PipelineAcceptedChapterSpecAuthorityRecordV0,
-  type PipelineWriterContextRuntimeFactoryV0,
-  type PipelineWriterContextMaterializerDependenciesV0,
-  type FrozenWriterContextMaterializationInputV0,
-  type VerifiedReadyWriterContextV0,
-  type RuntimeOwnedAuditorVerifierCapabilityV0,
-  type RuntimeOwnedReviserVerifierCapabilityV0,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import {
@@ -63,8 +45,6 @@ import {
   PlanningCatalogSurfaceTextV0Schema,
   PlanningCatalogStableIdV0Schema,
   PlanningCatalogNormalizationLimitV0Error,
-  ValidationContextEnvelopeV0Schema,
-  ValidationPlanEnvelopeSchema,
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
@@ -531,216 +511,6 @@ function createChapterSpecRuntimeDependencies(input: {
     },
   }
   return Object.freeze(dependencies)
-}
-
-function createWriterContextRuntimeFactory(input: {
-  readonly rootDir: string
-  readonly bookId: string
-  readonly codexStore: CodexStore
-  readonly bindFormalWriterVerifier: (
-    capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
-  ) => void
-  readonly bindFormalAuditorVerifier: (capability: RuntimeOwnedAuditorVerifierCapabilityV0) => void
-  readonly bindFormalReviserVerifier: (capability: RuntimeOwnedReviserVerifierCapabilityV0) => void
-}): PipelineWriterContextRuntimeFactoryV0 {
-  const runtimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
-  return ({ loadAcceptedChapterSpec, snapshotWriterRoutes, loadReaderDisclosureState }) => {
-    const bundleStore = new AgentBundleStoreBoundaryV0(
-      new FileSystemAgentBundleStoreBackendV0(runtimeRoot),
-    )
-    const contextBackend = new FileSystemContentCasBackendV0(runtimeRoot, 'validation-contexts')
-    const planBackend = new FileSystemContentCasBackendV0(runtimeRoot, 'validation-plans')
-    const contextStore = new ContentCasStoreBoundaryV0(
-      contextBackend,
-      validationContextStoreCodecV0((candidate) => {
-        const envelope = ValidationContextEnvelopeV0Schema.parse(candidate)
-        if (envelope.validationSubjectHash !== sha256CanonicalJson(envelope.payload as unknown as JsonValue)) {
-          throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: validation context content hash is stale'), { code: 'CONTEXT_HASH_MISMATCH' })
-        }
-        return envelope
-      }),
-    )
-    const planStore = new ContentCasStoreBoundaryV0(
-      planBackend,
-      validationPlanStoreCodecV0((candidate) => {
-        const envelope = ValidationPlanEnvelopeSchema.parse(candidate)
-        if (envelope.validationPlanHash !== sha256CanonicalJson(envelope.payload as unknown as JsonValue)) {
-          throw Object.assign(new Error('CONTEXT_HASH_MISMATCH: validation plan content hash is stale'), { code: 'CONTEXT_HASH_MISMATCH' })
-        }
-        return envelope
-      }),
-    )
-    const manifestStore = new ExecutionManifestStoreBoundaryV0(
-      new FileSystemExecutionManifestStoreBackendV0(runtimeRoot),
-    )
-    const initialLedgerBase = (kind: 'disclosure-ledger' | 'character-knowledge'): RevisionRef => {
-      const payload = { schemaVersion: `${kind}-base-v0`, bookId: input.bookId, entries: [] }
-      return {
-        authority: `book-manager:${input.bookId}:writer-context`,
-        artifactId: `${kind}:${input.bookId}`,
-        revision: '0',
-        contentHash: chapterSpecRuntimeHash(payload),
-      }
-    }
-    const initialLedgerBases = Object.freeze({
-      disclosureLedgerBaseRevision: initialLedgerBase('disclosure-ledger'),
-      characterKnowledgeBaseRevision: initialLedgerBase('character-knowledge'),
-    })
-    const dependencies: PipelineWriterContextMaterializerDependenciesV0 = {
-      loadFrozenInput: ({ runId, chapterSpecId }) => {
-        const accepted = loadAcceptedChapterSpec(chapterSpecId)
-        const chapterNumber = accepted.artifact.spec.chapterNumber
-        const routeAuthority = snapshotWriterRoutes(chapterNumber)
-        const routingPolicyVersion = routeAuthority.routingPolicyVersion
-        const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
-        const auditorRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.auditor)
-        const reviserRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.reviser)
-        const codexEntry = accepted.artifact.spec.codexUses.length === 1
-          ? input.codexStore.get(accepted.artifact.spec.codexUses[0]!.entityId)
-          : undefined
-        const readerState = codexEntry === undefined || codexEntry === null
-          ? undefined
-          : loadReaderDisclosureState(`fact:${codexEntry.id}:data.maxLevel`)
-        const built = buildMinimalWriterContextInputV0({
-          ...accepted,
-          bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
-          promptTemplateVersion: 'writer-template-v0',
-          modelRoute: writerRoute,
-          auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
-          reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
-          auditorPromptTemplateVersion: 'auditor-template-v0',
-          reviserPromptTemplateVersion: 'reviser-template-v0',
-          auditorModelRoute: auditorRoute,
-          reviserModelRoute: reviserRoute,
-          codexEntry,
-          ...(readerState?.state === 'PRESENT'
-            ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
-            : {}),
-        })
-        const repeatableReadBases = Object.freeze({
-          ...initialLedgerBases,
-          manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
-        })
-        const fence = {
-          contextContractVersion: 'writer-context-v0',
-          routingPolicyVersion,
-          validationPolicyVersion: accepted.validationSupportRegistry.payload.registryVersion,
-          persistenceProtocolVersion: 'writer-context-cas-v0',
-        }
-        const planningRoutePlan = {
-          stage: 'PLANNING' as const,
-          ruleSetVersion: routingPolicyVersion,
-          decisions: [{ agent: 'planner' as const, route: frozenResolvedRouteTokenV0(routeAuthority.routes.planner), reasons: ['runtime-owned-route'] }],
-        }
-        return Object.freeze({
-          runProtocolFence: fence,
-          planningRoutePlan,
-          repeatableReadBases,
-          compileInput: built.compileInput,
-          frozenCandidateSet: built.frozenCandidateSet,
-          writerBundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
-          auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
-          reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
-          projectionAuditSnapshot: built.projectionAuditSnapshot,
-          machineTokenAuthorityHash: built.machineTokenAuthorityHash,
-          promptTemplateVersion: 'writer-template-v0',
-          auditorPromptTemplateVersion: 'auditor-template-v0',
-          reviserPromptTemplateVersion: 'reviser-template-v0',
-          validators: built.validators,
-          ...(built.codexEntryPin === undefined ? {} : { codexEntryPin: built.codexEntryPin }),
-        })
-      },
-      assertPinsCurrent: (snapshot) => {
-        const accepted = loadAcceptedChapterSpec(snapshot.compileInput.chapterSpec.artifactId)
-        const routeAuthority = snapshotWriterRoutes(accepted.artifact.spec.chapterNumber)
-        const writerRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.writer)
-        const auditorRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.auditor)
-        const reviserRoute = frozenResolvedRouteTokenV0(routeAuthority.routes.reviser)
-        let rebuilt
-        try {
-          const currentCodexEntry = snapshot.codexEntryPin === undefined
-            ? undefined
-            : input.codexStore.assertEntryCurrent({
-                id: snapshot.codexEntryPin.entryId,
-                version: snapshot.codexEntryPin.version,
-                contentHash: snapshot.codexEntryPin.entryHash,
-              })
-          rebuilt = buildMinimalWriterContextInputV0({
-            ...accepted,
-            bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
-            promptTemplateVersion: 'writer-template-v0',
-            modelRoute: writerRoute,
-            auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
-            reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
-            auditorPromptTemplateVersion: 'auditor-template-v0',
-            reviserPromptTemplateVersion: 'reviser-template-v0',
-            auditorModelRoute: auditorRoute,
-            reviserModelRoute: reviserRoute,
-            codexEntry: currentCodexEntry,
-            ...(currentCodexEntry === undefined ? {} : (() => {
-              const readerState = loadReaderDisclosureState(`fact:${currentCodexEntry.id}:data.maxLevel`)
-              return readerState.state === 'PRESENT'
-                ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
-                : {}
-            })()),
-          })
-        } catch (error) {
-          const code = error !== null && typeof error === 'object'
-            ? (error as { readonly code?: unknown }).code
-            : undefined
-          if (code === 'CONTEXT_HASH_MISMATCH') {
-            throw error
-          }
-          throw Object.assign(new Error('STALE_CONTEXT: pinned Codex scalar is no longer executable'), { code: 'STALE_CONTEXT' })
-        }
-        if (
-          accepted.artifact.revision.contentHash !== snapshot.compileInput.expectedChapterSpecRevision.contentHash
-          || routeAuthority.routingPolicyVersion !== snapshot.runProtocolFence.routingPolicyVersion
-          || chapterSpecRuntimeHash(snapshot.repeatableReadBases) !== chapterSpecRuntimeHash({
-            ...initialLedgerBases,
-            manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
-          })
-          || chapterSpecRuntimeHash(snapshot.compileInput) !== chapterSpecRuntimeHash(rebuilt.compileInput)
-          || chapterSpecRuntimeHash(snapshot.frozenCandidateSet) !== chapterSpecRuntimeHash(rebuilt.frozenCandidateSet)
-          || snapshot.machineTokenAuthorityHash !== rebuilt.machineTokenAuthorityHash
-          || chapterSpecRuntimeHash(snapshot.validators) !== chapterSpecRuntimeHash(rebuilt.validators)
-        ) throw Object.assign(new Error('STALE_CONTEXT: Writer materialization pins changed'), { code: 'STALE_CONTEXT' })
-      },
-      commitUnderSourcePublicationFence: (snapshot, publish) => {
-        if (snapshot.codexEntryPin === undefined) return publish()
-        return input.codexStore.publishIfEntryCurrent({
-          id: snapshot.codexEntryPin.entryId,
-          version: snapshot.codexEntryPin.version,
-          contentHash: snapshot.codexEntryPin.entryHash,
-        }, publish)
-      },
-      derivePostPlanRoutePlan: (signals, fence) => {
-        const routeAuthority = snapshotWriterRoutes(signals.chapterNumber)
-        if (routeAuthority.routingPolicyVersion !== fence.routingPolicyVersion) {
-          throw Object.assign(new Error('STALE_CONTEXT: route authority changed during Writer materialization'), { code: 'STALE_CONTEXT' })
-        }
-        return {
-          stage: 'POST_PLAN' as const,
-          ruleSetVersion: fence.routingPolicyVersion,
-          decisions: (['writer', 'reviser', 'auditor'] as const).map((agent) => ({
-            agent,
-            route: frozenResolvedRouteTokenV0(routeAuthority.routes[agent]),
-            reasons: ['typed-compiler-signals'],
-          })),
-        }
-      },
-      bundleStore,
-      validationContextStore: contextStore,
-      validationPlanStore: planStore,
-      executionManifestStore: manifestStore,
-    }
-    return Object.freeze({
-      dependencies,
-      bindFormalWriterVerifier: input.bindFormalWriterVerifier,
-      bindFormalAuditorVerifier: input.bindFormalAuditorVerifier,
-      bindFormalReviserVerifier: input.bindFormalReviserVerifier,
-    })
-  }
 }
 
 export type BookCreateInput = IpcRequest['book:create']
@@ -1505,14 +1275,6 @@ class DefaultBookManager implements BookManager {
           codexStore,
           snapshotStore,
           initialState: effective,
-        }),
-        writerContextRuntimeFactory: createWriterContextRuntimeFactory({
-          rootDir,
-          bookId: metadata.bookId,
-          codexStore,
-          bindFormalWriterVerifier: registryAssembly.bindFormalWriterVerifier,
-          bindFormalAuditorVerifier: registryAssembly.bindFormalAuditorVerifier,
-          bindFormalReviserVerifier: registryAssembly.bindFormalReviserVerifier,
         }),
         writerContextRuntimeRootDir: path.join(rootDir, '.muses', 'runtime', 'writer-context-v0'),
         initialState: effective,
@@ -2571,39 +2333,15 @@ function isJsonRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function buildRegistry(): {
-  readonly registry: AgentRegistry
-  readonly bindFormalWriterVerifier: (
-    capability: import('@muses/writing-core').RuntimeOwnedWriterVerifierCapabilityV0,
-  ) => void
-  readonly bindFormalAuditorVerifier: (capability: RuntimeOwnedAuditorVerifierCapabilityV0) => void
-  readonly bindFormalReviserVerifier: (capability: RuntimeOwnedReviserVerifierCapabilityV0) => void
-} {
+function buildRegistry(): { readonly registry: AgentRegistry } {
   const registry = new AgentRegistry()
   for (const AgentCtor of agentConstructors) {
     registry.register(new AgentCtor({}))
   }
-  let verifierInstalled = false
-  let auditorVerifierInstalled = false
-  let reviserVerifierInstalled = false
-  return {
-    registry,
-    bindFormalWriterVerifier(capability) {
-      if (verifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Writer verifier is already installed')
-      verifierInstalled = true
-      registry.register(new WriterAgent(capability))
-    },
-    bindFormalAuditorVerifier(capability) {
-      if (auditorVerifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Auditor verifier is already installed')
-      auditorVerifierInstalled = true
-      registry.register(new AuditorAgent(capability))
-    },
-    bindFormalReviserVerifier(capability) {
-      if (reviserVerifierInstalled) throw new Error('CONTRACT_EDGE_MISMATCH: production Reviser verifier is already installed')
-      reviserVerifierInstalled = true
-      registry.register(new ReviserAgent(capability))
-    },
-  }
+  registry.register(new WriterAgent())
+  registry.register(new AuditorAgent())
+  registry.register(new ReviserAgent())
+  return { registry }
 }
 
 function buildSummary(input: {

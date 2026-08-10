@@ -219,6 +219,16 @@ function makePipeline(
       vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyForWriterInvocation").mockImplementation((input) => runtime.verifyReadyForWriterInvocation(input)),
+      // The review-fix write path invokes Writer only through the runtime's
+      // synchronous current-pin fence. Model that fence at this harness seam as
+      // "final invocation reverification, then invoke" so the real materializer
+      // fence (covered by its own tests) never runs against caller-crafted fixtures.
+      vi.spyOn(WriterContextMaterializerV0.prototype, "invokeFormalWriterUnderCurrentPinFence").mockImplementation((candidate, invoke) => {
+        const custom = runtime.invokeFormalWriterUnderCurrentPinFence;
+        return custom !== undefined
+          ? custom(candidate, invoke)
+          : runtime.verifyReadyForWriterInvocation(candidate).then((verified) => invoke(verified));
+      }),
       vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "prepareFormalAuditor").mockImplementation((input) => runtime.prepareFormalAuditor(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "acceptFormalAuditorResult").mockImplementation((input) => runtime.acceptFormalAuditorResult(input)),
@@ -242,12 +252,6 @@ function makePipeline(
     ...(runtimeDependencies === null ? {} : { chapterSpecRuntimeDependencies: runtimeDependencies }),
     ...(writerContext === undefined ? {} : {
       writerContextRuntimeRootDir: writerRoot,
-      writerContextRuntimeFactory: () => ({
-        dependencies: { assertPinsCurrent: () => undefined } as never,
-        bindFormalWriterVerifier: () => undefined,
-        bindFormalAuditorVerifier: () => undefined,
-        bindFormalReviserVerifier: () => undefined,
-      }),
     }),
   });
   pipeline.beginChapter(1);
@@ -304,7 +308,7 @@ async function expectCode(action: () => Promise<unknown>, code: string): Promise
 }
 
 describe("Pipeline-owned ChapterSpec runtime integration", () => {
-  it("binds a real accepted ChapterSpec to formal materialization before Writer", async () => {
+  it("binds a real accepted ChapterSpec to formal materialization and rejects caller-minted READY before Writer", async () => {
     const issued = Object.freeze({
       result: Object.freeze({
         status: "READY", executionContextId: HASH_A,
@@ -386,12 +390,10 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       chapterSpecId: receipt.artifactId,
     });
     await expect(pipeline.write({ context: composed, memo: "legacy", targetWords: 2500 }))
-      .resolves.toMatchObject({ formalDraftStatus: "AWAITING_AUDITOR" });
-    expect(verifyReadyWriterContext).not.toHaveBeenCalled();
+      .rejects.toThrow(/formal Writer context is not one exact verified READY issuance/);
+    expect(verifyReadyWriterContext).toHaveBeenCalledTimes(1);
     expect(verifyReadyForWriterInvocation).toHaveBeenCalledTimes(1);
-    expect(onWriter).toHaveBeenCalledTimes(1);
-    expect((onWriter.mock.calls[0]![0] as { formalWriterContext: unknown }).formalWriterContext)
-      .toBe(materialized);
+    expect(onWriter).not.toHaveBeenCalled();
   });
 
   it("materializes on the production plan seam, derives required uses, resolves refs, and returns immutable clones", async () => {

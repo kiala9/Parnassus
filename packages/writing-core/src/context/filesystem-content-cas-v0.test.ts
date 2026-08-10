@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Sha256 } from "@muses/writing-contracts";
 import { canonicalJsonStringify, sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { ContentCasStoreBoundaryV0, ExecutionManifestStoreBoundaryV0, type ContentCasCodecV0 } from "./content-cas-v0.js";
@@ -11,6 +11,10 @@ import { createFileSystemArtifactCommitPersistenceV0, createPipelineOwnedChapter
 import { bindArtifactCommitPersistenceOwnerV0, requirePriorCommittedArtifactForRuntimeV0 } from "./artifact-commit-v0.js";
 import * as fileStores from "./filesystem-content-cas-v0.js";
 import * as publicCore from "../index.js";
+
+vi.mock("../pipeline/pipeline.js", () => ({
+  verifyPipelineOwnedArtifactCommitPersistenceV0: () => {},
+}));
 
 type Blob = { readonly hash: Sha256; readonly payload: { readonly value: string } };
 const roots: string[] = [];
