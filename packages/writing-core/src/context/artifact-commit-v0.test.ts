@@ -21,6 +21,7 @@ import {
   WriterContextMaterializerV0,
 } from "../index.js";
 import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
+import { invocationAuthorityHashV0 } from "./invocation-authority-hash-v0.js";
 import {
   ArtifactCommitV0Error,
   InMemoryArtifactCommitStoreV0,
@@ -42,6 +43,11 @@ import { createFileSystemArtifactCommitPersistenceV0, FileSystemExecutionManifes
 const HASH_A = `sha256:${"a".repeat(64)}` as Sha256;
 const HASH_B = `sha256:${"b".repeat(64)}` as Sha256;
 const HASH_C = `sha256:${"c".repeat(64)}` as Sha256;
+const INVOCATION_AUTHORITY_HASH = invocationAuthorityHashV0(HASH_A, {
+  bundleHash: HASH_C,
+  agentContextId: HASH_A,
+  executionContextId: HASH_A,
+});
 const DRAFT = "冻结正文。";
 const ZERO_HASH = "0".repeat(64);
 
@@ -197,7 +203,7 @@ function fixture(blocking = false, nonempty = false, options: {
   }, context);
   const identity = {
     artifactId: options.artifactId ?? "writer-artifact-1", draftContentHash: sha256Utf8(draft), executionContextId: HASH_A,
-    sourceBundleHash: HASH_C, sourceAgentContextId: HASH_A, producerContextHash: HASH_B,
+    sourceBundleHash: HASH_C, sourceAgentContextId: HASH_A, producerContextHash: INVOCATION_AUTHORITY_HASH,
   };
   const result = buildValidatorResultEnvelopeV0({
     validatorId: "length", validatorVersion: "v0", policyVersion: "validators-v0",
@@ -261,7 +267,7 @@ function fixture(blocking = false, nonempty = false, options: {
     compilationKeyHash: sha256CanonicalJson(compilationKey),
     manuscriptSnapshotRevision,
     sourceDependency: options.scalarGenesis ? scalarSourceDependency : null,
-    invocationAuthorityHash: HASH_B,
+    invocationAuthorityHash: INVOCATION_AUTHORITY_HASH,
     validationContextHash: context.validationSubjectHash,
     validationPlanHash: plan.validationPlanHash,
     writerAgentContextId: HASH_A,
@@ -273,7 +279,7 @@ function fixture(blocking = false, nonempty = false, options: {
     ...(options.scalarGenesis ? { sourceDependency: scalarSourceDependency } : {}),
     expectedChapterHead: null,
     draft, boundDraftIdentity: identity,
-    writerInvocation: { invocationHash: HASH_A, authorityHash: HASH_B, bundleHash: HASH_C, agentContextId: HASH_A, executionContextId: HASH_A, targetAgent: "WRITER" as const, frozenToolCount: 0 as const },
+    writerInvocation: { invocationHash: HASH_A, authorityHash: INVOCATION_AUTHORITY_HASH, bundleHash: HASH_C, agentContextId: HASH_A, executionContextId: HASH_A, targetAgent: "WRITER" as const, frozenToolCount: 0 as const },
     validationContextHash: context.validationSubjectHash, validationPlanHash: plan.validationPlanHash,
     validationAttestation, validationAuthority, disclosureDeltaAttestation, disclosureAuthority,
     expectedCommitPolicyVersion: "artifact-commit-policy-v0",
@@ -295,6 +301,7 @@ describe("M1 artifact commit", () => {
       expect(Object.prototype.hasOwnProperty.call(publicCore, "verifyPipelineCommittedArtifactV0")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(publicCore, "requirePriorCommittedArtifactForRuntimeV0")).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(publicCore, "isPipelineWriterCommitAuthorizedV0")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(publicCore, "invocationAuthorityHashV0")).toBe(false);
       createFileSystemArtifactCommitPersistenceV0(root);
       expect(await readdir(root)).toEqual([]);
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
@@ -315,7 +322,7 @@ describe("M1 artifact commit", () => {
         const forged = Object.freeze({ kind: "runtime-owned-artifact-commit-persistence-v0", caller });
         expectCode(() => commitArtifactForRuntimeV0(forged as never, {}, {
           executionContextId: HASH_A,
-          invocationAuthorityHash: HASH_B,
+          invocationAuthorityHash: INVOCATION_AUTHORITY_HASH,
           writerInvocationHash: HASH_A,
           draftContentHash: sha256Utf8(DRAFT),
           chapterSpecRevision: callerAuthority.chapterSpecRevision,
@@ -381,7 +388,7 @@ describe("M1 artifact commit", () => {
       const artifactId = `writer-artifact:${sha256CanonicalJson({
         executionContextId: HASH_A,
         draftContentHash: sha256Utf8(DRAFT),
-        producerContextHash: HASH_B,
+        producerContextHash: INVOCATION_AUTHORITY_HASH,
       })}`;
       const later = fixture(false, true, {
         deltaMode: "EXPLICIT", earliestExplicitChapter: chapterNumber, scalarGenesis: true,
@@ -396,7 +403,7 @@ describe("M1 artifact commit", () => {
         const capability = createFileSystemArtifactCommitPersistenceV0(root);
         const owner = {};
         const publication = {
-          executionContextId: HASH_A, invocationAuthorityHash: HASH_B, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
+          executionContextId: HASH_A, invocationAuthorityHash: INVOCATION_AUTHORITY_HASH, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
           sourceDependency: later.authority.sourceDependency!, chapterSpecRevision: later.authority.chapterSpecRevision,
           manuscriptSnapshotRevision: later.authority.manuscriptSnapshotRevision, retainedReadyAuthority: later.authority.publicationAuthority,
         };
@@ -412,7 +419,7 @@ describe("M1 artifact commit", () => {
   }, 15_000);
 
   it("publishes READY then one draft grant and completes with one base journal traversal", async () => {
-    const artifactId = `writer-artifact:${sha256CanonicalJson({ executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: HASH_B })}`;
+    const artifactId = `writer-artifact:${sha256CanonicalJson({ executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: INVOCATION_AUTHORITY_HASH })}`;
     const exact = fixture(false, false, { artifactId });
     const root = await mkdtemp(join(tmpdir(), "muses-draft-grant-work-"));
     try {
@@ -425,7 +432,7 @@ describe("M1 artifact commit", () => {
       });
       const owner = {};
       const publication = {
-        executionContextId: HASH_A, invocationAuthorityHash: HASH_B, writerInvocationHash: HASH_A,
+        executionContextId: HASH_A, invocationAuthorityHash: INVOCATION_AUTHORITY_HASH, writerInvocationHash: HASH_A,
         draftContentHash: sha256Utf8(DRAFT), chapterSpecRevision: exact.authority.chapterSpecRevision,
         manuscriptSnapshotRevision: exact.authority.manuscriptSnapshotRevision,
         retainedReadyAuthority: exact.authority.publicationAuthority,
@@ -444,8 +451,89 @@ describe("M1 artifact commit", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
+  it("rejects a Writer invocation-hash splice before any draft publication frame", async () => {
+    const artifactId = `writer-artifact:${sha256CanonicalJson({
+      executionContextId: HASH_A,
+      draftContentHash: sha256Utf8(DRAFT),
+      producerContextHash: INVOCATION_AUTHORITY_HASH,
+    })}`;
+    const exact = fixture(false, false, { artifactId }).authority;
+    for (const mutate of [
+      (candidate: typeof exact) => { candidate.writerInvocation = { ...candidate.writerInvocation, invocationHash: HASH_B }; },
+      (candidate: typeof exact) => { candidate.writerInvocation = { ...candidate.writerInvocation, bundleHash: HASH_B }; },
+      (candidate: typeof exact) => { candidate.writerInvocation = { ...candidate.writerInvocation, agentContextId: HASH_C }; },
+      (candidate: typeof exact) => { candidate.writerInvocation = { ...candidate.writerInvocation, executionContextId: HASH_B }; },
+    ]) {
+      const forged = clone(exact);
+      mutate(forged);
+      const memory = new InMemoryArtifactCommitStoreV0();
+      expectCode(() => commitArtifactV0(forged, memory), "CONTEXT_HASH_MISMATCH");
+      expect(memory.readArtifact(artifactId)).toEqual({ state: "ABSENT" });
+    }
+
+    const forged = clone(exact);
+    forged.writerInvocation = { ...forged.writerInvocation, invocationHash: HASH_B };
+    const root = await mkdtemp(join(tmpdir(), "muses-invocation-splice-"));
+    try {
+      seedReady(root, exact);
+      const before = await authorityRecords(root);
+      expect(before.map((record) => (record as { kind: string }).kind)).toEqual([
+        "manifest-transition-v0", "manifest-transition-v0",
+      ]);
+      const capability = createFileSystemArtifactCommitPersistenceV0(root);
+      const owner = {};
+      const publication = {
+        executionContextId: HASH_A,
+        invocationAuthorityHash: INVOCATION_AUTHORITY_HASH,
+        writerInvocationHash: HASH_B,
+        draftContentHash: sha256Utf8(DRAFT),
+        chapterSpecRevision: exact.chapterSpecRevision,
+        manuscriptSnapshotRevision: exact.manuscriptSnapshotRevision,
+        retainedReadyAuthority: exact.publicationAuthority,
+      };
+      bindArtifactCommitPersistenceOwnerV0(capability, owner);
+      bindArtifactCommitPublicationGuardV0(capability, owner, (candidate) => JSON.stringify(candidate) === JSON.stringify(publication));
+      const { expectedChapterHead: _head, ...runtimeAuthority } = forged;
+      expectCode(() => commitArtifactForRuntimeV0(capability, owner, publication, runtimeAuthority), "CONTEXT_HASH_MISMATCH");
+      expect(await authorityRecords(root)).toEqual(before);
+
+      const reopened = createFileSystemArtifactCommitPersistenceV0(root);
+      expect(loadReaderDisclosureStateV0(reopened, "fact-missing")).toEqual({ state: "ABSENT" });
+      expect(await authorityRecords(root)).toEqual(before);
+    } finally { await rm(root, { recursive: true, force: true }); }
+
+    const replayRoot = await mkdtemp(join(tmpdir(), "muses-invocation-splice-replay-"));
+    try {
+      seedReady(replayRoot, exact);
+      const capability = createFileSystemArtifactCommitPersistenceV0(replayRoot);
+      const owner = {};
+      const publication = {
+        executionContextId: HASH_A,
+        invocationAuthorityHash: INVOCATION_AUTHORITY_HASH,
+        writerInvocationHash: HASH_A,
+        draftContentHash: sha256Utf8(DRAFT),
+        chapterSpecRevision: exact.chapterSpecRevision,
+        manuscriptSnapshotRevision: exact.manuscriptSnapshotRevision,
+        retainedReadyAuthority: exact.publicationAuthority,
+      };
+      bindArtifactCommitPersistenceOwnerV0(capability, owner);
+      bindArtifactCommitPublicationGuardV0(capability, owner, (candidate) => JSON.stringify(candidate) === JSON.stringify(publication));
+      const { expectedChapterHead: _head, ...runtimeAuthority } = exact;
+      expect(commitArtifactForRuntimeV0(capability, owner, publication, runtimeAuthority).status).toBe("COMMITTED");
+      const records = await authorityRecords(replayRoot);
+      const grant = records[2] as unknown as { kind: "artifact-publication-grant-v2"; key: Sha256; value: Record<string, JsonValue> };
+      expect(grant.kind).toBe("artifact-publication-grant-v2");
+      const splicedValue = { ...grant.value, writerInvocationHash: HASH_B } as JsonValue;
+      const splicedGrant = { ...grant, key: sha256CanonicalJson(splicedValue), value: splicedValue } as unknown as JsonValue;
+      await rewriteAuthorityRecords(replayRoot, [...records.slice(0, 2), splicedGrant]);
+      const reopened = createFileSystemArtifactCommitPersistenceV0(replayRoot);
+      expect(() => loadReaderDisclosureStateV0(reopened, "fact-missing"))
+        .toThrowError(expect.objectContaining({ code: "CONTEXT_HASH_MISMATCH" }));
+    } finally { await rm(replayRoot, { recursive: true, force: true }); }
+  });
+
   it("rejects cross-draft grant substitution and a grant reordered before its READY predecessor", async () => {
-    const firstArtifactId = `writer-artifact:${sha256CanonicalJson({ executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: HASH_B })}`;
+    const firstArtifactId = `writer-artifact:${sha256CanonicalJson({ executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: INVOCATION_AUTHORITY_HASH })}`;
     const first = fixture(false, false, { artifactId: firstArtifactId }).authority;
     const second = fixture(false, false, { draft: "另一份正文。", artifactId: "writer-artifact-other" }).authority;
     const store = new InMemoryArtifactCommitStoreV0();
@@ -473,7 +561,7 @@ describe("M1 artifact commit", () => {
       seedReady(root, first);
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
       const owner = {};
-      const publication = { executionContextId: HASH_A, invocationAuthorityHash: HASH_B, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT), chapterSpecRevision: first.chapterSpecRevision, manuscriptSnapshotRevision: first.manuscriptSnapshotRevision, retainedReadyAuthority: first.publicationAuthority };
+      const publication = { executionContextId: HASH_A, invocationAuthorityHash: INVOCATION_AUTHORITY_HASH, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT), chapterSpecRevision: first.chapterSpecRevision, manuscriptSnapshotRevision: first.manuscriptSnapshotRevision, retainedReadyAuthority: first.publicationAuthority };
       bindArtifactCommitPersistenceOwnerV0(capability, owner);
       bindArtifactCommitPublicationGuardV0(capability, owner, (candidate) => JSON.stringify(candidate) === JSON.stringify(publication));
       const { expectedChapterHead: _head, ...runtimeAuthority } = first;
@@ -488,7 +576,7 @@ describe("M1 artifact commit", () => {
 
   it("never lets future authority blobs retroactively authorize an earlier filesystem commit", async () => {
     const artifactId = `writer-artifact:${sha256CanonicalJson({
-      executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: HASH_B,
+      executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: INVOCATION_AUTHORITY_HASH,
     })}`;
     const exact = fixture(false, true, {
       deltaMode: "EXPLICIT", earliestExplicitChapter: 6, scalarGenesis: true,
@@ -501,7 +589,7 @@ describe("M1 artifact commit", () => {
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
       const owner = {};
       const publication = {
-        executionContextId: HASH_A, invocationAuthorityHash: HASH_B, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
+        executionContextId: HASH_A, invocationAuthorityHash: INVOCATION_AUTHORITY_HASH, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
         sourceDependency: exact.authority.sourceDependency!, chapterSpecRevision: exact.authority.chapterSpecRevision,
         manuscriptSnapshotRevision: exact.authority.manuscriptSnapshotRevision, retainedReadyAuthority: exact.authority.publicationAuthority,
       };
@@ -532,7 +620,7 @@ describe("M1 artifact commit", () => {
   });
 
   it("reopens exact old pending/commit records only as affected legacy-incompatible authority", async () => {
-    const artifactId = `writer-artifact:${sha256CanonicalJson({ executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: HASH_B })}`;
+    const artifactId = `writer-artifact:${sha256CanonicalJson({ executionContextId: HASH_A, draftContentHash: sha256Utf8(DRAFT), producerContextHash: INVOCATION_AUTHORITY_HASH })}`;
     const exact = fixture(false, true, { deltaMode: "EXPLICIT", earliestExplicitChapter: 1, scalarGenesis: true, artifactId });
     const root = await mkdtemp(join(tmpdir(), "muses-legacy-artifact-v0-"));
     try {
@@ -540,7 +628,7 @@ describe("M1 artifact commit", () => {
       const capability = createFileSystemArtifactCommitPersistenceV0(root);
       const owner = {};
       const publication = {
-        executionContextId: HASH_A, invocationAuthorityHash: HASH_B, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
+        executionContextId: HASH_A, invocationAuthorityHash: INVOCATION_AUTHORITY_HASH, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
         sourceDependency: exact.authority.sourceDependency!, chapterSpecRevision: exact.authority.chapterSpecRevision,
         manuscriptSnapshotRevision: exact.authority.manuscriptSnapshotRevision, retainedReadyAuthority: exact.authority.publicationAuthority,
       };
@@ -598,7 +686,7 @@ describe("M1 artifact commit", () => {
       const artifactId = `writer-artifact:${sha256CanonicalJson({
         executionContextId: HASH_A,
         draftContentHash: sha256Utf8(DRAFT),
-        producerContextHash: HASH_B,
+        producerContextHash: INVOCATION_AUTHORITY_HASH,
       })}`;
       const diskForged = { ...forged, authority: { ...forged.authority, artifactId, boundDraftIdentity: { ...forged.authority.boundDraftIdentity, artifactId } } };
       const root = await mkdtemp(join(tmpdir(), "muses-scalar-genesis-forge-"));
@@ -608,7 +696,7 @@ describe("M1 artifact commit", () => {
         const owner = {};
         const publication = {
           executionContextId: HASH_A,
-          invocationAuthorityHash: HASH_B,
+          invocationAuthorityHash: INVOCATION_AUTHORITY_HASH,
           writerInvocationHash: HASH_A,
           draftContentHash: sha256Utf8(DRAFT),
           sourceDependency: diskForged.authority.sourceDependency!,
@@ -634,7 +722,7 @@ describe("M1 artifact commit", () => {
     const capability = createArtifactCommitPersistenceCapabilityV0(store);
     const owner = {};
     const publication = {
-      executionContextId: HASH_A, invocationAuthorityHash: HASH_B, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
+      executionContextId: HASH_A, invocationAuthorityHash: INVOCATION_AUTHORITY_HASH, writerInvocationHash: HASH_A, draftContentHash: sha256Utf8(DRAFT),
       chapterSpecRevision: authority.chapterSpecRevision, manuscriptSnapshotRevision: authority.manuscriptSnapshotRevision,
       retainedReadyAuthority: authority.publicationAuthority,
     };

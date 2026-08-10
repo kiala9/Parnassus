@@ -41,6 +41,7 @@ import {
   sha256Utf8,
   type JsonValue,
 } from "./canonical-json.js";
+import { invocationAuthorityHashV0 } from "./invocation-authority-hash-v0.js";
 
 export class AgentBundleV0Error extends TypeError {
   readonly code: WriterContextErrorCode;
@@ -458,18 +459,6 @@ const BuiltAgentInvocationSchema = z
     payload: AgentInvocationPayloadSchema,
   })
   .strict();
-
-function invocationAuthorityHashV0(
-  invocationHash: Sha256,
-  envelope: Pick<AgentBundleEnvelope, "bundleHash" | "agentContextId" | "executionContextId">,
-): Sha256 {
-  return hashJson({
-    invocationHash,
-    bundleHash: envelope.bundleHash,
-    agentContextId: envelope.agentContextId,
-    executionContextId: envelope.executionContextId,
-  });
-}
 
 function requireAuthorityDepth(depth: number): void {
   if (depth > MAX_AUTHORITY_DEPTH) {

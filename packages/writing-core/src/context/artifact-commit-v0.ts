@@ -25,6 +25,7 @@ import {
 } from "@muses/writing-contracts";
 
 import { canonicalJsonStringify, sha256CanonicalJson, sha256Utf8, type JsonValue } from "./canonical-json.js";
+import { invocationAuthorityHashV0 } from "./invocation-authority-hash-v0.js";
 import {
   verifyDisclosureDeltaAttestationV0,
   verifyDisclosureDeltaSetEnvelopeV0,
@@ -133,6 +134,14 @@ function buildArtifactDraftPublicationGrantV2(input: {
   readonly boundDraftIdentity: BoundDraftIdentity;
 }): Readonly<ArtifactDraftPublicationGrantV2> {
   const readyAuthority = verifyArtifactPublicationAuthorityV2(input.readyAuthority);
+  const derivedInvocationAuthorityHash = invocationAuthorityHashV0(input.writerInvocationHash, {
+    bundleHash: readyAuthority.bundleHash,
+    agentContextId: readyAuthority.writerAgentContextId,
+    executionContextId: readyAuthority.executionContextId,
+  });
+  if (derivedInvocationAuthorityHash !== readyAuthority.invocationAuthorityHash) {
+    fail("CONTEXT_HASH_MISMATCH", "Draft publication grant Writer invocation authority is stale");
+  }
   const candidate = {
     schemaVersion: "artifact-draft-publication-grant-v2" as const,
     readyAuthorityHash: sha256CanonicalJson(readyAuthority as unknown as JsonValue),
@@ -153,7 +162,7 @@ function buildArtifactDraftPublicationGrantV2(input: {
   return cloneFreeze(parsed.data);
 }
 
-function verifyArtifactDraftPublicationGrantV2(candidate: unknown): Readonly<ArtifactDraftPublicationGrantV2> {
+export function verifyArtifactDraftPublicationGrantV2(candidate: unknown): Readonly<ArtifactDraftPublicationGrantV2> {
   const original = canonical(candidate, "artifact draft publication grant");
   const parsed = ArtifactDraftPublicationGrantV2Schema.safeParse(JSON.parse(original));
   if (!parsed.success || canonicalJsonStringify(parsed.data as unknown as JsonValue) !== canonicalJsonStringify(JSON.parse(original) as JsonValue)) {

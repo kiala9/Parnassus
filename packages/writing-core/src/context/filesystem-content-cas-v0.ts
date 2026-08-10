@@ -51,6 +51,7 @@ import {
   buildArtifactPendingRecordV0,
   verifyArtifactCommitEnvelopeV0,
   verifyArtifactCommitAuthorityBlobsV0,
+  verifyArtifactDraftPublicationGrantV2,
   verifyArtifactChapterHeadV0,
   isScalarReaderGenesisTransitionV0,
   type ArtifactCommitAtomicRequestV0,
@@ -447,7 +448,10 @@ function validateAuthorityRecord(value: unknown): AuthorityRecord {
     if (!parsed.success || record.key !== `sha256:${sha256Hex(canonicalJsonStringify(parsed.data as unknown as JsonValue))}`) {
       throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "artifact publication grant record is invalid");
     }
-    return { ...record, value: parsed.data };
+    let verified: ArtifactDraftPublicationGrantV2;
+    try { verified = verifyArtifactDraftPublicationGrantV2(parsed.data); }
+    catch (cause) { throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "artifact publication grant authority is stale", { cause }); }
+    return { ...record, value: verified };
   }
   if (kind === "artifact-pending-v2") {
     exactKeys(value, ["kind", "key", "value"], "artifact pending journal record");
