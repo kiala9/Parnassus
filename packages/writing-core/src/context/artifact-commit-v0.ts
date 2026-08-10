@@ -1,15 +1,17 @@
 import {
-  ArtifactCommitEnvelopeV1Schema,
+  ArtifactCommitEnvelopeV2Schema,
   ArtifactChapterHeadV0Schema,
-  ArtifactPendingRecordV1Schema,
-  ArtifactPublicationAuthorityV1Schema,
+  ArtifactPendingRecordV2Schema,
+  ArtifactPublicationAuthorityV2Schema,
+  ArtifactDraftPublicationGrantV2Schema,
   BoundDraftIdentitySchema,
   CommittedArtifactReceiptV0Schema,
-  type ArtifactCommitEnvelopeV1,
+  type ArtifactCommitEnvelopeV2,
   type ArtifactChapterHeadV0,
   type ArtifactChapterHeadPredecessorV0,
-  type ArtifactPendingRecordV1,
-  type ArtifactPublicationAuthorityV1,
+  type ArtifactPendingRecordV2,
+  type ArtifactPublicationAuthorityV2,
+  type ArtifactDraftPublicationGrantV2,
   type CompilationKey,
   type BoundDraftIdentity,
   type CommittedArtifactReceiptV0,
@@ -112,9 +114,9 @@ function canonicalRevisionKey(ref: RevisionRef): string {
   return JSON.stringify([ref.authority, ref.artifactId, ref.revision, ref.contentHash]);
 }
 
-function verifyArtifactPublicationAuthorityV1(candidate: unknown): Readonly<ArtifactPublicationAuthorityV1> {
+function verifyArtifactPublicationAuthorityV2(candidate: unknown): Readonly<ArtifactPublicationAuthorityV2> {
   const original = canonical(candidate, "artifact publication authority");
-  const parsed = ArtifactPublicationAuthorityV1Schema.safeParse(JSON.parse(original));
+  const parsed = ArtifactPublicationAuthorityV2Schema.safeParse(JSON.parse(original));
   if (!parsed.success || canonicalJsonStringify(parsed.data as unknown as JsonValue) !== canonicalJsonStringify(JSON.parse(original) as JsonValue)) {
     fail("CONTEXT_HASH_MISMATCH", "Artifact publication authority requires strict no-repair parsing");
   }
@@ -122,6 +124,49 @@ function verifyArtifactPublicationAuthorityV1(candidate: unknown): Readonly<Arti
     sha256CanonicalJson(parsed.data.compilationKey as unknown as JsonValue) !== parsed.data.compilationKeyHash
   ) fail("CONTEXT_HASH_MISMATCH", "Artifact publication authority compilation key is stale");
   return cloneFreeze(parsed.data);
+}
+
+function buildArtifactDraftPublicationGrantV2(input: {
+  readonly readyAuthority: ArtifactPublicationAuthorityV2;
+  readonly writerInvocationHash: Sha256;
+  readonly draftContentHash: Sha256;
+  readonly boundDraftIdentity: BoundDraftIdentity;
+}): Readonly<ArtifactDraftPublicationGrantV2> {
+  const readyAuthority = verifyArtifactPublicationAuthorityV2(input.readyAuthority);
+  const candidate = {
+    schemaVersion: "artifact-draft-publication-grant-v2" as const,
+    readyAuthorityHash: sha256CanonicalJson(readyAuthority as unknown as JsonValue),
+    readyAuthority,
+    executionContextId: readyAuthority.executionContextId,
+    writerInvocationHash: input.writerInvocationHash,
+    draftContentHash: input.draftContentHash,
+    boundDraftIdentity: input.boundDraftIdentity,
+  };
+  const parsed = ArtifactDraftPublicationGrantV2Schema.safeParse(candidate);
+  if (!parsed.success ||
+    parsed.data.boundDraftIdentity.executionContextId !== parsed.data.executionContextId ||
+    parsed.data.boundDraftIdentity.draftContentHash !== parsed.data.draftContentHash ||
+    parsed.data.boundDraftIdentity.sourceBundleHash !== readyAuthority.bundleHash ||
+    parsed.data.boundDraftIdentity.sourceAgentContextId !== readyAuthority.writerAgentContextId ||
+    parsed.data.boundDraftIdentity.producerContextHash !== readyAuthority.invocationAuthorityHash
+  ) fail("CONTEXT_HASH_MISMATCH", "Draft publication grant is outside its exact retained READY authority");
+  return cloneFreeze(parsed.data);
+}
+
+function verifyArtifactDraftPublicationGrantV2(candidate: unknown): Readonly<ArtifactDraftPublicationGrantV2> {
+  const original = canonical(candidate, "artifact draft publication grant");
+  const parsed = ArtifactDraftPublicationGrantV2Schema.safeParse(JSON.parse(original));
+  if (!parsed.success || canonicalJsonStringify(parsed.data as unknown as JsonValue) !== canonicalJsonStringify(JSON.parse(original) as JsonValue)) {
+    fail("CONTEXT_HASH_MISMATCH", "Artifact draft publication grant requires strict no-repair parsing");
+  }
+  const rebuilt = buildArtifactDraftPublicationGrantV2({
+    readyAuthority: parsed.data.readyAuthority,
+    writerInvocationHash: parsed.data.writerInvocationHash,
+    draftContentHash: parsed.data.draftContentHash,
+    boundDraftIdentity: parsed.data.boundDraftIdentity,
+  });
+  if (!same(parsed.data, rebuilt)) fail("CONTEXT_HASH_MISMATCH", "Artifact draft publication grant is stale");
+  return rebuilt;
 }
 
 export interface FormalWriterInvocationIdentityV0 {
@@ -152,33 +197,34 @@ export interface ArtifactCommitAuthorityV0 {
   readonly disclosureDeltaAttestation: DisclosureDeltaAttestationV0;
   readonly disclosureAuthority: DisclosureDeltaAttestationAuthorityV0;
   readonly expectedCommitPolicyVersion: string;
-  readonly publicationAuthority: ArtifactPublicationAuthorityV1;
+  readonly publicationAuthority: ArtifactPublicationAuthorityV2;
 }
 
 export interface ArtifactCommitAtomicRequestV0 {
-  readonly pending: ArtifactPendingRecordV1;
-  readonly envelope: ArtifactCommitEnvelopeV1;
+  readonly pending: ArtifactPendingRecordV2;
+  readonly envelope: ArtifactCommitEnvelopeV2;
   readonly transitions: readonly ReaderDisclosureStateTransitionV0[];
   readonly expectedChapterHeadHash: Sha256 | null;
   readonly chapterHead: ArtifactChapterHeadV0;
 }
 
 export interface ArtifactCommitStoreV0 {
+  compareAndSetPublicationGrant(grant: ArtifactDraftPublicationGrantV2): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
   compareAndSetAuthorityBlob(key: Sha256, value: JsonValue): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
   readAuthorityBlob(key: Sha256): { readonly state: "ABSENT" } | { readonly state: "PRESENT"; readonly value: JsonValue };
-  compareAndSetPending(record: ArtifactPendingRecordV1): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
+  compareAndSetPending(record: ArtifactPendingRecordV2): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
   atomicCommit(request: ArtifactCommitAtomicRequestV0): "APPLIED" | "IDEMPOTENT" | "CONFLICT";
   readArtifact(artifactId: string):
     | { readonly state: "ABSENT" }
-    | { readonly state: "PENDING"; readonly pending: ArtifactPendingRecordV1 }
-    | { readonly state: "COMMITTED"; readonly commit: ArtifactCommitEnvelopeV1 };
+    | { readonly state: "PENDING"; readonly pending: ArtifactPendingRecordV2 }
+    | { readonly state: "COMMITTED"; readonly commit: ArtifactCommitEnvelopeV2 };
   readReaderState(factId: string):
     | { readonly state: "ABSENT" }
     | { readonly state: "PRESENT"; readonly revision: RevisionRef; readonly value: ReaderDisclosureStateTransitionV0["nextState"] };
   readChapterArtifact(chapterNumber: number):
     | { readonly state: "ABSENT" }
-    | { readonly state: "PENDING"; readonly pending: ArtifactPendingRecordV1 }
-    | { readonly state: "COMMITTED"; readonly commit: ArtifactCommitEnvelopeV1 };
+    | { readonly state: "PENDING"; readonly pending: ArtifactPendingRecordV2 }
+    | { readonly state: "COMMITTED"; readonly commit: ArtifactCommitEnvelopeV2 };
   readChapterHead(chapterNumber: number): { readonly state: "ABSENT" } | { readonly state: "PRESENT"; readonly head: ArtifactChapterHeadV0 };
 }
 
@@ -214,11 +260,12 @@ export interface RuntimeOwnedArtifactCommitPersistenceV0 {
 export interface ArtifactCommitPublicationAuthorityV0 {
   readonly executionContextId: Sha256;
   readonly invocationAuthorityHash: Sha256;
+  readonly writerInvocationHash: Sha256;
   readonly draftContentHash: Sha256;
   readonly sourceDependency?: RevisionRef;
   readonly chapterSpecRevision: RevisionRef;
   readonly manuscriptSnapshotRevision: RevisionRef;
-  readonly retainedReadyAuthority: ArtifactPublicationAuthorityV1;
+  readonly retainedReadyAuthority: ArtifactPublicationAuthorityV2;
 }
 
 const runtimeOwnedArtifactCommitStores = new WeakMap<RuntimeOwnedArtifactCommitPersistenceV0, {
@@ -236,7 +283,7 @@ const pipelineIntendedArtifactCommits = new WeakMap<object, Readonly<{
   readonly capability: RuntimeOwnedArtifactCommitPersistenceV0;
   readonly owner: object;
   readonly publicationAuthority: ArtifactCommitPublicationAuthorityV0;
-  readonly envelope: ArtifactCommitEnvelopeV1;
+  readonly envelope: ArtifactCommitEnvelopeV2;
 }>>();
 
 /** Internal composition seam. It is deliberately omitted from the package root barrel. */
@@ -300,9 +347,15 @@ function assertBoundDraftPublicationAuthorityV0(
 function assertEnvelopePublicationAuthorityV0(
   candidate: unknown,
   authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
-): Readonly<ArtifactCommitEnvelopeV1> {
+): Readonly<ArtifactCommitEnvelopeV2> {
   const envelope = verifyArtifactCommitEnvelopeV0(candidate);
-  const retained = verifyArtifactPublicationAuthorityV1(authority.retainedReadyAuthority);
+  const retained = verifyArtifactPublicationAuthorityV2(authority.retainedReadyAuthority);
+  const grant = buildArtifactDraftPublicationGrantV2({
+    readyAuthority: retained,
+    writerInvocationHash: authority.writerInvocationHash,
+    draftContentHash: authority.draftContentHash,
+    boundDraftIdentity: envelope.payload.boundDraftIdentity,
+  });
   assertBoundDraftPublicationAuthorityV0(envelope.payload.boundDraftIdentity, authority);
   if (
     envelope.payload.artifactId !== publicationArtifactIdV0(authority) ||
@@ -312,16 +365,22 @@ function assertEnvelopePublicationAuthorityV0(
     !same(envelope.payload.sourceDependency, authority.sourceDependency ?? null) ||
     !same(envelope.payload.chapterSpecRevision, authority.chapterSpecRevision) ||
     !same(envelope.payload.manuscriptSnapshotRevision, authority.manuscriptSnapshotRevision)
-    || envelope.payload.publicationAuthorityHash !== sha256CanonicalJson(retained as unknown as JsonValue)
+    || envelope.payload.publicationGrantHash !== sha256CanonicalJson(grant as unknown as JsonValue)
   ) fail("CONTEXT_HASH_MISMATCH", "artifact commit envelope is outside the active publication tuple");
   return envelope;
 }
 
 function assertPendingPublicationAuthorityV0(
-  candidate: Readonly<ArtifactPendingRecordV1>,
+  candidate: Readonly<ArtifactPendingRecordV2>,
   authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
 ): void {
-  const retained = verifyArtifactPublicationAuthorityV1(authority.retainedReadyAuthority);
+  const retained = verifyArtifactPublicationAuthorityV2(authority.retainedReadyAuthority);
+  const grant = buildArtifactDraftPublicationGrantV2({
+    readyAuthority: retained,
+    writerInvocationHash: authority.writerInvocationHash,
+    draftContentHash: authority.draftContentHash,
+    boundDraftIdentity: candidate.boundDraftIdentity,
+  });
   assertBoundDraftPublicationAuthorityV0(candidate.boundDraftIdentity, authority);
   if (
     candidate.artifactId !== publicationArtifactIdV0(authority) ||
@@ -329,7 +388,7 @@ function assertPendingPublicationAuthorityV0(
     !same(candidate.sourceDependency, authority.sourceDependency ?? null) ||
     !same(candidate.chapterSpecRevision, authority.chapterSpecRevision) ||
     !same(candidate.manuscriptSnapshotRevision, authority.manuscriptSnapshotRevision)
-    || candidate.publicationAuthorityHash !== sha256CanonicalJson(retained as unknown as JsonValue)
+    || candidate.publicationGrantHash !== sha256CanonicalJson(grant as unknown as JsonValue)
   ) fail("CONTEXT_HASH_MISMATCH", "PENDING artifact record is outside the active publication tuple");
 }
 
@@ -338,7 +397,7 @@ function assertAuthorityBlobPublicationAuthorityV0(
   authority: Readonly<ArtifactCommitPublicationAuthorityV0>,
 ): void {
   const clone = cloneFreeze(candidate) as Record<string, unknown>;
-  const publication = ArtifactPublicationAuthorityV1Schema.safeParse(clone);
+  const publication = ArtifactPublicationAuthorityV2Schema.safeParse(clone);
   if (publication.success) {
     if (!same(publication.data, authority.retainedReadyAuthority)) fail("CONTEXT_HASH_MISMATCH", "artifact publication root differs from retained READY authority");
     return;
@@ -378,6 +437,17 @@ function artifactCommitStoreForRuntimeV0(
   };
   requirePublication();
   const guarded: ArtifactCommitStoreV0 = {
+    compareAndSetPublicationGrant: (candidate) => {
+      requirePublication();
+      const grant = verifyArtifactDraftPublicationGrantV2(candidate);
+      assertBoundDraftPublicationAuthorityV0(grant.boundDraftIdentity, authority);
+      if (!same(grant.readyAuthority, authority.retainedReadyAuthority) ||
+        grant.writerInvocationHash !== authority.writerInvocationHash ||
+        grant.draftContentHash !== authority.draftContentHash ||
+        grant.executionContextId !== authority.executionContextId
+      ) fail("CONTEXT_HASH_MISMATCH", "Draft publication grant differs from the active Pipeline publication tuple");
+      return entry.store.compareAndSetPublicationGrant(grant);
+    },
     compareAndSetAuthorityBlob: (key, value) => {
       requirePublication();
       assertAuthorityBlobPublicationAuthorityV0(value, authority);
@@ -426,22 +496,22 @@ export function buildArtifactPendingRecordV0(input: {
   readonly chapterSpecArtifactId: string;
   readonly chapterSpecRevision: RevisionRef;
   readonly manuscriptSnapshotRevision: RevisionRef;
-  readonly publicationAuthorityHash: Sha256;
+  readonly publicationGrantHash: Sha256;
   readonly chapterNumber: number;
   readonly sourceDependency?: RevisionRef | null;
   readonly draftContentHash: Sha256;
   readonly boundDraftIdentity: BoundDraftIdentity;
   readonly intendedArtifactCommitHash: Sha256;
   readonly expectedChapterHead: ArtifactChapterHeadPredecessorV0 | null;
-}): Readonly<ArtifactPendingRecordV1> {
+}): Readonly<ArtifactPendingRecordV2> {
   const clonedInput = cloneFreeze(input);
   const safeInput = cloneFreeze({ ...clonedInput, sourceDependency: clonedInput.sourceDependency ?? null });
-  const parsed = ArtifactPendingRecordV1Schema.safeParse({
-    schemaVersion: "artifact-pending-v1",
+  const parsed = ArtifactPendingRecordV2Schema.safeParse({
+    schemaVersion: "artifact-pending-v2",
     ...safeInput,
     lifecycle: "PENDING",
   });
-  if (!parsed.success || canonicalJsonStringify(parsed.data as unknown as JsonValue) !== canonicalJsonStringify({ schemaVersion: "artifact-pending-v1", ...safeInput, lifecycle: "PENDING" } as unknown as JsonValue)) {
+  if (!parsed.success || canonicalJsonStringify(parsed.data as unknown as JsonValue) !== canonicalJsonStringify({ schemaVersion: "artifact-pending-v2", ...safeInput, lifecycle: "PENDING" } as unknown as JsonValue)) {
     return fail("INCOMPLETE_CONTEXT_CONTRACT", "Artifact pending record is not strict canonical data");
   }
   return cloneFreeze(parsed.data);
@@ -496,7 +566,7 @@ function deriveTransitions(authority: ArtifactCommitAuthorityV0): ReaderDisclosu
 
 export function isScalarReaderGenesisTransitionV0(
   transition: ReaderDisclosureStateTransitionV0,
-  envelope: ArtifactCommitEnvelopeV1,
+  envelope: ArtifactCommitEnvelopeV2,
   validationAuthority: ValidationAttestationAuthorityV0,
   disclosureAuthority: DisclosureDeltaAttestationAuthorityV0,
 ): boolean {
@@ -557,10 +627,9 @@ export function isScalarReaderGenesisTransitionV0(
 
 export function buildArtifactCommitEnvelopeV0(
   authorityCandidate: ArtifactCommitAuthorityV0,
-): Readonly<ArtifactCommitEnvelopeV1> {
+): Readonly<ArtifactCommitEnvelopeV2> {
   const authority = cloneFreeze(authorityCandidate) as ArtifactCommitAuthorityV0;
-  const publicationAuthority = verifyArtifactPublicationAuthorityV1(authority.publicationAuthority);
-  const publicationAuthorityHash = sha256CanonicalJson(publicationAuthority as unknown as JsonValue);
+  const publicationAuthority = verifyArtifactPublicationAuthorityV2(authority.publicationAuthority);
   if (
     authority.chapterSpecArtifactId !== authority.chapterSpecRevision.artifactId ||
     !same(authority.manuscriptSnapshotRevision, authority.disclosureAuthority.candidateSet.payload.manuscriptSnapshotRevision) ||
@@ -583,6 +652,13 @@ export function buildArtifactCommitEnvelopeV0(
     identity.sourceBundleHash !== invocation.bundleHash || identity.sourceAgentContextId !== invocation.agentContextId ||
     identity.producerContextHash !== invocation.authorityHash || invocation.targetAgent !== "WRITER" || invocation.frozenToolCount !== 0
   ) fail("CONTEXT_HASH_MISMATCH", "Draft identity does not match the exact formal Writer invocation");
+  const publicationGrant = buildArtifactDraftPublicationGrantV2({
+    readyAuthority: publicationAuthority,
+    writerInvocationHash: invocation.invocationHash,
+    draftContentHash: draftHash,
+    boundDraftIdentity: identity,
+  });
+  const publicationGrantHash = sha256CanonicalJson(publicationGrant as unknown as JsonValue);
   const validation = verifyValidationAttestationV0(authority.validationAttestation, authority.validationAuthority);
   verifyValidationAttestationForDraftBytesV0(validation, authority.draft);
   if (validation.blockingViolationCount !== 0) fail("VALIDATOR_COMPLETION_MISMATCH", "Blocking validation cannot authorize commit");
@@ -607,12 +683,12 @@ export function buildArtifactCommitEnvelopeV0(
   const validationAuthorityHash = sha256CanonicalJson(authority.validationAuthority as unknown as JsonValue);
   const disclosureAuthorityHash = sha256CanonicalJson(authority.disclosureAuthority as unknown as JsonValue);
   const payload = {
-    schemaVersion: "artifact-commit-v1" as const,
+    schemaVersion: "artifact-commit-v2" as const,
     artifactId: authority.artifactId,
     chapterSpecArtifactId: authority.chapterSpecArtifactId,
     chapterSpecRevision: authority.chapterSpecRevision,
     manuscriptSnapshotRevision: authority.manuscriptSnapshotRevision,
-    publicationAuthorityHash,
+    publicationGrantHash,
     chapterNumber: authority.chapterNumber,
     sourceDependency: authority.sourceDependency ?? null,
     expectedChapterHead: authority.expectedChapterHead,
@@ -645,14 +721,14 @@ export function buildArtifactCommitEnvelopeV0(
     disclosureReducerVersion: deltaAttestation.disclosureReducerVersion,
     commitPolicyVersion: authority.expectedCommitPolicyVersion,
   };
-  const parsed = ArtifactCommitEnvelopeV1Schema.safeParse({ artifactCommitHash: sha256CanonicalJson(payload as JsonValue), payload });
+  const parsed = ArtifactCommitEnvelopeV2Schema.safeParse({ artifactCommitHash: sha256CanonicalJson(payload as JsonValue), payload });
   if (!parsed.success) return fail("INCOMPLETE_CONTEXT_CONTRACT", `Derived artifact commit does not match its strict schema: ${parsed.error.issues[0]?.path.join(".") ?? "unknown"}`);
   return cloneFreeze(parsed.data);
 }
 
-export function verifyArtifactCommitEnvelopeV0(candidate: unknown): Readonly<ArtifactCommitEnvelopeV1> {
+export function verifyArtifactCommitEnvelopeV0(candidate: unknown): Readonly<ArtifactCommitEnvelopeV2> {
   const original = canonical(candidate, "artifact commit envelope");
-  const parsed = ArtifactCommitEnvelopeV1Schema.safeParse(JSON.parse(original));
+  const parsed = ArtifactCommitEnvelopeV2Schema.safeParse(JSON.parse(original));
   if (!parsed.success || canonical(parsed.data, "parsed artifact commit") !== original) {
     return fail("CONTEXT_HASH_MISMATCH", "Artifact commit requires strict no-repair parsing");
   }
@@ -673,16 +749,20 @@ export function verifyArtifactCommitAuthorityBlobsV0(
   envelopeCandidate: unknown,
   validationAuthorityCandidate: unknown,
   disclosureAuthorityCandidate: unknown,
-  publicationAuthorityCandidate: unknown,
-): Readonly<ArtifactCommitEnvelopeV1> {
+  publicationGrantCandidate: unknown,
+): Readonly<ArtifactCommitEnvelopeV2> {
   const envelope = verifyArtifactCommitEnvelopeV0(envelopeCandidate);
   const validationAuthority = cloneFreeze(validationAuthorityCandidate) as ValidationAttestationAuthorityV0;
   const disclosureAuthority = cloneFreeze(disclosureAuthorityCandidate) as DisclosureDeltaAttestationAuthorityV0;
-  const publicationAuthority = verifyArtifactPublicationAuthorityV1(publicationAuthorityCandidate);
+  const publicationGrant = verifyArtifactDraftPublicationGrantV2(publicationGrantCandidate);
+  const publicationAuthority = publicationGrant.readyAuthority;
   if (
     sha256CanonicalJson(validationAuthority as unknown as JsonValue) !== envelope.payload.validationAuthorityHash ||
     sha256CanonicalJson(disclosureAuthority as unknown as JsonValue) !== envelope.payload.disclosureAuthorityHash ||
-    sha256CanonicalJson(publicationAuthority as unknown as JsonValue) !== envelope.payload.publicationAuthorityHash
+    sha256CanonicalJson(publicationGrant as unknown as JsonValue) !== envelope.payload.publicationGrantHash ||
+    publicationGrant.draftContentHash !== envelope.payload.draftContentHash ||
+    publicationGrant.writerInvocationHash !== envelope.payload.writerInvocationHash ||
+    !same(publicationGrant.boundDraftIdentity, envelope.payload.boundDraftIdentity)
   ) fail("CONTEXT_HASH_MISMATCH", "Artifact attestation authority blob hash is stale");
   if (!same(disclosureAuthority.validationAuthority, validationAuthority)) {
     fail("CONTEXT_HASH_MISMATCH", "Disclosure authority does not embed the exact retained validation authority");
@@ -763,7 +843,7 @@ export function commitArtifactV0(
     chapterSpecArtifactId: envelope.payload.chapterSpecArtifactId,
     chapterSpecRevision: envelope.payload.chapterSpecRevision,
     manuscriptSnapshotRevision: envelope.payload.manuscriptSnapshotRevision,
-    publicationAuthorityHash: envelope.payload.publicationAuthorityHash,
+    publicationGrantHash: envelope.payload.publicationGrantHash,
     chapterNumber: envelope.payload.chapterNumber,
     ...(envelope.payload.sourceDependency === null ? {} : { sourceDependency: envelope.payload.sourceDependency }),
     draftContentHash: envelope.payload.draftContentHash,
@@ -771,8 +851,15 @@ export function commitArtifactV0(
     intendedArtifactCommitHash: envelope.artifactCommitHash,
     expectedChapterHead: envelope.payload.expectedChapterHead,
   });
+  const publicationGrant = buildArtifactDraftPublicationGrantV2({
+    readyAuthority: authority.publicationAuthority,
+    writerInvocationHash: authority.writerInvocation.invocationHash,
+    draftContentHash: envelope.payload.draftContentHash,
+    boundDraftIdentity: envelope.payload.boundDraftIdentity,
+  });
+  const grantStatus = store.compareAndSetPublicationGrant(publicationGrant);
+  if (grantStatus === "CONFLICT") fail("CONTEXT_HASH_MISMATCH", "Artifact draft publication grant conflicts with retained READY authority");
   const authorityBlobs = [
-    [envelope.payload.publicationAuthorityHash, authority.publicationAuthority],
     [envelope.payload.validationAuthorityHash, authority.validationAuthority],
     [envelope.payload.disclosureAuthorityHash, authority.disclosureAuthority],
   ] as const;
@@ -869,7 +956,7 @@ function parseCommittedReceiptV0(candidate: unknown): Readonly<CommittedArtifact
 
 function compareReceiptToCommitV0(
   receipt: Readonly<CommittedArtifactReceiptV0>,
-  commit: Readonly<ArtifactCommitEnvelopeV1>,
+  commit: Readonly<ArtifactCommitEnvelopeV2>,
 ): void {
   if (
     commit.payload.artifactId !== receipt.artifactId ||
@@ -935,7 +1022,8 @@ export function requirePriorCommittedArtifactForRuntimeV0(
 }
 
 export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
-  readonly #artifacts = new Map<string, ArtifactPendingRecordV1 | ArtifactCommitEnvelopeV1>();
+  readonly #artifacts = new Map<string, ArtifactPendingRecordV2 | ArtifactCommitEnvelopeV2>();
+  readonly #publicationGrants = new Map<Sha256, ArtifactDraftPublicationGrantV2>();
   readonly #authorityBlobs = new Map<Sha256, JsonValue>();
   readonly #readerStates = new Map<string, { revision: RevisionRef; value: ReaderDisclosureStateTransitionV0["nextState"] }>();
   readonly #chapterHeads = new Map<number, ArtifactChapterHeadV0>();
@@ -947,6 +1035,13 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       this.#readerStates.set(entry.value.factId, cloneFreeze(entry));
     }
   }
+  compareAndSetPublicationGrant(candidate: ArtifactDraftPublicationGrantV2): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+    const grant = verifyArtifactDraftPublicationGrantV2(candidate);
+    const key = sha256CanonicalJson(grant as unknown as JsonValue);
+    const current = this.#publicationGrants.get(key);
+    if (current === undefined) { this.#publicationGrants.set(key, grant); return "APPLIED"; }
+    return same(current, grant) ? "IDEMPOTENT" : "CONFLICT";
+  }
   compareAndSetAuthorityBlob(key: Sha256, value: JsonValue): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     if (sha256CanonicalJson(value) !== key) return "CONFLICT";
     const current = this.#authorityBlobs.get(key);
@@ -957,7 +1052,7 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     const value = this.#authorityBlobs.get(key);
     return value === undefined ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PRESENT", value: cloneFreeze(value) as JsonValue });
   }
-  compareAndSetPending(record: ArtifactPendingRecordV1): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
+  compareAndSetPending(record: ArtifactPendingRecordV2): "APPLIED" | "IDEMPOTENT" | "CONFLICT" {
     const parsed = buildArtifactPendingRecordV0(record);
     const current = this.#artifacts.get(parsed.artifactId);
     if (current === undefined) { this.#artifacts.set(parsed.artifactId, parsed); return "APPLIED"; }
@@ -979,9 +1074,9 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
     if (current === undefined || !same(current, request.pending) || !same(request.transitions, envelope.payload.readerStateTransitions)) return "CONFLICT";
     const validationBlob = this.#authorityBlobs.get(envelope.payload.validationAuthorityHash);
     const disclosureBlob = this.#authorityBlobs.get(envelope.payload.disclosureAuthorityHash);
-    const publicationBlob = this.#authorityBlobs.get(envelope.payload.publicationAuthorityHash);
-    if (validationBlob === undefined || disclosureBlob === undefined || publicationBlob === undefined) return "CONFLICT";
-    verifyArtifactCommitAuthorityBlobsV0(envelope, validationBlob, disclosureBlob, publicationBlob);
+    const publicationGrant = this.#publicationGrants.get(envelope.payload.publicationGrantHash);
+    if (validationBlob === undefined || disclosureBlob === undefined || publicationGrant === undefined) return "CONFLICT";
+    verifyArtifactCommitAuthorityBlobsV0(envelope, validationBlob, disclosureBlob, publicationGrant);
     const validationAuthority = validationBlob as unknown as ValidationAttestationAuthorityV0;
     const disclosureAuthority = disclosureBlob as unknown as DisclosureDeltaAttestationAuthorityV0;
     const proposedHead = verifyArtifactChapterHeadV0(request.chapterHead);
@@ -1009,7 +1104,7 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       ? (() => {
         const validation = this.#authorityBlobs.get(current.payload.validationAuthorityHash);
         const disclosure = this.#authorityBlobs.get(current.payload.disclosureAuthorityHash);
-        const publication = this.#authorityBlobs.get(current.payload.publicationAuthorityHash);
+        const publication = this.#publicationGrants.get(current.payload.publicationGrantHash);
         if (validation === undefined || disclosure === undefined || publication === undefined) fail("CONTEXT_HASH_MISMATCH", "COMMITTED artifact has missing attestation authority");
         verifyArtifactCommitAuthorityBlobsV0(current, validation, disclosure, publication);
         return Object.freeze({ state: "COMMITTED" as const, commit: cloneFreeze(current) });
@@ -1028,7 +1123,7 @@ export class InMemoryArtifactCommitStoreV0 implements ArtifactCommitStoreV0 {
       if (committed.state !== "COMMITTED" || committed.commit.artifactCommitHash !== head.artifactCommitHash) fail("CONTEXT_HASH_MISMATCH", "chapter head does not reference exact COMMITTED authority");
       return committed;
     }
-    const pending = [...this.#artifacts.values()].find((value): value is ArtifactPendingRecordV1 => !("artifactCommitHash" in value) && value.chapterNumber === chapterNumber);
+    const pending = [...this.#artifacts.values()].find((value): value is ArtifactPendingRecordV2 => !("artifactCommitHash" in value) && value.chapterNumber === chapterNumber);
     return pending === undefined ? Object.freeze({ state: "ABSENT" }) : Object.freeze({ state: "PENDING", pending: cloneFreeze(pending) });
   }
   readChapterHead(chapterNumber: number): ReturnType<ArtifactCommitStoreV0["readChapterHead"]> {

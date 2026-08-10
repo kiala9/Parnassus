@@ -308,6 +308,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       validationPlan: Object.freeze({}),
       invocation: Object.freeze({
         authorityHash: HASH_A,
+        invocationHash: HASH_A,
         payload: Object.freeze({ payload: Object.freeze({
           modelRoute: frozenResolvedRouteTokenV0({
             matched: true,
@@ -316,6 +317,15 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
             temperature: 0,
           }),
         }) }),
+      }),
+      readyManifest: Object.freeze({
+        state: "READY",
+        executionContextId: HASH_A,
+        writerAgentContextId: HASH_A,
+        writerInvocationIssuanceHash: HASH_A,
+        machineTokenAuthorityHash: HASH_A,
+        bundleHash: HASH_A,
+        validationPlanHash: HASH_A,
       }),
     }) as unknown as VerifiedReadyWriterContextV0;
     const materialized = Object.freeze({ status: "READY" as const, ...issued });

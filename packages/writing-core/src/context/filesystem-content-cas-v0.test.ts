@@ -69,6 +69,67 @@ function writeAuthorityFixture(runtimeRoot: string, records: readonly JsonValue[
 }
 
 describe("filesystem Writer context stores", () => {
+  it("reserves artifact publication namespaces from the public generic content CAS", async () => {
+    const runtimeRoot = root();
+    for (const namespace of ["artifact-authorities", "artifact-publications"]) {
+      expect(() => new FileSystemContentCasBackendV0(runtimeRoot, namespace)).toThrow(/namespace is reserved/);
+    }
+    const moduleUrl = new URL("../../dist/context/filesystem-content-cas-v0.js", import.meta.url).href;
+    const physical = await import(moduleUrl) as typeof fileStores;
+    expect(() => new physical.FileSystemContentCasBackendV0(runtimeRoot, "artifact-authorities")).toThrow(/namespace is reserved/);
+  });
+
+  it("reuses an authenticated unchanged checkpoint and parses only a concurrently appended suffix", () => {
+    const runtimeRoot = root();
+    let frames = 0;
+    let bytes = 0;
+    const hooks = { onJournalFrameParsed: () => { frames += 1; }, onJournalBytesRead: (count: number) => { bytes += count; } };
+    const writer = new FileSystemContentCasBackendV0(runtimeRoot, "cache-writer");
+    for (let index = 0; index < 8; index += 1) {
+      const value = blob(`base-${index}`);
+      writer.compareAndSetAbsent(value.hash, value);
+    }
+    const reader = new FileSystemContentCasBackendV0(runtimeRoot, "cache-writer", { faultHooks: hooks });
+    const first = blob("base-7");
+    expect(reader.read(first.hash)).toMatchObject({ state: "PRESENT" });
+    const firstFrames = frames;
+    const firstBytes = bytes;
+    expect(firstFrames).toBe(8);
+    expect(reader.read(first.hash)).toMatchObject({ state: "PRESENT" });
+    expect(frames).toBe(firstFrames);
+    expect(bytes).toBe(firstBytes);
+    const appended = blob("external-append");
+    writer.compareAndSetAbsent(appended.hash, appended);
+    expect(reader.read(appended.hash)).toMatchObject({ state: "PRESENT" });
+    expect(frames - firstFrames).toBe(1);
+    expect(bytes - firstBytes).toBeGreaterThan(0);
+    expect(bytes - firstBytes).toBeLessThan(firstBytes);
+  });
+
+  it("invalidates the verified cache on same-checkpoint byte tamper and rejects durable rollback", () => {
+    const runtimeRoot = root();
+    const store = new FileSystemContentCasBackendV0(runtimeRoot, "cache-tamper");
+    const first = blob("first");
+    store.compareAndSetAbsent(first.hash, first);
+    expect(store.read(first.hash)).toMatchObject({ state: "PRESENT" });
+    const journalPath = join(runtimeRoot, "writer-context.authority.journal");
+    const checkpointPath = join(runtimeRoot, "writer-context.authority.checkpoint");
+    const firstJournal = readFileSync(journalPath);
+    const firstCheckpoint = readFileSync(checkpointPath);
+    const tampered = Buffer.from(firstJournal);
+    tampered[tampered.length - 2] = tampered[tampered.length - 2]! ^ 1;
+    writeFileSync(journalPath, tampered);
+    expect(() => store.read(first.hash)).toThrow(/unchanged authenticated checkpoint/);
+    writeFileSync(journalPath, firstJournal);
+    expect(store.read(first.hash)).toMatchObject({ state: "PRESENT" });
+    const second = blob("second");
+    store.compareAndSetAbsent(second.hash, second);
+    expect(store.read(second.hash)).toMatchObject({ state: "PRESENT" });
+    writeFileSync(journalPath, firstJournal);
+    writeFileSync(checkpointPath, firstCheckpoint);
+    expect(() => store.read(second.hash)).toThrow(/checkpoint rolled back/);
+  });
+
   it("replays reader authority in one chronological pass with no historical rescans", () => {
     const source = readFileSync(join(process.cwd(), "src", "context", "filesystem-content-cas-v0.ts"), "utf8");
     const body = source.slice(
@@ -94,6 +155,16 @@ describe("filesystem Writer context stores", () => {
           intendedArtifactCommitHash: hash, expectedChapterHead: null,
         },
       } as unknown as JsonValue,
+      {
+        kind: "artifact-pending-v1", key: "legacy-artifact-v1", value: {
+          schemaVersion: "artifact-pending-v1", artifactId: "legacy-artifact-v1", chapterSpecArtifactId: "legacy-spec-v1",
+          chapterSpecRevision: { authority: "legacy", artifactId: "legacy-spec-v1", revision: "r1", contentHash: hash },
+          manuscriptSnapshotRevision: { authority: "legacy", artifactId: "manuscript", revision: "r1", contentHash: hash },
+          publicationAuthorityHash: hash, chapterNumber: 10, sourceDependency: null, lifecycle: "PENDING", draftContentHash: hash,
+          boundDraftIdentity: { artifactId: "legacy-artifact-v1", draftContentHash: hash, executionContextId: hash, sourceBundleHash: hash, sourceAgentContextId: hash, producerContextHash: hash },
+          intendedArtifactCommitHash: hash, expectedChapterHead: null,
+        },
+      } as unknown as JsonValue,
     ]);
     const unrelatedStore = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, "unrelated"), codec);
     expect(unrelatedStore.read(unrelated.hash)).toEqual({ state: "PRESENT", value: unrelated });
@@ -101,6 +172,7 @@ describe("filesystem Writer context stores", () => {
     const owner = {};
     bindArtifactCommitPersistenceOwnerV0(capability, owner);
     expect(() => requirePriorCommittedArtifactForRuntimeV0(capability, owner, 9)).toThrow(/legacy chapter artifact authority is incompatible/);
+    expect(() => requirePriorCommittedArtifactForRuntimeV0(capability, owner, 10)).toThrow(/legacy chapter artifact authority is incompatible/);
   });
   it("reopens blob and PENDING crash orphans without implying READY", () => {
     const runtimeRoot = root();

@@ -6,6 +6,8 @@ import {
   ArtifactLifecycleStateV0Schema,
   ArtifactPendingRecordV0Schema,
   ArtifactPendingRecordV1Schema,
+  ArtifactPendingRecordV2Schema,
+  ArtifactCommitPayloadV2Schema,
   CommittedArtifactReceiptV0Schema,
 } from "./milestone1-artifact-commit.js";
 
@@ -32,6 +34,12 @@ describe("M1 artifact commit contracts", () => {
       publicationAuthorityHash: HASH, chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH,
       boundDraftIdentity: identity, intendedArtifactCommitHash: HASH, sourceDependency: null, expectedChapterHead: null,
     }).success).toBe(true);
+    expect(ArtifactPendingRecordV2Schema.safeParse({
+      schemaVersion: "artifact-pending-v2", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
+      chapterSpecRevision: revision, manuscriptSnapshotRevision: { ...revision, artifactId: "manuscript-1" },
+      publicationGrantHash: HASH, chapterNumber: 1, lifecycle: "PENDING", draftContentHash: HASH,
+      boundDraftIdentity: identity, intendedArtifactCommitHash: HASH, sourceDependency: null, expectedChapterHead: null,
+    }).success).toBe(true);
     expect(ArtifactPendingRecordV0Schema.safeParse({
       schemaVersion: "artifact-pending-v0", artifactId: "draft-1", chapterSpecArtifactId: "spec-1",
       chapterSpecRevision: revision, manuscriptSnapshotRevision: revision, chapterNumber: 1, lifecycle: "PENDING",
@@ -45,5 +53,6 @@ describe("M1 artifact commit contracts", () => {
 
   it("requires a self-hash-free payload nested under one envelope hash", () => {
     expect("artifactCommitHash" in ArtifactCommitPayloadV0Schema.shape).toBe(false);
+    expect("artifactCommitHash" in ArtifactCommitPayloadV2Schema.shape).toBe(false);
   });
 });

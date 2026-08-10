@@ -20,6 +20,7 @@ import { AgentRegistry } from "./agent-registry.js";
 import { Pipeline, type PipelineWriterRouteAuthoritySnapshotV0 } from "./pipeline.js";
 
 function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
+  const hashes = Array.from({ length: 7 }, (_, index) => sha256CanonicalJson({ marker, index }));
   const chapterSpecRevision = Object.freeze({
     authority: "test", artifactId: "chapter-spec:test:chapter-1", revision: "r1",
     contentHash: `sha256:${"b".repeat(64)}`,
@@ -38,12 +39,14 @@ function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
     result: Object.freeze({
       status: "READY", marker, executionContextId: `sha256:${"f".repeat(64)}`,
       compilationKey: Object.freeze({ chapterSpecRevision }),
+      compilationKeyHash: hashes[0]!,
       repeatableReadBases: Object.freeze({ manuscriptSnapshotRevision }),
     }),
     agentContextKey: Object.freeze({ marker }),
     bundleEnvelope: Object.freeze({ marker }),
     validationContext: Object.freeze({
       marker,
+      validationSubjectHash: hashes[1]!,
       payload: Object.freeze({
         lengthContract: Object.freeze({
           target: 2500,
@@ -54,11 +57,21 @@ function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
         }),
       }),
     }),
-    validationPlan: Object.freeze({ marker }),
+    validationPlan: Object.freeze({ marker, validationPlanHash: hashes[2]! }),
     invocation: Object.freeze({
       marker,
       authorityHash: `sha256:${"a".repeat(64)}`,
+      invocationHash: hashes[3]!,
       payload: Object.freeze({ payload: Object.freeze({ modelRoute: route }) }),
+    }),
+    readyManifest: Object.freeze({
+      state: "READY",
+      executionContextId: `sha256:${"f".repeat(64)}`,
+      writerAgentContextId: hashes[4]!,
+      writerInvocationIssuanceHash: `sha256:${"a".repeat(64)}`,
+      machineTokenAuthorityHash: hashes[5]!,
+      bundleHash: hashes[6]!,
+      validationPlanHash: hashes[2]!,
     }),
   }) as unknown as VerifiedReadyWriterContextV0;
 }

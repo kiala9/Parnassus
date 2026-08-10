@@ -328,6 +328,7 @@ export interface VerifiedReadyWriterContextV0 {
   readonly validationContext: Immutable<ValidationContextEnvelopeV0>;
   readonly validationPlan: Immutable<ValidationPlanEnvelope>;
   readonly invocation: Readonly<BuiltAgentInvocationV0>;
+  readonly readyManifest: Readonly<ExecutionManifestReady>;
   readonly sourceDependency?: RevisionRef;
 }
 
@@ -865,7 +866,7 @@ export class WriterContextMaterializerV0 {
     const verified = await this.verifyReadyArtifacts(authority);
     const candidateRecord = candidate as unknown as Record<string, unknown>;
     const keys = Object.keys(candidateRecord).sort().join("|");
-    const expectedKeys = `agentContextKey|bundleEnvelope|invocation|result${authority.snapshot.codexEntryPin === undefined ? "" : "|sourceDependency"}|validationContext|validationPlan`;
+    const expectedKeys = `agentContextKey|bundleEnvelope|invocation|readyManifest|result${authority.snapshot.codexEntryPin === undefined ? "" : "|sourceDependency"}|validationContext|validationPlan`;
     const issuedKeys = `${expectedKeys}|status`.split("|").sort().join("|");
     if (keys !== expectedKeys && keys !== issuedKeys) {
       return fail("CONTEXT_HASH_MISMATCH", "READY Writer context candidate has an invalid exact shape");
@@ -1089,7 +1090,7 @@ export class WriterContextMaterializerV0 {
       contentHash: authority.snapshot.codexEntryPin.entryHash,
     };
     const retainedReadyAuthority = Object.freeze({
-      schemaVersion: "artifact-publication-authority-v1" as const,
+      schemaVersion: "artifact-publication-authority-v2" as const,
       executionContextId: ready.result.executionContextId,
       compilationKey: ready.result.compilationKey,
       compilationKeyHash: ready.result.compilationKeyHash,
@@ -1098,10 +1099,14 @@ export class WriterContextMaterializerV0 {
       invocationAuthorityHash: ready.invocation.authorityHash,
       validationContextHash: ready.validationContext.validationSubjectHash,
       validationPlanHash: ready.validationPlan.validationPlanHash,
+      writerAgentContextId: ready.readyManifest.writerAgentContextId,
+      machineTokenAuthorityHash: ready.readyManifest.machineTokenAuthorityHash,
+      bundleHash: ready.readyManifest.bundleHash,
     });
     const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
       executionContextId: ready.result.executionContextId,
       invocationAuthorityHash: ready.invocation.authorityHash,
+      writerInvocationHash: ready.invocation.invocationHash,
       draftContentHash: draftHash,
       ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
       chapterSpecRevision: authority.snapshot.compileInput.expectedChapterSpecRevision,
@@ -1236,6 +1241,7 @@ export class WriterContextMaterializerV0 {
       validationContext: verifiedContext,
       validationPlan: verifiedPlan,
       invocation,
+      readyManifest: Object.freeze({ ...manifest }),
       ...(input.snapshot.codexEntryPin === undefined ? {} : { sourceDependency: {
         authority: "codex-store-entry-v0",
         artifactId: input.snapshot.codexEntryPin.entryId,

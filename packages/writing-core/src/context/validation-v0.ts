@@ -438,9 +438,9 @@ export function evaluateBoundScalarDraftEvidenceV0(draft: string, entityLabel: s
     if (index < 0) break;
     const left = index === 0 ? "" : draft[index - 1]!;
     if (isScalarClaimLeftBoundaryV0(left)) {
-      const clauseEnd = Math.min(draft.length, index + SCALAR_BINDING_WINDOW_CODE_UNITS_V0);
-      if (index + prefix.length < clauseEnd) {
-        const valueStart = index + prefix.length;
+      const valueStart = index + prefix.length;
+      const clauseEnd = Math.min(draft.length, valueStart + SCALAR_BINDING_WINDOW_CODE_UNITS_V0);
+      if (valueStart < clauseEnd) {
         let valueEnd = valueStart;
         while (valueEnd < clauseEnd && !isScalarClaimTerminatorV0(draft[valueEnd]!)) valueEnd += 1;
         const terminated = valueEnd < clauseEnd || valueEnd === draft.length;

@@ -8295,6 +8295,7 @@ function exactPipelineWriterPublicationAuthorityV0(
   return current?.runtime === runtime &&
     current.executionContextId === authority.executionContextId &&
     current.invocationAuthorityHash === authority.invocationAuthorityHash &&
+    current.writerInvocationHash === authority.writerInvocationHash &&
     current.draftContentHash === authority.draftContentHash &&
     canonicalJsonStringify(current.chapterSpecRevision as unknown as JsonValue) === canonicalJsonStringify(authority.chapterSpecRevision as unknown as JsonValue) &&
     canonicalJsonStringify(current.manuscriptSnapshotRevision as unknown as JsonValue) === canonicalJsonStringify(authority.manuscriptSnapshotRevision as unknown as JsonValue) &&
@@ -8311,12 +8312,13 @@ async function finalizePipelineWriterArtifactV0(
   const publicationAuthority: ArtifactCommitPublicationAuthorityV0 = Object.freeze({
     executionContextId: ready.result.executionContextId,
     invocationAuthorityHash: ready.invocation.authorityHash,
+    writerInvocationHash: ready.invocation.invocationHash,
     draftContentHash: sha256Utf8(draft),
     ...(ready.sourceDependency === undefined ? {} : { sourceDependency: ready.sourceDependency }),
     chapterSpecRevision: ready.result.compilationKey.chapterSpecRevision,
     manuscriptSnapshotRevision: ready.result.repeatableReadBases.manuscriptSnapshotRevision,
     retainedReadyAuthority: Object.freeze({
-      schemaVersion: "artifact-publication-authority-v1" as const,
+      schemaVersion: "artifact-publication-authority-v2" as const,
       executionContextId: ready.result.executionContextId,
       compilationKey: ready.result.compilationKey,
       compilationKeyHash: ready.result.compilationKeyHash,
@@ -8325,6 +8327,9 @@ async function finalizePipelineWriterArtifactV0(
       invocationAuthorityHash: ready.invocation.authorityHash,
       validationContextHash: ready.validationContext.validationSubjectHash,
       validationPlanHash: ready.validationPlan.validationPlanHash,
+      writerAgentContextId: ready.readyManifest.writerAgentContextId,
+      machineTokenAuthorityHash: ready.readyManifest.machineTokenAuthorityHash,
+      bundleHash: ready.readyManifest.bundleHash,
     }),
   });
   return pipelineWriterCommitAuthorityV0.run(

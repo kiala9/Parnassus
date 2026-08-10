@@ -364,6 +364,20 @@ describe("M1 frozen validation", () => {
     }
   });
 
+  it("measures the bounded scalar value window after arbitrarily long schema-valid entity labels", () => {
+    const label = `实体${"长".repeat(121)}`;
+    const phrase = `${label}的最高等级是`;
+    const correct = evaluateBoundScalarDraftEvidenceV0(`前文。${phrase}10。`, label, 10);
+    expect(correct).toMatchObject({ expectedFound: true, contradictoryFound: false });
+    expect(correct.claim).toMatchObject({
+      startCodeUnit: "前文。".length,
+      endCodeUnit: "前文。".length + phrase.length + 2,
+    });
+    expect(evaluateBoundScalarDraftEvidenceV0(`${phrase}9。`, label, 10)).toMatchObject({ expectedFound: false, contradictoryFound: true });
+    expect(evaluateBoundScalarDraftEvidenceV0(`其他${"长".repeat(121)}的最高等级是10。`, label, 10)).toEqual({ expectedFound: false, contradictoryFound: false });
+    expect(evaluateBoundScalarDraftEvidenceV0(`${phrase}${"1".repeat(129)}。`, label, 10)).toMatchObject({ expectedFound: false, contradictoryFound: true });
+  });
+
   it("bounds repeated-claim matcher work by one monotonic prefix lookup per claim", () => {
     const context = scalarExecutorContext();
     const unit = "天演外挂的最高等级是10。";
