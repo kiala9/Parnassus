@@ -8788,8 +8788,12 @@ export async function runFullChapter(
         }
       }
     } catch (error) {
-      // Do not let snapshot/finalize failures skip fence revoke or the rest of
-      // this outer finally (resetAfterAbort / emitRunEnded / unsubscribes).
+      // Fence revoke is already guaranteed by the inner `finally` below — this
+      // catch exists so a snapshot/finalize throw cannot propagate out of the
+      // OUTER finally and skip markRunInFlight / liveRuns.finish / emitRunEnded
+      // / unsubscribe* / gate clears. Mark the card failed so a swallowed
+      // archive/gate snapshot error cannot report as a clean 'done'.
+      errorReported = true
       console.warn('[pipeline] terminal gate/archive snapshot failed:', { runId, error })
     } finally {
       try {

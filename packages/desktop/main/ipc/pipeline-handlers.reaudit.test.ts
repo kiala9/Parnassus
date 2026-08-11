@@ -6726,6 +6726,45 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(bindCalls.indexOf(null)).toBeGreaterThan(bindCalls.indexOf(runId))
   })
 
+  it('reports the live-run card failed when gate-surface attach throws on abort cleanup', async () => {
+    // Gate abort returns early without setting errorWasAbort. If the terminal
+    // snapshot catch swallows without errorReported=true, liveRuns.finish
+    // reports 'done' while the staged archive was never written — silent loss.
+    const store = createAttestedInMemoryRunArchiveStore()
+    const continuityReview = blockedContinuityReview({
+      reviewId: 'ca-fence-fail-loud-on-attach-throw',
+      acceptances: [],
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: continuityReview,
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    vi.mocked(pipeline.currentLengthValidation).mockImplementation(() => {
+      throw new Error('boom: gate-surface attach')
+    })
+
+    await handlers.get('pipeline:abort')!(null, undefined)
+    await waitForRunEnded()
+
+    const card = getLiveRunsRegistry().list().runs.find((r) => r.id === runId)
+    expect(card?.status).toBe('failed')
+    expect(card?.error).toBe('chapter run failed')
+    // attach threw before activeRecorder.stage — meta must not claim staged.
+    expect(store.readMeta(runId).status).not.toBe('staged')
+  })
+
   it('takeover restores an archived coexisting gate surface without rerun', async () => {
     const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
