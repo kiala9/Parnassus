@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FsRunArchiveStore } from "./fs-run-archive-store.js";
 import type { RunMeta } from "@muses/writing-contracts";
+import { buildWriterContextLaunchTelemetryV0 } from "../pipeline/writer-context-launch-v0.js";
 
 let root: string;
 beforeEach(() => {
@@ -51,6 +52,81 @@ describe("FsRunArchiveStore", () => {
     expect(lines).toHaveLength(2);
     expect(s.readEvents("r1")).toHaveLength(2);
     expect(s.readMeta("r1").status).toBe("completed");
+  });
+
+  it("quarantines later-only launch telemetry without blocking canonical run replay", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta());
+    s.writeCheckpoint("r1", {
+      checkpoint: {
+        runId: "r1",
+        chapter: 12,
+        stage: "planning",
+        agent: "planner",
+        attempt: 1,
+        status: "completed",
+        productKind: "plan",
+        productRef: "checkpoints/planning-attempt-1.json",
+        startedAt: 0,
+      },
+      productJson: { memo: "retained" },
+    });
+    const laterOnly = buildWriterContextLaunchTelemetryV0({
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId: "r1",
+      bookId: "b1",
+      chapter: 12,
+      stage: "SHADOW_PLAN",
+      mode: "SHADOW",
+      frozenInputHash: `sha256:${"1".repeat(64)}`,
+      candidateHash: null,
+      compileHash: null,
+      legacyOutputHash: `sha256:${"2".repeat(64)}`,
+      blocker: { code: "SHADOW_ONLY", detail: "diagnostic" },
+    });
+    const file = path.join(root, ".swarm", "runs", "r1", "events.jsonl");
+    writeFileSync(file, [
+      JSON.stringify({ type: "run-started", t: 0, runId: "r1", chapter: 12, bookId: "b1" }),
+      JSON.stringify({ type: "writer-context-launch-telemetry", t: 1, telemetry: laterOnly }),
+      JSON.stringify({ type: "stage-entered", t: 2, stage: "planning", agent: "planner" }),
+    ].join("\n") + "\n", "utf-8");
+
+    expect(s.readEvents("r1").map((event) => event.type)).toEqual(["run-started", "stage-entered"]);
+    expect(s.readMeta("r1").status).toBe("running");
+    expect(s.readCheckpoints("r1").map((checkpoint) => checkpoint.productKind)).toEqual(["plan"]);
+  });
+
+  it("retains valid LAUNCH telemetry while quarantining bad-hash and malformed telemetry rows", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    s.beginRun(meta({ writerContextLaunchMode: "LEGACY" }));
+    const launch = buildWriterContextLaunchTelemetryV0({
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId: "r1",
+      bookId: "b1",
+      chapter: 12,
+      stage: "LAUNCH",
+      mode: "LEGACY",
+      launchConfigHash: `sha256:${"3".repeat(64)}`,
+    });
+    const file = path.join(root, ".swarm", "runs", "r1", "events.jsonl");
+    writeFileSync(file, [
+      JSON.stringify({ type: "run-started", t: 0, runId: "r1", chapter: 12, bookId: "b1" }),
+      JSON.stringify({ type: "writer-context-launch-telemetry", t: 1, telemetry: launch }),
+      JSON.stringify({
+        type: "writer-context-launch-telemetry",
+        t: 2,
+        telemetry: { ...launch, recordHash: `sha256:${"4".repeat(64)}` },
+      }),
+      '{"type":"writer-context-launch-telemetry","t":3,"telemetry":',
+      JSON.stringify({ type: "stage-entered", t: 4, stage: "planning", agent: "planner" }),
+    ].join("\n") + "\n", "utf-8");
+
+    expect(s.readEvents("r1").map((event) => event.type)).toEqual([
+      "run-started",
+      "writer-context-launch-telemetry",
+      "stage-entered",
+    ]);
+    expect(s.readMeta("r1").writerContextLaunchMode).toBe("LEGACY");
   });
 
   it("lists runs newest-first", () => {

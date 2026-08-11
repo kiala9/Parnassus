@@ -32,6 +32,7 @@ import type {
   RunCheckpointInput,
   RunPurgeResult,
 } from "./run-archive-store.js";
+import { WriterContextLaunchTelemetryLedgerV0 } from "../pipeline/writer-context-launch-v0.js";
 
 export interface FsRunArchiveStoreOptions {
   readonly rootDir: string;
@@ -254,10 +255,39 @@ export class FsRunArchiveStore implements RunArchiveStore {
   readEvents(runId: string): readonly RunArchiveEvent[] {
     const file = path.join(this.dirOf(runId), "events.jsonl");
     if (!existsSync(file)) throw new Error(`FsRunArchiveStore: no events for ${runId}`);
-    return readFileSync(file, "utf-8")
+    const lines = readFileSync(file, "utf-8")
       .split("\n")
-      .filter((l) => l.trim().length > 0)
-      .map((l) => RunArchiveEventSchema.parse(JSON.parse(l)));
+      .filter((line) => line.trim().length > 0);
+    const events: RunArchiveEvent[] = [];
+    const launchTelemetry = new WriterContextLaunchTelemetryLedgerV0();
+    for (const line of lines) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(line);
+      } catch (cause) {
+        if (/"type"\s*:\s*"writer-context-launch-telemetry"/.test(line)) continue;
+        throw cause;
+      }
+      if (
+        raw !== null
+        && typeof raw === "object"
+        && "type" in raw
+        && raw.type === "writer-context-launch-telemetry"
+      ) {
+        const parsed = RunArchiveEventSchema.safeParse(raw);
+        if (!parsed.success || parsed.data.type !== "writer-context-launch-telemetry") continue;
+        try {
+          launchTelemetry.accept(parsed.data.telemetry);
+          events.push(parsed.data);
+        } catch {
+          // Launch telemetry is diagnostic only. Quarantine sparse, corrupt, or
+          // conflicting records without weakening canonical meta/checkpoint replay.
+        }
+        continue;
+      }
+      events.push(RunArchiveEventSchema.parse(raw));
+    }
+    return events;
   }
 
   readMeta(runId: string): RunMeta {

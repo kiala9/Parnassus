@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RouterConfig } from "@muses/writing-contracts";
+import {
+  PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+  type RouterConfig,
+} from "@muses/writing-contracts";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +17,7 @@ import {
   frozenResolvedRouteTokenV0,
 } from "../context/materialize-writer-context-v0.js";
 import { sha256CanonicalJson, sha256Utf8 } from "../context/canonical-json.js";
+import { buildValidationSupportRegistryEnvelopeV0 } from "../context/validation-v0.js";
 import {
   bindArtifactCommitPersistenceOwnerV0,
   commitArtifactForRuntimeV0,
@@ -27,7 +31,105 @@ import type {
   WriterContextRuntimeV0,
 } from "../context/materialize-writer-context-v0.js";
 import { AgentRegistry } from "./agent-registry.js";
-import { Pipeline } from "./pipeline.js";
+import {
+  Pipeline,
+  type PipelineAcceptedChapterSpecAuthorityRecordV0,
+  type PipelineChapterSpecRuntimeDependenciesV0,
+} from "./pipeline.js";
+
+function emptyAcceptedRecord(chapter: number): PipelineAcceptedChapterSpecAuthorityRecordV0 {
+  const planningCatalog = {
+    planningCatalogSnapshotId: `catalog-empty-${chapter}`,
+    normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+    revision: { authority: "test", artifactId: `catalog-empty-${chapter}`, revision: "r1", contentHash: `sha256:${"e".repeat(64)}` as const },
+    entities: [],
+    openingContracts: [],
+  };
+  const validationSupportRegistry = buildValidationSupportRegistryEnvelopeV0({
+    registryVersion: "empty-v0",
+    claimSchemas: [],
+    claimMatchers: [],
+    expectedStateDeltaSchemas: [],
+  });
+  const planningInputSnapshot = { authority: "test", artifactId: `planning-input-${chapter}`, revision: "r1", contentHash: sha256CanonicalJson({ chapter }) };
+  const artifactBase = {
+    artifactId: `chapter-spec-${chapter}`,
+    spec: {
+      schemaVersion: 2 as const,
+      chapterId: `chapter-${chapter}`,
+      chapterNumber: chapter,
+      planningCatalogSnapshotId: planningCatalog.planningCatalogSnapshotId,
+      objective: "empty canary",
+      narrativeFunctions: [],
+      riskFlags: [],
+      beats: [],
+      codexUses: [],
+      focalization: { mode: "SINGLE" as const, scopeIds: ["scope-empty"] },
+      length: { target: 2500, minAcceptable: 1700, metric: "CJK_CONTENT_CHARS" as const, includePunctuation: false, countingPolicyVersion: "cjk-content-chars-v1" },
+      expectedStateDeltas: [],
+    },
+    planningInputSnapshot,
+    runtimeStampedAt: "2026-08-11T00:00:00.000Z",
+  };
+  const artifact = { ...artifactBase, revision: { authority: "test", artifactId: artifactBase.artifactId, revision: "r1", contentHash: sha256CanonicalJson(artifactBase) } };
+  const candidateHash = sha256CanonicalJson({ candidate: chapter });
+  const memoUtf8Hash = sha256Utf8("memo");
+  const reportPayload = {
+    candidateHash,
+    memoUtf8Hash,
+    memoByteLength: 4,
+    planningCatalogSnapshotId: planningCatalog.planningCatalogSnapshotId,
+    planningCatalogRevision: planningCatalog.revision,
+    detectorId: "empty-v0",
+    detectorVersion: "v0",
+    normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+    mentions: [],
+  };
+  const unboundMentionReport = { ...reportPayload, resultHash: sha256CanonicalJson(reportPayload) };
+  return {
+    operationKey: sha256CanonicalJson({
+      candidateHash,
+      memoUtf8Hash,
+      catalogRevision: planningCatalog.revision,
+      planningInputSnapshot,
+      registryHash: validationSupportRegistry.registryHash,
+      reportHash: unboundMentionReport.resultHash,
+    }),
+    candidateHash,
+    memoUtf8Hash,
+    artifact,
+    unboundMentionReport,
+    validationSupportRegistry,
+    planningCatalog,
+  };
+}
+
+function emptyChapterSpecDependencies(): PipelineChapterSpecRuntimeDependenciesV0 {
+  const records = [emptyAcceptedRecord(1), emptyAcceptedRecord(2)];
+  const current = records[0]!;
+  return {
+    detectorId: "empty-v0",
+    detectorVersion: "v0",
+    normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
+    pinPlanningCatalog: ({ chapterNumber }) => records[chapterNumber - 1]?.planningCatalog ?? current.planningCatalog,
+    pinPlanningInputSnapshot: ({ chapterNumber }) => records[chapterNumber - 1]?.artifact.planningInputSnapshot ?? current.artifact.planningInputSnapshot,
+    pinValidationSupportRegistry: ({ chapterNumber }) => records[chapterNumber - 1]?.validationSupportRegistry ?? current.validationSupportRegistry,
+    detectUnboundMentions: () => [],
+    prepareRevision: () => ({ commitToken: "unused", runtimeArtifactId: "unused", runtimeStampedAt: "2026-08-11T00:00:00.000Z", authority: "unused", revision: "r1" }),
+    commitRevision: () => undefined,
+    loadAcceptedAuthorityRecords: () => records,
+  };
+}
+
+function canaryRuntimeOptions(runtimeDependencies: PipelineChapterSpecRuntimeDependenciesV0) {
+  return {
+    chapterSpecCanaryPreflight: {
+      pinPlanningCatalog: runtimeDependencies.pinPlanningCatalog,
+      pinValidationSupportRegistry: runtimeDependencies.pinValidationSupportRegistry,
+    },
+    chapterSpecRuntimeDependenciesFactory: () => runtimeDependencies,
+  };
+}
 
 function frozenReady(marker: string): VerifiedReadyWriterContextV0 {
   const hashes = Array.from({ length: 7 }, (_, index) => sha256CanonicalJson({ marker, index }));
@@ -164,6 +266,7 @@ function harness(
     owner: WriterContextMaterializerV0,
     input: { readonly ready: VerifiedReadyWriterContextV0; readonly draft: string },
   ) => void,
+  chapter = 1,
 ) {
   const registry = new AgentRegistry();
   const composer = vi.fn(async () => ({ legacy: true }));
@@ -186,6 +289,7 @@ function harness(
   }));
   const codex = emptyCodexStore();
   const rootDir = mkdtempSync(join(tmpdir(), "muses-pipeline-writer-v0-"));
+  const chapterSpecDependencies = emptyChapterSpecDependencies();
   const spies = [
     vi.spyOn(WriterContextMaterializerV0.prototype, "materializeWriterContext").mockImplementation((input) => runtime.materializeWriterContext(input)),
     vi.spyOn(WriterContextMaterializerV0.prototype, "verifyReadyWriterContext").mockImplementation((input) => runtime.verifyReadyWriterContext(input)),
@@ -227,22 +331,12 @@ function harness(
     runtime: new MockAgentRuntime().onAgent("writer", provider),
     codexStore: codex.store,
     bookId: "formal-book",
+    writerContextLaunchMode: "FORMAL_CANARY",
+    ...canaryRuntimeOptions(chapterSpecDependencies),
     writerContextRuntimeRootDir: rootDir,
   });
   pipeline.setActiveRunId("run-formal");
-  pipeline.skipPlanning(1);
-  Object.assign(pipeline, {
-    pendingChapterSpecReceipt: Object.freeze({
-      artifactId: "chapter-spec-1",
-      status: "APPLIED",
-      revision: Object.freeze({
-        authority: "test",
-        artifactId: "chapter-spec:test:chapter-1",
-        revision: "r1",
-        contentHash: `sha256:${"b".repeat(64)}`,
-      }),
-    }),
-  });
+  pipeline.skipPlanning(chapter);
   return { pipeline, composer, writer, provider, rootDir, dispose: () => {
     pipeline.disposeWriterContextRuntime();
     for (const spy of spies) spy.mockRestore();
@@ -258,6 +352,7 @@ describe("Pipeline formal Writer context runtime", () => {
     const maliciousFactory = vi.fn(() => ({ capturedPublicationAuthority: true }));
     let pipeline: Pipeline | undefined;
     try {
+      const chapterSpecDependencies = emptyChapterSpecDependencies();
       pipeline = new Pipeline({
         bus: new EventBus(),
         router: new Router({ schemaVersion: 2, agents: {}, defaults: { provider: "mock", model: "formal-model", temperature: 0 }, allowStyleClassMixing: false }),
@@ -266,6 +361,8 @@ describe("Pipeline formal Writer context runtime", () => {
         runtime: new MockAgentRuntime(),
         codexStore: codex.store,
         bookId: "malicious-formal-book",
+        writerContextLaunchMode: "FORMAL_CANARY",
+        ...canaryRuntimeOptions(chapterSpecDependencies),
         writerContextRuntimeRootDir: rootDir,
         ...({ writerContextRuntimeFactory: maliciousFactory } as unknown as Record<never, never>),
       });
@@ -571,21 +668,8 @@ describe("Pipeline formal Writer context runtime", () => {
       materializeWriterContext: vi.fn(async () => ({ status: "READY", ...issued })),
       verifyReadyWriterContext: vi.fn(async () => issued),
     };
-    const h = harness(runtime);
+    const h = harness(runtime, undefined, 2);
     try {
-      (h.pipeline as unknown as { sm: { setChapter(chapter: number): void } }).sm.setChapter(2);
-      Object.assign(h.pipeline, {
-        pendingChapterSpecReceipt: Object.freeze({
-          artifactId: "chapter-spec-2",
-          status: "APPLIED",
-          revision: Object.freeze({
-            authority: "test",
-            artifactId: "chapter-spec:test:chapter-2",
-            revision: "r1",
-            contentHash: `sha256:${"b".repeat(64)}`,
-          }),
-        }),
-      });
       await expect(h.pipeline.compose({ runId: "run-formal" })).rejects.toThrow(/Prior chapter 1 is not exact COMMITTED authority/);
       expect(runtime.materializeWriterContext).not.toHaveBeenCalled();
     } finally { h.dispose(); }

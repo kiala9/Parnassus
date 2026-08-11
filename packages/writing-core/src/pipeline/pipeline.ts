@@ -55,6 +55,9 @@ import type {
   FormalAuditIssueSetEnvelopeV1,
   FormalChainRootV0,
   FormalChainStageRecordV0,
+  PipelineWriterContextLaunchTelemetryEvent,
+  WriterContextLaunchModeV0,
+  WriterContextLaunchTelemetryV0,
 } from "@muses/writing-contracts";
 import {
   frozenResolvedRouteTokenV0,
@@ -165,6 +168,7 @@ import {
   ProseGeneratorBoundDraftInputSchema,
   ReviserTaskSetEnvelopeSchema,
   FormalAuditProviderDecisionV0Schema,
+  WriterContextLaunchModeV0Schema,
 } from "@muses/writing-contracts";
 import type { EventBus } from "../events/event-bus.js";
 import type { Router } from "../routing/router.js";
@@ -178,6 +182,12 @@ import { AgentRegistry, type AgentContext, type AgentDelta } from "./agent-regis
 import { dispatchAgent, type AgentDispatchRequest } from "./agent-dispatcher.js";
 import type { AgentRuntime, AgentRuntimeRequest, AgentRuntimeResult } from "../llm/agent-runtime.js";
 import { PipelineStateMachine } from "./state-machine.js";
+import {
+  WriterContextLaunchTelemetryLedgerV0,
+  assessWriterContextFormalCanaryEligibilityV0,
+  buildWriterContextFormalCanaryPreflightTelemetryV0,
+  buildWriterContextLaunchTelemetryV0,
+} from "./writer-context-launch-v0.js";
 import { hydrateRuntimeState } from "./hydrate-runtime-state.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
@@ -239,7 +249,10 @@ import {
   sha256Utf8,
   type JsonValue,
 } from "../context/canonical-json.js";
-import { ChapterSpecV0Error } from "../context/chapter-spec-v0.js";
+import {
+  ChapterSpecV0Error,
+  verifyChapterSpecCandidateSemanticsV0,
+} from "../context/chapter-spec-v0.js";
 import { effectiveTasteRules, renderTasteSpec } from "../memory/taste.js";
 import { buildPlannerContext } from "../memory/planner-context.js";
 import { buildNarrativeReadModel, type NarrativeReadModel } from "../memory/read-model.js";
@@ -1852,6 +1865,21 @@ interface PipelineFormalPersistenceV0 {
   readonly resolveLegacyPendingReviserV0ArtifactState: (state: "ABSENT" | "COMMITTED") => void;
 }
 
+interface PipelineActiveFormalCapabilityViewV0 {
+  readonly runId: string;
+  readonly chapter: number;
+  readonly chapterSpecOwner: PipelineChapterSpecRuntimeOwnerV0;
+  readonly runtime: WriterContextRuntimeV0;
+  readonly artifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0;
+  readonly formalPersistence: PipelineFormalPersistenceV0;
+}
+
+interface PipelineWriterContextBoundLaunchV0 {
+  readonly runId: string;
+  readonly mode: WriterContextLaunchModeV0;
+  readonly chapter: number | null;
+}
+
 function issuePipelineOwnedFormalChainPersistenceV0(
   rootDir: string,
   boundary: ((event: PipelineFormalPersistenceBoundaryEventV1) => void) | undefined,
@@ -2235,7 +2263,12 @@ export interface PipelineOptions {
    * preserves prior behavior.
    */
   readonly generationReadinessGuard?: () => void;
-  readonly chapterSpecRuntimeDependencies?: PipelineChapterSpecRuntimeDependenciesV0;
+  /** Explicit host-owned rollout mode. Absence is always LEGACY. */
+  readonly writerContextLaunchMode?: WriterContextLaunchModeV0;
+  /** Side-effect-free admission pins. It must not open accepted heads or stores. */
+  readonly chapterSpecCanaryPreflight?: PipelineChapterSpecCanaryPreflightV0;
+  /** Invoked exactly after an eligible canary preflight, never at construction. */
+  readonly chapterSpecRuntimeDependenciesFactory?: () => PipelineChapterSpecRuntimeDependenciesV0;
   /** Durable root enables Pipeline-owned Writer-context composition. */
   readonly writerContextRuntimeRootDir?: string;
   /** Non-authorizing durability fault seam. It exposes no bytes, stores, or capability. */
@@ -2321,10 +2354,17 @@ export class Pipeline {
    * Live optional host readiness gate (see PipelineOptions.generationReadinessGuard).
    */
   private readonly generationReadinessGuard: (() => void) | undefined;
-  readonly #chapterSpecRuntimeOwner: PipelineChapterSpecRuntimeOwnerV0 | undefined;
-  readonly #writerContextRuntime: WriterContextRuntimeV0 | undefined;
-  readonly #writerContextArtifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
-  readonly #writerContextFormalPersistence: PipelineFormalPersistenceV0 | undefined;
+  #chapterSpecRuntimeOwner: PipelineChapterSpecRuntimeOwnerV0 | undefined;
+  #writerContextRuntime: WriterContextRuntimeV0 | undefined;
+  #writerContextArtifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
+  #writerContextFormalPersistence: PipelineFormalPersistenceV0 | undefined;
+  #installWriterContextFormalRuntime: (() => void) | undefined;
+  readonly #writerContextHostLaunchMode: WriterContextLaunchModeV0;
+  #writerContextBoundLaunch: PipelineWriterContextBoundLaunchV0 | undefined;
+  readonly #chapterSpecCanaryPreflight: PipelineChapterSpecCanaryPreflightV0 | undefined;
+  readonly #chapterSpecRuntimeDependenciesFactory: (() => PipelineChapterSpecRuntimeDependenciesV0) | undefined;
+  #chapterSpecRuntimeDependencies: PipelineChapterSpecRuntimeDependenciesV0 | undefined;
+  readonly #writerContextLaunchTelemetry = new WriterContextLaunchTelemetryLedgerV0();
   #readyWriterContext: VerifiedReadyWriterContextV0 | undefined;
   #formalAuditorContext: FormalAuditorInvocationHandleV0 | undefined;
   #formalReviserContext: FormalReviserInvocationHandleV0 | undefined;
@@ -2531,9 +2571,35 @@ export class Pipeline {
     this.codexProposalStore = options.codexProposalStore;
     this.bookTransactionContext = options.bookTransactionContext;
     this.generationReadinessGuard = options.generationReadinessGuard;
-    this.#chapterSpecRuntimeOwner = options.chapterSpecRuntimeDependencies === undefined
-      ? undefined
-      : createPipelineChapterSpecRuntimeOwner(this.bookId, options.chapterSpecRuntimeDependencies);
+    if (options.writerContextLaunchMode === undefined) {
+      this.#writerContextHostLaunchMode = "LEGACY";
+    } else {
+      const parsedHostMode = WriterContextLaunchModeV0Schema.safeParse(options.writerContextLaunchMode);
+      if (!parsedHostMode.success) {
+        throw Object.assign(new Error("ABORTED_RESTART_REQUIRED: host Writer-context launch mode is unknown"), {
+          code: "ABORTED_RESTART_REQUIRED" as const,
+        });
+      }
+      this.#writerContextHostLaunchMode = parsedHostMode.data;
+    }
+    this.#writerContextBoundLaunch = undefined;
+    this.#chapterSpecCanaryPreflight = options.chapterSpecCanaryPreflight;
+    this.#chapterSpecRuntimeDependenciesFactory = options.chapterSpecRuntimeDependenciesFactory;
+    this.#chapterSpecRuntimeDependencies = undefined;
+    this.#chapterSpecRuntimeOwner = undefined;
+    this.#writerContextRuntime = undefined;
+    this.#writerContextArtifactPersistence = undefined;
+    this.#writerContextFormalPersistence = undefined;
+    this.#installWriterContextFormalRuntime = undefined;
+    const installWriterContextFormalRuntime = (): void => {
+    if (this.#writerContextRuntime !== undefined) return;
+    const dependencies = this.#chapterSpecRuntimeDependencies
+      ?? this.#chapterSpecRuntimeDependenciesFactory?.();
+    if (dependencies === undefined) {
+      pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer runtime dependencies factory is unavailable");
+    }
+    this.#chapterSpecRuntimeDependencies = dependencies;
+    this.#chapterSpecRuntimeOwner = createPipelineChapterSpecRuntimeOwner(this.bookId, dependencies);
     const writerContextRuntimeRoot = options.writerContextRuntimeRootDir === undefined
       ? undefined
       : pipelineFormalEnsureDirectRuntimeRootV1(options.writerContextRuntimeRootDir);
@@ -2544,10 +2610,11 @@ export class Pipeline {
       pipelineActiveArtifactCommitPersistencesV0.add(artifactCommitPersistence);
     }
     const loadPipelineAcceptedChapterSpec = (artifactId: string): PipelineAcceptedChapterSpecV0 => {
-        if (this.#chapterSpecRuntimeOwner === undefined) {
+        const formal = this.activeFormalCapabilityView();
+        if (formal === undefined) {
           return pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer runtime requires the Pipeline ChapterSpec owner");
         }
-        return this.#chapterSpecRuntimeOwner.loadAcceptedArtifact(artifactId);
+        return formal.chapterSpecOwner.loadAcceptedArtifact(artifactId);
     };
     const snapshotPipelineWriterRoutes = (chapterNumber: number): PipelineWriterRouteAuthoritySnapshotV0 => {
         const router = this.router;
@@ -2818,6 +2885,28 @@ export class Pipeline {
       this.#writerContextArtifactPersistence = undefined;
       this.#writerContextFormalPersistence = undefined;
     }
+    this.#installWriterContextFormalRuntime = undefined;
+    };
+    if (this.#writerContextHostLaunchMode === "FORMAL_CANARY") {
+      if (
+        options.chapterSpecCanaryPreflight === undefined
+        || options.chapterSpecRuntimeDependenciesFactory === undefined
+        || options.writerContextRuntimeRootDir === undefined
+      ) {
+        throw Object.assign(new Error("INCOMPLETE_CONTEXT_CONTRACT: FORMAL_CANARY requires exact preflight, lazy ChapterSpec factory, and runtime root"), {
+          code: "INCOMPLETE_CONTEXT_CONTRACT" as const,
+        });
+      }
+      this.#installWriterContextFormalRuntime = installWriterContextFormalRuntime;
+    } else if (
+      options.chapterSpecCanaryPreflight !== undefined
+      || options.chapterSpecRuntimeDependenciesFactory !== undefined
+      || options.writerContextRuntimeRootDir !== undefined
+    ) {
+      throw Object.assign(new Error("CONTRACT_EDGE_MISMATCH: formal dependencies cannot authorize LEGACY or SHADOW"), {
+        code: "CONTRACT_EDGE_MISMATCH" as const,
+      });
+    }
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
@@ -2905,9 +2994,54 @@ export class Pipeline {
     return validation;
   }
 
+  private activeWriterContextLaunchBinding(
+    chapter: number = this.chapter(),
+  ): PipelineWriterContextBoundLaunchV0 | undefined {
+    const runId = this.activeRunId?.trim();
+    const bound = this.#writerContextBoundLaunch;
+    if (
+      !runId
+      || bound === undefined
+      || bound.runId !== runId
+      || bound.chapter !== chapter
+    ) return undefined;
+    return bound;
+  }
+
+  private activeFormalCapabilityView(
+    chapter: number = this.chapter(),
+  ): PipelineActiveFormalCapabilityViewV0 | undefined {
+    const bound = this.activeWriterContextLaunchBinding(chapter);
+    if (
+      bound?.mode !== "FORMAL_CANARY"
+      || this.#chapterSpecRuntimeOwner === undefined
+      || this.#writerContextRuntime === undefined
+      || this.#writerContextArtifactPersistence === undefined
+      || this.#writerContextFormalPersistence === undefined
+    ) {
+      return undefined;
+    }
+    return Object.freeze({
+      runId: bound.runId,
+      chapter,
+      chapterSpecOwner: this.#chapterSpecRuntimeOwner,
+      runtime: this.#writerContextRuntime,
+      artifactPersistence: this.#writerContextArtifactPersistence,
+      formalPersistence: this.#writerContextFormalPersistence,
+    });
+  }
+
+  private clearFormalRunState(): void {
+    this.#readyWriterContext = undefined;
+    this.#formalAuditorContext = undefined;
+    this.#formalReviserContext = undefined;
+    this.#formalWriterDraft = undefined;
+    this.#formalRecoveredChain = undefined;
+  }
+
   private assertFormalDraftMutationAllowed(action: string): void {
     if (
-      this.#writerContextRuntime !== undefined
+      this.activeFormalCapabilityView() !== undefined
       && !this.#committedWriterArtifacts.has(this.chapter())
     ) {
       throw Object.assign(
@@ -2920,7 +3054,7 @@ export class Pipeline {
   }
 
   private assertFormalCommittedDraftCurrent(action: string): void {
-    if (this.#writerContextRuntime === undefined) return;
+    if (this.activeFormalCapabilityView() === undefined) return;
     const receipt = this.#committedWriterArtifacts.get(this.chapter());
     const draft = this.latestChapterText;
     if (
@@ -4016,6 +4150,120 @@ export class Pipeline {
     } satisfies PipelinePhase1GuardrailEvent);
   }
 
+  private emitWriterContextLaunchTelemetry(record: WriterContextLaunchTelemetryV0): void {
+    if (this.#writerContextLaunchTelemetry.accept(record) === "IDEMPOTENT") return;
+    this.bus.emit({
+      type: "pipeline.writerContextLaunchTelemetry",
+      eventId: genId("wcl"),
+      timestamp: nowIso(),
+      bookId: this.bookId,
+      chapter: record.chapter,
+      telemetry: record,
+    } satisfies PipelineWriterContextLaunchTelemetryEvent);
+  }
+
+  private prepareWriterContextLaunch(chapter: number): void {
+    const runId = this.activeRunId?.trim();
+    if (!runId) {
+      if (this.#writerContextHostLaunchMode === "LEGACY") return;
+      throw Object.assign(new Error(`${this.#writerContextHostLaunchMode} requires an active run before chapter launch`), {
+        code: "INCOMPLETE_CONTEXT_CONTRACT" as const,
+      });
+    }
+    const retained = this.#writerContextBoundLaunch;
+    if (retained === undefined || retained.runId !== runId) {
+      throw Object.assign(new Error("INCOMPLETE_CONTEXT_CONTRACT: active run has no exact Writer-context launch binding"), {
+        code: "INCOMPLETE_CONTEXT_CONTRACT" as const,
+      });
+    }
+    if (retained.chapter !== null && retained.chapter !== chapter) {
+      throw Object.assign(new Error("CONTRACT_EDGE_MISMATCH: active run launch binding belongs to a different chapter"), {
+        code: "CONTRACT_EDGE_MISMATCH" as const,
+      });
+    }
+    const bound = retained.chapter === chapter
+      ? retained
+      : Object.freeze({ ...retained, chapter });
+    this.#writerContextBoundLaunch = bound;
+    const launchMode = bound.mode;
+    this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId,
+      bookId: this.bookId,
+      chapter,
+      stage: "LAUNCH",
+      mode: launchMode,
+      launchConfigHash: sha256CanonicalJson({
+        schemaVersion: "writer-context-launch-config-v0",
+        mode: launchMode,
+      }),
+    }));
+    if (launchMode !== "FORMAL_CANARY") return;
+
+    const preflight = this.#chapterSpecCanaryPreflight;
+    if (preflight === undefined) {
+      pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal canary ChapterSpec preflight is unavailable");
+    }
+    const request = Object.freeze({ bookId: this.bookId, chapterNumber: chapter });
+    const planningCatalog = pipelineChapterSpecParse(
+      preflight.pinPlanningCatalog(request),
+      PlanningCatalogSnapshotV0Schema,
+      "formal canary planning catalog",
+    );
+    const validationSupportRegistry = pipelineChapterSpecParse(
+      preflight.pinValidationSupportRegistry(request),
+      ValidationSupportRegistryEnvelopeV0Schema,
+      "formal canary validation support registry",
+    );
+    const eligibility = assessWriterContextFormalCanaryEligibilityV0({
+      codexEntries: this.codexEntries(),
+      outlineCodexEntryIds: this.outlineCodexEntryIdsForChapter(chapter),
+      planningCatalog,
+      validationSupportRegistry,
+    });
+    this.emitWriterContextLaunchTelemetry(buildWriterContextFormalCanaryPreflightTelemetryV0({
+      runId,
+      bookId: this.bookId,
+      chapter,
+      eligibility,
+    }));
+    if (!eligibility.eligible) {
+      throw Object.assign(new Error(`UNSUPPORTED_CANON_CONSTRAINT: ${eligibility.blocker!.detail}`), {
+        code: "UNSUPPORTED_CANON_CONSTRAINT" as const,
+        blocker: eligibility.blocker,
+      });
+    }
+    this.#installWriterContextFormalRuntime?.();
+    if (this.activeFormalCapabilityView(chapter) === undefined) {
+      pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal canary runtime installation did not complete");
+    }
+  }
+
+  private emitShadowPlannerTelemetry(input: unknown, output: unknown): void {
+    const bound = this.activeWriterContextLaunchBinding();
+    if (bound?.mode !== "SHADOW") return;
+    const runId = bound.runId;
+    const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
+      ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
+      : undefined;
+    this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId,
+      bookId: this.bookId,
+      chapter: this.chapter(),
+      stage: "SHADOW_PLAN",
+      mode: "SHADOW",
+      frozenInputHash: sha256Utf8(safeStringify(input)),
+      candidateHash: candidate === undefined ? null : sha256Utf8(safeStringify(candidate)),
+      compileHash: null,
+      legacyOutputHash: sha256Utf8(safeStringify(output)),
+      blocker: {
+        code: "SHADOW_AUTHORITY_DISABLED_V0",
+        detail: "Shadow telemetry cannot compile, accept, or persist a production ChapterSpec",
+      },
+    }));
+  }
+
   setRouter(router: Router): void {
     this.router = router;
   }
@@ -4033,8 +4281,74 @@ export class Pipeline {
    * Ship 5: run correlation for DraftStore attempt provenance. The IPC layer
    * sets this when a run starts and clears (null) at run end.
    */
-  setActiveRunId(runId: string | null): void {
-    this.activeRunId = runId;
+  writerContextHostLaunchMode(): WriterContextLaunchModeV0 {
+    return this.#writerContextHostLaunchMode;
+  }
+
+  /** Replays exact launch admission before staged-run state is rehydrated. */
+  prepareWriterContextRecovery(chapter: number): void {
+    this.prepareWriterContextLaunch(chapter);
+  }
+
+  setActiveRunId(runId: string | null, archivedMode?: WriterContextLaunchModeV0): void {
+    if (runId === null) {
+      this.activeRunId = null;
+      this.#writerContextBoundLaunch = undefined;
+      this.clearFormalRunState();
+      this.#committedWriterArtifacts.clear();
+      return;
+    }
+    const normalizedRunId = runId.trim();
+    if (normalizedRunId.length === 0) {
+      throw Object.assign(new Error("INCOMPLETE_CONTEXT_CONTRACT: active run id must be non-empty"), {
+        code: "INCOMPLETE_CONTEXT_CONTRACT" as const,
+      });
+    }
+    const rawMode = archivedMode ?? this.#writerContextHostLaunchMode;
+    const parsedMode = WriterContextLaunchModeV0Schema.safeParse(rawMode);
+    if (!parsedMode.success) {
+      throw Object.assign(new Error("ABORTED_RESTART_REQUIRED: archived Writer-context launch mode is unknown"), {
+        code: "ABORTED_RESTART_REQUIRED" as const,
+      });
+    }
+    const mode = parsedMode.data;
+    if (
+      mode === "FORMAL_CANARY"
+      && (
+        this.#chapterSpecCanaryPreflight === undefined
+        || this.#chapterSpecRuntimeDependenciesFactory === undefined
+        || (
+          this.#writerContextRuntime === undefined
+          && this.#installWriterContextFormalRuntime === undefined
+        )
+      )
+    ) {
+      throw Object.assign(new Error("ABORTED_RESTART_REQUIRED: archived FORMAL_CANARY run requires the host canary runtime"), {
+        code: "ABORTED_RESTART_REQUIRED" as const,
+      });
+    }
+    const retained = this.#writerContextBoundLaunch;
+    if (retained?.runId === normalizedRunId && retained.mode !== mode) {
+      throw Object.assign(new Error("CONTRACT_EDGE_MISMATCH: active run launch mode conflicts with its retained binding"), {
+        code: "CONTRACT_EDGE_MISMATCH" as const,
+      });
+    }
+    const exactRetained = retained?.runId === normalizedRunId && retained.mode === mode
+      ? retained
+      : undefined;
+    if (exactRetained === undefined) {
+      const phase = this.sm.phase();
+      if (phase !== "idle" && phase !== "completed" && phase !== "failed") {
+        throw Object.assign(new Error("CONTRACT_EDGE_MISMATCH: cannot switch active Writer-context run while pipeline is non-idle"), {
+          code: "CONTRACT_EDGE_MISMATCH" as const,
+        });
+      }
+      this.clearFormalRunState();
+      this.#committedWriterArtifacts.clear();
+    }
+    this.activeRunId = normalizedRunId;
+    this.#writerContextBoundLaunch = exactRetained
+      ?? Object.freeze({ runId: normalizedRunId, mode, chapter: null });
   }
 
   /**
@@ -4077,7 +4391,7 @@ export class Pipeline {
     this.assertNoFrozenTransaction("beginChapter");
     // Host guard before any mutation (including completed/failed reset).
     this.generationReadinessGuard?.();
-    // Original phase/reset sequence (unchanged when host guard absent).
+    // Phase/reset wins before rollout preflight or formal persistence install.
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") {
       this.reset();
@@ -4086,6 +4400,7 @@ export class Pipeline {
         `Pipeline.beginChapter: only allowed at idle/completed/failed, current phase is ${phase}`,
       );
     }
+    this.prepareWriterContextLaunch(chapter);
     // Original Codex forensic position (after phase/reset, before chapter mutate).
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
@@ -4125,7 +4440,7 @@ export class Pipeline {
     this.assertNoFrozenTransaction("skipPlanning");
     // Host guard before any mutation (including completed/failed reset).
     this.generationReadinessGuard?.();
-    // Original phase/reset sequence (unchanged when host guard absent).
+    // Phase/reset wins before rollout preflight or formal persistence install.
     const phase = this.sm.phase();
     if (phase === "completed" || phase === "failed") {
       this.reset();
@@ -4134,6 +4449,7 @@ export class Pipeline {
         `Pipeline.skipPlanning: only allowed at idle/completed/failed, current phase is ${phase}`,
       );
     }
+    this.prepareWriterContextLaunch(chapter);
     // Original Codex forensic position (after phase/reset, before chapter mutate).
     if (this.codexStore) {
       assertCodexReadyForGeneration(this.codexStore);
@@ -4156,7 +4472,7 @@ export class Pipeline {
     this.userEditedThisChapter = false;
     this.clearPendingContinuityGate();
     this.bumpChapterCycleNonce();
-    const retained = this.#chapterSpecRuntimeOwner?.acceptedReceiptForChapter(chapter);
+    const retained = this.activeFormalCapabilityView(chapter)?.chapterSpecOwner.acceptedReceiptForChapter(chapter);
     if (retained !== undefined) {
       this.pendingChapterSpecReceipt = pipelineChapterSpecCloneFrozen(
         retained,
@@ -4347,29 +4663,33 @@ export class Pipeline {
     // throws doesn't leave stale state behind.
     this.pendingPlanMemo = undefined;
     this.pendingChapterSpecReceipt = undefined;
-    this.#readyWriterContext = undefined;
-    this.#formalAuditorContext = undefined;
-    this.#formalReviserContext = undefined;
-    this.#formalWriterDraft = undefined;
-    this.#formalRecoveredChain = undefined;
-    const { plannerInput, chapterSpecAttempt } = preparePipelineChapterSpecPlannerInvocation(this.#chapterSpecRuntimeOwner, this.enrichPlannerInputWithCodex(input), this.chapter());
+    this.clearFormalRunState();
+    const formal = this.activeFormalCapabilityView();
+    const { plannerInput, chapterSpecAttempt } = preparePipelineChapterSpecPlannerInvocation(
+      formal?.chapterSpecOwner,
+      this.enrichPlannerInputWithCodex(input),
+      this.chapter(),
+    );
     const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
+    this.emitShadowPlannerTelemetry(plannerInput, result);
     if (
       typeof result === "object" && result !== null &&
       "chapterSpecCandidate" in result && "plannerMemoArtifact" in result
     ) {
-      if (chapterSpecAttempt === undefined) {
+      if (chapterSpecAttempt === undefined && this.activeWriterContextLaunchBinding()?.mode !== "SHADOW") {
         throw new Error("Pipeline.plan: strict ChapterSpec output requires trusted runtime dependencies");
       }
-      const accepted = chapterSpecAttempt.acceptPlannerOutput({
-        candidate: (result as { chapterSpecCandidate: unknown }).chapterSpecCandidate,
-        plannerMemoArtifact: (result as { plannerMemoArtifact: unknown }).plannerMemoArtifact,
-      });
-      this.pendingChapterSpecReceipt = pipelineChapterSpecCloneFrozen({
-        status: accepted.status,
-        artifactId: accepted.artifact.artifactId,
-        revision: accepted.artifact.revision,
-      }, "pending ChapterSpec receipt");
+      if (chapterSpecAttempt !== undefined) {
+        const accepted = chapterSpecAttempt.acceptPlannerOutput({
+          candidate: (result as { chapterSpecCandidate: unknown }).chapterSpecCandidate,
+          plannerMemoArtifact: (result as { plannerMemoArtifact: unknown }).plannerMemoArtifact,
+        });
+        this.pendingChapterSpecReceipt = pipelineChapterSpecCloneFrozen({
+          status: accepted.status,
+          artifactId: accepted.artifact.artifactId,
+          revision: accepted.artifact.revision,
+        }, "pending ChapterSpec receipt");
+      }
     }
     // Subproject E: halt at the planner-memo approval gate. The caller
     // must invoke approvePlanMemo()/rejectPlanMemo() before composer/
@@ -4558,14 +4878,15 @@ export class Pipeline {
     // Caller-provided values (already in `input`) win, so a smoke test
     // or a host that wants to override the auto-pulled anchors can do
     // so. We only fill the slots when the caller left them empty.
-    if (this.#writerContextRuntime !== undefined) {
-      const runId = this.activeRunId?.trim();
+    const formal = this.activeFormalCapabilityView();
+    if (formal !== undefined) {
+      const { runId, runtime, chapterSpecOwner, artifactPersistence } = formal;
       const chapterSpecId = this.pendingChapterSpecReceipt?.artifactId;
       const chapterSpecRevision = this.pendingChapterSpecReceipt?.revision;
       if (!runId || chapterSpecId === undefined || chapterSpecRevision === undefined) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer materialization requires the active run and accepted ChapterSpec");
       }
-      const recovered = await this.recoverPipelineFormalChainV0({ runId, chapterSpecId, chapterSpecRevision });
+      const recovered = await this.recoverPipelineFormalChainV0(formal, { runId, chapterSpecId, chapterSpecRevision });
       if (recovered.status !== "ABSENT") {
         this.#formalRecoveredChain = recovered;
         this.#readyWriterContext = recovered.ready;
@@ -4583,12 +4904,12 @@ export class Pipeline {
         });
       }
       this.#formalRecoveredChain = undefined;
-      this.#chapterSpecRuntimeOwner?.assertAcceptedArtifact(chapterSpecId);
+      chapterSpecOwner.assertAcceptedArtifact(chapterSpecId);
       if (this.chapter() > 1) {
-        const priorReceipt = requirePriorCommittedArtifactForRuntimeV0(this.#writerContextArtifactPersistence!, this.#writerContextRuntime, this.chapter() - 1);
+        const priorReceipt = requirePriorCommittedArtifactForRuntimeV0(artifactPersistence, runtime, this.chapter() - 1);
         this.#committedWriterArtifacts.set(this.chapter() - 1, priorReceipt);
       }
-      const materialized = await this.#writerContextRuntime.materializeWriterContext({ runId, chapterSpecId });
+      const materialized = await runtime.materializeWriterContext({ runId, chapterSpecId });
       if (materialized.status !== "READY") {
         const blocker = materialized.result.blockers[0]!;
         throw Object.assign(new Error(`${blocker.code}: ${blocker.detailKey}`), {
@@ -4880,16 +5201,24 @@ export class Pipeline {
     throw new Error("INCOMPLETE_CONTEXT_CONTRACT: formal Writer exhausted its bounded continuation budget");
   }
 
-  private async recoverPipelineFormalChainV0(input: {
+  private async recoverPipelineFormalChainV0(
+    formal: PipelineActiveFormalCapabilityViewV0,
+    input: {
     readonly runId: string;
     readonly chapterSpecId: string;
     readonly chapterSpecRevision: RevisionRef;
-  }): Promise<FormalChainRecoveryV0> {
-    const runtime = this.#writerContextRuntime;
-    const persistence = this.#writerContextFormalPersistence;
-    if (runtime === undefined || persistence === undefined) {
-      throw new Error("CONTRACT_EDGE_MISMATCH: formal recovery requires one active Pipeline runtime");
+    },
+  ): Promise<FormalChainRecoveryV0> {
+    const active = this.activeFormalCapabilityView(formal.chapter);
+    if (
+      active === undefined
+      || active.runId !== formal.runId
+      || active.runtime !== formal.runtime
+      || active.formalPersistence !== formal.formalPersistence
+    ) {
+      throw new Error("CONTRACT_EDGE_MISMATCH: formal recovery requires the exact active run capability");
     }
+    const { runtime, formalPersistence: persistence } = active;
     const recover = () => {
       persistence.beginLegacyRecovery(input);
       return persistence.runVerifiedReadScope(async () => {
@@ -5003,8 +5332,9 @@ export class Pipeline {
 
   async write(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.assertNoFrozenTransaction("write");
+    const formal = this.activeFormalCapabilityView();
     if (
-      this.#writerContextRuntime !== undefined &&
+      formal !== undefined &&
       this.#formalWriterDraft !== undefined &&
       (this.#formalAuditorContext !== undefined || this.#formalReviserContext !== undefined)
     ) {
@@ -5014,7 +5344,7 @@ export class Pipeline {
       if (!runId || chapterSpecId === undefined || chapterSpecRevision === undefined) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: retained formal Writer intent lacks its exact recovery identity");
       }
-      const recovered = await this.recoverPipelineFormalChainV0({ runId, chapterSpecId, chapterSpecRevision });
+      const recovered = await this.recoverPipelineFormalChainV0(formal, { runId, chapterSpecId, chapterSpecRevision });
       if (recovered.status === "ABSENT") {
         throw new Error("CONTEXT_HASH_MISMATCH: accepted formal Writer intent cannot become absent on same-process retry");
       }
@@ -5043,16 +5373,16 @@ export class Pipeline {
     let writerInput: unknown;
     let frozenWriterRoute: ResolvedRoute | undefined;
     if (
-      this.#writerContextRuntime !== undefined &&
+      formal !== undefined &&
       this.#formalRecoveredChain !== undefined &&
       this.#formalRecoveredChain.status !== "ABSENT"
     ) {
       writerInput = input;
-    } else if (this.#writerContextRuntime !== undefined) {
+    } else if (formal !== undefined) {
       if (this.#readyWriterContext === undefined) {
         throw new Error("CONTEXT_HASH_MISMATCH: formal Writer runtime has no verified READY context");
       }
-      const verified = await this.#writerContextRuntime.verifyReadyWriterContext(this.#readyWriterContext);
+      const verified = await formal.runtime.verifyReadyWriterContext(this.#readyWriterContext);
       this.#readyWriterContext = verified;
       if (!isRecord(input)) {
         throw new Error("INCOMPLETE_CONTEXT_CONTRACT: Writer input must be an object");
@@ -5077,7 +5407,7 @@ export class Pipeline {
       writerInput = input;
     }
     const writerTargetWords = readWriterTargetWords(writerInput);
-    if (writerTargetWords !== undefined && this.#writerContextRuntime === undefined) {
+    if (writerTargetWords !== undefined && formal === undefined) {
       this.pinLengthContract(createDefaultLengthContract(writerTargetWords));
     }
     const phase = this.sm.phase();
@@ -5088,7 +5418,7 @@ export class Pipeline {
       this.sm.transitionTo("awaiting_write", "user-invoke");
     }
     this.sm.transitionTo("writing", "user-invoke");
-    if (this.#formalRecoveredChain !== undefined && this.#formalRecoveredChain.status !== "ABSENT") {
+    if (formal !== undefined && this.#formalRecoveredChain !== undefined && this.#formalRecoveredChain.status !== "ABSENT") {
       const recovered = this.#formalRecoveredChain;
       const chapterText = recovered.status === "COMMITTED" ? recovered.finalDraft : recovered.writerDraft;
       this.latestChapterText = chapterText;
@@ -5142,12 +5472,12 @@ export class Pipeline {
     });
     let result: unknown;
     try {
-      if (this.#writerContextRuntime !== undefined) {
-        const invokeUnderFence = this.#writerContextRuntime.invokeFormalWriterUnderCurrentPinFence;
+      if (formal !== undefined) {
+        const invokeUnderFence = formal.runtime.invokeFormalWriterUnderCurrentPinFence;
         if (invokeUnderFence === undefined) {
           throw new Error("CONTRACT_EDGE_MISMATCH: formal Writer runtime lacks one synchronous current-pin invocation fence");
         }
-        result = await this.#writerContextRuntime.invokeFormalWriterUnderCurrentPinFence!(
+        result = await formal.runtime.invokeFormalWriterUnderCurrentPinFence!(
           this.#readyWriterContext!,
           (verified, beforePhysicalProviderCall) =>
             this.invokeFormalWriterV0(verified, signal, beforePhysicalProviderCall),
@@ -5171,7 +5501,7 @@ export class Pipeline {
         );
       }
     } catch (error) {
-      if (this.#writerContextRuntime !== undefined && this.sm.phase() === "writing") {
+      if (formal !== undefined && this.sm.phase() === "writing") {
         this.sm.transitionTo("awaiting_write", "auto");
       }
       if (this.phase1Guardrail !== undefined && isEmergencyReceiptMismatch(error)) {
@@ -5213,11 +5543,11 @@ export class Pipeline {
       unsubscribeWriterCalls();
     }
     if (
-      this.#writerContextRuntime !== undefined &&
+      formal !== undefined &&
       this.#readyWriterContext !== undefined &&
       typeof result === "object" && result !== null && "chapterText" in result
     ) {
-      const runtime = this.#writerContextRuntime;
+      const runtime = formal.runtime;
       const ready = this.#readyWriterContext;
       const formalDraft = String((result as { chapterText: unknown }).chapterText);
       try {
@@ -5259,7 +5589,7 @@ export class Pipeline {
         : undefined;
     // Ship 5: the writer's draft becomes the committed root attempt. Draft
     // writes are authoritative — failures propagate (fail loud, spec §6).
-    if (this.#writerContextRuntime === undefined && this.draftStore && typeof this.latestChapterText === "string"
+    if (formal === undefined && this.draftStore && typeof this.latestChapterText === "string"
       && this.latestChapterText.trim().length > 0) {
       const parentAttemptId = this.resumeContinuationAttemptId;
       this.resumeContinuationAttemptId = undefined;
@@ -5595,8 +5925,9 @@ export class Pipeline {
 
   async audit(input: unknown, signal?: AbortSignal): Promise<AuditReport> {
     this.assertNoFrozenTransaction("audit");
-    if (this.#writerContextRuntime !== undefined) {
-      const runtime = this.#writerContextRuntime;
+    const formal = this.activeFormalCapabilityView();
+    if (formal !== undefined) {
+      const { runtime, artifactPersistence } = formal;
       const recovered = this.#formalRecoveredChain;
       if (
         recovered !== undefined &&
@@ -5629,7 +5960,7 @@ export class Pipeline {
       try {
         let decision = await recoverPipelineFormalAuditorV0(
           runtime,
-          this.#writerContextArtifactPersistence,
+          artifactPersistence,
           ready,
           draft,
           auditor,
@@ -5646,7 +5977,7 @@ export class Pipeline {
           );
           decision = await acceptPipelineFormalAuditorV0(
             runtime,
-            this.#writerContextArtifactPersistence,
+            artifactPersistence,
             ready,
             draft,
             auditor,
@@ -5759,8 +6090,9 @@ export class Pipeline {
    */
   async revise(input: unknown, signal?: AbortSignal): Promise<unknown> {
     this.assertNoFrozenTransaction("revise");
-    if (this.#writerContextRuntime !== undefined) {
-      const runtime = this.#writerContextRuntime;
+    const formal = this.activeFormalCapabilityView();
+    if (formal !== undefined) {
+      const { runtime, artifactPersistence } = formal;
       const reviser = this.#formalReviserContext;
       if (reviser === undefined) throw new Error("CONTEXT_HASH_MISMATCH: formal Reviser runtime has no exact issue/task intent");
       if (this.sm.phase() !== "awaiting_decisions") {
@@ -5794,7 +6126,7 @@ export class Pipeline {
         }
         const formalCommit = await finalizePipelineReviserArtifactV0(
           runtime,
-          this.#writerContextArtifactPersistence,
+          artifactPersistence,
           reviser,
           result.revisedText,
         );
@@ -8649,11 +8981,7 @@ export class Pipeline {
 
   private bumpChapterCycleNonce(): void {
     this.pendingChapterSpecReceipt = undefined;
-    this.#readyWriterContext = undefined;
-    this.#formalAuditorContext = undefined;
-    this.#formalReviserContext = undefined;
-    this.#formalWriterDraft = undefined;
-    this.#formalRecoveredChain = undefined;
+    this.clearFormalRunState();
     this.chapterCycleNonce += 1;
   }
 
@@ -10152,6 +10480,15 @@ export interface PipelineChapterSpecRuntimeDependenciesV0 {
   ) => void;
 }
 
+export interface PipelineChapterSpecCanaryPreflightV0 {
+  readonly pinPlanningCatalog: (
+    request: PipelineChapterSpecRuntimePinRequestV0,
+  ) => PlanningCatalogSnapshotV0;
+  readonly pinValidationSupportRegistry: (
+    request: PipelineChapterSpecRuntimePinRequestV0,
+  ) => ValidationSupportRegistryEnvelopeV0;
+}
+
 interface PipelineChapterSpecRuntimeOwnerV0 {
   preparePlannerAttempt(input: {
     readonly chapterNumber: number;
@@ -10321,101 +10658,11 @@ function validatePipelineChapterSpecCandidate(
   catalog: PlanningCatalogSnapshotV0,
   registry: ValidationSupportRegistryEnvelopeV0,
 ): void {
-  pipelineChapterSpecUnique(candidate.narrativeFunctions, "INCOMPLETE_CONTEXT_CONTRACT", "narrative functions");
-  pipelineChapterSpecUnique(candidate.riskFlags, "INCOMPLETE_CONTEXT_CONTRACT", "risk flags");
-  pipelineChapterSpecUnique(candidate.beats.map((beat) => beat.beatId), "INCOMPLETE_CONTEXT_CONTRACT", "beat IDs");
-  pipelineChapterSpecUnique(candidate.codexUses.map((use) => use.useId), "INCOMPLETE_CONTEXT_CONTRACT", "Codex use IDs");
-  pipelineChapterSpecUnique(candidate.expectedStateDeltas.map((delta) => delta.deltaId), "INCOMPLETE_CONTEXT_CONTRACT", "delta IDs");
-  pipelineChapterSpecUnique(candidate.beats.flatMap((beat) => beat.proofCriteria.map((item) => item.criterionId)), "INCOMPLETE_CONTEXT_CONTRACT", "proof criterion IDs");
-  if (candidate.planningCatalogSnapshotId !== catalog.planningCatalogSnapshotId) {
-    pipelineChapterSpecFail("STALE_CONTEXT", "Planner candidate used a different catalog snapshot");
-  }
-  pipelineChapterSpecUnique(catalog.entities.map((entity) => entity.entityId), "INCOMPLETE_CONTEXT_CONTRACT", "catalog entity IDs");
-  pipelineChapterSpecUnique(catalog.openingContracts.map((item) => item.openingContractId), "INCOMPLETE_CONTEXT_CONTRACT", "opening contract IDs");
-  for (const entity of catalog.entities) {
-    pipelineChapterSpecUnique(entity.supportedProfiles, "INCOMPLETE_CONTEXT_CONTRACT", `profiles for ${entity.entityId}`);
-  }
-  pipelineChapterSpecUnique(
-    registry.payload.claimSchemas.map((item) => JSON.stringify([item.claimSchemaId, item.claimSchemaVersion])),
-    "INCOMPLETE_CONTEXT_CONTRACT",
-    "support registry claim schemas",
-  );
-  pipelineChapterSpecUnique(
-    registry.payload.expectedStateDeltaSchemas.map((item) => JSON.stringify([item.schemaId, item.schemaVersion])),
-    "INCOMPLETE_CONTEXT_CONTRACT",
-    "support registry delta schemas",
-  );
-  const useIds = new Set(candidate.codexUses.map((use) => use.useId));
-  const beatIds = new Set(candidate.beats.map((beat) => beat.beatId));
-  const scopeIds = new Set(candidate.focalization.scopeIds);
-  const referencedDeltas: string[] = [];
-  const indegree = new Map(candidate.beats.map((beat) => [beat.beatId, beat.orderAfter.length]));
-  const dependents = new Map<string, string[]>();
-  for (const beat of candidate.beats) {
-    if (beat.dependency.kind !== "BOUND" || beat.dependency.codexUseIds.length === 0) {
-      pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "M1 accepts only nonempty BOUND beat dependencies");
-    }
-    pipelineChapterSpecUnique(beat.dependency.codexUseIds, "CONTRACT_EDGE_MISMATCH", `Codex edges for ${beat.beatId}`);
-    for (const useId of beat.dependency.codexUseIds) {
-      if (!useIds.has(useId)) pipelineChapterSpecFail("UNRESOLVED_REF", `Unknown Codex use ${useId}`);
-    }
-    pipelineChapterSpecUnique(beat.orderAfter, "CONTRACT_EDGE_MISMATCH", `order edges for ${beat.beatId}`);
-    for (const predecessor of beat.orderAfter) {
-      if (!beatIds.has(predecessor)) pipelineChapterSpecFail("UNRESOLVED_REF", `Unknown beat ${predecessor}`);
-      if (predecessor === beat.beatId) pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "A beat cannot order itself after itself");
-      const list = dependents.get(predecessor) ?? [];
-      list.push(beat.beatId);
-      dependents.set(predecessor, list);
-    }
-    if (beat.focalizationScopeId !== undefined && !scopeIds.has(beat.focalizationScopeId)) {
-      pipelineChapterSpecFail("POV_COVERAGE_UNAVAILABLE", "Beat references an unknown focalization scope");
-    }
-    referencedDeltas.push(...beat.expectedStateDeltaIds);
-  }
-  if (candidate.riskFlags.includes("POV_SHIFT")) {
-    if (candidate.focalization.mode !== "SHIFTING") {
-      pipelineChapterSpecFail("POV_POLICY_CONFLICT", "POV_SHIFT requires SHIFTING focalization");
-    }
-    if (candidate.beats.some((beat) => beat.focalizationScopeId === undefined)) {
-      pipelineChapterSpecFail("POV_COVERAGE_UNAVAILABLE", "POV_SHIFT requires per-beat scope coverage");
-    }
-  }
-  const queue = candidate.beats.filter((beat) => indegree.get(beat.beatId) === 0).map((beat) => beat.beatId);
-  for (let cursor = 0; cursor < queue.length; cursor += 1) {
-    for (const dependent of dependents.get(queue[cursor]!) ?? []) {
-      const next = indegree.get(dependent)! - 1;
-      indegree.set(dependent, next);
-      if (next === 0) queue.push(dependent);
-    }
-  }
-  if (queue.length !== candidate.beats.length) {
-    pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Beat order graph must be acyclic");
-  }
-  pipelineChapterSpecUnique(referencedDeltas, "INCOMPLETE_CONTEXT_CONTRACT", "delta edges across beats");
-  const declaredDeltas = new Set(candidate.expectedStateDeltas.map((delta) => delta.deltaId));
-  if (declaredDeltas.size !== referencedDeltas.length || referencedDeltas.some((id) => !declaredDeltas.has(id))) {
-    pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Beat delta edges must exactly cover declared deltas");
-  }
-  const entities = new Map(catalog.entities.map((entity) => [entity.entityId, entity]));
-  for (const use of candidate.codexUses) {
-    const entity = entities.get(use.entityId);
-    if (entity === undefined) pipelineChapterSpecFail("UNRESOLVED_REF", `Unknown Codex entity ${use.entityId}`);
-    if (!entity.supportedProfiles.includes(use.profile)) {
-      pipelineChapterSpecFail("UNSUPPORTED_CANON_CONSTRAINT", `Unsupported profile for ${use.entityId}`);
-    }
-  }
-  const supportedClaims = new Set(registry.payload.claimSchemas.map((item) => JSON.stringify([item.claimSchemaId, item.claimSchemaVersion])));
-  for (const criterion of candidate.beats.flatMap((beat) => beat.proofCriteria)) {
-    if (!supportedClaims.has(JSON.stringify([criterion.claimSchemaId, criterion.claimSchemaVersion]))) {
-      pipelineChapterSpecFail("UNSUPPORTED_CANON_CONSTRAINT", "Unknown proof criterion schema");
-    }
-  }
-  const supportedDeltas = new Set(registry.payload.expectedStateDeltaSchemas.map((item) => JSON.stringify([item.schemaId, item.schemaVersion])));
-  for (const delta of candidate.expectedStateDeltas) {
-    if (!supportedDeltas.has(JSON.stringify([delta.schemaId, delta.schemaVersion]))) {
-      pipelineChapterSpecFail("UNSUPPORTED_CANON_CONSTRAINT", "Unknown expected-state delta schema");
-    }
-  }
+  verifyChapterSpecCandidateSemanticsV0({
+    candidate,
+    planningCatalog: catalog,
+    validationSupportRegistry: registry,
+  });
 }
 
 function preparePipelineChapterSpecPlannerInvocation(

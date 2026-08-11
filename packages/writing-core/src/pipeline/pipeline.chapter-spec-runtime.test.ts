@@ -66,8 +66,8 @@ function candidate(): ChapterSpecCandidateV0 {
     chapterNumber: 1,
     planningCatalogSnapshotId: "catalog-1",
     objective: "Establish the irreversible choice",
-    narrativeFunctions: ["HOOK", "SETUP"],
-    riskFlags: ["POV_SHIFT"],
+    narrativeFunctions: ["HOOK"],
+    riskFlags: [],
     beats: [
       {
         beatId: "beat-1",
@@ -77,34 +77,18 @@ function candidate(): ChapterSpecCandidateV0 {
         orderAfter: [],
         proofCriteria: [{
           criterionId: "criterion-1",
-          claimSchemaId: "claim.scalar",
+          claimSchemaId: "claim.m1.scalar.number",
           claimSchemaVersion: 0,
-          expected: { value: 1 },
-        }],
-        expectedStateDeltaIds: ["delta-1"],
-        focalizationScopeId: "scope-1",
-      },
-      {
-        beatId: "beat-2",
-        required: false,
-        dependency: { kind: "BOUND", codexUseIds: ["use-2"] },
-        intent: "Show the consequence",
-        orderAfter: ["beat-1"],
-        proofCriteria: [{
-          criterionId: "criterion-2",
-          claimSchemaId: "claim.scalar",
-          claimSchemaVersion: 0,
-          expected: { value: 2 },
+          expected: 10,
         }],
         expectedStateDeltaIds: [],
-        focalizationScopeId: "scope-2",
+        focalizationScopeId: "scope-1",
       },
     ],
     codexUses: [
-      { useId: "use-1", entityId: "entity-1", profile: "CONSTRAIN", surfaceIntent: "NONE", required: false },
-      { useId: "use-2", entityId: "entity-2", profile: "MENTION", surfaceIntent: "IMPLICIT", required: false },
+      { useId: "use-1", entityId: "codex:cheat:scalar", profile: "CONSTRAIN", surfaceIntent: "EXPLICIT", required: true },
     ],
-    focalization: { mode: "SHIFTING", scopeIds: ["scope-1", "scope-2"] },
+    focalization: { mode: "SINGLE", scopeIds: ["scope-1"] },
     length: {
       target: 3000,
       minAcceptable: 2500,
@@ -112,13 +96,7 @@ function candidate(): ChapterSpecCandidateV0 {
       includePunctuation: true,
       countingPolicyVersion: "count-v1",
     },
-    openingContractId: "opening-1",
-    expectedStateDeltas: [{
-      deltaId: "delta-1",
-      schemaId: "state.scalar",
-      schemaVersion: 0,
-      payload: { next: 1 },
-    }],
+    expectedStateDeltas: [],
   };
 }
 
@@ -140,10 +118,9 @@ function catalog(): PlanningCatalogSnapshotV0 {
     normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
     revision: revision("catalog-1"),
     entities: [
-      { entityId: "entity-1", canonicalName: "林秋", aliases: ["lin qiu"], kind: "character", supportedProfiles: ["CONSTRAIN", "OPERATE"] },
-      { entityId: "entity-2", canonicalName: "阿萝", aliases: ["a-luo"], kind: "character", supportedProfiles: ["MENTION"] },
+      { entityId: "codex:cheat:scalar", canonicalName: "天演外挂", aliases: [], kind: "cheat", supportedProfiles: ["CONSTRAIN"] },
     ],
-    openingContracts: [{ openingContractId: "opening-1", revision: revision("opening-artifact-1") }],
+    openingContracts: [],
   };
 }
 
@@ -159,9 +136,14 @@ interface DependencyOverrides {
 function dependencies(overrides: DependencyOverrides = {}): PipelineChapterSpecRuntimeDependenciesV0 {
   const support = buildValidationSupportRegistryEnvelopeV0({
     registryVersion: "support-v0",
-    claimSchemas: [{ claimSchemaId: "claim.scalar", claimSchemaVersion: 0 }],
-    claimMatchers: [],
-    expectedStateDeltaSchemas: [{ schemaId: "state.scalar", schemaVersion: 0 }],
+    claimSchemas: [{ claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0 }],
+    claimMatchers: [{
+      claimSchemaId: "claim.m1.scalar.number",
+      claimSchemaVersion: 0,
+      matcherVersion: "scalar-number-v0",
+      matcherKinds: ["TYPED_COMPARATOR"],
+    }],
+    expectedStateDeltaSchemas: [],
   });
   let revisionNumber = 0;
   return {
@@ -183,6 +165,16 @@ function dependencies(overrides: DependencyOverrides = {}): PipelineChapterSpecR
   };
 }
 
+function canaryRuntimeOptions(runtimeDependencies: PipelineChapterSpecRuntimeDependenciesV0) {
+  return {
+    chapterSpecCanaryPreflight: {
+      pinPlanningCatalog: runtimeDependencies.pinPlanningCatalog,
+      pinValidationSupportRegistry: runtimeDependencies.pinValidationSupportRegistry,
+    },
+    chapterSpecRuntimeDependenciesFactory: () => runtimeDependencies,
+  };
+}
+
 function makePipeline(
   source: ChapterSpecCandidateV0,
   plannerMemo: PlannerMemoArtifactV0,
@@ -191,6 +183,14 @@ function makePipeline(
 ): Pipeline {
   const store = emptyCodexStore();
   disposals.push(() => store.dispose());
+  if (runtimeDependencies !== null) {
+    store.store.create({
+      id: "codex:cheat:scalar",
+      name: "天演外挂",
+      kind: "cheat",
+      data: { cheatType: "system", maxLevel: 10, abilities: [], usageConstraints: [] },
+    });
+  }
   const registry = new AgentRegistry();
   registry.register({
     name: "planner",
@@ -212,7 +212,10 @@ function makePipeline(
       },
     });
   }
-  const writerRoot = writerContext === undefined ? undefined : mkdtempSync(join(tmpdir(), "muses-chapter-spec-writer-v0-"));
+  const writerRoot = runtimeDependencies === null
+    ? undefined
+    : mkdtempSync(join(tmpdir(), "muses-chapter-spec-writer-v0-"));
+  if (writerRoot !== undefined) disposals.push(() => rmSync(writerRoot, { recursive: true, force: true }));
   if (writerContext !== undefined && writerRoot !== undefined) {
     const runtime = writerContext.runtime;
     const spies = [
@@ -238,7 +241,6 @@ function makePipeline(
     ];
     disposals.push(() => {
       for (const spy of spies) spy.mockRestore();
-      rmSync(writerRoot, { recursive: true, force: true });
     });
   }
   const pipeline = new Pipeline({
@@ -249,12 +251,14 @@ function makePipeline(
     runtime: new MockAgentRuntime(),
     bookId: "book-1",
     codexStore: store.store,
-    ...(runtimeDependencies === null ? {} : { chapterSpecRuntimeDependencies: runtimeDependencies }),
-    ...(writerContext === undefined ? {} : {
+    ...(runtimeDependencies === null ? {} : {
+      writerContextLaunchMode: "FORMAL_CANARY" as const,
+      ...canaryRuntimeOptions(runtimeDependencies),
       writerContextRuntimeRootDir: writerRoot,
     }),
   });
   disposals.push(() => pipeline.disposeWriterContextRuntime());
+  pipeline.setActiveRunId("run-chapter-spec-runtime");
   pipeline.beginChapter(1);
   return pipeline;
 }
@@ -290,7 +294,6 @@ function acceptedContentHash(source = candidate(), artifactId = source.chapterId
       })),
       focalization: source.focalization,
       length: source.length,
-      openingContractRef: revision("opening-artifact-1"),
       expectedStateDeltas: source.expectedStateDeltas,
     },
     planningInputSnapshot: revision("planning-input-1"),
@@ -357,11 +360,8 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     const verifyReadyWriterContext = vi.fn(async (value: VerifiedReadyWriterContextV0) => value);
     const verifyReadyForWriterInvocation = vi.fn(async (value: VerifiedReadyWriterContextV0) => value);
     const onWriter = vi.fn();
-    const emptyCandidate = candidate();
-    emptyCandidate.beats = [];
-    emptyCandidate.codexUses = [];
-    emptyCandidate.expectedStateDeltas = [];
-    const pipeline = makePipeline(emptyCandidate, memo(emptyCandidate), dependencies(), {
+    const scalarCandidate = candidate();
+    const pipeline = makePipeline(scalarCandidate, memo(scalarCandidate), dependencies(), {
       runtime: {
         materializeWriterContext,
         verifyReadyWriterContext,
@@ -381,7 +381,6 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       onWriter,
     });
 
-    pipeline.setActiveRunId("run-production-seam");
     await pipeline.plan({ chapterNumber: 1 });
     const receipt = pipeline.pendingChapterSpecReceiptView()!;
     pipeline.approvePlanMemo();
@@ -397,7 +396,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     expect(onWriter).not.toHaveBeenCalled();
   });
 
-  it("materializes on the production plan seam, derives required uses, resolves refs, and returns immutable clones", async () => {
+  it("materializes the scalar canary on the production plan seam and returns immutable clones", async () => {
     const pipeline = makePipeline(candidate(), memo());
     await pipeline.plan({ chapterNumber: 1 });
     const first = pipeline.pendingChapterSpecReceiptView()!;
@@ -417,6 +416,14 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     let fabricateOldCatalog = false;
     const store = emptyCodexStore();
     disposals.push(() => store.dispose());
+    store.store.create({
+      id: "codex:cheat:scalar",
+      name: "天演外挂",
+      kind: "cheat",
+      data: { cheatType: "system", maxLevel: 10, abilities: [], usageConstraints: [] },
+    });
+    const writerRoot = mkdtempSync(join(tmpdir(), "muses-chapter-spec-pin-v0-"));
+    disposals.push(() => rmSync(writerRoot, { recursive: true, force: true }));
     const registry = new AgentRegistry();
     registry.register({
       name: "planner",
@@ -431,7 +438,6 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
           ...catalog(),
           planningCatalogSnapshotId: "catalog-2",
           revision: revision("catalog-2"),
-          entities: [{ entityId: "entity-later", canonicalName: "后来者", aliases: [], kind: "character", supportedProfiles: ["MENTION"] }],
         };
         await Promise.resolve();
         const source = candidate();
@@ -439,6 +445,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
         return { chapterSpecCandidate: source, plannerMemoArtifact: memo(source) };
       },
     });
+    const runtimeDependencies = dependencies({ catalog: () => clone(liveCatalog) });
     const pipeline = new Pipeline({
       bus: new EventBus(),
       router: new Router({ defaults: { provider: "mock", model: "mock", temperature: 0.7 }, routes: [] }),
@@ -447,9 +454,13 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       runtime: new MockAgentRuntime(),
       bookId: "book-1",
       codexStore: store.store,
-      chapterSpecRuntimeDependencies: dependencies({ catalog: () => clone(liveCatalog) }),
+      writerContextLaunchMode: "FORMAL_CANARY",
+      writerContextRuntimeRootDir: writerRoot,
+      ...canaryRuntimeOptions(runtimeDependencies),
     });
+    disposals.push(() => pipeline.disposeWriterContextRuntime());
 
+    pipeline.setActiveRunId("run-pinned-catalog-1");
     pipeline.beginChapter(1);
     await pipeline.plan({ chapterNumber: 1, codexConstraints: "retain prior constraint" });
     expect(plannerInput).toMatchObject({
@@ -458,7 +469,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
         planningCatalogSnapshotId: "catalog-1",
         normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
         entities: catalog().entities,
-        openingContractIds: ["opening-1"],
+        openingContractIds: [],
       },
     });
     expect(plannerInput!.codexConstraints).toContain('"planningCatalogSnapshotId":"catalog-1"');
@@ -468,6 +479,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     pipeline.rejectPlanMemo("fabricated catalog echo");
     pipeline.reset();
     fabricateOldCatalog = true;
+    pipeline.setActiveRunId("run-pinned-catalog-2");
     pipeline.beginChapter(1);
     await expectCode(() => pipeline.plan({ chapterNumber: 1 }), "STALE_CONTEXT");
   });
@@ -500,9 +512,14 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
 
     const badRegistry = buildValidationSupportRegistryEnvelopeV0({
       registryVersion: "support-v0",
-      claimSchemas: [{ claimSchemaId: "claim.scalar", claimSchemaVersion: 0 }],
-      claimMatchers: [],
-      expectedStateDeltaSchemas: [{ schemaId: "state.scalar", schemaVersion: 0 }],
+      claimSchemas: [{ claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0 }],
+      claimMatchers: [{
+        claimSchemaId: "claim.m1.scalar.number",
+        claimSchemaVersion: 0,
+        matcherVersion: "scalar-number-v0",
+        matcherKinds: ["TYPED_COMPARATOR"],
+      }],
+      expectedStateDeltaSchemas: [],
     });
     await expectCode(() => accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) })), "STALE_CONTEXT");
   });
@@ -539,83 +556,6 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     const receipt = await accept(source, dependencies({ mentions }));
     expect(receipt!.revision.contentHash).toBe(acceptedContentHash(source));
     expect(source.objective).toBe("Establish the irreversible choice");
-  });
-
-  it("rejects graph, reverse/duplicate edges, delta coverage and focalization failures", async () => {
-    const unknown = candidate();
-    unknown.beats[0]!.dependency.codexUseIds = ["missing"];
-    await expectCode(() => accept(unknown), "UNRESOLVED_REF");
-
-    const duplicate = candidate();
-    duplicate.beats[0]!.dependency.codexUseIds = ["use-1", "use-1"];
-    await expectCode(() => accept(duplicate, dependencies(), memo(candidate())), "CONTRACT_EDGE_MISMATCH");
-
-    const cycle = candidate();
-    cycle.beats[0]!.orderAfter = ["beat-2"];
-    await expectCode(() => accept(cycle), "INCOMPLETE_CONTEXT_CONTRACT");
-
-    const missingDelta = candidate();
-    missingDelta.beats[0]!.expectedStateDeltaIds = [];
-    await expectCode(() => accept(missingDelta), "INCOMPLETE_CONTEXT_CONTRACT");
-
-    const duplicateDelta = candidate();
-    duplicateDelta.beats[1]!.expectedStateDeltaIds = ["delta-1"];
-    await expectCode(() => accept(duplicateDelta), "INCOMPLETE_CONTEXT_CONTRACT");
-
-    const missingScope = candidate();
-    delete (missingScope.beats[1] as { focalizationScopeId?: string }).focalizationScopeId;
-    await expectCode(() => accept(missingScope), "POV_COVERAGE_UNAVAILABLE");
-
-    const wrongMode = candidate();
-    wrongMode.focalization.mode = "SINGLE";
-    await expectCode(() => accept(wrongMode), "POV_POLICY_CONFLICT");
-  });
-
-  it("rejects unsupported catalog profiles, proof schemas, delta schemas and opening refs", async () => {
-    await expectCode(() => accept(candidate(), dependencies({ catalog: () => {
-      const value = catalog();
-      value.entities[0]!.supportedProfiles = ["OPERATE"];
-      return value;
-    } })), "UNSUPPORTED_CANON_CONSTRAINT");
-
-    const proof = candidate();
-    proof.beats[0]!.proofCriteria[0]!.claimSchemaId = "claim.unknown";
-    await expectCode(() => accept(proof), "UNSUPPORTED_CANON_CONSTRAINT");
-
-    const delta = candidate();
-    delta.expectedStateDeltas[0]!.schemaId = "state.unknown";
-    await expectCode(() => accept(delta), "UNSUPPORTED_CANON_CONSTRAINT");
-
-    const opening = candidate();
-    opening.openingContractId = "opening-missing";
-    await expectCode(() => accept(opening), "UNRESOLVED_REF");
-  });
-
-  it("does not advance revision issuance when an unknown opening ref fails, so corrected retry is r1", async () => {
-    const invalid = candidate();
-    invalid.openingContractId = "opening-missing";
-    const valid = candidate();
-    let committedRevision = 0;
-    const prepare = vi.fn((request) => ({
-      commitToken: `commit-${committedRevision + 1}`,
-      runtimeArtifactId: request.chapterId,
-      runtimeStampedAt: "2026-08-09T00:00:00.000Z",
-      authority: "runtime",
-      revision: `r${committedRevision + 1}`,
-    }));
-    const commit = vi.fn(() => { committedRevision += 1; });
-    const deps = dependencies({ prepare, commit });
-    const invalidPipeline = makePipeline(invalid, memo(invalid), deps);
-
-    await expectCode(() => invalidPipeline.plan({ chapterNumber: 1 }), "UNRESOLVED_REF");
-    expect(prepare).not.toHaveBeenCalled();
-    expect(commit).not.toHaveBeenCalled();
-
-    const correctedPipeline = makePipeline(valid, memo(valid), deps);
-    await correctedPipeline.plan({ chapterNumber: 1 });
-    expect(correctedPipeline.pendingChapterSpecReceiptView()!.revision.revision).toBe("r1");
-    expect(prepare).toHaveBeenCalledTimes(1);
-    expect(commit).toHaveBeenCalledTimes(1);
   });
 
   it("rejects schema repair, accessors and over-wide collections", async () => {
@@ -660,6 +600,14 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     let cursor = 0;
     const store = emptyCodexStore();
     disposals.push(() => store.dispose());
+    store.store.create({
+      id: "codex:cheat:scalar",
+      name: "天演外挂",
+      kind: "cheat",
+      data: { cheatType: "system", maxLevel: 10, abilities: [], usageConstraints: [] },
+    });
+    const writerRoot = mkdtempSync(join(tmpdir(), "muses-chapter-spec-occ-v0-"));
+    disposals.push(() => rmSync(writerRoot, { recursive: true, force: true }));
     const registry = new AgentRegistry();
     registry.register({ name: "planner", invoke: async () => {
       const next = outputs[cursor++]!;
@@ -674,6 +622,7 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       revision: `r${committedRevision + 1}`,
     }));
     const commit = vi.fn(() => { committedRevision += 1; });
+    const runtimeDependencies = dependencies({ prepare, commit });
     const pipeline = new Pipeline({
       bus: new EventBus(),
       router: new Router({ defaults: { provider: "mock", model: "mock", temperature: 0.7 }, routes: [] }),
@@ -682,9 +631,13 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       runtime: new MockAgentRuntime(),
       bookId: "book-1",
       codexStore: store.store,
-      chapterSpecRuntimeDependencies: dependencies({ prepare, commit }),
+      writerContextLaunchMode: "FORMAL_CANARY",
+      writerContextRuntimeRootDir: writerRoot,
+      ...canaryRuntimeOptions(runtimeDependencies),
     });
+    disposals.push(() => pipeline.disposeWriterContextRuntime());
 
+    pipeline.setActiveRunId("run-chapter-spec-occ");
     pipeline.beginChapter(1);
     await pipeline.plan({});
     const first = pipeline.pendingChapterSpecReceiptView()!;

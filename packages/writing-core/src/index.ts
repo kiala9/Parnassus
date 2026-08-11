@@ -64,7 +64,9 @@ export {
   ChapterSpecV0Error,
   chapterSpecCandidateHashV0,
   buildOutlineConstrainCandidateV0,
+  verifyChapterSpecCandidateSemanticsV0,
   type ChapterSpecImmutable,
+  type VerifiedChapterSpecCandidateSemanticsV0,
   type VerifiedChapterSpecArtifactV2,
   type ChapterSpecRepositoryReadV0,
   type ChapterSpecRepositoryCasOutcomeV0,
@@ -75,6 +77,7 @@ export * from "./events/event-bus.js";
 export * from "./routing/router.js";
 export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
+export * from "./pipeline/writer-context-launch-v0.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
 export * from "./codex/fs-codex-store.js";

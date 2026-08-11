@@ -3,9 +3,11 @@ import {
   ChapterSpecCandidateV0Schema,
   ChapterSpecMaterializationAuthorityV0Schema,
   ChapterSpecRuntimeVerificationRootV0Schema,
+  PlanningCatalogSnapshotV0Schema,
   OutlineBeatCodexSeedInputV0Schema,
   PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
   RevisionRefSchema,
+  ValidationSupportRegistryEnvelopeV0Schema,
   type ChapterSpecArtifactV2,
   type ChapterSpecCandidateV0,
   type ChapterSpecMaterializationAuthorityV0,
@@ -13,6 +15,7 @@ import {
   type ChapterSpecV2,
   type CodexUseV0,
   type OutlineBeatCodexSeedResultV0,
+  type PlanningCatalogSnapshotV0,
   type RevisionRef,
   type Sha256,
   type UnboundMentionReportV0,
@@ -291,6 +294,11 @@ function validateCandidateGraph(candidate: ChapterSpecCandidateV0): void {
     if (beat.dependency.kind !== "BOUND" || beat.dependency.codexUseIds.length === 0) {
       fail("INCOMPLETE_CONTEXT_CONTRACT", "M1 accepts only nonempty BOUND beat dependencies");
     }
+    assertUnique(
+      beat.dependency.codexUseIds,
+      "CONTRACT_EDGE_MISMATCH",
+      `Codex use edges for ${beat.beatId}`,
+    );
     for (const useId of beat.dependency.codexUseIds) {
       if (!useIds.has(useId)) fail("UNRESOLVED_REF", `Unknown Codex use edge ${useId}`);
     }
@@ -300,6 +308,11 @@ function validateCandidateGraph(candidate: ChapterSpecCandidateV0): void {
         fail("INCOMPLETE_CONTEXT_CONTRACT", "A beat cannot order itself after itself");
       }
     }
+    assertUnique(
+      beat.orderAfter,
+      "CONTRACT_EDGE_MISMATCH",
+      `beat order edges for ${beat.beatId}`,
+    );
     if (beat.focalizationScopeId !== undefined && !scopeIds.has(beat.focalizationScopeId)) {
       fail("POV_COVERAGE_UNAVAILABLE", "Beat references an unknown focalization scope");
     }
@@ -365,27 +378,28 @@ function validateCandidateGraph(candidate: ChapterSpecCandidateV0): void {
 
 function validateCatalogAndSupport(
   candidate: ChapterSpecCandidateV0,
-  authority: ChapterSpecMaterializationAuthorityV0,
+  planningCatalog: PlanningCatalogSnapshotV0,
+  normalizationPolicyVersion: string,
   registry: ChapterSpecImmutable<ValidationSupportRegistryEnvelopeV0>,
 ): RevisionRef | undefined {
   if (
     candidate.planningCatalogSnapshotId !==
-    authority.planningCatalog.planningCatalogSnapshotId
+    planningCatalog.planningCatalogSnapshotId
   ) {
     fail("STALE_CONTEXT", "Candidate used a different planning catalog snapshot");
   }
   if (
-    authority.normalizationPolicyVersion !== PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0
-    || authority.planningCatalog.normalizationPolicyVersion !== authority.normalizationPolicyVersion
+    normalizationPolicyVersion !== PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0
+    || planningCatalog.normalizationPolicyVersion !== normalizationPolicyVersion
   ) {
     fail("STALE_CONTEXT", "Planning catalog normalization policy drifted");
   }
   assertUnique(
-    authority.planningCatalog.entities.map((entity) => entity.entityId),
+    planningCatalog.entities.map((entity) => entity.entityId),
     "INCOMPLETE_CONTEXT_CONTRACT",
     "planning catalog entity IDs",
   );
-  for (const entity of authority.planningCatalog.entities) {
+  for (const entity of planningCatalog.entities) {
     assertUnique(
       entity.supportedProfiles,
       "INCOMPLETE_CONTEXT_CONTRACT",
@@ -393,12 +407,12 @@ function validateCatalogAndSupport(
     );
   }
   assertUnique(
-    authority.planningCatalog.openingContracts.map((item) => item.openingContractId),
+    planningCatalog.openingContracts.map((item) => item.openingContractId),
     "INCOMPLETE_CONTEXT_CONTRACT",
     "opening contract IDs",
   );
   const entities = new Map(
-    authority.planningCatalog.entities.map((entity) => [entity.entityId, entity]),
+    planningCatalog.entities.map((entity) => [entity.entityId, entity]),
   );
   for (const use of candidate.codexUses) {
     const entity = entities.get(use.entityId);
@@ -428,11 +442,65 @@ function validateCatalogAndSupport(
     }
   }
   if (candidate.openingContractId === undefined) return undefined;
-  const opening = authority.planningCatalog.openingContracts.find(
+  const opening = planningCatalog.openingContracts.find(
     (item) => item.openingContractId === candidate.openingContractId,
   );
   if (opening === undefined) fail("UNRESOLVED_REF", "Unknown opening contract ID");
   return opening.revision;
+}
+
+export interface VerifiedChapterSpecCandidateSemanticsV0 {
+  readonly candidate: ChapterSpecImmutable<ChapterSpecCandidateV0>;
+  readonly effectiveCodexUses: ChapterSpecImmutable<readonly CodexUseV0[]>;
+  readonly openingContractRef?: ChapterSpecImmutable<RevisionRef>;
+}
+
+/** Pure semantic verifier for broad ChapterSpec coverage. It consumes only
+ * caller-supplied immutable DTOs and returns no store, owner, issuance, head,
+ * persistence, or capability. Production acceptance uses the same function. */
+export function verifyChapterSpecCandidateSemanticsV0(input: {
+  readonly candidate: unknown;
+  readonly planningCatalog: unknown;
+  readonly validationSupportRegistry: unknown;
+}): VerifiedChapterSpecCandidateSemanticsV0 {
+  // Preserve the closed edge-error taxonomy before the strict schema reports
+  // a broader contract error. This inspection never authorizes the candidate;
+  // the exact schema parse below remains the sole DTO acceptance boundary.
+  if (isSafePlainData(input.candidate, false)) {
+    const rawBeats = (input.candidate as {
+      readonly beats?: readonly {
+        readonly dependency?: { readonly codexUseIds?: readonly unknown[] };
+        readonly orderAfter?: readonly unknown[];
+      }[];
+    }).beats;
+    if (Array.isArray(rawBeats)) {
+      for (const beat of rawBeats) {
+        for (const values of [beat.dependency?.codexUseIds, beat.orderAfter]) {
+          if (Array.isArray(values) && new Set(values).size !== values.length) {
+            fail("CONTRACT_EDGE_MISMATCH", "Beat edges must be unique");
+          }
+        }
+      }
+    }
+  }
+  const candidate = parseExact(input.candidate, ChapterSpecCandidateV0Schema, "ChapterSpec semantic candidate");
+  const planningCatalog = parseExact(input.planningCatalog, PlanningCatalogSnapshotV0Schema, "ChapterSpec semantic planning catalog");
+  const registryInput = parseExact(input.validationSupportRegistry, ValidationSupportRegistryEnvelopeV0Schema, "ChapterSpec semantic support registry");
+  const registry = verifySupportRegistry(registryInput, registryInput.registryHash);
+  validateCandidateGraph(candidate);
+  const openingContractRef = validateCatalogAndSupport(
+    candidate,
+    planningCatalog,
+    planningCatalog.normalizationPolicyVersion,
+    registry,
+  );
+  return deepFreeze({
+    candidate: cloneFrozen(candidate, "verified semantic candidate"),
+    effectiveCodexUses: cloneFrozen(deriveEffectiveUses(candidate), "verified effective Codex uses"),
+    ...(openingContractRef === undefined
+      ? {}
+      : { openingContractRef: cloneFrozen(openingContractRef, "verified opening contract ref") }),
+  });
 }
 
 function deriveEffectiveUses(candidate: ChapterSpecCandidateV0): CodexUseV0[] {
@@ -536,7 +604,12 @@ function materializeChapterSpecArtifactV0(
 ): VerifiedChapterSpecArtifactV2 {
   const { candidate, authority, registry } = verifyRuntimeRoot(rootInput);
   validateCandidateGraph(candidate);
-  const openingContractRef = validateCatalogAndSupport(candidate, authority, registry);
+  const openingContractRef = validateCatalogAndSupport(
+    candidate,
+    authority.planningCatalog,
+    authority.normalizationPolicyVersion,
+    registry,
+  );
   const spec: ChapterSpecV2 = {
     schemaVersion: 2,
     chapterId: candidate.chapterId,
