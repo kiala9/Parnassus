@@ -38,7 +38,6 @@ export function convertPlanToStagedOutline(plan: OutlineNodePlan, node: OutlineN
     memo: plan.memo,
     goal: plan.goal,
     isGoldenOpening: plan.isGoldenOpening ?? false,
-    ...(definedNonEmpty(plan.chapterTag) !== undefined ? { chapterTag: plan.chapterTag } : {}),
     threadRefs: [...plan.threadRefs],
     ...(definedNonEmpty(plan.brief) !== undefined ? { brief: plan.brief } : {}),
     ...(plan.wordBudget !== undefined ? { wordBudget: plan.wordBudget } : {}),

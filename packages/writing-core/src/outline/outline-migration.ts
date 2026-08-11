@@ -483,7 +483,6 @@ export function convertPlannerOutputToPlan(
       ...(opts.createdAtChapter !== undefined ? { createdAtChapter: opts.createdAtChapter } : {}),
     },
     ...(frontmatter.isGoldenOpening !== undefined ? { isGoldenOpening: frontmatter.isGoldenOpening } : {}),
-    ...(frontmatter.chapterTag !== undefined ? { chapterTag: frontmatter.chapterTag } : {}),
     ...(frontmatter.wordBudget !== undefined ? { wordBudget: frontmatter.wordBudget } : {}),
     ...(opts.brief !== undefined ? { brief: opts.brief } : {}),
   };

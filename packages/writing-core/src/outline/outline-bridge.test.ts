@@ -128,11 +128,11 @@ describe("convertPlanToStagedOutline", () => {
       threadRefs: ["thread-a", "thread-b"],
       brief: "Context brief",
       isGoldenOpening: true,
-      chapterTag: "climax",
       status: "staged",
       stagedAtChapter: 4,
       stagedAt: doc.plans[planId].createdAt,
     });
+    expect(staged.chapterTag).toBeUndefined();
   });
 
   it("omits optional empty values while keeping schema defaults valid", () => {
