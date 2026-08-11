@@ -41,6 +41,7 @@ export type WriterContextRunGenesisAuthorityV0 = z.infer<
 export const WriterContextLaunchTelemetryStageV0Schema = z.enum([
   "LAUNCH",
   "SHADOW_PLAN",
+  "SHADOW_COMPILE",
   "CANARY_PREFLIGHT",
 ]);
 export type WriterContextLaunchTelemetryStageV0 = z.infer<
@@ -100,6 +101,37 @@ export type WriterContextShadowPlanTelemetryV0 = z.infer<
   typeof WriterContextShadowPlanTelemetryV0Schema
 >;
 
+/**
+ * Dual-run compile comparison for SHADOW mode (spec §10.4 / Task 21).
+ * Telemetry-only: never grants acceptance or launch authority.
+ */
+export const WriterContextShadowRoutePlanDiffV0Schema = z
+  .object({
+    unexplainedDivergenceCodes: z.array(NonBlankStringSchema),
+    postPlanConsistentWithSignals: z.boolean(),
+    legacyRequiredRefSetHash: Sha256Schema,
+    v2RequiredRefSetHash: Sha256Schema,
+    legacyBlocked: z.boolean(),
+    v2Blocked: z.boolean(),
+  })
+  .strict();
+export type WriterContextShadowRoutePlanDiffV0 = z.infer<
+  typeof WriterContextShadowRoutePlanDiffV0Schema
+>;
+
+export const WriterContextShadowCompileTelemetryV0Schema =
+  WriterContextLaunchTelemetryCommonV0Schema.extend({
+    stage: z.literal("SHADOW_COMPILE"),
+    mode: z.literal("SHADOW"),
+    legacyPromptHash: Sha256Schema,
+    v2BundleHash: Sha256Schema.nullable(),
+    routePlanDiff: WriterContextShadowRoutePlanDiffV0Schema,
+    blockerCodes: z.array(NonBlankStringSchema),
+  }).strict();
+export type WriterContextShadowCompileTelemetryV0 = z.infer<
+  typeof WriterContextShadowCompileTelemetryV0Schema
+>;
+
 export const WriterContextFormalCanaryPreflightTelemetryV0Schema =
   WriterContextLaunchTelemetryCommonV0Schema.extend({
     stage: z.literal("CANARY_PREFLIGHT"),
@@ -144,6 +176,7 @@ export const WriterContextLaunchTelemetryV0Schema = z.discriminatedUnion(
   [
     WriterContextLaunchRunTelemetryV0Schema,
     WriterContextShadowPlanTelemetryV0Schema,
+    WriterContextShadowCompileTelemetryV0Schema,
     WriterContextFormalCanaryPreflightTelemetryV0Schema,
   ],
 );

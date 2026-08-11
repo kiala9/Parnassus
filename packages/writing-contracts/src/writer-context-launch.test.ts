@@ -60,6 +60,24 @@ describe("writer context launch contracts", () => {
     expect(
       WriterContextLaunchTelemetryV0Schema.parse({
         ...common,
+        stage: "SHADOW_COMPILE",
+        mode: "SHADOW",
+        legacyPromptHash: HASH,
+        v2BundleHash: HASH,
+        routePlanDiff: {
+          unexplainedDivergenceCodes: [],
+          postPlanConsistentWithSignals: true,
+          legacyRequiredRefSetHash: HASH,
+          v2RequiredRefSetHash: HASH,
+          legacyBlocked: false,
+          v2Blocked: false,
+        },
+        blockerCodes: [],
+      }).stage,
+    ).toBe("SHADOW_COMPILE");
+    expect(
+      WriterContextLaunchTelemetryV0Schema.parse({
+        ...common,
         stage: "CANARY_PREFLIGHT",
         mode: "FORMAL_CANARY",
         frozenInputHash: HASH,
