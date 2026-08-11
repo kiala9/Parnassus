@@ -66,6 +66,7 @@ import {
   ContinuityPatchGuardResultSchema,
   continuityIssueRevisableInChapter,
   openingPromiseStatusAtLeast,
+  ChapterTagSchema,
 } from '@muses/writing-contracts'
 import type {
   ArchitectOpeningContract,
@@ -4457,7 +4458,9 @@ function resolvePlannerDisplayChapterTag(
   storedLegacyTag?: string | null,
 ): string | undefined {
   const legacyTag = storedLegacyTag ?? undefined
+  const chapterNumber = frontmatter?.chapter ?? chapterSpecCandidate?.chapterNumber
   return resolveDisplayChapterTag({
+    ...(chapterNumber === undefined ? {} : { chapterNumber }),
     ...(chapterSpecCandidate?.narrativeFunctions === undefined
       ? {}
       : { narrativeFunctions: chapterSpecCandidate.narrativeFunctions }),
@@ -4473,6 +4476,7 @@ function resolvePlannerDisplayChapterTag(
 
 function resolveStagedDisplayChapterTag(staged: StagedOutline): string | undefined {
   return resolveDisplayChapterTag({
+    chapterNumber: staged.chapter,
     isGoldenOpening: staged.isGoldenOpening,
     ...(staged.chapterTag === undefined ? {} : { storedLegacyTag: staged.chapterTag }),
   })
@@ -8744,6 +8748,9 @@ async function auditChapter(
   modules?: ReadonlyArray<AuditModule>,
   displayChapterTag?: string,
 ): Promise<AuditReport> {
+  const parsedDisplayTag = displayChapterTag === undefined
+    ? undefined
+    : ChapterTagSchema.safeParse(displayChapterTag)
   const auditorInput: AuditorInput = {
     chapterNumber: input.chapter,
     chapterTitle,
@@ -8752,7 +8759,7 @@ async function auditChapter(
     currentTruth: pipeline.runtimeState(),
     profile: 'full',
     openingContractTasks,
-    ...(displayChapterTag !== undefined ? { chapterTag: displayChapterTag as ChapterTag } : {}),
+    ...(parsedDisplayTag?.success ? { chapterTag: parsedDisplayTag.data } : {}),
     ...(modules !== undefined && modules.length > 0 ? { modules } : {}),
   }
   return callPipeline(

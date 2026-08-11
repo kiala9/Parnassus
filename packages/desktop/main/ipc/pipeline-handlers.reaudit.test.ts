@@ -5526,7 +5526,6 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         chapter: 12,
         goal: 'staged goal',
         isGoldenOpening: true,
-        chapterTag: 'opening',
         threadRefs: ['h1'],
       },
       rawResponse: expect.stringContaining('goal: "staged goal"'),
