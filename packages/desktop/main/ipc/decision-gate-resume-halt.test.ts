@@ -264,7 +264,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
     const reconcilerCallsBeforeRetry = llmRequests().filter(
       (request) => request.agent === 'reconciler',
     ).length
-    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' } as never)
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' } as never)
 
     const deadline = Date.now() + 3000
     while (Date.now() < deadline && runArchiveStore.readMeta(runId).status !== 'staged') {
@@ -285,7 +285,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
     // the staged meta. Yield once so this exercises the same IPC a reopened
     // run card invokes instead of racing the failed launch's cleanup.
     await new Promise((resolve) => setTimeout(resolve, 0))
-    const retry = await invokeIpc('pipeline:retry-staged-stage', { runId }) as {
+    const retry = await invokeIpc('pipeline:retry-staged-stage', { runId, chapter: 1 }) as {
       runId: string
       stage: string
     }
@@ -340,7 +340,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       },
     }], 'manual')
 
-    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' } as never)
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' } as never)
 
     const deadline = Date.now() + 3000
     while (Date.now() < deadline && runArchiveStore.readMeta(runId).status !== 'staged') {
@@ -357,7 +357,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
     expect(codexStore.get('codex:character:legacy')?.name).toBe('作者手改')
 
     await new Promise((resolve) => setTimeout(resolve, 0))
-    const retry = await invokeIpc('pipeline:retry-staged-stage', { runId }) as {
+    const retry = await invokeIpc('pipeline:retry-staged-stage', { runId, chapter: 1 }) as {
       runId: string
       stage: string
     }

@@ -7,7 +7,7 @@ import { emptySlice } from '../../../../contexts/gate-slice-reducer'
 import { ReviewBoardGates } from './ReviewBoardGates'
 
 // SP-D: ReviewBoardGates resolves gates through the per-runId store, which calls
-// window.muses.pipeline.resolveReviseGate({ runId, action, selectedIssueIds? }).
+// window.muses.pipeline.resolveReviseGate({ runId, chapter: 1, action, selectedIssueIds? }).
 const resolveReviseGateMock = vi.fn()
 beforeEach(() => {
   ;(window as any).muses = {

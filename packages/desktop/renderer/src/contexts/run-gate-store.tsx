@@ -176,9 +176,18 @@ export function RunGateStoreProvider({
   const resolveRevise = useCallback<RunGateStoreValue["resolveRevise"]>(
     async (runId, action, selectedIssueIds) => {
       if (!runId) return;
-      setGates((m) => reduceResumeRunning(m, { runId, phase: m.get(runId)?.phase ?? "revising", chapter: m.get(runId)?.chapter ?? 1 }));
+      let chapter = 1;
+      setGates((m) => {
+        chapter = m.get(runId)?.chapter ?? 1;
+        return reduceResumeRunning(m, {
+          runId,
+          phase: m.get(runId)?.phase ?? "revising",
+          chapter,
+        });
+      });
       await window.muses?.pipeline.resolveReviseGate({
         runId,
+        chapter,
         action,
         ...(action === "run" && selectedIssueIds ? { selectedIssueIds } : {}),
       });

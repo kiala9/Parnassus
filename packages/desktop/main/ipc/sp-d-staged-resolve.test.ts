@@ -191,7 +191,7 @@ describe('SP-D P2 staged resolve integration (Fatal1 — fusion takeover)', () =
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-staged')
 
     // Resolve the staged gate directly (no takeover first).
-    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' })
 
     // The fusion takeover should have launched a recovery run that reaches
     // the gate, consumes the seeded 'skip' decision, and continues to completion.
@@ -267,7 +267,7 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
     expect(bookAPipeline).not.toBe(bookBPipeline)
 
     // Resolve the staged gate on book-B's run while book-A is current.
-    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' })
 
     // The fusion takeover should run book-B's pipeline to completion.
     await waitForRunCompleted(runId)
@@ -324,7 +324,7 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
 
     // Resolve must be rejected (completed = read-only).
     await expect(
-      invokeIpc('pipeline:resolve-revise-gate', { runId: 'completed-run', action: 'skip' }),
+      invokeIpc('pipeline:resolve-revise-gate', { runId: 'completed-run', chapter: 1, action: 'skip' }),
     ).rejects.toThrow(/read-only/)
   })
 })
@@ -358,7 +358,7 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
     // The resolve must throw (launchStagedRecovery fails) AND the seed must
     // be cleared (no leak) so a later resolve on the same runId starts clean.
     await expect(
-      invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' }),
+      invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' }),
     ).rejects.toThrow(/run in flight/)
 
     // Clear the in-flight flag; the seed must be gone so a re-resolve is allowed.
@@ -368,7 +368,7 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
     // We accept this resolve attempt (it will proceed to launch recovery).
     // To avoid a real run, we just assert the error is NOT the seed-dup error.
     try {
-      await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+      await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' })
     } catch (e) {
       expect(String(e)).not.toMatch(/already in flight for run/)
     }
@@ -396,7 +396,7 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
     // Second resolve must be rejected (seed exists) — no overwrite of the
     // first recovery's decision.
     await expect(
-      invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'run', selectedIssueIds: ['i1'] }),
+      invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'run', selectedIssueIds: ['i1'] }),
     ).rejects.toThrow(/already in flight for run/)
   })
 })
@@ -422,7 +422,7 @@ describe('SP-D P2 round-3 Important C — staged selectedIssueIds validation', (
 
     // selectedIssueIds with a forged issue id NOT in the archived gateSurface.
     await expect(
-      invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'run', selectedIssueIds: ['forged-id'] }),
+      invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'run', selectedIssueIds: ['forged-id'] }),
     ).rejects.toThrow(/stale selectedIssueIds.*archived gate/)
   })
 
@@ -443,7 +443,7 @@ describe('SP-D P2 round-3 Important C — staged selectedIssueIds validation', (
     // Accepted → launches recovery (may complete or need a run; we just assert
     // it does NOT throw the stale-issues error).
     try {
-      await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'run', selectedIssueIds: ['i1'] })
+      await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'run', selectedIssueIds: ['i1'] })
     } catch (e) {
       expect(String(e)).not.toMatch(/stale selectedIssueIds/)
     }
@@ -474,7 +474,7 @@ describe('SP-D P2 round-3 Important D — staged skip-once carries reason', () =
     let threw = false
     let errMsg = ''
     try {
-      await invokeIpc('continuity:resolve-gate', { runId, action: 'skip-once', reason: 'manual-skip-test' })
+      await invokeIpc('continuity:resolve-gate', { runId, chapter: 1, action: 'skip-once', reason: 'manual-skip-test' })
     } catch (e) {
       threw = true
       errMsg = String(e)
@@ -511,7 +511,7 @@ describe('SP-D P2 round-3 Important D — staged skip-once carries reason', () =
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-d-noreason')
 
     await expect(
-      invokeIpc('continuity:resolve-gate', { runId, action: 'skip-once' }),
+      invokeIpc('continuity:resolve-gate', { runId, chapter: 1, action: 'skip-once' }),
     ).rejects.toThrow(/reason required/)
   })
 })
@@ -660,7 +660,7 @@ describe('SP-D round-3 follow-up ① — skipContinuityGateOnce(reason) called o
 
     // Resolve skip-once with a reason → seeds reason → recovery re-enters →
     // waitForContinuityGate consumes the seed + calls skipContinuityGateOnce.
-    await invokeIpc('continuity:resolve-gate', { runId, action: 'skip-once', reason: 'manual-skip-effect' })
+    await invokeIpc('continuity:resolve-gate', { runId, chapter: 1, action: 'skip-once', reason: 'manual-skip-effect' })
 
     // Wait for the re-entry to reach the continuity gate and call the spy.
     // (The recovery may not fully complete on missing downstream responders,
@@ -727,7 +727,7 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
     })
 
     // Resolve the staged gate while book-A is current (no bound pipeline).
-    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' })
 
     // The rehydrate + fusion takeover should run book-B's pipeline to completion.
     await waitForRunCompleted(runId)
@@ -768,7 +768,7 @@ describe('SP-K T3 — terminal unbind keeps the card', () => {
     } as never)
     registry.bindPipeline(runId, book.pipeline, 'book-t3')
 
-    await invokeIpc('pipeline:resolve-revise-gate', { runId, action: 'skip' })
+    await invokeIpc('pipeline:resolve-revise-gate', { runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     // Binding released at terminal — no zombie pipeline reference…
@@ -832,7 +832,7 @@ describe('SP-K T5b — cross-book resume/retry launch in the BACKGROUND (no focu
     const runId = 'sp-k-t5b-resume'
     const { bookB, registry } = await setupCrossBookStagedWriting(runId)
 
-    const result = (await invokeIpc('pipeline:resume-staged-run', { runId })) as {
+    const result = (await invokeIpc('pipeline:resume-staged-run', { runId, chapter: 1 })) as {
       runId: string
       stage: string
     }
@@ -861,7 +861,7 @@ describe('SP-K T5b — cross-book resume/retry launch in the BACKGROUND (no focu
     const runId = 'sp-k-t5b-retry'
     const { bookB, registry } = await setupCrossBookStagedWriting(runId)
 
-    const result = (await invokeIpc('pipeline:retry-staged-stage', { runId })) as {
+    const result = (await invokeIpc('pipeline:retry-staged-stage', { runId, chapter: 1 })) as {
       runId: string
       stage: string
     }
@@ -964,7 +964,7 @@ describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
     } as never)
 
     await expect(
-      invokeIpc('pipeline:release-staged-stage', { runId }),
+      invokeIpc('pipeline:release-staged-stage', { runId, chapter: 1 }),
     ).rejects.toThrow(/not releasable/)
 
     const { bookManager } = await import('../book/book-manager')

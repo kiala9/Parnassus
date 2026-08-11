@@ -18,9 +18,9 @@ export interface LiveRunsHandlerDeps {
   /** Abort a generate-plan run by bookId (delegates to abortGeneratePlan). */
   readonly abortGeneratePlan: (bookId: string) => { ok: boolean }
   /** Resume a staged run (delegates to pipeline:resume-staged-run). */
-  readonly resumeStagedRun: (runId: string) => Promise<void>
+  readonly resumeStagedRun: (runId: string, chapter: number) => Promise<void>
   /** Retry a staged stage (delegates to pipeline:retry-staged-stage). */
-  readonly retryStagedStage: (runId: string) => Promise<void>
+  readonly retryStagedStage: (runId: string, chapter: number) => Promise<void>
   /** Does a revise gate resolver exist for this runId? */
   readonly hasPendingReviseGate: (runId: string) => boolean
   /** Does a continuity gate resolver exist for this runId? */
@@ -63,9 +63,13 @@ function routeCommand(run: LiveRun, command: LiveRunCommand, deps: LiveRunsHandl
     switch (type) {
       case 'chapter-write':
       case 'revise':
-      case 'audit-gate':
-        void deps.retryStagedStage(id)
+      case 'audit-gate': {
+        if (!('chapter' in run) || typeof run.chapter !== 'number') {
+          return { kind: 'disabled', reason: 'retry requires a caller-sourced chapter on the live-run card' }
+        }
+        void deps.retryStagedStage(id, run.chapter)
         return { kind: 'done' }
+      }
       case 'continuity-audit':
         if (deps.hasPendingContinuityGate(id)) {
           return { kind: 'surface', route: { name: 'openContinuityGate', runId: id } }

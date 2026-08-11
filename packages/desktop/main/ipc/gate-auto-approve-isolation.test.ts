@@ -36,7 +36,7 @@ describe('autoApprove paths do not double-fire gate resolvers (SP-B Task 3)', ()
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
 
     // The run must complete — if autoApprove double-fired the resolver map
     // (e.g. consolidation autoApprove re-entering continuity gate resolve),
@@ -91,7 +91,7 @@ describe('autoApprove paths do not double-fire gate resolvers (SP-B Task 3)', ()
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     const completed = eventPayloads('event:run-completed').filter(

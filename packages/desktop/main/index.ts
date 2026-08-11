@@ -360,8 +360,10 @@ void app.whenReady().then(async () => {
     abortChapterWrite: (runId) => { abortActiveRun(runId) },
     cancelOutliner: (runId, bookId) => outlineHandlers.cancelOutliner({} as never, { runId, bookId }),
     abortGeneratePlan,
-    resumeStagedRun: (runId) => resumeStagedRun({ runId }).then(() => undefined),
-    retryStagedStage: (runId) => retryStagedStage({ runId }).then(() => undefined),
+    resumeStagedRun: (runId, chapter) =>
+      resumeStagedRun({ runId, chapter }).then(() => undefined),
+    retryStagedStage: (runId, chapter) =>
+      retryStagedStage({ runId, chapter }).then(() => undefined),
     hasPendingReviseGate,
     hasPendingContinuityGate,
     hasPendingProposal: (runId) => {

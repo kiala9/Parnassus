@@ -88,9 +88,11 @@ declare global {
         ) => Promise<IpcResponse['pipeline:purge-staged-run']>
         retryStagedStage: (
           runId: string,
+          chapter: number,
         ) => Promise<IpcResponse['pipeline:retry-staged-stage']>
         resumeStagedRun: (
           runId: string,
+          chapter: number,
         ) => Promise<IpcResponse['pipeline:resume-staged-run']>
         takeoverStagedRun: (
           chapter: number,
@@ -98,6 +100,7 @@ declare global {
         ) => Promise<IpcResponse['pipeline:takeover-staged-run']>
         releaseStagedStage: (
           runId: string,
+          chapter: number,
         ) => Promise<IpcResponse['pipeline:release-staged-stage']>
         bootstrapArchitectCycle: (
           bookId: string,

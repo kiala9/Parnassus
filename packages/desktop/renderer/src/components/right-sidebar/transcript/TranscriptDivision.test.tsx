@@ -220,7 +220,7 @@ describe('TranscriptDivision', () => {
     await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
     fireEvent.click(screen.getAllByRole('button', { name: '重试' })[0]!)
 
-    await waitFor(() => expect(window.muses.pipeline.retryStagedStage).toHaveBeenCalledWith('rS'))
+    await waitFor(() => expect(window.muses.pipeline.retryStagedStage).toHaveBeenCalledWith('rS', 12))
     expect(window.muses.pipeline.purgeStagedRun).not.toHaveBeenCalled()
   })
 
@@ -254,7 +254,7 @@ describe('TranscriptDivision', () => {
     await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
     fireEvent.click(screen.getAllByRole('button', { name: '继续' })[0]!)
 
-    await waitFor(() => expect(window.muses.pipeline.resumeStagedRun).toHaveBeenCalledWith('rS'))
+    await waitFor(() => expect(window.muses.pipeline.resumeStagedRun).toHaveBeenCalledWith('rS', 12))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
   })
 
@@ -327,7 +327,7 @@ describe('TranscriptDivision', () => {
     await waitFor(() => expect(document.querySelector('.tkr-inline')).not.toBeNull())
     fireEvent.click(screen.getAllByRole('button', { name: '放行' })[0]!)
 
-    await waitFor(() => expect(window.muses.pipeline.releaseStagedStage).toHaveBeenCalledWith('rS'))
+    await waitFor(() => expect(window.muses.pipeline.releaseStagedStage).toHaveBeenCalledWith('rS', 12))
     expect(window.muses.pipeline.retryStagedStage).not.toHaveBeenCalled()
   })
 

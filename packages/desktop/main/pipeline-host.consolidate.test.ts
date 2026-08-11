@@ -49,7 +49,7 @@ describe('pipeline host consolidation window', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     expect(consolidateInputs).toHaveLength(1)
@@ -75,7 +75,7 @@ describe('pipeline host consolidation window', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     expect(consolidateSpy).not.toHaveBeenCalled()

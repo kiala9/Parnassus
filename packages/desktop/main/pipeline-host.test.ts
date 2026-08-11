@@ -37,7 +37,7 @@ describe('pipeline host full chapter run', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     const completed = await waitForRunCompleted(runId)
 
     // Component 5 v4 streaming-watchdog order (normal chapters): the
@@ -133,7 +133,7 @@ describe('pipeline host full chapter run', () => {
     expect(
       gatePayload?.reviseIssues.some((issue) => issue.id.startsWith('smallca:')),
     ).toBe(false)
-    await resolveReviseGate({ runId: first.runId, action: 'skip' })
+    await resolveReviseGate({ runId: first.runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(first.runId)
     const warningApproval = eventPayloads('event:gate-auto-approved')
       .find((payload) => payload.runId === first.runId && payload.gate === 'chapter-proposal')
@@ -144,7 +144,7 @@ describe('pipeline host full chapter run', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === second.runId,
     )
-    await resolveReviseGate({ runId: second.runId, action: 'skip' })
+    await resolveReviseGate({ runId: second.runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(second.runId)
     const cleanApproval = eventPayloads('event:gate-auto-approved')
       .find((payload) => payload.runId === second.runId && payload.gate === 'chapter-proposal')
@@ -166,7 +166,7 @@ describe('pipeline host full chapter run', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     const { events } = await invokeIpc('runs:read', { runId })
@@ -197,7 +197,7 @@ describe('pipeline host full chapter run', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     const { events } = await invokeIpc('runs:read', { runId })
@@ -235,7 +235,7 @@ describe('pipeline host full chapter run', () => {
       } as Parameters<typeof pipeline.eventBus.emit>[0])
     }).not.toThrow()
 
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
   })
 

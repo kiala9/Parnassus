@@ -1300,6 +1300,8 @@ export interface IpcRequest {
   }
   'pipeline:resolve-revise-gate': {
     runId: string
+    /** Caller-sourced chapter for staged-resolve recovery identity. */
+    chapter: number
     action: 'skip' | 'run' | 'revert' | 'revert-best'
     selectedIssueIds?: string[]
   }
@@ -1319,8 +1321,8 @@ export interface IpcRequest {
   }
   'pipeline:abort': { runId?: string } | undefined
   'pipeline:purge-staged-run': { runId: string }
-  'pipeline:retry-staged-stage': { runId: string }
-  'pipeline:resume-staged-run': { runId: string }
+  'pipeline:retry-staged-stage': { runId: string; chapter: number }
+  'pipeline:resume-staged-run': { runId: string; chapter: number }
   'pipeline:takeover-staged-run': {
     chapter: number
     /** Current composer model pick. Takeover re-captures it (boss 2026-07-05:
@@ -1328,7 +1330,7 @@ export interface IpcRequest {
      *  original override; absent → keep the original. */
     modelOverride?: ModelOverrideKey
   }
-  'pipeline:release-staged-stage': { runId: string }
+  'pipeline:release-staged-stage': { runId: string; chapter: number }
   'orchestrator:dispatch-agent': OrchestratorDispatchInput
   'chat:resolve-tool-call': { toolCallId: string; decision: 'approve' | 'decline'; editedArgs?: unknown }
 
@@ -1634,6 +1636,8 @@ export interface IpcRequest {
   'continuity:run-now':       void
   'continuity:resolve-gate':  {
     runId: string
+    /** Caller-sourced chapter for staged-resolve recovery identity. */
+    chapter: number
     action:
       | 'accept-issue'
       | 'revoke-issue'

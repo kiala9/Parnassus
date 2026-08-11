@@ -57,20 +57,29 @@ describe('P6-3a IPC contract', () => {
     }>()
     expectTypeOf<IpcRequest['pipeline:purge-staged-run']>().toEqualTypeOf<{ runId: string }>()
     expectTypeOf<IpcResponse['pipeline:purge-staged-run']>().toEqualTypeOf<{ purgedRefs: number }>()
-    expectTypeOf<IpcRequest['pipeline:retry-staged-stage']>().toEqualTypeOf<{ runId: string }>()
+    expectTypeOf<IpcRequest['pipeline:retry-staged-stage']>().toEqualTypeOf<{
+      runId: string
+      chapter: number
+    }>()
     expectTypeOf<IpcResponse['pipeline:retry-staged-stage']>().toEqualTypeOf<{
       runId: string
       stage: string
       nextAttempt: number
     }>()
-    expectTypeOf<IpcRequest['pipeline:resume-staged-run']>().toEqualTypeOf<{ runId: string }>()
+    expectTypeOf<IpcRequest['pipeline:resume-staged-run']>().toEqualTypeOf<{
+      runId: string
+      chapter: number
+    }>()
     expectTypeOf<IpcResponse['pipeline:resume-staged-run']>().toEqualTypeOf<{
       runId: string
       stage: string
       attempt: number
       degraded: boolean
     }>()
-    expectTypeOf<IpcRequest['pipeline:release-staged-stage']>().toEqualTypeOf<{ runId: string }>()
+    expectTypeOf<IpcRequest['pipeline:release-staged-stage']>().toEqualTypeOf<{
+      runId: string
+      chapter: number
+    }>()
     expectTypeOf<IpcResponse['pipeline:release-staged-stage']>().toEqualTypeOf<{
       runId: string
       stage: string

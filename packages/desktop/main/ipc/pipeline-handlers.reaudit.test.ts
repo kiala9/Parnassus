@@ -3898,7 +3898,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       continuitySettled: true,
     })
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!;
-    await resolveReviseGate(null, { runId, action: "skip" });
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" });
     await waitForRunEnded();
 
     expect(store.readMeta(runId).status).toBe("completed");
@@ -3955,10 +3955,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     await expect(handlers.get('pipeline:resolve-revise-gate')!(
       null,
-      { runId, action: 'skip' },
+      { runId, chapter: 1, action: 'skip' },
     )).rejects.toThrow(/LENGTH_FAIL.*2071.*2125/)
     expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'run' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(2)
     expect(pipeline.revise.mock.calls[0]?.[0]).toMatchObject({
       issues: [expect.objectContaining({ id: 'wc-001' })],
@@ -3999,7 +3999,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     await expect(handlers.get('pipeline:resolve-revise-gate')!(
       null,
-      { runId, action: 'skip' },
+      { runId, chapter: 1, action: 'skip' },
     )).rejects.toThrow(/LENGTH_FAIL/)
     expect(pipeline.pinLengthContract).toHaveBeenCalledTimes(1)
     expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
@@ -4036,7 +4036,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     const persisted = bridge.persisted.at(-1)
@@ -4065,7 +4065,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     const persisted = bridge.persisted.at(-1)
@@ -4098,7 +4098,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     // v3: the round-1 大CA launch is candidate-blind — no proposal exists
@@ -4141,7 +4141,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const eventsBeforeGateDecision = [...events]
 
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     expect(eventsBeforeGateDecision).toEqual([
@@ -4187,13 +4187,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "run" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "run" })
     resolveFirstSidecar?.({
       attached: false,
     })
     await waitForNthReviseGatePending(2)
 
-    await resolveReviseGate(null, { runId, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.revise).toHaveBeenCalledOnce()
@@ -4249,7 +4249,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
       note: 'accepted by author',
@@ -4261,7 +4261,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
 
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
@@ -4286,14 +4286,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     // Round 0 → revise → round 1, so revert has a previous round to go to.
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "run" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "run" })
     await waitForNthReviseGatePending(2)
 
     // Component 5 v3: the 大CA verdict is range-scoped and candidate-blind —
     // a round revert neither clears nor restores it, so no ghost-clearing
     // broadcast is needed (or sent). The gate simply re-pends on the
     // restored round.
-    await resolveReviseGate(null, { runId, action: "revert" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "revert" })
     await waitForNthReviseGatePending(3)
 
     expect(pipeline.loadRevisionSnapshot).toHaveBeenCalled()
@@ -4335,18 +4335,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-1',
     })
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,
+      runId,chapter: 1,
       action: "run",
       selectedIssueIds: ['b1'],
     })
     await waitForReviseCall(pipeline)
     await waitForNthReviseGatePending(3)
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "revert" })
     await waitForNthReviseGatePending(4)
 
     const gate = findLastBroadcastPayload('event:continuity-audit-gate')
@@ -4389,13 +4389,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-1',
     })
     due = false
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,
+      runId,chapter: 1,
       action: "run",
       selectedIssueIds: ['b1'],
     })
@@ -4409,7 +4409,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     )
     expect(continuityCheckpoint).toBeUndefined()
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     const completedMeta = store.readMeta(runId)
@@ -4438,7 +4438,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
     expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "revert" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "revert" })
     await waitForNthReviseGatePending(2)
 
     // v3: revert does not resurrect per-round continuity state — the range
@@ -4448,7 +4448,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const pending = gate?.pending as { acceptances?: { issueId: string }[] } | undefined
     expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1') ?? false).toBe(false)
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -4472,7 +4472,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
@@ -4497,7 +4497,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     )
 
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'revoke-delegation',
       issueId: 'ci-sidecar',
     })
@@ -4510,12 +4510,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     )).toBe(false)
 
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
       note: 'accepted after revoke',
     })
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -4545,7 +4545,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(sidecarRuns).toBe(1)
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
@@ -4555,7 +4555,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // renderer must be told the old gate is gone (ghost-gate fix) and the
     // sidecar must re-run on the revised candidate instead of freezing the
     // round-1 verdict forever (soft-lock fix).
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "run" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "run" })
     await waitForReviseCall(pipeline)
 
     expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledTimes(1)
@@ -4570,7 +4570,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findBroadcastPayload('event:run-error')).toBeUndefined()
 
     // The soft-lock is gone: accepting the now-clean draft ends the run.
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -4616,12 +4616,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-all-warn',
     })
 
@@ -4630,16 +4630,16 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.acceptContinuityIssue).not.toHaveBeenCalledWith('ci-sidecar')
 
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'revoke-delegation',
       issueId: 'ci-sidecar',
     })
     await resolveContinuityGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -4681,14 +4681,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
 
     due = false
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,
+      runId,chapter: 1,
       action: "run",
       selectedIssueIds: ['i1'],
     })
@@ -4711,7 +4711,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(sidecarCalls).toBe(2)
     expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     // The forced request was consumed mid-loop — the post-accept verification
@@ -4750,7 +4750,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await expect(handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'delegate-to-reviser',
       issueId: 'ci-info',
     })).rejects.toThrow('only block/warn')
@@ -4758,7 +4758,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
       issue.id.startsWith('ca-revise:'),
     )).toBe(false)
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -4814,14 +4814,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForContinuityGatePending()
     await waitForReviseGatePending()
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
 
     due = false
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,
+      runId,chapter: 1,
       action: "run",
       selectedIssueIds: ['ca-revise:ca-sidecar-blocked:ci-sidecar'],
     })
@@ -4838,13 +4838,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pending.issues.map((issue) => issue.id)).not.toContain('ci-sidecar')
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-after',
       note: 'accepted new blocker for test cleanup',
     })
-    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, action: "skip" })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 1, action: 'approve' })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
   })
 
@@ -4885,11 +4885,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForContinuityGatePending()
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
-    await resolveContinuityGate(null, { runId, action: 'retry' })
+    await resolveContinuityGate(null, { runId, chapter: 1, action: 'retry' })
     await waitForReviseGatePending()
     await waitForReviseGateContinuitySettled()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.retryContinuityGate).toHaveBeenCalledOnce()
@@ -4948,7 +4948,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
@@ -4998,7 +4998,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       runId,
       smallCa: { status: 'fresh', conflicts: 0 },
     })
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -5149,14 +5149,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await expect(resolveReviseGate(null, { runId, action: 'skip' })).rejects.toThrow(
+    await expect(resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })).rejects.toThrow(
       /continuity/i,
     )
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await expect(resolveContinuityGate(
       null,
-      { runId, action: 'skip-once', reason: 'continue despite sidecar crash' },
+      { runId, chapter: 1, action: 'skip-once', reason: 'continue despite sidecar crash' },
     )).resolves.toBeUndefined()
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId,
@@ -5164,7 +5164,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
 
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.skipContinuityGateOnce).toHaveBeenCalledWith(
@@ -5202,7 +5202,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ) as { runId: string }
     await waitForContinuityGatePending()
     await expect(handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'skip-once',
       reason: 'must not bypass length',
     })).rejects.toThrow(/LENGTH_FAIL/)
@@ -5264,7 +5264,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await expect(resolveContinuityGate(
       null,
-      { runId, action: 'retry' },
+      { runId, chapter: 1, action: 'retry' },
     )).resolves.toBeUndefined()
     await waitForReviseGatePending()
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
@@ -5273,7 +5273,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.retryContinuityGate).toHaveBeenCalledOnce()
@@ -5380,7 +5380,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(plannerInputSeen).toMatchObject({
@@ -5439,7 +5439,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(setOutlineDocument).toHaveBeenCalledWith(outlineDoc)
@@ -5468,7 +5468,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(setOutlineDocument).toHaveBeenCalledWith(undefined)
@@ -5512,7 +5512,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12, tag: 'opening' }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.skipPlanning).toHaveBeenCalledWith(12, 'opening')
@@ -5574,7 +5574,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.plan).toHaveBeenCalledTimes(1)
@@ -5637,7 +5637,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await resume(null, { runId })
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.plan).not.toHaveBeenCalled()
@@ -5748,7 +5748,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     await handlers.get('pipeline:resolve-revise-gate')!(
       null,
-      { runId, action: 'skip' },
+      { runId, chapter: 1, action: 'skip' },
     )
     await waitForRunEnded()
 
@@ -5790,11 +5790,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // first gate (after audit#1) → run
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
 
     // second gate (after audit#2, which passes) → skip to accept
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -5828,13 +5828,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     // gate#1 → run (revise once)
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     // gate#2 MUST appear because re-audit still failed (Bug 4 fix)
     await waitForNthReviseGatePending(2)
     // approve must NOT have fired yet
     expect(approveOrder).toHaveLength(0)
     // accept the failing draft explicitly
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(reviseCalls).toBe(1)
@@ -5868,9 +5868,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForNthReviseGatePending(1)
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(auditCalls).toBe(2)
@@ -5917,9 +5917,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForNthReviseGatePending(1)
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     // exactly ONE LLM audit (the first); the re-audit was synthesized
@@ -5959,10 +5959,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForNthReviseGatePending(1)
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(2)
     const gate2 = findLastBroadcastPayload('event:revise-gate-pending')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     // targeted resolution was overridden — no synthesized report, a real
@@ -6011,13 +6011,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(3)
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(4)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     const install = (pipeline as any).installSynthesizedAudit
@@ -6050,11 +6050,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
 
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })    // revise round 1
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })    // revise round 1
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'revert' }) // revert to round 0
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'revert' }) // revert to round 0
     await waitForNthReviseGatePending(3)                       // gate re-appears for round 0
-    await resolveReviseGate(null, { runId, action: 'skip' })   // accept the reverted draft
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })   // accept the reverted draft
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -6103,9 +6103,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run', selectedIssueIds: ['wc-001'] })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run', selectedIssueIds: ['wc-001'] })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'revert' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'revert' })
     await waitForNthReviseGatePending(3)
     const restoredGate = findLastBroadcastPayload('event:revise-gate-pending') as
       RendererEvents['event:revise-gate-pending']
@@ -6134,7 +6134,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       recordingComplete: true,
     })
 
-    await expect(resolveReviseGate(null, { runId, action: 'skip' })).rejects.toThrow(
+    await expect(resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })).rejects.toThrow(
       /LENGTH_FAIL.*2071.*2125/,
     )
     const takeover = await handlers.get('pipeline:takeover-staged-run')!(
@@ -6164,9 +6164,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })  // 1 revise round
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })  // 1 revise round
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     const auditAttempts = store
@@ -6211,7 +6211,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForReviseCall(pipeline)
     await waitForNthReviseGatePending(2)
 
@@ -6245,7 +6245,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         ],
       })
 
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -6267,9 +6267,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     const gates = fakeBroadcast.mock.calls
@@ -6337,7 +6337,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(gate?.reviseIssues?.[0]).not.toHaveProperty('anchor')
     expect(gate?.reviseIssues?.[0]).not.toHaveProperty('evidence')
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -6354,7 +6354,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,
+      runId,chapter: 1,
       action: 'run',
       selectedIssueIds: ['i1'],
     })
@@ -6366,7 +6366,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
 
     await waitForNthReviseGatePending(2)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -6395,7 +6395,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,
+      runId,chapter: 1,
       action: 'run',
       selectedIssueIds: ['i1'],
     })
@@ -6426,7 +6426,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(retryInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
 
     await waitForNthReviseGatePending(1)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -6442,7 +6442,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'run' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'run' })
     await waitForReviseCall(pipeline)
 
     const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
@@ -6451,7 +6451,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['b1', 'w1'])
 
     await waitForNthReviseGatePending(2)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -6469,13 +6469,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await expect(resolveReviseGate(null, {
-      runId,
+      runId, chapter: 1,
       action: 'run',
       selectedIssueIds: ['ghost'],
     })).rejects.toThrow('stale selectedIssueIds')
 
     expect(pipeline.revise).not.toHaveBeenCalled()
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -6507,7 +6507,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, action: 'run' })   // revise the resumed round
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })   // revise the resumed round
     await waitForNthReviseGatePending(2)
     // The previous (resumed) round is snapshot-able even though reconciling was
     // skipped on resume → gate#2 carries a trend AND revert is wired.
@@ -6515,9 +6515,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       .filter(([, channel]) => channel === 'event:revise-gate-pending')
       .map(([, , payload]) => (payload as RendererEvents['event:revise-gate-pending']).auditReport)[1]
     expect(gate2?.prev).toBeDefined()
-    await resolveReviseGate(null, { runId, action: 'revert' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'revert' })
     await waitForNthReviseGatePending(3)
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(loadCalled).toBe(true) // revert restored the resumed round (proposal was seeded)
@@ -7497,7 +7497,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(status.chapter).toBe(12)
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await expect(resolveReviseGate(null, { runId: 'gate-live', action: 'skip' })).resolves.toBeUndefined()
+    await expect(resolveReviseGate(null, { runId: 'gate-live', chapter: 1, action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
     expect(store.readMeta('gate-live').status).toBe('completed')
     expect(pipeline.returnToDecisions).not.toHaveBeenCalled()
@@ -7585,7 +7585,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await expect(resolveReviseGate(null, { runId, action: 'skip' })).resolves.toBeUndefined()
+    await expect(resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
   })
 
@@ -7635,7 +7635,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId: 'gate-live-decisions', action: 'skip' })
+    await resolveReviseGate(null, { runId: 'gate-live-decisions', chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -7744,7 +7744,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     due = false
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,
+      runId,chapter: 1,
       action: 'run',
       selectedIssueIds: [bridgeId],
     })
@@ -7776,12 +7776,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect((reparked?.pending as { reviewId?: string } | undefined)?.reviewId)
       .toBe('ca-sidecar-blocked')
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
-    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 1, action: 'approve' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -7864,7 +7864,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     due = false
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,
+      runId,chapter: 1,
       action: 'run',
       selectedIssueIds: [bridgeId],
     })
@@ -7890,12 +7890,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect((reparked?.pending as { reviewId?: string } | undefined)?.reviewId)
       .toBe('ca-sidecar-blocked')
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
-    await handlers.get('continuity:resolve-gate')!(null, { runId, action: 'approve' })
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 1, action: 'approve' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -7947,7 +7947,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId: 'gate-sidecar-blocked', action: 'skip' })
+    await resolveReviseGate(null, { runId: 'gate-sidecar-blocked', chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-blocked').status).toBe('completed')
@@ -8007,7 +8007,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       continuitySettled: true,
     })
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId: 'gate-sidecar-delayed', action: 'skip' })
+    await resolveReviseGate(null, { runId: 'gate-sidecar-delayed', chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-delayed').status).toBe('completed')
@@ -8102,7 +8102,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith(warning.id, 'accept-new')
     expect(res.pendingDecisions).toEqual([{ warningId: warning.id, action: 'accept-new' }])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8126,7 +8126,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       action: 'accept-new',
     })).rejects.toThrow(/no such story conflict warning/)
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8160,7 +8160,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(first.pendingDecisions).toEqual([])
     expect(second.pendingDecisions).toEqual([])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8187,7 +8187,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith('scw-unknown', 'revoke')
     expect(res.pendingDecisions).toEqual([{ warningId: 'scw-existing', action: 'accept-new' }])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8228,7 +8228,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       }),
     ])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8257,14 +8257,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         (issue as { userAdded?: boolean }).userAdded,
       )).toBe(true)
 
-      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action })
+      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action })
       await waitForNthReviseGatePending(3)
 
       expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
         (issue as { userAdded?: boolean }).userAdded,
       )).toBe(false)
 
-      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
       await waitForRunEnded()
     },
   )
@@ -8326,7 +8326,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       }),
     })
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8361,7 +8361,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     }))
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,
+      runId,chapter: 1,
       action: 'run',
       selectedIssueIds: [userIssue!.id],
     })
@@ -8388,7 +8388,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ])
 
     await waitForNthReviseGatePending(2)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8420,7 +8420,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(userIssue?.description).toBe(instruction)
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,
+      runId,chapter: 1,
       action: 'run',
       selectedIssueIds: [userIssue!.id],
     })
@@ -8431,7 +8431,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       (issue as { userAdded?: boolean }).userAdded,
     )).toBe(false)
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -8713,7 +8713,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(res.stage).toBe("writing")
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe("completed")
@@ -8758,7 +8758,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(bookManager.isRunInFlight()).toBe(true)
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8807,7 +8807,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await retry(null, { runId })
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8854,7 +8854,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8897,7 +8897,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await retry(null, { runId })
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect((auditInputs[1] as { chapterTag?: string }).chapterTag).toBe('opening')
@@ -8983,7 +8983,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(bookManager.isRunInFlight()).toBe(true)
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -9032,7 +9032,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(bookManager.isRunInFlight()).toBe(true)
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')

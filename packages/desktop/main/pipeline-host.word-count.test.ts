@@ -63,7 +63,7 @@ describe('pipeline host word-count governance', () => {
     expect(description).toContain('2100')
     expect(description).toContain('2550')
 
-    await resolveReviseGate({ runId, action: 'run' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'run' })
     await waitForEvent(
       'event:revise-gate-pending',
       (payload) =>
@@ -78,7 +78,7 @@ describe('pipeline host word-count governance', () => {
       (secondGate?.reviseIssues ?? []).some((issue) => issue.id === 'wc-001'),
     ).toBe(false)
 
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     const savedText = await readChapterText(rootDir, 1)
@@ -100,7 +100,7 @@ describe('pipeline host word-count governance', () => {
     )
     expect(settledGates()[0]?.reviseIssues?.[0]).toMatchObject({ id: 'wc-001' })
 
-    await resolveReviseGate({ runId, action: 'run' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'run' })
     await waitForEvent(
       'event:revise-gate-pending',
       (payload) =>
@@ -114,7 +114,7 @@ describe('pipeline host word-count governance', () => {
     expect(String(secondGate?.reviseIssues?.[0]?.description ?? '')).toContain('2200')
 
     // Boss can still release the short draft — no new loop is forced.
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
   })
 
@@ -135,7 +135,7 @@ describe('pipeline host word-count governance', () => {
       (gate?.reviseIssues ?? []).some((issue) => issue.id === 'wc-001'),
     ).toBe(false)
 
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
     expect(ORIGINAL_WRITER_TEXT.length).toBeGreaterThan(0)
   })

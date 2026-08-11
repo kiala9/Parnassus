@@ -1624,6 +1624,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       })
       expect(window.muses.pipeline.resolveReviseGate).toHaveBeenCalledWith({
         runId: 'run-1',
+        chapter: 10,
         action: 'run',
         selectedIssueIds: ['x'],
       })
@@ -1639,7 +1640,7 @@ describe('useBeginChapter cost accumulation (P5-4 T3)', () => {
       })
       const call = (window.muses.pipeline.resolveReviseGate as ReturnType<typeof vi.fn>).mock
         .calls[0]![0] as Record<string, unknown>
-      expect(call).toEqual({ runId: 'run-1', action: 'skip' })
+      expect(call).toEqual({ runId: 'run-1', chapter: 10, action: 'skip' })
       expect(call).not.toHaveProperty('selectedIssueIds')
     })
   })

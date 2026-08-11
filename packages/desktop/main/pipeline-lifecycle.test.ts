@@ -54,7 +54,7 @@ describe('SP-D Task 3 — pipeline lifecycle binding', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
     await waitForRunCompleted(runId)
 
     const { getLiveRunsRegistry } = await import('./ipc/pipeline-handlers')
@@ -101,14 +101,14 @@ describe('SP-D Task 3 — pipeline lifecycle binding', () => {
     )
 
     // First resolve — succeeds
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
 
     // Double-click: second resolve of the same gate — must be rejected.
     // The runId guard (resolver already removed from pendingReviseGates)
     // makes this idempotent: the second call throws before reaching the
     // pipeline mutation path.
     await expect(
-      resolveReviseGate({ runId, action: 'skip' }),
+      resolveReviseGate({ runId, chapter: 1, action: 'skip' }),
     ).rejects.toThrow()
 
     // The run must still complete normally — the rejected double-click

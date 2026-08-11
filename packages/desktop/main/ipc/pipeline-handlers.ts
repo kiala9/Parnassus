@@ -1346,6 +1346,7 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
 async function launchStagedRecovery(
   runId: string,
   located: GateAuthorityResult,
+  chapter: number,
 ): Promise<void> {
   if (bookManager.isRunInFlight()) {
     throw new Error('pipeline:staged-resolve: run in flight — cannot launch recovery')
@@ -1375,13 +1376,14 @@ async function launchStagedRecovery(
   }
 
   const archiveAuthority = writerContextRecoveryArchiveAuthority(internals.runArchiveStore)
-  // Caller context: seed/IPC runId + focused/located book. Chapter comes from
-  // meta only after runId/bookId are bound to that caller context.
-  const expected = {
+  // Caller context: seed/IPC runId + focused/located book + IPC chapter.
+  // Never copy chapter from archive meta (mutable self-attest surface).
+  const expected = recoveryExpectedIdentityFromCaller({
     runId,
     bookId: current.summary.bookId,
-    chapter: meta.chapter,
-  }
+    meta,
+    chapter,
+  })
   let candidate: ReturnType<typeof buildTakeoverCandidate>
   let binding: WriterContextArchiveReadBindingV0
   try {
@@ -1507,8 +1509,9 @@ function locateRunArchiveStore(runId: string): { store: RunArchiveStore; bookId:
   if (!bookRoot) {
     throw new Error(`cannot resolve book root for book ${bookId} (run ${runId})`)
   }
-  // Foreign-book locate is read/mutate of existing archive only — never mints
-  // launch authority (capability stays inside Pipeline construction).
+  // Foreign-book locate is read/mutate of existing archive only. The public
+  // FsRunArchiveStore constructor has no issuance capability — beginRun/stamp
+  // minting remains unreachable from this reopen path.
   return { store: new FsRunArchiveStore({ rootDir: bookRoot }), bookId }
 }
 
@@ -1586,12 +1589,13 @@ export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-
   if (!fromStage || !RESUMABLE_STAGES.includes(fromStage) || !meta.staged?.availableActions.includes('resume')) {
     throw new Error('pipeline:resume-staged-run: staged run is not resumable')
   }
-  // Caller context: IPC runId + located book. Prefer registry card chapter
-  // over archive meta so expected identity is not tautological with mode fields.
+  // Caller context: IPC runId + chapter + located book. Registry card is a
+  // secondary source when IPC omits chapter (should not happen for UI paths).
   const expected = recoveryExpectedIdentityFromCaller({
     runId: input.runId,
     bookId: current.summary.bookId,
     meta,
+    chapter: input.chapter,
   })
   let resume: ResumePlan
   let nextAttempt: number
@@ -1650,6 +1654,7 @@ export async function retryStagedStage(input: IpcRequest['pipeline:retry-staged-
     runId: input.runId,
     bookId: current.summary.bookId,
     meta,
+    chapter: input.chapter,
   })
   let resume: ResumePlan
   let nextAttempt: number
@@ -2521,6 +2526,7 @@ export function registerPipelineHandlers(
         runId: input.runId,
         bookId: current.summary.bookId,
         meta,
+        chapter: input.chapter,
       })
       let draftCp: RunStageCheckpoint
       let product: { chapterTitle?: string; chapterText: string }
@@ -2861,7 +2867,7 @@ export function registerPipelineHandlers(
           : input.action
       seededGateDecisions.set(input.runId, { gate: 'revise', decision })
       try {
-        await launchStagedRecovery(input.runId, located)
+        await launchStagedRecovery(input.runId, located, input.chapter)
       } catch (error) {
         // SP-D Fatal B: clear the seed if recovery failed to launch (run in
         // flight / no provider / not staged) — do not leak a seed that a
@@ -3114,7 +3120,7 @@ export function registerPipelineHandlers(
         seededGateDecisions.set(input.runId, { gate: 'continuity', decision: 'approve' })
       }
       try {
-        await launchStagedRecovery(input.runId, located)
+        await launchStagedRecovery(input.runId, located, input.chapter)
       } catch (error) {
         // SP-D Fatal B: clear the seed if recovery failed to launch.
         clearSeededGateDecision(input.runId)
@@ -6985,9 +6991,9 @@ function activeRunKindToPhase(
 
 /**
  * Caller-sourced recovery identity. runId/bookId come from IPC / book state;
- * chapter prefers the IPC chapter, then the liveRuns registry card. Archive
- * meta.chapter is never used — that would let a migrated pre-v0 archive
- * self-attest chapter without a LiveRun card.
+ * chapter prefers the IPC-supplied chapter, then the in-memory liveRuns card.
+ * Archive meta.chapter is never used — that would let a migrated pre-v0
+ * archive self-attest chapter after restart (no LiveRun hydration).
  */
 function recoveryExpectedIdentityFromCaller(input: {
   readonly runId: string

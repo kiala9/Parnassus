@@ -262,7 +262,7 @@ function ActiveRun({
     try {
       const retryStagedStage = window.muses?.pipeline.retryStagedStage
       if (!retryStagedStage) return
-      await retryStagedStage(runId)
+      await retryStagedStage(runId, view.chapter)
     } finally {
       setRetrying(false)
     }
@@ -277,7 +277,7 @@ function ActiveRun({
       }
       const resumeStagedRun = window.muses?.pipeline.resumeStagedRun
       if (!resumeStagedRun) return
-      await resumeStagedRun(runId)
+      await resumeStagedRun(runId, view.chapter)
     } finally {
       setResuming(false)
     }
@@ -288,7 +288,7 @@ function ActiveRun({
     try {
       const releaseStagedStage = window.muses?.pipeline.releaseStagedStage
       if (!releaseStagedStage) return
-      await releaseStagedStage(runId)
+      await releaseStagedStage(runId, view.chapter)
     } finally {
       setReleasing(false)
     }

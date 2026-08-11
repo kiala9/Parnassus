@@ -101,15 +101,19 @@ const api = {
       } satisfies IpcRequest['pipeline:purge-staged-run']),
     retryStagedStage: (
       runId: string,
+      chapter: number,
     ): Promise<IpcResponse['pipeline:retry-staged-stage']> =>
       ipcRenderer.invoke('pipeline:retry-staged-stage', {
         runId,
+        chapter,
       } satisfies IpcRequest['pipeline:retry-staged-stage']),
     resumeStagedRun: (
       runId: string,
+      chapter: number,
     ): Promise<IpcResponse['pipeline:resume-staged-run']> =>
       ipcRenderer.invoke('pipeline:resume-staged-run', {
         runId,
+        chapter,
       } satisfies IpcRequest['pipeline:resume-staged-run']),
     takeoverStagedRun: (
       chapter: number,
@@ -121,9 +125,11 @@ const api = {
       } satisfies IpcRequest['pipeline:takeover-staged-run']),
     releaseStagedStage: (
       runId: string,
+      chapter: number,
     ): Promise<IpcResponse['pipeline:release-staged-stage']> =>
       ipcRenderer.invoke('pipeline:release-staged-stage', {
         runId,
+        chapter,
       } satisfies IpcRequest['pipeline:release-staged-stage']),
     bootstrapArchitectCycle: (
       bookId: string,

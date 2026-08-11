@@ -43,7 +43,7 @@ describe('pipeline host full chapter run revise branch', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId,
     )
-    await resolveReviseGate({ runId, action: 'run' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'run' })
     await waitForRunCompleted(runId)
 
     // No second SETTLED gate: with no actionable issues the loop accepts

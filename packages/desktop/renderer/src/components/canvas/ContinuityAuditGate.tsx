@@ -102,6 +102,7 @@ export function ContinuityAuditGate({
     try {
       await window.muses.continuityAudit.resolveGate({
         runId,
+        chapter,
         action,
         ...options
       })

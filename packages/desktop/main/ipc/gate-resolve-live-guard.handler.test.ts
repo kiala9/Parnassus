@@ -18,7 +18,7 @@ describe('gate resolve liveness guard is wired before mutation', () => {
     )
     await expect(
       invokeIpc('continuity:resolve-gate', {
-        runId: 'ghost-run',
+        runId: 'ghost-run', chapter: 1,
         action: 'accept-issue',
         issueId: 'x',
       }),
@@ -31,6 +31,7 @@ describe('gate resolve liveness guard is wired before mutation', () => {
     await expect(
       invokeIpc('pipeline:resolve-revise-gate', {
         runId: 'ghost-run',
+        chapter: 1,
         action: 'skip',
       }),
     ).rejects.toThrow(/gate action rejected/)

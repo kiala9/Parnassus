@@ -681,13 +681,17 @@ export function useBeginChapter() {
       setRewrittenConflicts(new Set())
       lastReviseGateIdentityRef.current = null
       setState((s) => ({ ...s, status: 'running', reviseGate: null }))
+      if (state.chapter === null) {
+        throw new Error('pipeline:resolve-revise-gate: chapter identity is required')
+      }
       await window.muses?.pipeline.resolveReviseGate({
         runId: state.runId,
+        chapter: state.chapter,
         action,
         ...(action === 'run' && selectedIssueIds ? { selectedIssueIds } : {}),
       })
     },
-    [state.runId],
+    [state.runId, state.chapter],
   )
 
   const resolveStoryConflict = useCallback(

@@ -43,7 +43,7 @@ describe('pipeline host continuity audit gate', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId && payload.continuitySettled === false,
     )
-    await expect(resolveReviseGate({ runId, action: 'skip' })).rejects.toThrow(/continuity/i)
+    await expect(resolveReviseGate({ runId, chapter: 1, action: 'skip' })).rejects.toThrow(/continuity/i)
     const gate = await waitForEvent(
       'event:continuity-audit-gate',
       (payload) => payload.runId === runId && payload.pending !== undefined,
@@ -55,7 +55,7 @@ describe('pipeline host continuity audit gate', () => {
       phase: 'awaiting_decisions',
     })
     await resolveContinuityGate({
-      runId,
+      runId, chapter: 1,
       action: 'accept-issue',
       issueId: 'ci-block',
       note: 'author accepts the risk',
@@ -64,8 +64,8 @@ describe('pipeline host continuity audit gate', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId && payload.continuitySettled === true,
     )
-    await resolveContinuityGate({ runId, action: 'approve' })
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveContinuityGate({ runId, chapter: 1, action: 'approve' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
 
     await expect(waitForRunCompleted(runId)).resolves.toMatchObject({
       runId,
@@ -90,7 +90,7 @@ describe('pipeline host continuity audit gate', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId && payload.continuitySettled === false,
     )
-    await expect(resolveReviseGate({ runId, action: 'skip' })).rejects.toThrow(/continuity/i)
+    await expect(resolveReviseGate({ runId, chapter: 1, action: 'skip' })).rejects.toThrow(/continuity/i)
     const gate = await waitForEvent(
       'event:continuity-audit-gate',
       (payload) => payload.runId === runId && payload.pending !== undefined,
@@ -101,7 +101,7 @@ describe('pipeline host continuity audit gate', () => {
       chapterRange: { from: 1, to: 1 },
     })
     await resolveContinuityGate({
-      runId,
+      runId, chapter: 1,
       action: 'skip-once',
       reason: 'continue this chapter',
     })
@@ -109,7 +109,7 @@ describe('pipeline host continuity audit gate', () => {
       'event:revise-gate-pending',
       (payload) => payload.runId === runId && payload.continuitySettled === true,
     )
-    await resolveReviseGate({ runId, action: 'skip' })
+    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
 
     await expect(waitForRunCompleted(runId)).resolves.toMatchObject({
       runId,
