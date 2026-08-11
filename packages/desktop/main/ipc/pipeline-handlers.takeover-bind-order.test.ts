@@ -3,6 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  type DraftStore,
+  InMemoryDraftStore,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import type {
@@ -17,7 +19,6 @@ import {
   invokeIpc,
   resetPipelineHarness,
 } from '../pipeline-host.test-utils'
-import type { DraftStore } from '@muses/writing-core'
 
 beforeEach(() => resetPipelineHarness())
 afterEach(() => cleanupPipelineHarness())
@@ -30,8 +31,7 @@ type ProbeDraftStore = DraftStore & {
   readonly order: string[]
 }
 
-function probeArchiveStore(inner: RunArchiveStore): ProbeStore {
-  const order: string[] = []
+function probeArchiveStore(inner: RunArchiveStore, order: string[] = []): ProbeStore {
   return new Proxy(inner, {
     get(target, property, receiver) {
       if (property === 'order') return order
@@ -69,9 +69,7 @@ function probeArchiveStore(inner: RunArchiveStore): ProbeStore {
   }) as unknown as ProbeStore
 }
 
-function probeDraftStore(inner: DraftStore | undefined): ProbeDraftStore | undefined {
-  if (inner === undefined) return undefined
-  const order: string[] = []
+function probeDraftStore(inner: DraftStore, order: string[]): ProbeDraftStore {
   return new Proxy(inner, {
     get(target, property, receiver) {
       if (property === 'order') return order
@@ -237,6 +235,7 @@ function writeStagedWorkerRun(input: {
   readonly phase: 'writing' | 'revising'
   readonly actions: readonly StagedAction[]
   readonly withDraft?: boolean
+  readonly partialAttemptId?: string
 }): void {
   const outcome = input.store.beginRun({
     runId: input.runId,
@@ -249,6 +248,12 @@ function writeStagedWorkerRun(input: {
     runArchiveProtocol: 'writer-context-launch-v0',
   })
   expect(outcome === undefined || outcome.ok).toBe(true)
+  // beginRun does not create events.jsonl; resume/retry readEvents require it.
+  writeFileSync(
+    path.join(input.rootDir, '.swarm', 'runs', input.runId, 'events.jsonl'),
+    '',
+    'utf-8',
+  )
 
   writeCheckpoint({
     store: input.store,
@@ -294,6 +299,9 @@ function writeStagedWorkerRun(input: {
       message: 'probe staged worker',
       recoverable: true,
       availableActions: [...input.actions],
+      ...(input.partialAttemptId !== undefined
+        ? { partialAttemptId: input.partialAttemptId }
+        : {}),
     },
   }
   writeFileSync(
@@ -306,10 +314,11 @@ function writeStagedWorkerRun(input: {
 function assertBindBeforeArchiveReads(
   store: ProbeStore,
   runId: string,
-  draft?: ProbeDraftStore,
+  opts?: { readonly expectDraftRead?: boolean },
 ): void {
   const firstCheckpoint = store.order.findIndex((entry) => entry.startsWith('checkpoints:'))
   const firstProduct = store.order.findIndex((entry) => entry.startsWith('product:'))
+  const firstDraft = store.order.findIndex((entry) => entry.startsWith('draft-attempt:'))
   const bindEvidence = store.order.findIndex((entry) => entry === `bind:${runId}`)
   expect(bindEvidence).toBeGreaterThan(-1)
   expect(firstCheckpoint).toBeGreaterThan(-1)
@@ -317,28 +326,32 @@ function assertBindBeforeArchiveReads(
   if (firstProduct >= 0) {
     expect(firstProduct).toBeGreaterThan(bindEvidence)
   }
-  // When DraftStore.readAttempt is exercised, the probe must have recorded it.
-  // Ordering vs bind is enforced by the recovery path (bind happens before
-  // materializeWritingPartial); here we only require instrumentation fired.
-  if (draft !== undefined && draft.order.length > 0) {
-    expect(draft.order.every((entry) => entry.startsWith('draft-attempt:'))).toBe(true)
+  if (opts?.expectDraftRead) {
+    expect(firstDraft).toBeGreaterThan(-1)
+    expect(firstDraft).toBeGreaterThan(bindEvidence)
   }
 }
 
-function installProbes(book: {
-  readonly pipeline: { readonly runArchiveStore: RunArchiveStore }
-}): { store: ProbeStore; draft?: ProbeDraftStore } {
+function installProbes(
+  book: {
+    readonly pipeline: { readonly runArchiveStore: RunArchiveStore }
+  },
+  opts?: { readonly draftStore?: DraftStore },
+): { store: ProbeStore; draft?: ProbeDraftStore } {
   const internals = book.pipeline as unknown as {
     runArchiveStore: RunArchiveStore
     draftStore?: DraftStore
   }
-  const store = probeArchiveStore(internals.runArchiveStore)
+  const order: string[] = []
+  const store = probeArchiveStore(internals.runArchiveStore, order)
   internals.runArchiveStore = store
-  const draft = probeDraftStore(internals.draftStore)
-  if (draft !== undefined) {
-    internals.draftStore = draft
+  const draftInner = opts?.draftStore ?? internals.draftStore
+  if (draftInner === undefined) {
+    return { store }
   }
-  return draft !== undefined ? { store, draft } : { store }
+  const draft = probeDraftStore(draftInner, order)
+  internals.draftStore = draft
+  return { store, draft }
 }
 
 async function registerRecoveryCard(input: {
@@ -440,9 +453,16 @@ describe('pipeline:takeover-staged-run bind-before-read order', () => {
 })
 
 describe('resume/retry/release bind-before-read order', () => {
-  it('pipeline:resume-staged-run binds before checkpoint/product reads', async () => {
+  it('pipeline:resume-staged-run binds before checkpoint/product/draft reads', async () => {
     const book = await createCurrentPipelineBook({ bookId: 'book-resume-order' })
-    const { store, draft } = installProbes(book)
+    const draftInner = new InMemoryDraftStore()
+    const pinned = draftInner.createWriterAttempt({
+      runId: 'run-resume',
+      chapter: 4,
+      text: '短'.repeat(80),
+      status: 'aborted',
+    })
+    const { store } = installProbes(book, { draftStore: draftInner })
 
     writeStagedWorkerRun({
       store,
@@ -452,6 +472,8 @@ describe('resume/retry/release bind-before-read order', () => {
       chapter: 4,
       phase: 'writing',
       actions: ['resume', 'retry', 'purge'],
+      withDraft: true,
+      partialAttemptId: pinned.attemptId,
     })
     await registerRecoveryCard({
       runId: 'run-resume',
@@ -460,18 +482,17 @@ describe('resume/retry/release bind-before-read order', () => {
     })
 
     store.order.length = 0
-    if (draft) draft.order.length = 0
     try {
-      await invokeIpc('pipeline:resume-staged-run', { runId: 'run-resume' })
+      await invokeIpc('pipeline:resume-staged-run', { runId: 'run-resume', chapter: 4 })
     } catch {
       // Launch may fail after archive admission; bind-before-read is the gate.
     }
-    assertBindBeforeArchiveReads(store, 'run-resume', draft)
+    assertBindBeforeArchiveReads(store, 'run-resume', { expectDraftRead: true })
   })
 
   it('pipeline:retry-staged-stage binds before checkpoint/product reads', async () => {
     const book = await createCurrentPipelineBook({ bookId: 'book-retry-order' })
-    const { store, draft } = installProbes(book)
+    const { store } = installProbes(book)
 
     writeStagedWorkerRun({
       store,
@@ -489,18 +510,17 @@ describe('resume/retry/release bind-before-read order', () => {
     })
 
     store.order.length = 0
-    if (draft) draft.order.length = 0
     try {
-      await invokeIpc('pipeline:retry-staged-stage', { runId: 'run-retry' })
+      await invokeIpc('pipeline:retry-staged-stage', { runId: 'run-retry', chapter: 5 })
     } catch {
       // Launch may fail after archive admission; bind-before-read is the gate.
     }
-    assertBindBeforeArchiveReads(store, 'run-retry', draft)
+    assertBindBeforeArchiveReads(store, 'run-retry')
   })
 
   it('pipeline:release-staged-stage binds before checkpoint/product reads', async () => {
     const book = await createCurrentPipelineBook({ bookId: 'book-release-order' })
-    const { store, draft } = installProbes(book)
+    const { store } = installProbes(book)
 
     writeStagedWorkerRun({
       store,
@@ -519,12 +539,61 @@ describe('resume/retry/release bind-before-read order', () => {
     })
 
     store.order.length = 0
-    if (draft) draft.order.length = 0
     try {
-      await invokeIpc('pipeline:release-staged-stage', { runId: 'run-release' })
+      await invokeIpc('pipeline:release-staged-stage', { runId: 'run-release', chapter: 6 })
     } catch {
       // Launch may fail after archive admission; bind-before-read is the gate.
     }
-    assertBindBeforeArchiveReads(store, 'run-release', draft)
+    assertBindBeforeArchiveReads(store, 'run-release')
+  })
+})
+
+describe('post-restart staged recovery — IPC chapter, no LiveRun card', () => {
+  it('resume succeeds with IPC chapter when LiveRun registry is empty', async () => {
+    const book = await createCurrentPipelineBook({ bookId: 'book-restart-resume' })
+    const { store } = installProbes(book)
+
+    writeStagedWorkerRun({
+      store,
+      rootDir: book.rootDir,
+      runId: 'run-restart',
+      bookId: 'book-restart-resume',
+      chapter: 7,
+      phase: 'writing',
+      actions: ['resume', 'retry', 'purge'],
+      withDraft: true,
+    })
+
+    // No LiveRun card — post-restart registry is empty. Chapter identity
+    // must come from the IPC request, not archive meta / LiveRun hydration.
+    const result = (await invokeIpc('pipeline:resume-staged-run', {
+      runId: 'run-restart',
+      chapter: 7,
+    })) as { runId: string; stage: string }
+    expect(result.runId).toBe('run-restart')
+    expect(result.stage).toBe('writing')
+
+    const { abortActiveRun } = await import('./pipeline-handlers')
+    try { abortActiveRun('run-restart') } catch { /* already ended */ }
+  })
+
+  it('resume aborts when IPC chapter mismatches stamp/meta identity', async () => {
+    const book = await createCurrentPipelineBook({ bookId: 'book-restart-mismatch' })
+    const { store } = installProbes(book)
+
+    writeStagedWorkerRun({
+      store,
+      rootDir: book.rootDir,
+      runId: 'run-mismatch',
+      bookId: 'book-restart-mismatch',
+      chapter: 8,
+      phase: 'writing',
+      actions: ['resume', 'retry', 'purge'],
+      withDraft: true,
+    })
+
+    await expect(
+      invokeIpc('pipeline:resume-staged-run', { runId: 'run-mismatch', chapter: 99 }),
+    ).rejects.toThrow(/ABORTED_RESTART_REQUIRED|identity/)
   })
 })
