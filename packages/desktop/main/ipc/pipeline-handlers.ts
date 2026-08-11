@@ -1370,10 +1370,12 @@ async function launchStagedRecovery(
   }
 
   const archiveAuthority = {
-    readLaunchGenesis: (id: string) =>
-      typeof (internals.runArchiveStore as { readLaunchGenesis?: (runId: string) => unknown }).readLaunchGenesis === 'function'
-        ? (internals.runArchiveStore as { readLaunchGenesis: (runId: string) => unknown }).readLaunchGenesis(id)
-        : undefined,
+    readLaunchGenesis: (id: string) => {
+      const store = internals.runArchiveStore as unknown as {
+        readLaunchGenesis?: (runId: string) => unknown
+      }
+      return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
+    },
   }
   let candidate: ReturnType<typeof buildTakeoverCandidate>
   try {
@@ -6801,7 +6803,7 @@ function launchRecoveryRun(args: {
       meta,
       archive: {
         readLaunchGenesis: (id: string) => {
-          const store = (args.current.pipeline as unknown as PipelineInternals).runArchiveStore as {
+          const store = (args.current.pipeline as unknown as PipelineInternals).runArchiveStore as unknown as {
             readLaunchGenesis?: (runId: string) => unknown
           }
           return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined

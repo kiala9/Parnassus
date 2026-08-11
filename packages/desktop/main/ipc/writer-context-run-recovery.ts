@@ -14,6 +14,26 @@ export interface WriterContextRecoveryArchiveAuthorityV0 {
   readonly readLaunchGenesis?: (runId: string) => unknown | undefined
 }
 
+function archivedLaunchModeMetaV0(meta: RunMeta): {
+  readonly runId: string
+  readonly bookId: string
+  readonly chapter: number
+  readonly writerContextLaunchMode?: WriterContextLaunchModeV0
+  readonly runArchiveProtocol?: 'pre-writer-context-launch-v0' | 'writer-context-launch-v0'
+} {
+  return {
+    runId: meta.runId,
+    bookId: meta.bookId,
+    chapter: meta.chapter,
+    ...(meta.writerContextLaunchMode !== undefined
+      ? { writerContextLaunchMode: meta.writerContextLaunchMode }
+      : {}),
+    ...(meta.runArchiveProtocol !== undefined
+      ? { runArchiveProtocol: meta.runArchiveProtocol }
+      : {}),
+  }
+}
+
 /**
  * Resolve archived launch mode from write-once genesis when present.
  * Explicit pre-launch protocol without genesis maps to LEGACY. Missing mode
@@ -33,7 +53,7 @@ export function writerContextLaunchModeFromRunMetaV0(
     }
   }
   return resolveArchivedWriterContextLaunchModeV0({
-    meta,
+    meta: archivedLaunchModeMetaV0(meta),
     genesis: archive?.readLaunchGenesis?.(meta.runId),
   })
 }
@@ -44,7 +64,10 @@ export function bindWriterContextRecoveryModeV0(input: {
   readonly meta: RunMeta
   readonly archive?: WriterContextRecoveryArchiveAuthorityV0
 }): WriterContextLaunchModeV0 {
-  const mode = writerContextLaunchModeFromRunMetaV0(input.meta, input.archive)
+  const mode = writerContextLaunchModeFromRunMetaV0(
+    input.meta,
+    input.archive,
+  )
   input.pipeline.setActiveRunId(input.meta.runId, mode)
   return mode
 }
@@ -62,7 +85,7 @@ export function admitStagedRunBeforeTakeoverV0<T>(input: {
   const mode = bindWriterContextRecoveryModeV0({
     pipeline: input.pipeline,
     meta: input.meta,
-    archive: input.archive,
+    ...(input.archive !== undefined ? { archive: input.archive } : {}),
   })
   return Object.freeze({ mode, candidate: input.buildTakeoverCandidate() })
 }
@@ -77,7 +100,7 @@ export function bindWriterContextRecoveryBeforeArchiveReadV0<T>(input: {
   const mode = bindWriterContextRecoveryModeV0({
     pipeline: input.pipeline,
     meta: input.meta,
-    archive: input.archive,
+    ...(input.archive !== undefined ? { archive: input.archive } : {}),
   })
   return Object.freeze({ mode, archive: input.readArchive() })
 }
