@@ -39,6 +39,7 @@ import {
   mergeScopedReaudit,
   renderExtractionSlice,
   resolveAuditScope,
+  resolveDisplayChapterTag,
   stampFeedDogMemo,
   stageOrdinal,
   synthesizeSmallCaMemoDraft,
@@ -4450,13 +4451,41 @@ function withRequestedSynopsisLane(
   return requested ? { ...sidecar, synopsisLane: requested } : sidecar
 }
 
+function resolvePlannerDisplayChapterTag(
+  frontmatter: PlannerOutput['frontmatter'] | undefined,
+  chapterSpecCandidate: PlannerOutput['chapterSpecCandidate'] | undefined,
+  storedLegacyTag?: string | null,
+): string | undefined {
+  const legacyTag = storedLegacyTag ?? undefined
+  return resolveDisplayChapterTag({
+    ...(chapterSpecCandidate?.narrativeFunctions === undefined
+      ? {}
+      : { narrativeFunctions: chapterSpecCandidate.narrativeFunctions }),
+    ...(chapterSpecCandidate?.openingContractId === undefined
+      ? {}
+      : { openingContractId: chapterSpecCandidate.openingContractId }),
+    ...(frontmatter?.isGoldenOpening === undefined
+      ? {}
+      : { isGoldenOpening: frontmatter.isGoldenOpening }),
+    ...(legacyTag === undefined ? {} : { storedLegacyTag: legacyTag }),
+  })
+}
+
+function resolveStagedDisplayChapterTag(staged: StagedOutline): string | undefined {
+  return resolveDisplayChapterTag({
+    isGoldenOpening: staged.isGoldenOpening,
+    ...(staged.chapterTag === undefined ? {} : { storedLegacyTag: staged.chapterTag }),
+  })
+}
+
 function stagedPlanTranscriptText(staged: StagedOutline): string {
+  const displayChapterTag = resolveStagedDisplayChapterTag(staged)
   return [
     '---',
     `chapter: ${staged.chapter}`,
     `goal: ${JSON.stringify(staged.goal)}`,
     `isGoldenOpening: ${staged.isGoldenOpening}`,
-    ...(staged.chapterTag ? [`chapterTag: ${staged.chapterTag}`] : []),
+    ...(displayChapterTag ? [`chapterTag: ${displayChapterTag}`] : []),
     `threadRefs: ${JSON.stringify(staged.threadRefs)}`,
     '---',
     '',
@@ -7425,7 +7454,6 @@ export async function runFullChapter(
               chapter: staged.chapter,
               goal: staged.goal,
               isGoldenOpening: staged.isGoldenOpening,
-              ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
               threadRefs: staged.threadRefs,
               wordBudget: staged.wordBudget,
             },
@@ -7445,6 +7473,15 @@ export async function runFullChapter(
     }
     if (runPlanning || staged) {
       recordCheckpoint('planning', 'planner', 'plan', plannerOutput, plannerOutput.body)
+    }
+
+    const displayChapterTag = resolvePlannerDisplayChapterTag(
+      plannerOutput.frontmatter,
+      plannerOutput.chapterSpecCandidate,
+      input.tag ?? staged?.chapterTag ?? activeRun?.tag,
+    )
+    if (activeRun?.runId === runId) {
+      activeRun = { ...activeRun, tag: displayChapterTag ?? null }
     }
 
     if (emitAbortIfRequested(runId, win, pipeline)) return
@@ -7720,6 +7757,8 @@ export async function runFullChapter(
             openingContractTasks,
             callPipeline,
             signal,
+            undefined,
+            displayChapterTag,
           ),
           effectiveChapterText,
           summary.chapterWordCount,
@@ -7977,6 +8016,7 @@ export async function runFullChapter(
           callPipeline,
           signal,
           scoped ? effectiveScope.modules : undefined,
+          displayChapterTag,
         )
         // Re-audit Strictness Fix §4: a subset re-audit merges with the
         // previous report — modules it didn't run keep their issues.
@@ -8702,6 +8742,7 @@ async function auditChapter(
   // Audit Token Economy v1: explicit re-audit module subset (regression
   // scan). undefined → first-audit behavior, full profile + auto-upgrade.
   modules?: ReadonlyArray<AuditModule>,
+  displayChapterTag?: string,
 ): Promise<AuditReport> {
   const auditorInput: AuditorInput = {
     chapterNumber: input.chapter,
@@ -8711,7 +8752,7 @@ async function auditChapter(
     currentTruth: pipeline.runtimeState(),
     profile: 'full',
     openingContractTasks,
-    ...(input.tag !== undefined ? { chapterTag: input.tag } : {}),
+    ...(displayChapterTag !== undefined ? { chapterTag: displayChapterTag as ChapterTag } : {}),
     ...(modules !== undefined && modules.length > 0 ? { modules } : {}),
   }
   return callPipeline(
