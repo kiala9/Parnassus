@@ -60,6 +60,9 @@ export {
   type RuntimeOwnedArtifactCommitPersistenceV0,
 } from "./context/artifact-commit-v0.js";
 export * from "./context/minimal-writer-context-input-v0.js";
+export * from "./context/shadow-gate-v0.js";
+export * from "./context/shadow-harness-v0.js";
+export * from "./context/shadow-harness-fixtures-v0.js";
 export {
   ChapterSpecV0Error,
   chapterSpecCandidateHashV0,
@@ -86,6 +89,8 @@ export {
   WRITER_CONTEXT_CODE_OWNED_REGISTRY_VERSION_V0,
   assessWriterContextFormalCanaryEligibilityV0,
   resolveArchivedWriterContextLaunchModeV0,
+  WriterContextLaunchTelemetryLedgerV0,
+  buildWriterContextLaunchTelemetryV0,
   type WriterContextFormalCanaryAdmittedInstallV0,
   type WriterContextFormalCanaryEligibilityInputV0,
   type WriterContextFormalCanaryEligibilityV0,

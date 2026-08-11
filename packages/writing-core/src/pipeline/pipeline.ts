@@ -58,6 +58,7 @@ import type {
   PipelineWriterContextLaunchTelemetryEvent,
   WriterContextLaunchModeV0,
   WriterContextLaunchTelemetryV0,
+  WriterContextShadowRoutePlanDiffV0,
 } from "@muses/writing-contracts";
 import {
   frozenResolvedRouteTokenV0,
@@ -4323,13 +4324,24 @@ export class Pipeline {
     }
   }
 
-  private emitShadowPlannerTelemetry(input: unknown, output: unknown): void {
+  private emitShadowPlannerTelemetry(
+    input: unknown,
+    output: unknown,
+    shadowCompile?: {
+      readonly legacyPromptHash: Sha256;
+      readonly v2BundleHash: Sha256 | null;
+      readonly routePlanDiff: WriterContextShadowRoutePlanDiffV0;
+      readonly blockerCodes: readonly string[];
+    },
+  ): void {
     const bound = this.activeWriterContextLaunchBinding();
     if (bound?.mode !== "SHADOW") return;
     const runId = bound.runId;
     const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
       ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
       : undefined;
+    // Authority fencing is structural (candidate not accepted / not persisted).
+    // Do not emit SHADOW_AUTHORITY_DISABLED_V0 — the shadow gate fail-closes on it.
     this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
       schemaVersion: "writer-context-launch-telemetry-v0",
       runId,
@@ -4339,13 +4351,24 @@ export class Pipeline {
       mode: "SHADOW",
       frozenInputHash: sha256Utf8(safeStringify(input)),
       candidateHash: candidate === undefined ? null : sha256Utf8(safeStringify(candidate)),
-      compileHash: null,
+      compileHash: shadowCompile?.v2BundleHash ?? null,
       legacyOutputHash: sha256Utf8(safeStringify(output)),
-      blocker: {
-        code: "SHADOW_AUTHORITY_DISABLED_V0",
-        detail: "Shadow telemetry cannot compile, accept, or persist a production ChapterSpec",
-      },
+      blocker: null,
     }));
+    if (shadowCompile !== undefined) {
+      this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
+        schemaVersion: "writer-context-launch-telemetry-v0",
+        runId,
+        bookId: this.bookId,
+        chapter: this.chapter(),
+        stage: "SHADOW_COMPILE",
+        mode: "SHADOW",
+        legacyPromptHash: shadowCompile.legacyPromptHash,
+        v2BundleHash: shadowCompile.v2BundleHash,
+        routePlanDiff: shadowCompile.routePlanDiff,
+        blockerCodes: [...shadowCompile.blockerCodes],
+      }));
+    }
   }
 
   setRouter(router: Router): void {

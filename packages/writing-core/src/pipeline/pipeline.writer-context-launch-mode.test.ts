@@ -152,6 +152,12 @@ describe("Pipeline Writer-context launch modes", () => {
       "LAUNCH",
       "SHADOW_PLAN",
     ]);
+    expect(bus.historyOf("pipeline.writerContextLaunchTelemetry").at(-1)?.telemetry).toMatchObject({
+      stage: "SHADOW_PLAN",
+      mode: "SHADOW",
+      blocker: null,
+      compileHash: null,
+    });
   });
 
   it("installs formal persistence only after an eligible canary preflight", () => {

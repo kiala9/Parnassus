@@ -21,7 +21,8 @@
     "build": "tsc -p tsconfig.json",
     "fingerprint:surface": "node scripts/verify-surface-projector-source-fingerprint.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "gate:shadow-harness-v0": "node scripts/run-shadow-harness-gate-v0.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.74.2",
