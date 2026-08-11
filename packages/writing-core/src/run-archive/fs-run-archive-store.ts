@@ -105,7 +105,8 @@ export class FsRunArchiveStore implements RunArchiveStore {
   private readonly droppedRunWarned = new Set<string>();
   private readonly launchAuthority: WriterContextLaunchAuthorityJournalV0;
   private readonly bookRoot: string;
-  private readonly issuanceCapability: WriterContextLaunchIssuanceCapabilityV0 | undefined;
+  /** Runtime-private — not readable via property access / Reflect from outside. */
+  #issuanceCapability: WriterContextLaunchIssuanceCapabilityV0 | undefined;
 
   constructor(options: FsRunArchiveStoreOptions) {
     this.bookRoot = path.resolve(options.rootDir);
@@ -113,14 +114,14 @@ export class FsRunArchiveStore implements RunArchiveStore {
     this.launchAuthority = new WriterContextLaunchAuthorityJournalV0(this.bookRoot);
     if (options.issuanceCapability !== undefined) {
       assertWriterContextLaunchIssuanceCapabilityV0(options.issuanceCapability);
-      this.issuanceCapability = options.issuanceCapability;
+      this.#issuanceCapability = options.issuanceCapability;
     }
     // Fail closed on reopen if a prior suffix rollback left unattested run dirs.
     this.launchAuthority.assertRecoveryIntegrity();
   }
 
   private requireIssuanceCapability(): WriterContextLaunchIssuanceCapabilityV0 {
-    if (this.issuanceCapability === undefined) {
+    if (this.#issuanceCapability === undefined) {
       throw Object.assign(
         new Error(
           "ABORTED_RESTART_REQUIRED: FsRunArchiveStore.beginRun requires a live Pipeline launch-issuance capability",
@@ -128,8 +129,8 @@ export class FsRunArchiveStore implements RunArchiveStore {
         { code: "ABORTED_RESTART_REQUIRED" as const },
       );
     }
-    assertWriterContextLaunchIssuanceCapabilityV0(this.issuanceCapability);
-    return this.issuanceCapability;
+    assertWriterContextLaunchIssuanceCapabilityV0(this.#issuanceCapability);
+    return this.#issuanceCapability;
   }
 
   private dirOf(runId: string): string {

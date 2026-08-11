@@ -332,4 +332,19 @@ describe("Writer-context launch authority journal attestation", () => {
     expect(() => store.resolveAttestedLaunchMode(store.readMeta("legacy-id")))
       .toThrow(/ABORTED_RESTART_REQUIRED|identity mismatch/);
   });
+
+  it("issuance capability is not reachable as an own/enumerable/gettable property", () => {
+    const owned = createPipelineOwnedFsRunArchiveStoreV0(root);
+    expect(Object.prototype.hasOwnProperty.call(owned, "issuanceCapability")).toBe(false);
+    expect(Object.keys(owned as object)).not.toContain("issuanceCapability");
+    expect(Object.getOwnPropertyNames(owned)).not.toContain("issuanceCapability");
+    expect(
+      Reflect.ownKeys(owned).some((key) => String(key) === "issuanceCapability"),
+    ).toBe(false);
+    expect(
+      (owned as { issuanceCapability?: unknown }).issuanceCapability,
+    ).toBeUndefined();
+    // beginRun still works — capability is held in a true private slot.
+    expect(owned.beginRun(meta({ runId: "private-slot-ok" })).ok).toBe(true);
+  });
 });
