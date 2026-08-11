@@ -151,12 +151,35 @@ describe("Pipeline Writer-context launch modes", () => {
     expect(bus.historyOf("pipeline.writerContextLaunchTelemetry").map((event) => event.telemetry.stage)).toEqual([
       "LAUNCH",
       "SHADOW_PLAN",
+      "SHADOW_COMPILE",
     ]);
-    expect(bus.historyOf("pipeline.writerContextLaunchTelemetry").at(-1)?.telemetry).toMatchObject({
+    const plan = bus.historyOf("pipeline.writerContextLaunchTelemetry")
+      .find((event) => event.telemetry.stage === "SHADOW_PLAN")?.telemetry;
+    const compile = bus.historyOf("pipeline.writerContextLaunchTelemetry")
+      .find((event) => event.telemetry.stage === "SHADOW_COMPILE")?.telemetry;
+    expect(plan).toMatchObject({
       stage: "SHADOW_PLAN",
       mode: "SHADOW",
       blocker: null,
       compileHash: null,
+    });
+    expect(compile).toMatchObject({
+      stage: "SHADOW_COMPILE",
+      mode: "SHADOW",
+      v2BundleHash: null,
+      blockerCodes: ["INCOMPLETE_CONTEXT_CONTRACT"],
+      routePlanDiff: {
+        legacyBlocked: false,
+        v2Blocked: true,
+      },
+      authorityIsolation: {
+        schemaVersion: "shadow-authority-isolation-v0",
+        acceptedChapterSpec: false,
+        readyManifestWritten: false,
+        archiveWritten: false,
+        authorityMinted: false,
+        runStateMutated: false,
+      },
     });
   });
 

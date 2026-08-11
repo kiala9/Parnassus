@@ -58,7 +58,6 @@ import type {
   PipelineWriterContextLaunchTelemetryEvent,
   WriterContextLaunchModeV0,
   WriterContextLaunchTelemetryV0,
-  WriterContextShadowRoutePlanDiffV0,
 } from "@muses/writing-contracts";
 import {
   frozenResolvedRouteTokenV0,
@@ -190,6 +189,13 @@ import {
   buildWriterContextLaunchTelemetryV0,
   type WriterContextFormalCanaryAdmittedInstallV0,
 } from "./writer-context-launch-v0.js";
+import {
+  buildShadowCompileTelemetryV0,
+  createShadowPublicationSinksV0,
+  emptyShadowLegacyCompileInputV0,
+  runShadowHarnessV0,
+  type ShadowHarnessResultV0,
+} from "../context/shadow-harness-v0.js";
 import { hydrateRuntimeState } from "./hydrate-runtime-state.js";
 import { genId, nowIso } from "../util/id.js";
 import type { StyleBaselineStore } from "../style/style-baseline-store.js";
@@ -4324,51 +4330,91 @@ export class Pipeline {
     }
   }
 
+  private runLiveShadowHarnessV0(input: unknown, output: unknown): ShadowHarnessResultV0 {
+    const bound = this.activeWriterContextLaunchBinding();
+    if (bound?.mode !== "SHADOW") {
+      throw new Error("runLiveShadowHarnessV0: requires active SHADOW launch binding");
+    }
+    const chapter = this.chapter();
+    const sinks = createShadowPublicationSinksV0();
+    const frozenInputHash = sha256Utf8(safeStringify(input));
+    const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
+      ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
+      : undefined;
+    const candidateHash = candidate === undefined ? null : sha256Utf8(safeStringify(candidate));
+    const planBody = output !== null && typeof output === "object" && "body" in output
+      && typeof (output as { readonly body?: unknown }).body === "string"
+      ? (output as { readonly body: string }).body
+      : safeStringify(output);
+    const legacyCompile = emptyShadowLegacyCompileInputV0(chapter);
+    return runShadowHarnessV0({
+      bookId: this.bookId,
+      chapter,
+      frozenInputHash,
+      candidateHash,
+      publicationSinks: sinks,
+      legacy: {
+        compileInput: {
+          ...legacyCompile,
+          plan: {
+            frontmatter: { chapter, threadRefs: [] },
+            body: planBody,
+          },
+        },
+        writerCodex: {
+          totalBudgetTokens: 6000,
+          planText: planBody,
+          atChapter: chapter,
+        },
+        requiredEntryIds: [],
+        codexEntries: [...this.codexEntries()],
+        chapter,
+      },
+      // Live SHADOW does not install formal Writer-context runtime, so a
+      // reconstructible frozen materializer input is unavailable in v0.
+      // Dual-run still executes: legacy hash-chain + explicit v2 UNAVAILABLE.
+      v2: {
+        kind: "UNAVAILABLE",
+        runId: bound.runId,
+        blockerCodes: ["INCOMPLETE_CONTEXT_CONTRACT"],
+      },
+    });
+  }
+
   private emitShadowPlannerTelemetry(
     input: unknown,
     output: unknown,
-    shadowCompile?: {
-      readonly legacyPromptHash: Sha256;
-      readonly v2BundleHash: Sha256 | null;
-      readonly routePlanDiff: WriterContextShadowRoutePlanDiffV0;
-      readonly blockerCodes: readonly string[];
-    },
   ): void {
     const bound = this.activeWriterContextLaunchBinding();
     if (bound?.mode !== "SHADOW") return;
     const runId = bound.runId;
+    const chapter = this.chapter();
+    const harness = this.runLiveShadowHarnessV0(input, output);
     const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
       ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
       : undefined;
-    // Authority fencing is structural (candidate not accepted / not persisted).
-    // Do not emit SHADOW_AUTHORITY_DISABLED_V0 — the shadow gate fail-closes on it.
+    // Preferred isolation: mandatory authorityIsolation on SHADOW_COMPILE
+    // (bound to plan identity hashes). Structural gates still prevent accept /
+    // READY / archive / authority writes under SHADOW.
     this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
       schemaVersion: "writer-context-launch-telemetry-v0",
       runId,
       bookId: this.bookId,
-      chapter: this.chapter(),
+      chapter,
       stage: "SHADOW_PLAN",
       mode: "SHADOW",
       frozenInputHash: sha256Utf8(safeStringify(input)),
       candidateHash: candidate === undefined ? null : sha256Utf8(safeStringify(candidate)),
-      compileHash: shadowCompile?.v2BundleHash ?? null,
+      compileHash: harness.v2BundleHash,
       legacyOutputHash: sha256Utf8(safeStringify(output)),
       blocker: null,
     }));
-    if (shadowCompile !== undefined) {
-      this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
-        schemaVersion: "writer-context-launch-telemetry-v0",
-        runId,
-        bookId: this.bookId,
-        chapter: this.chapter(),
-        stage: "SHADOW_COMPILE",
-        mode: "SHADOW",
-        legacyPromptHash: shadowCompile.legacyPromptHash,
-        v2BundleHash: shadowCompile.v2BundleHash,
-        routePlanDiff: shadowCompile.routePlanDiff,
-        blockerCodes: [...shadowCompile.blockerCodes],
-      }));
-    }
+    this.emitWriterContextLaunchTelemetry(buildShadowCompileTelemetryV0({
+      runId,
+      bookId: this.bookId,
+      chapter,
+      harness,
+    }));
   }
 
   setRouter(router: Router): void {
