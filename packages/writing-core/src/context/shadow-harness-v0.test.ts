@@ -3,25 +3,32 @@ import {
   CodexEntrySchema,
   emptyRuntimeState,
   type ChapterSpecArtifactV2,
-  type RoutePlan,
   type RunProtocolFence,
 } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { buildValidationSupportRegistryEnvelopeV0 } from "./validation-v0.js";
 import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 import { buildMinimalWriterContextInputV0 } from "./minimal-writer-context-input-v0.js";
-import type { FrozenWriterContextMaterializationInputV0 } from "./materialize-writer-context-v0.js";
 import {
-  dryRunMaterializeWriterContextForShadowV0,
+  assessWriterContextMaterializationDryRunV0,
+  type FrozenWriterContextMaterializationInputV0,
+} from "./materialize-writer-context-v0.js";
+import {
+  createShadowPublicationSinksV0,
+  deriveShadowPostPlanRoutePlanV0,
   emptyShadowLegacyCompileInputV0,
   runShadowHarnessV0,
+  buildShadowCompileTelemetryV0,
 } from "./shadow-harness-v0.js";
 import { evaluateShadowGateV0 } from "./shadow-gate-v0.js";
 import {
   WriterContextLaunchTelemetryLedgerV0,
   buildWriterContextLaunchTelemetryV0,
 } from "../pipeline/writer-context-launch-v0.js";
-import { buildShadowCompileTelemetryV0 } from "./shadow-harness-v0.js";
+import {
+  shadowHarnessFixtureInputsV0,
+  shadowHarnessMustFailFixtureInputsV0,
+} from "./shadow-harness-fixtures-v0.js";
 
 const hash = (value: unknown) => sha256CanonicalJson(value as JsonValue);
 
@@ -235,18 +242,6 @@ function frozenFromMinimal(
   };
 }
 
-function derivePostPlan(signals: { readonly chapterNumber: number }, fence: RunProtocolFence): RoutePlan {
-  return {
-    stage: "POST_PLAN",
-    ruleSetVersion: fence.routingPolicyVersion,
-    decisions: [
-      { agent: "writer", route: `writer-route-ch${signals.chapterNumber}`, reasons: ["typed-signal"] },
-      { agent: "reviser", route: "reviser-route-v0", reasons: ["typed-signal"] },
-      { agent: "auditor", route: "auditor-route-v0", reasons: ["typed-signal"] },
-    ],
-  };
-}
-
 function pairedHarnessInput(kind: "empty" | "scalar") {
   const accepted = kind === "empty" ? emptyAccepted() : scalarAccepted();
   const scalar = kind === "scalar" ? (accepted as ReturnType<typeof scalarAccepted>) : undefined;
@@ -255,6 +250,10 @@ function pairedHarnessInput(kind: "empty" | "scalar") {
     scalar !== undefined ? { codexEntry: scalar.codexEntry } : {},
   );
   return {
+    bookId: "book-shadow",
+    chapter: 1,
+    frozenInputHash: hash({ planner: "pinned", kind }),
+    candidateHash: hash({ candidate: kind }),
     legacy: {
       compileInput: emptyShadowLegacyCompileInputV0(1),
       writerCodex: { totalBudgetTokens: 6000 },
@@ -265,47 +264,83 @@ function pairedHarnessInput(kind: "empty" | "scalar") {
       runId: `run-shadow-${kind}`,
       chapterSpecId: frozen.compileInput.chapterSpec.artifactId,
       frozenInput: frozen,
-      derivePostPlanRoutePlan: derivePostPlan,
+      derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
     },
   };
 }
 
 describe("shadow harness v0 dry-run guarantees", () => {
-  it("produces no READY manifest, archive writes, authority mints, or run-state mutation", () => {
-    const input = pairedHarnessInput("empty");
-    const frozenBefore = canonicalClone(input.v2.frozenInput);
-    const legacyStateBefore = canonicalClone(input.legacy.compileInput.state);
-
+  it("observes publication sinks (not a self-reported constant) and keeps them at zero", () => {
+    const sinks = createShadowPublicationSinksV0();
     const storeSpy = {
-      compareAndSetAbsent: vi.fn(),
-      writeReady: vi.fn(),
-      mintAuthority: vi.fn(),
+      compareAndSetAbsent: vi.fn(() => {
+        sinks.noteArchiveWrite();
+      }),
+      writeReady: vi.fn(() => {
+        sinks.noteReadyManifestWrite();
+      }),
+      mintAuthority: vi.fn(() => {
+        sinks.noteAuthorityMint();
+      }),
     };
+
+    const input = {
+      ...pairedHarnessInput("empty"),
+      publicationSinks: sinks,
+    };
+    const frozenBefore = canonicalClone(input.v2.kind === "UNAVAILABLE" ? null : input.v2.frozenInput);
+    const legacyStateBefore = canonicalClone(input.legacy.compileInput.state);
 
     const result = runShadowHarnessV0(input);
 
+    // Harness must not touch the store spies; sideEffects come from sinks.counts().
+    expect(storeSpy.compareAndSetAbsent).not.toHaveBeenCalled();
+    expect(storeSpy.writeReady).not.toHaveBeenCalled();
+    expect(storeSpy.mintAuthority).not.toHaveBeenCalled();
+    expect(result.sideEffects).toEqual(sinks.counts());
     expect(result.sideEffects).toEqual({
       archiveWrites: 0,
       readyManifestWrites: 0,
       authorityMints: 0,
       runStateMutations: 0,
+      acceptedChapterSpecs: 0,
     });
-    expect(storeSpy.compareAndSetAbsent).not.toHaveBeenCalled();
-    expect(storeSpy.writeReady).not.toHaveBeenCalled();
-    expect(storeSpy.mintAuthority).not.toHaveBeenCalled();
+    expect(result.authorityIsolation.archiveWritten).toBe(false);
     expect(result.v2BundleHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(result.v2Blocked).toBe(false);
-    expect(result.routeSignals).not.toBeNull();
-    expect(canonicalClone(input.v2.frozenInput)).toEqual(frozenBefore);
+    expect(canonicalClone(input.v2.kind === "UNAVAILABLE" ? null : input.v2.frozenInput)).toEqual(frozenBefore);
     expect(canonicalClone(input.legacy.compileInput.state)).toEqual(legacyStateBefore);
     expect(emptyRuntimeState()).toEqual(legacyStateBefore);
   });
 
-  it("dry-run materialize never returns a READY status object with a readyManifest", () => {
+  it("surfaces sink writes as SHADOW_SIDE_EFFECT_VIOLATION_V0", () => {
+    const sinks = createShadowPublicationSinksV0();
+    sinks.noteArchiveWrite();
+    const result = runShadowHarnessV0({
+      ...pairedHarnessInput("empty"),
+      publicationSinks: sinks,
+    });
+    expect(result.blockerCodes).toContain("SHADOW_SIDE_EFFECT_VIOLATION_V0");
+    expect(result.sideEffects.archiveWrites).toBe(1);
+    expect(result.v2Blocked).toBe(true);
+    expect(result.v2BundleHash).toBeNull();
+  });
+
+  it("production dry-run assessment never returns READY publication fields", () => {
     const input = pairedHarnessInput("empty");
-    const dry = dryRunMaterializeWriterContextForShadowV0(input.v2);
-    expect(dry.blocked).toBe(false);
-    expect(dry.v2BundleHash).toMatch(/^sha256:/);
+    const frozen = input.v2.kind === "UNAVAILABLE"
+      ? frozenFromMinimal(emptyAccepted())
+      : input.v2.frozenInput;
+    const chapterSpecId = input.v2.kind === "UNAVAILABLE"
+      ? frozen.compileInput.chapterSpec.artifactId
+      : input.v2.chapterSpecId;
+    const dry = assessWriterContextMaterializationDryRunV0({
+      runId: input.v2.runId,
+      chapterSpecId,
+      frozenInput: frozen,
+      derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
+    });
+    expect(dry.status).toBe("READY");
     expect(Object.prototype.hasOwnProperty.call(dry, "readyManifest")).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(dry, "ready")).toBe(false);
   });
@@ -320,6 +355,8 @@ describe("shadow harness v0 dry-run guarantees", () => {
         .toBe(result.routePlanDiff.v2RequiredRefSetHash);
       expect(result.routePlanDiff.postPlanConsistentWithSignals, kind).toBe(true);
       expect(result.routePlanDiff.unexplainedDivergenceCodes, kind).toEqual([]);
+      expect(result.routePlanDiff.legacyRouteFingerprint, kind).toMatch(/^sha256:/);
+      expect(result.routePlanDiff.v2RouteFingerprint, kind).toMatch(/^sha256:/);
     }
   });
 
@@ -329,6 +366,32 @@ describe("shadow harness v0 dry-run guarantees", () => {
     const result = runShadowHarnessV0(input);
     expect(result.legacyBlocked).toBe(true);
     expect(result.blockerCodes).toContain("UNRESOLVED_REF");
+  });
+
+  it("empty validators on scalar surfaces INCOMPLETE_CONTEXT_CONTRACT (production parity)", () => {
+    const input = pairedHarnessInput("scalar");
+    if (input.v2.kind === "UNAVAILABLE") throw new Error("expected frozen v2");
+    const emptied = {
+      ...input,
+      v2: {
+        ...input.v2,
+        frozenInput: { ...input.v2.frozenInput, validators: [] },
+      },
+    };
+    const production = assessWriterContextMaterializationDryRunV0({
+      runId: emptied.v2.runId,
+      chapterSpecId: emptied.v2.chapterSpecId,
+      frozenInput: emptied.v2.frozenInput,
+      derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
+    });
+    expect(production.status).toBe("BLOCKED");
+    expect(production.blockerCodes).toContain("INCOMPLETE_CONTEXT_CONTRACT");
+
+    const shadow = runShadowHarnessV0(emptied);
+    expect(shadow.v2Blocked).toBe(true);
+    expect(shadow.v2BundleHash).toBeNull();
+    expect(shadow.blockerCodes).toContain("INCOMPLETE_CONTEXT_CONTRACT");
+    expect(shadow.legacyBlocked).toBe(false);
   });
 });
 
@@ -352,8 +415,8 @@ describe("shadow harness telemetry + gate integration", () => {
       chapter: 1,
       stage: "SHADOW_PLAN",
       mode: "SHADOW",
-      frozenInputHash: hash({ planner: "pinned" }),
-      candidateHash: null,
+      frozenInputHash: hash({ planner: "pinned", kind: "empty" }),
+      candidateHash: hash({ candidate: "empty" }),
       compileHash: harness.v2BundleHash,
       legacyOutputHash: harness.legacyPromptHash,
       blocker: null,
@@ -365,6 +428,79 @@ describe("shadow harness telemetry + gate integration", () => {
       harness,
     }));
     expect(evaluateShadowGateV0(ledger.list())).toEqual({ ok: true, failures: [] });
+  });
+
+  it("green fixtures pass the gate; must-fail fixtures fail it", () => {
+    for (const fixture of shadowHarnessFixtureInputsV0()) {
+      const harness = runShadowHarnessV0(fixture.input);
+      const ledger = new WriterContextLaunchTelemetryLedgerV0();
+      const runId = fixture.input.v2.runId;
+      ledger.accept(buildWriterContextLaunchTelemetryV0({
+        schemaVersion: "writer-context-launch-telemetry-v0",
+        runId,
+        bookId: fixture.input.bookId,
+        chapter: fixture.input.chapter,
+        stage: "LAUNCH",
+        mode: "SHADOW",
+        launchConfigHash: hash({ mode: "SHADOW", fixture: fixture.id }),
+      }));
+      ledger.accept(buildWriterContextLaunchTelemetryV0({
+        schemaVersion: "writer-context-launch-telemetry-v0",
+        runId,
+        bookId: fixture.input.bookId,
+        chapter: fixture.input.chapter,
+        stage: "SHADOW_PLAN",
+        mode: "SHADOW",
+        frozenInputHash: fixture.input.frozenInputHash,
+        candidateHash: fixture.input.candidateHash,
+        compileHash: harness.v2BundleHash,
+        legacyOutputHash: harness.legacyPromptHash,
+        blocker: null,
+      }));
+      ledger.accept(buildShadowCompileTelemetryV0({
+        runId,
+        bookId: fixture.input.bookId,
+        chapter: fixture.input.chapter,
+        harness,
+      }));
+      expect(evaluateShadowGateV0(ledger.list()), fixture.id).toEqual({ ok: true, failures: [] });
+    }
+
+    for (const fixture of shadowHarnessMustFailFixtureInputsV0()) {
+      const harness = runShadowHarnessV0(fixture.input);
+      const ledger = new WriterContextLaunchTelemetryLedgerV0();
+      const runId = fixture.input.v2.runId;
+      ledger.accept(buildWriterContextLaunchTelemetryV0({
+        schemaVersion: "writer-context-launch-telemetry-v0",
+        runId,
+        bookId: fixture.input.bookId,
+        chapter: fixture.input.chapter,
+        stage: "LAUNCH",
+        mode: "SHADOW",
+        launchConfigHash: hash({ mode: "SHADOW", fixture: fixture.id }),
+      }));
+      ledger.accept(buildWriterContextLaunchTelemetryV0({
+        schemaVersion: "writer-context-launch-telemetry-v0",
+        runId,
+        bookId: fixture.input.bookId,
+        chapter: fixture.input.chapter,
+        stage: "SHADOW_PLAN",
+        mode: "SHADOW",
+        frozenInputHash: fixture.input.frozenInputHash,
+        candidateHash: fixture.input.candidateHash,
+        compileHash: harness.v2BundleHash,
+        legacyOutputHash: harness.legacyPromptHash,
+        blocker: null,
+      }));
+      ledger.accept(buildShadowCompileTelemetryV0({
+        runId,
+        bookId: fixture.input.bookId,
+        chapter: fixture.input.chapter,
+        harness,
+      }));
+      const gate = evaluateShadowGateV0(ledger.list());
+      expect(gate.ok, `${fixture.id}: ${gate.failures.join(" | ")}`).toBe(false);
+    }
   });
 });
 

@@ -1,25 +1,21 @@
 import type {
-  CompileContextInputV0,
-  FrozenCandidateSetV0,
   RoutePlan,
   RunProtocolFence,
   Sha256,
   TypedRouteSignalsV0,
   UnboundCompileResultV0,
+  WriterContextShadowAuthorityIsolationV0,
   WriterContextShadowCompileTelemetryV0,
   WriterContextShadowRoutePlanDiffV0,
 } from "@muses/writing-contracts";
 import { emptyRuntimeState } from "@muses/writing-contracts";
 import type { CodexEntry } from "@muses/writing-contracts";
-import { buildAgentBundleEnvelopeV0 } from "./agent-bundle-v0.js";
 import {
   canonicalJsonStringify,
   sha256CanonicalJson,
   type JsonValue,
 } from "./canonical-json.js";
-import { compileContextV0, verifyCompileContextV0 } from "./compile-context-v0.js";
 import { finalizeEmergencyPrompt } from "./emergency-prompt-receipt.js";
-import { buildChapterExecutionContextV0 } from "./execution-context-v0.js";
 import type { CompileContextInput } from "../memory/compile.js";
 import { compileContext } from "../memory/compile.js";
 import type { NarrativeReadModel } from "../memory/read-model.js";
@@ -32,30 +28,14 @@ import {
   projectReaderSafeOptionalWriterCodex,
   type CompileWriterCodexContextArgs,
 } from "../codex/writer-codex-context.js";
-import type { FrozenWriterContextMaterializationInputV0 } from "./materialize-writer-context-v0.js";
+import {
+  assessWriterContextMaterializationDryRunV0,
+  type FrozenWriterContextMaterializationInputV0,
+} from "./materialize-writer-context-v0.js";
+import type { Immutable } from "./execution-context-v0.js";
 import { buildWriterContextLaunchTelemetryV0 } from "../pipeline/writer-context-launch-v0.js";
 
 const EMPTY_REF_SET_HASH = sha256CanonicalJson([] as unknown as JsonValue);
-
-function deepFreezePlain<T>(value: T): Readonly<T> {
-  const stack: object[] = [];
-  if (value !== null && typeof value === "object") stack.push(value as object);
-  const seen = new Set<object>();
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (seen.has(current)) continue;
-    seen.add(current);
-    for (const child of Object.values(current)) {
-      if (child !== null && typeof child === "object") stack.push(child);
-    }
-    Object.freeze(current);
-  }
-  return value;
-}
-
-function canonicalFrozenClone<T>(value: unknown): Readonly<T> {
-  return deepFreezePlain(JSON.parse(canonicalJsonStringify(value as JsonValue)) as T);
-}
 
 function emptyReadModelFromState(state: CompileContextInput["state"]): NarrativeReadModel {
   return {
@@ -75,21 +55,45 @@ export interface ShadowHarnessLegacyInputV0 {
   };
   readonly requiredEntryIds?: readonly string[];
   readonly codexEntries?: readonly CodexEntry[];
+  /** Chapter used for legacy router-config route fingerprint. */
+  readonly chapter?: number;
 }
 
-export interface ShadowHarnessV2InputV0 {
-  readonly runId: string;
-  readonly chapterSpecId: string;
-  readonly frozenInput: FrozenWriterContextMaterializationInputV0;
-  readonly derivePostPlanRoutePlan: (
-    signals: TypedRouteSignalsV0,
-    fence: RunProtocolFence,
-  ) => RoutePlan;
+export type ShadowHarnessV2InputV0 =
+  | {
+      readonly kind?: "FROZEN";
+      readonly runId: string;
+      readonly chapterSpecId: string;
+      readonly frozenInput: FrozenWriterContextMaterializationInputV0;
+      readonly derivePostPlanRoutePlan: (
+        signals: TypedRouteSignalsV0,
+        fence: RunProtocolFence,
+      ) => RoutePlan;
+    }
+  | {
+      /** Live SHADOW with no reconstructible Writer-context frozen input. */
+      readonly kind: "UNAVAILABLE";
+      readonly runId: string;
+      readonly blockerCodes?: readonly string[];
+    };
+
+export interface ShadowPublicationSinksV0 {
+  noteArchiveWrite(): void;
+  noteReadyManifestWrite(): void;
+  noteAuthorityMint(): void;
+  noteRunStateMutation(): void;
+  noteAcceptedChapterSpec(): void;
+  counts(): ShadowHarnessSideEffectProbeV0;
 }
 
 export interface ShadowHarnessInputV0 {
   readonly legacy: ShadowHarnessLegacyInputV0;
   readonly v2: ShadowHarnessV2InputV0;
+  readonly bookId: string;
+  readonly chapter: number;
+  readonly frozenInputHash: Sha256;
+  readonly candidateHash: Sha256 | null;
+  readonly publicationSinks?: ShadowPublicationSinksV0;
 }
 
 export interface ShadowHarnessSideEffectProbeV0 {
@@ -97,6 +101,7 @@ export interface ShadowHarnessSideEffectProbeV0 {
   readonly readyManifestWrites: number;
   readonly authorityMints: number;
   readonly runStateMutations: number;
+  readonly acceptedChapterSpecs: number;
 }
 
 export interface ShadowHarnessResultV0 {
@@ -107,18 +112,27 @@ export interface ShadowHarnessResultV0 {
   readonly routePlanDiff: WriterContextShadowRoutePlanDiffV0;
   readonly legacyBlocked: boolean;
   readonly v2Blocked: boolean;
-  /** Always empty for a correct dry-run; tests assert zeros. */
   readonly sideEffects: ShadowHarnessSideEffectProbeV0;
+  readonly authorityIsolation: WriterContextShadowAuthorityIsolationV0;
   readonly compileResult: UnboundCompileResultV0 | null;
 }
 
-function freezeSideEffects(): ShadowHarnessSideEffectProbeV0 {
-  return Object.freeze({
+export function createShadowPublicationSinksV0(): ShadowPublicationSinksV0 {
+  const counts = {
     archiveWrites: 0,
     readyManifestWrites: 0,
     authorityMints: 0,
     runStateMutations: 0,
-  });
+    acceptedChapterSpecs: 0,
+  };
+  return {
+    noteArchiveWrite: () => { counts.archiveWrites += 1; },
+    noteReadyManifestWrite: () => { counts.readyManifestWrites += 1; },
+    noteAuthorityMint: () => { counts.authorityMints += 1; },
+    noteRunStateMutation: () => { counts.runStateMutations += 1; },
+    noteAcceptedChapterSpec: () => { counts.acceptedChapterSpecs += 1; },
+    counts: () => Object.freeze({ ...counts }),
+  };
 }
 
 function requiredRefSetHash(ids: readonly string[]): Sha256 {
@@ -126,42 +140,74 @@ function requiredRefSetHash(ids: readonly string[]): Sha256 {
   return sha256CanonicalJson(sorted as unknown as JsonValue);
 }
 
-function v2RequiredRefIds(compiled: UnboundCompileResultV0): string[] {
-  return compiled.requirements
-    .map((requirement) => {
-      const record = requirement as {
-        readonly entityId?: unknown;
-        readonly requirementId?: unknown;
-        readonly useId?: unknown;
-      };
-      // Prefer Codex entity identity so the admission-universe set aligns with
-      // Phase-1 required entry ids / projection refIds.
-      if (typeof record.entityId === "string" && record.entityId.length > 0) return record.entityId;
-      if (typeof record.useId === "string" && record.useId.length > 0) return record.useId;
-      if (typeof record.requirementId === "string" && record.requirementId.length > 0) {
-        return record.requirementId;
-      }
-      return "";
-    })
-    .filter((id) => id.length > 0);
+/**
+ * Canonical v2 post-plan derivation from typed signals. Fixtures and live
+ * SHADOW must use this (or an equivalent that re-derives identically) for
+ * `postPlanConsistentWithSignals` to pass.
+ */
+export function deriveShadowPostPlanRoutePlanV0(
+  signals: TypedRouteSignalsV0,
+  fence: RunProtocolFence,
+): RoutePlan {
+  const signalFingerprint = sha256CanonicalJson({
+    chapterNumber: signals.chapterNumber,
+    narrativeFunctions: signals.narrativeFunctions,
+    riskFlags: signals.riskFlags,
+    codexUseProfiles: signals.codexUseProfiles,
+    requiredBeatCount: signals.requiredBeatCount,
+    disclosureOperationCount: signals.disclosureOperationCount,
+    expectedStateDeltaCount: signals.expectedStateDeltaCount,
+  } as unknown as JsonValue);
+  const suffix = signalFingerprint.slice(-16);
+  return {
+    stage: "POST_PLAN",
+    ruleSetVersion: fence.routingPolicyVersion,
+    decisions: [
+      {
+        agent: "writer",
+        route: `writer-route-v0:ch${signals.chapterNumber}:${suffix}`,
+        reasons: [`typed-signal:${signalFingerprint}`],
+      },
+      {
+        agent: "reviser",
+        route: `reviser-route-v0:ch${signals.chapterNumber}:${suffix}`,
+        reasons: [`typed-signal:${signalFingerprint}`],
+      },
+      {
+        agent: "auditor",
+        route: `auditor-route-v0:ch${signals.chapterNumber}:${suffix}`,
+        reasons: [`typed-signal:${signalFingerprint}`],
+      },
+    ],
+  };
 }
 
-function assertPostPlanConsistent(
-  postPlan: RoutePlan,
+export function legacyShadowRouteFingerprintV0(chapter: number): Sha256 {
+  return sha256CanonicalJson({
+    kind: "LEGACY_ROUTER_CONFIG",
+    owner: "router-config",
+    chapter,
+  } as unknown as JsonValue);
+}
+
+function v2RouteFingerprint(postPlan: Immutable<RoutePlan> | null): Sha256 | null {
+  if (postPlan === null) return null;
+  return sha256CanonicalJson(postPlan as unknown as JsonValue);
+}
+
+function postPlanConsistentWithTypedSignals(
+  postPlan: Immutable<RoutePlan>,
   fence: RunProtocolFence,
   signals: TypedRouteSignalsV0,
 ): { readonly consistent: boolean; readonly divergences: readonly string[] } {
+  const expected = deriveShadowPostPlanRoutePlanV0(signals, fence);
   const divergences: string[] = [];
   if (postPlan.stage !== "POST_PLAN") divergences.push("POST_PLAN_STAGE");
   if (postPlan.ruleSetVersion !== fence.routingPolicyVersion) divergences.push("ROUTE_RULESET_MISMATCH");
-  for (const agent of ["writer", "reviser", "auditor"] as const) {
-    const matches = postPlan.decisions.filter((decision) => decision.agent === agent);
-    if (matches.length !== 1) divergences.push(`POST_PLAN_${agent.toUpperCase()}_COUNT`);
+  if (canonicalJsonStringify(postPlan as unknown as JsonValue)
+    !== canonicalJsonStringify(expected as unknown as JsonValue)) {
+    divergences.push("POST_PLAN_IGNORES_TYPED_SIGNALS");
   }
-  const writer = postPlan.decisions.find((decision) => decision.agent === "writer");
-  if (writer !== undefined && writer.route.trim().length === 0) divergences.push("EMPTY_WRITER_ROUTE");
-  // Typed signals must identify the same chapter the route plan is serving.
-  if (!(signals.chapterNumber > 0)) divergences.push("SIGNAL_CHAPTER");
   return {
     consistent: divergences.length === 0,
     divergences,
@@ -169,15 +215,15 @@ function assertPostPlanConsistent(
 }
 
 /**
- * Legacy Composer hash chain: compileContext + optional Phase-1 required lane +
- * compileWriterCodexContext (+ emergency receipt when projections exist).
- * Pure: no IO, no run-state mutation.
+ * Legacy Composer hash chain: compileContext + Phase-1 required lane +
+ * compileWriterCodexContext (+ emergency receipt). Pure: no IO.
  */
 export function compileLegacyShadowHashChainV0(input: ShadowHarnessLegacyInputV0): {
   readonly legacyPromptHash: Sha256;
   readonly requiredRefSetHash: Sha256;
   readonly blocked: boolean;
   readonly blockerCodes: readonly string[];
+  readonly chapter: number;
 } {
   const atChapter = input.writerCodex.atChapter
     ?? input.compileInput.atChapter;
@@ -185,6 +231,7 @@ export function compileLegacyShadowHashChainV0(input: ShadowHarnessLegacyInputV0
     ?? input.compileInput.plan.body;
   const codexEntries = input.codexEntries ?? input.writerCodex.entries ?? input.compileInput.codex ?? [];
   const requiredEntryIds = input.requiredEntryIds ?? [];
+  const chapter = input.chapter ?? atChapter;
 
   const compiled = compileContext({
     ...input.compileInput,
@@ -209,6 +256,7 @@ export function compileLegacyShadowHashChainV0(input: ShadowHarnessLegacyInputV0
       requiredRefSetHash: requiredRefSetHash(resolved),
       blocked: true,
       blockerCodes: Object.freeze([...codes]),
+      chapter,
     });
   }
 
@@ -255,196 +303,175 @@ export function compileLegacyShadowHashChainV0(input: ShadowHarnessLegacyInputV0
       phase1RequiredProjectionSetHash: phase1.requiredProjectionSetHash,
       emergencyReceipt: emergency.receipt,
     } as unknown as JsonValue),
-    // Compare admission-universe required refs by stable id set, not receipt framing hash.
     requiredRefSetHash: requiredRefSetHash([...requiredIds]),
     blocked: false,
     blockerCodes: Object.freeze([]),
+    chapter,
   });
 }
 
 /**
- * V2 dry-run: compileContextV0 + in-memory materialize hash chain.
- * Never writes READY manifests, archive blobs, or launch authority.
+ * Minimal dual-run shadow harness (Task 21 rework).
+ * V2 path reuses production materializer dry-run assessment (same blockers).
+ * Never publishes READY / archive / authority; sinks must stay at zero.
  */
-export function dryRunMaterializeWriterContextForShadowV0(input: ShadowHarnessV2InputV0): {
-  readonly v2BundleHash: Sha256 | null;
-  readonly routeSignals: TypedRouteSignalsV0 | null;
-  readonly blocked: boolean;
+function assessV2ShadowPathV0(v2: ShadowHarnessV2InputV0): {
+  readonly status: "READY" | "BLOCKED";
   readonly blockerCodes: readonly string[];
-  readonly requiredRefSetHash: Sha256;
-  readonly postPlanConsistentWithSignals: boolean;
-  readonly consistencyDivergences: readonly string[];
-  readonly compileResult: UnboundCompileResultV0;
+  readonly routeSignals: TypedRouteSignalsV0 | null;
+  readonly v2BundleHash: Sha256 | null;
+  readonly postPlanRoutePlan: Immutable<RoutePlan> | null;
+  readonly requiredRefIds: readonly string[];
+  readonly compileResult: UnboundCompileResultV0 | null;
+  readonly fence: RunProtocolFence | null;
 } {
-  const snapshot = input.frozenInput;
-  if (
-    input.runId.trim().length === 0
-    || input.chapterSpecId.trim().length === 0
-    || snapshot.compileInput.chapterSpec.artifactId !== input.chapterSpecId
-  ) {
-    const blockedCompile = compileContextV0(
-      snapshot.compileInput,
-      snapshot.frozenCandidateSet,
-    );
-    return Object.freeze({
-      v2BundleHash: null,
+  if (v2.kind === "UNAVAILABLE") {
+    return {
+      status: "BLOCKED",
+      blockerCodes: Object.freeze([...(v2.blockerCodes ?? ["INCOMPLETE_CONTEXT_CONTRACT"])]),
       routeSignals: null,
-      blocked: true,
-      blockerCodes: Object.freeze(["INCOMPLETE_CONTEXT_CONTRACT"]),
-      requiredRefSetHash: EMPTY_REF_SET_HASH,
-      postPlanConsistentWithSignals: false,
-      consistencyDivergences: Object.freeze(["INPUT_IDENTITY"]),
-      compileResult: blockedCompile,
-    });
-  }
-
-  const compiled = verifyCompileContextV0(
-    compileContextV0(snapshot.compileInput, snapshot.frozenCandidateSet),
-    snapshot.compileInput,
-    snapshot.frozenCandidateSet,
-  );
-
-  if (compiled.status === "BLOCKED") {
-    return Object.freeze({
       v2BundleHash: null,
-      routeSignals: null,
-      blocked: true,
-      blockerCodes: Object.freeze(compiled.blockers.map((blocker) => blocker.code)),
-      requiredRefSetHash: requiredRefSetHash(v2RequiredRefIds(compiled)),
-      postPlanConsistentWithSignals: false,
-      consistencyDivergences: Object.freeze(["V2_BLOCKED"]),
-      compileResult: compiled,
-    });
+      postPlanRoutePlan: null,
+      requiredRefIds: Object.freeze([]),
+      compileResult: null,
+      fence: null,
+    };
   }
-
-  const fence = snapshot.runProtocolFence;
-  const postPlan = input.derivePostPlanRoutePlan(compiled.routeSignals, fence);
-  const consistency = assertPostPlanConsistent(postPlan, fence, compiled.routeSignals);
-
-  // Build the same Writer bundle identity materializer would publish — in memory only.
-  const compilationKey = {
-    // Minimal stand-in identity for shadow hashing: re-hash route+compile evidence.
-    // Full CompilationKey construction stays inside the materializer; shadow only
-    // needs a stable writerBundleHash over the prose payload + execution identity.
-    shadowCompilationDigest: sha256CanonicalJson({
-      chapterSpecRevision: snapshot.compileInput.expectedChapterSpecRevision,
-      routeSignals: compiled.routeSignals,
-      requiredCoreHash: compiled.requiredCoreHash,
-      frozenCandidateSet: snapshot.frozenCandidateSet,
-    } as unknown as JsonValue),
-  };
-  const execution = buildChapterExecutionContextV0({
-    runId: input.runId,
-    chapterId: compiled.routeSignals.chapterId,
-    chapterNumber: compiled.routeSignals.chapterNumber,
-    compilationKey: {
-      chapterSpecRevision: snapshot.compileInput.expectedChapterSpecRevision,
-      entityCatalogDependencySetHash: compilationKey.shadowCompilationDigest,
-      aliasCatalogDependencySetHash: compilationKey.shadowCompilationDigest,
-      outlineDependencySetHash: compilationKey.shadowCompilationDigest,
-      codexFactDependencySetHash: compilationKey.shadowCompilationDigest,
-      storyEventDependencySetHash: compilationKey.shadowCompilationDigest,
-      storyEventOrderDependencySetHash: compilationKey.shadowCompilationDigest,
-      disclosurePolicyDependencySetHash: compilationKey.shadowCompilationDigest,
-      safeHintDependencySetHash: compilationKey.shadowCompilationDigest,
-      readerDisclosureDependencySetHash: compilationKey.shadowCompilationDigest,
-      characterKnowledgeDependencySetHash: compilationKey.shadowCompilationDigest,
-      authorAccessDependencySetHash: compilationKey.shadowCompilationDigest,
-      manuscriptAnchorDependencySetHash: compilationKey.shadowCompilationDigest,
-      referenceTextDependencySetHash: compilationKey.shadowCompilationDigest,
-      openingContractDependencySetHash: compilationKey.shadowCompilationDigest,
-      ruleStackDependencySetHash: compilationKey.shadowCompilationDigest,
-      styleDependencySetHash: compilationKey.shadowCompilationDigest,
-      predicateRuleRegistryDependencySetHash: compilationKey.shadowCompilationDigest,
-      projectionRegistryDependencySetHash: compilationKey.shadowCompilationDigest,
-      claimMatcherRegistryDependencySetHash: compilationKey.shadowCompilationDigest,
-      beatVerifierRegistryDependencySetHash: compilationKey.shadowCompilationDigest,
-      beatDependencyGraphDependencySetHash: compilationKey.shadowCompilationDigest,
-      validationCoverageDependencySetHash: compilationKey.shadowCompilationDigest,
-      validatorSetVersion: snapshot.compileInput.validationSupportRegistry.payload.registryVersion,
-      canonicalSerializationVersion: snapshot.compileInput.policyPins.canonicalSerializationVersion,
-      compilerVersion: snapshot.compileInput.policyPins.compilerVersion,
-      projectionPolicyVersion: snapshot.compileInput.proseProjectionAuthority.projectionPolicy.payload.policyVersion,
-      packerVersion: snapshot.compileInput.policyPins.packerVersion,
-      rendererVersion: snapshot.compileInput.policyPins.chapterFieldProjectorVersion,
-      tokenizerId: `${snapshot.compileInput.policyPins.tokenizerId}@${snapshot.compileInput.policyPins.tokenizerVersion}`,
-      countingPolicyVersion: compiled.validation.lengthContract.countingPolicyVersion,
-      frozenCandidateSetHash: sha256CanonicalJson(snapshot.frozenCandidateSet as unknown as JsonValue),
-    },
-    protocolFence: fence,
-    narrativeFunctions: compiled.routeSignals.narrativeFunctions,
-    riskFlags: compiled.routeSignals.riskFlags,
-    ...(compiled.routeSignals.openingContractRef === undefined
-      ? {}
-      : { openingContractRef: compiled.routeSignals.openingContractRef }),
-    codexUseProfiles: compiled.routeSignals.codexUseProfiles,
-    requiredBeatCount: compiled.routeSignals.requiredBeatCount,
-    disclosureOperationCount: compiled.routeSignals.disclosureOperationCount,
-    expectedStateDeltaCount: compiled.routeSignals.expectedStateDeltaCount,
-    planningRoutePlan: snapshot.planningRoutePlan,
-    postPlanRoutePlan: postPlan,
+  const assessed = assessWriterContextMaterializationDryRunV0({
+    runId: v2.runId,
+    chapterSpecId: v2.chapterSpecId,
+    frozenInput: v2.frozenInput,
+    derivePostPlanRoutePlan: v2.derivePostPlanRoutePlan,
   });
-
-  const agentContextKey = {
-    targetAgent: "WRITER" as const,
-    executionContextId: execution.chapterExecutionContext.executionContextId,
+  if (assessed.status === "READY") {
+    return {
+      status: "READY",
+      blockerCodes: Object.freeze([]),
+      routeSignals: assessed.routeSignals,
+      v2BundleHash: assessed.v2BundleHash,
+      postPlanRoutePlan: assessed.postPlanRoutePlan,
+      requiredRefIds: assessed.requiredRefIds,
+      compileResult: assessed.compileResult,
+      fence: v2.frozenInput.runProtocolFence,
+    };
+  }
+  return {
+    status: "BLOCKED",
+    blockerCodes: assessed.blockerCodes,
+    routeSignals: null,
+    v2BundleHash: null,
+    postPlanRoutePlan: null,
+    requiredRefIds: assessed.requiredRefIds,
+    compileResult: assessed.compileResult,
+    fence: v2.frozenInput.runProtocolFence,
   };
-  const envelope = buildAgentBundleEnvelopeV0(
-    snapshot.writerBundleId,
-    agentContextKey,
-    { targetAgent: "WRITER", payload: compiled.contexts.proseContext },
-    canonicalFrozenClone(snapshot.projectionAuditSnapshot),
-    { targetAgent: "WRITER" },
-    snapshot.machineTokenAuthorityHash,
-  );
-
-  return Object.freeze({
-    v2BundleHash: envelope.bundleHash,
-    routeSignals: compiled.routeSignals,
-    blocked: false,
-    blockerCodes: Object.freeze([]),
-    requiredRefSetHash: requiredRefSetHash(v2RequiredRefIds(compiled)),
-    postPlanConsistentWithSignals: consistency.consistent,
-    consistencyDivergences: Object.freeze([...consistency.divergences]),
-    compileResult: compiled,
-  });
 }
 
-/**
- * Minimal dual-run shadow harness (Task 21). Results never enter acceptance
- * and the dry-run path performs zero archive / READY / authority side effects.
- */
 export function runShadowHarnessV0(input: ShadowHarnessInputV0): ShadowHarnessResultV0 {
-  const legacy = compileLegacyShadowHashChainV0(input.legacy);
-  const v2 = dryRunMaterializeWriterContextForShadowV0(input.v2);
+  const sinks = input.publicationSinks ?? createShadowPublicationSinksV0();
+  const legacy = compileLegacyShadowHashChainV0({
+    ...input.legacy,
+    chapter: input.legacy.chapter ?? input.chapter,
+  });
+  const v2 = assessV2ShadowPathV0(input.v2);
 
-  const unexplainedDivergenceCodes = [
-    ...v2.consistencyDivergences.filter((code) => code !== "V2_BLOCKED"),
-  ];
+  const unexplainedDivergenceCodes: string[] = [];
+  let postPlanConsistentWithSignals = true;
+  let v2RouteFp: Sha256 | null = null;
 
-  // Empty vs empty (or identical required-ref sets) is required for pass.
-  // Cross-path routing owner differences that are expected are not recorded as
-  // unexplained: both Phase-1 and v2 ignore chapterTag for routing.
-  const routePlanDiff = {
-    unexplainedDivergenceCodes: [...unexplainedDivergenceCodes],
-    postPlanConsistentWithSignals: v2.blocked ? true : v2.postPlanConsistentWithSignals,
+  if (v2.status === "READY" && v2.routeSignals !== null && v2.postPlanRoutePlan !== null && v2.fence !== null) {
+    const consistency = postPlanConsistentWithTypedSignals(
+      v2.postPlanRoutePlan,
+      v2.fence,
+      v2.routeSignals,
+    );
+    postPlanConsistentWithSignals = consistency.consistent;
+    unexplainedDivergenceCodes.push(...consistency.divergences);
+    v2RouteFp = v2RouteFingerprint(v2.postPlanRoutePlan);
+
+    // Cross-path: both unblocked must agree on chapter identity in routing.
+    if (!legacy.blocked && legacy.chapter !== v2.routeSignals.chapterNumber) {
+      unexplainedDivergenceCodes.push("CHAPTER_ROUTE_MISMATCH");
+    }
+  }
+
+  const v2RequiredRefSetHash = requiredRefSetHash(v2.requiredRefIds);
+  // Genuine legacy-vs-v2 divergence: both admit but required-ref sets differ.
+  if (!legacy.blocked && v2.status === "READY" && legacy.requiredRefSetHash !== v2RequiredRefSetHash) {
+    unexplainedDivergenceCodes.push("REQUIRED_REF_SET_DIVERGENCE");
+  }
+
+  const legacyRouteFp = legacyShadowRouteFingerprintV0(legacy.chapter);
+  const routePlanDiff: WriterContextShadowRoutePlanDiffV0 = {
+    unexplainedDivergenceCodes: [...new Set(unexplainedDivergenceCodes)],
+    postPlanConsistentWithSignals: v2.status === "BLOCKED" ? true : postPlanConsistentWithSignals,
     legacyRequiredRefSetHash: legacy.requiredRefSetHash,
-    v2RequiredRefSetHash: v2.requiredRefSetHash,
+    v2RequiredRefSetHash,
     legacyBlocked: legacy.blocked,
-    v2Blocked: v2.blocked,
-  } satisfies WriterContextShadowRoutePlanDiffV0;
+    v2Blocked: v2.status === "BLOCKED",
+    legacyRouteFingerprint: legacyRouteFp,
+    v2RouteFingerprint: v2RouteFp,
+  };
+
+  const sideEffects = sinks.counts();
+  const authorityIsolation: WriterContextShadowAuthorityIsolationV0 = {
+    schemaVersion: "shadow-authority-isolation-v0",
+    bookId: input.bookId,
+    runId: input.v2.runId,
+    chapter: input.chapter,
+    frozenInputHash: input.frozenInputHash,
+    candidateHash: input.candidateHash,
+    acceptedChapterSpec: false,
+    readyManifestWritten: false,
+    archiveWritten: false,
+    authorityMinted: false,
+    runStateMutated: false,
+  };
+
+  // If callers somehow exercised publication sinks during the dry-run, surface
+  // that as a hard blocker rather than silently claiming isolation.
+  if (
+    sideEffects.archiveWrites !== 0
+    || sideEffects.readyManifestWrites !== 0
+    || sideEffects.authorityMints !== 0
+    || sideEffects.runStateMutations !== 0
+    || sideEffects.acceptedChapterSpecs !== 0
+  ) {
+    return Object.freeze({
+      legacyPromptHash: legacy.legacyPromptHash,
+      v2BundleHash: null,
+      routeSignals: null,
+      blockerCodes: Object.freeze(["SHADOW_SIDE_EFFECT_VIOLATION_V0"]),
+      routePlanDiff: {
+        unexplainedDivergenceCodes: [...routePlanDiff.unexplainedDivergenceCodes],
+        postPlanConsistentWithSignals: routePlanDiff.postPlanConsistentWithSignals,
+        legacyRequiredRefSetHash: routePlanDiff.legacyRequiredRefSetHash,
+        v2RequiredRefSetHash: routePlanDiff.v2RequiredRefSetHash,
+        legacyBlocked: legacy.blocked,
+        v2Blocked: true,
+        legacyRouteFingerprint: routePlanDiff.legacyRouteFingerprint,
+        v2RouteFingerprint: null,
+      },
+      legacyBlocked: legacy.blocked,
+      v2Blocked: true,
+      sideEffects,
+      authorityIsolation,
+      compileResult: v2.compileResult,
+    });
+  }
 
   return Object.freeze({
     legacyPromptHash: legacy.legacyPromptHash,
-    v2BundleHash: v2.v2BundleHash,
-    routeSignals: v2.routeSignals,
+    v2BundleHash: v2.status === "READY" ? v2.v2BundleHash : null,
+    routeSignals: v2.status === "READY" ? v2.routeSignals : null,
     blockerCodes: Object.freeze([
       ...new Set([...legacy.blockerCodes, ...v2.blockerCodes]),
     ]),
     routePlanDiff,
     legacyBlocked: legacy.blocked,
-    v2Blocked: v2.blocked,
-    sideEffects: freezeSideEffects(),
+    v2Blocked: v2.status === "BLOCKED",
+    sideEffects,
+    authorityIsolation,
     compileResult: v2.compileResult,
   });
 }
@@ -466,6 +493,7 @@ export function buildShadowCompileTelemetryV0(input: {
     v2BundleHash: input.harness.v2BundleHash,
     routePlanDiff: input.harness.routePlanDiff,
     blockerCodes: [...input.harness.blockerCodes],
+    authorityIsolation: input.harness.authorityIsolation,
   }) as WriterContextShadowCompileTelemetryV0;
 }
 
@@ -481,4 +509,4 @@ export function emptyShadowLegacyCompileInputV0(chapter = 1): CompileContextInpu
   };
 }
 
-export type { CompileContextInputV0, FrozenCandidateSetV0 };
+export { EMPTY_REF_SET_HASH };

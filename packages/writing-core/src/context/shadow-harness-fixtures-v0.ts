@@ -1,6 +1,5 @@
 import type {
   ChapterSpecArtifactV2,
-  RoutePlan,
   RunProtocolFence,
   ValidationSupportRegistryEnvelopeV0,
 } from "@muses/writing-contracts";
@@ -11,11 +10,16 @@ import type { FrozenWriterContextMaterializationInputV0 } from "./materialize-wr
 import { buildValidationSupportRegistryEnvelopeV0 } from "./validation-v0.js";
 import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 import {
+  deriveShadowPostPlanRoutePlanV0,
   emptyShadowLegacyCompileInputV0,
   type ShadowHarnessInputV0,
 } from "./shadow-harness-v0.js";
 
 const hash = (value: unknown) => sha256CanonicalJson(value as JsonValue);
+const BOOK_ID = "shadow-harness-gate-v0";
+const CHAPTER = 1;
+const FROZEN_INPUT_HASH = hash({ frozen: "shadow-fixture-v0" });
+const CANDIDATE_HASH = hash({ candidate: "shadow-fixture-v0" });
 
 const FORMAL_AGENT_CONFIG = Object.freeze({
   auditorBundleId: "auditor-bundle-v0",
@@ -25,6 +29,20 @@ const FORMAL_AGENT_CONFIG = Object.freeze({
   reviserPromptTemplateVersion: "reviser-template-v0",
   reviserModelRoute: "mock/formal-reviser",
 });
+
+function withIdentity(
+  input: Omit<ShadowHarnessInputV0, "bookId" | "chapter" | "frozenInputHash" | "candidateHash">,
+  overrides: Partial<Pick<ShadowHarnessInputV0, "bookId" | "chapter" | "frozenInputHash" | "candidateHash">> = {},
+): ShadowHarnessInputV0 {
+  return {
+    bookId: BOOK_ID,
+    chapter: CHAPTER,
+    frozenInputHash: FROZEN_INPUT_HASH,
+    candidateHash: CANDIDATE_HASH,
+    ...input,
+    ...overrides,
+  };
+}
 
 function emptyAccepted() {
   const spec = {
@@ -227,27 +245,17 @@ function frozenFromMinimal(
   };
 }
 
-function derivePostPlan(signals: { readonly chapterNumber: number }, fence: RunProtocolFence): RoutePlan {
-  return {
-    stage: "POST_PLAN",
-    ruleSetVersion: fence.routingPolicyVersion,
-    decisions: [
-      { agent: "writer", route: `writer-route-ch${signals.chapterNumber}`, reasons: ["typed-signal"] },
-      { agent: "reviser", route: "reviser-route-v0", reasons: ["typed-signal"] },
-      { agent: "auditor", route: "auditor-route-v0", reasons: ["typed-signal"] },
-    ],
-  };
-}
-
 /**
- * Built-in shadow harness fixture set for Task 21 v0:
- * - Phase-1 empty required-ref / guardrail-shaped legacy path
- * - Task 17 empty + scalar canary v2 inputs
+ * Built-in shadow harness fixture set for Task 21 v0 (green dual-runs only).
+ * Gate runner validates these for pass; must-fail fixtures are separate.
  *
- * Desensitized real outline snapshots are intentionally absent (future work).
+ * NOTE: This runner validates fixture dual-run evidence + gate fail-closed
+ * behavior. It does not claim to replay a live Electron SHADOW session.
+ * Live SHADOW emits real SHADOW_COMPILE via Pipeline.plan(); see report.
  */
 export function shadowHarnessFixtureInputsV0(): readonly {
   readonly id: string;
+  readonly expectGateOk: true;
   readonly input: ShadowHarnessInputV0;
 }[] {
   const empty = emptyAccepted();
@@ -256,25 +264,28 @@ export function shadowHarnessFixtureInputsV0(): readonly {
   const scalarFrozen = frozenFromMinimal(scalar, { codexEntry: scalar.codexEntry });
   return Object.freeze([
     Object.freeze({
-      id: "phase1-empty-required-refs",
-      input: {
+      id: "phase1-both-blocked-with-codes",
+      expectGateOk: true as const,
+      input: withIdentity({
+        // Distinct from empty/scalar greens: both sides blocked with sourced codes.
         legacy: {
           compileInput: emptyShadowLegacyCompileInputV0(1),
           writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: [],
+          requiredEntryIds: ["missing-codex-required"],
           codexEntries: [],
         },
         v2: {
-          runId: "run-shadow-phase1-empty",
+          runId: "run-shadow-phase1-both-blocked",
           chapterSpecId: emptyFrozen.compileInput.chapterSpec.artifactId,
-          frozenInput: emptyFrozen,
-          derivePostPlanRoutePlan: derivePostPlan,
+          frozenInput: { ...emptyFrozen, validators: [] },
+          derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
         },
-      },
+      }),
     }),
     Object.freeze({
       id: "task17-empty-canary",
-      input: {
+      expectGateOk: true as const,
+      input: withIdentity({
         legacy: {
           compileInput: emptyShadowLegacyCompileInputV0(1),
           writerCodex: { totalBudgetTokens: 6000 },
@@ -285,13 +296,14 @@ export function shadowHarnessFixtureInputsV0(): readonly {
           runId: "run-shadow-task17-empty",
           chapterSpecId: emptyFrozen.compileInput.chapterSpec.artifactId,
           frozenInput: emptyFrozen,
-          derivePostPlanRoutePlan: derivePostPlan,
+          derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
         },
-      },
+      }),
     }),
     Object.freeze({
       id: "task17-scalar-canary",
-      input: {
+      expectGateOk: true as const,
+      input: withIdentity({
         legacy: {
           compileInput: emptyShadowLegacyCompileInputV0(1),
           writerCodex: { totalBudgetTokens: 6000 },
@@ -302,12 +314,102 @@ export function shadowHarnessFixtureInputsV0(): readonly {
           runId: "run-shadow-task17-scalar",
           chapterSpecId: scalarFrozen.compileInput.chapterSpec.artifactId,
           frozenInput: scalarFrozen,
-          derivePostPlanRoutePlan: derivePostPlan,
+          derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
         },
-      },
+      }),
+    }),
+  ]);
+}
+
+/** Fixtures that MUST make the harness and/or gate fail (prove fail-closed). */
+export function shadowHarnessMustFailFixtureInputsV0(): readonly {
+  readonly id: string;
+  readonly expectGateOk: false;
+  readonly input: ShadowHarnessInputV0;
+}[] {
+  const empty = emptyAccepted();
+  const scalar = scalarAccepted();
+  const emptyFrozen = frozenFromMinimal(empty);
+  const scalarFrozen = frozenFromMinimal(scalar, { codexEntry: scalar.codexEntry });
+
+  const emptyValidatorsFrozen: FrozenWriterContextMaterializationInputV0 = {
+    ...scalarFrozen,
+    validators: [],
+  };
+
+  return Object.freeze([
+    Object.freeze({
+      id: "fail-empty-validators-incomplete-contract",
+      expectGateOk: false as const,
+      input: withIdentity({
+        legacy: {
+          compileInput: emptyShadowLegacyCompileInputV0(1),
+          writerCodex: { totalBudgetTokens: 6000 },
+          requiredEntryIds: [scalar.codexEntry.id],
+          codexEntries: [scalar.codexEntry],
+        },
+        v2: {
+          runId: "run-shadow-fail-empty-validators",
+          chapterSpecId: emptyValidatorsFrozen.compileInput.chapterSpec.artifactId,
+          frozenInput: emptyValidatorsFrozen,
+          derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
+        },
+      }),
+    }),
+    Object.freeze({
+      id: "fail-postplan-ignores-typed-signals",
+      expectGateOk: false as const,
+      input: withIdentity({
+        legacy: {
+          compileInput: emptyShadowLegacyCompileInputV0(1),
+          writerCodex: { totalBudgetTokens: 6000 },
+          requiredEntryIds: [],
+          codexEntries: [],
+        },
+        v2: {
+          runId: "run-shadow-fail-route-ignore",
+          chapterSpecId: emptyFrozen.compileInput.chapterSpec.artifactId,
+          frozenInput: emptyFrozen,
+          // Deliberately ignore typed signals — must surface POST_PLAN_IGNORES_TYPED_SIGNALS.
+          derivePostPlanRoutePlan: (_signals, fence) => ({
+            stage: "POST_PLAN",
+            ruleSetVersion: fence.routingPolicyVersion,
+            decisions: [
+              { agent: "writer", route: "writer-route-IGNORES-SIGNALS", reasons: ["ignore"] },
+              { agent: "reviser", route: "reviser-route-IGNORES-SIGNALS", reasons: ["ignore"] },
+              { agent: "auditor", route: "auditor-route-IGNORES-SIGNALS", reasons: ["ignore"] },
+            ],
+          }),
+        },
+      }),
+    }),
+    Object.freeze({
+      id: "fail-legacy-vs-v2-required-ref-divergence",
+      expectGateOk: false as const,
+      input: withIdentity({
+        // Legacy admits with NO required refs; v2 scalar admits with codex requirement.
+        legacy: {
+          compileInput: emptyShadowLegacyCompileInputV0(1),
+          writerCodex: { totalBudgetTokens: 6000 },
+          requiredEntryIds: [],
+          codexEntries: [],
+        },
+        v2: {
+          runId: "run-shadow-fail-ref-divergence",
+          chapterSpecId: scalarFrozen.compileInput.chapterSpec.artifactId,
+          frozenInput: scalarFrozen,
+          derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
+        },
+      }),
     }),
   ]);
 }
 
 export const SHADOW_HARNESS_FIXTURE_NOTE_V0 =
-  "v0 fixtures: Phase-1 empty required-ref + Task 17 empty/scalar canaries. Desensitized real outline snapshots are NOT included yet.";
+  "v0 fixtures: 3 green dual-runs (Phase-1 empty + Task 17 empty/scalar) plus must-fail fixtures (empty validators / typed-signal ignore / required-ref divergence). Runner validates fixture evidence only — not a live Electron SHADOW session replay.";
+
+export {
+  emptyAccepted as shadowHarnessEmptyAcceptedFixtureV0,
+  scalarAccepted as shadowHarnessScalarAcceptedFixtureV0,
+  frozenFromMinimal as shadowHarnessFrozenFromMinimalV0,
+};
