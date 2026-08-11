@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,10 +9,15 @@ const ROOT = resolve(here, "../../../..");
 
 function resolveRgExecutable(): string {
   const candidates = [
+    // Cursor / VS Code bundled ripgrep (Windows-friendly argv path).
+    "e:/cursor/resources/app/node_modules/@vscode/ripgrep/bin/rg.exe",
+    "C:/Program Files/cursor/resources/app/node_modules/@vscode/ripgrep/bin/rg.exe",
     "/usr/share/code/resources/app/node_modules/@vscode/ripgrep/bin/rg",
     "/usr/bin/rg",
     resolve(ROOT, "node_modules/vscode-ripgrep/bin/rg"),
+    resolve(ROOT, "node_modules/vscode-ripgrep/bin/rg.exe"),
     resolve(ROOT, "node_modules/.pnpm/vscode-ripgrep@1.15.9/node_modules/vscode-ripgrep/bin/rg"),
+    resolve(ROOT, "node_modules/.pnpm/vscode-ripgrep@1.15.9/node_modules/vscode-ripgrep/bin/rg.exe"),
   ];
   for (const bin of candidates) {
     if (existsSync(bin)) return bin;
@@ -62,20 +67,20 @@ const ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1095, reason: "migration/backfill: typed archive hooks" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1096, reason: "migration/backfill: typed archive secrets" },
   { file: "packages/writing-core/src/codex/legacy-codex-migration.ts", line: 1295, reason: "migration/backfill: global secret winner map from runtime secrets" },
-  { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 440, reason: "test util: state.summaries assignment" },
+  { file: "packages/desktop/main/pipeline-host.test-utils.ts", line: 444, reason: "test util: state.summaries assignment" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 70, reason: "read-model legacy fallback when outline summaries are missing" },
   { file: "packages/writing-core/src/memory/read-model.ts", line: 119, reason: "resolveSummaries outline/runtime fallback (summaries are not Codex)" },
   { file: "packages/writing-core/src/outline/summary-backfill.ts", line: 80, reason: "backfill: migrate RuntimeState.summaries into outline" },
   { file: "packages/desktop/main/sessions/system-prompts.ts", line: 71, reason: "system prompt legacy/scratch fallback when readModel is unavailable" },
   // RETIRE-b: Composer hooks no longer fall back to state.hooks (fail-loud
   // without readModel). Summaries remain non-Codex with RuntimeState fallback.
-  { file: "packages/writing-agents/src/composer.ts", line: 286, reason: "legacy fallback: readModel.summaries ?? state.summaries (summaries are not Codex)" },
-  { file: "packages/desktop/main/prompts/assembler.ts", line: 122, reason: "read-model legacy fallback when outline summaries are missing" },
+  { file: "packages/writing-agents/src/composer.ts", line: 381, reason: "legacy fallback: readModel.summaries ?? state.summaries (summaries are not Codex)" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 139, reason: "read-model legacy fallback when outline summaries are missing" },
   // RETIRE-b Package 4 resolved these two. The reads remain syntactically —
   // the assembler reads its OWN input fields — but editor-prompt-handlers now
   // fills them from the Codex read model, so they are residual, not violations.
-  { file: "packages/desktop/main/prompts/assembler.ts", line: 120, reason: "assembler reads its own already-Codex-projected characters (projected in editor-prompt-handlers)" },
-  { file: "packages/desktop/main/prompts/assembler.ts", line: 127, reason: "assembler reads its own already-Codex-projected hooks (projected in editor-prompt-handlers)" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 137, reason: "assembler reads its own already-Codex-projected characters (projected in editor-prompt-handlers)" },
+  { file: "packages/desktop/main/prompts/assembler.ts", line: 144, reason: "assembler reads its own already-Codex-projected hooks (projected in editor-prompt-handlers)" },
 ];
 
 /**
@@ -128,8 +133,8 @@ const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
 // "gating expression" test) — line-only trust is not permitted.
 const BOOKBIBLE_WRITE_ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 178, reason: "hydrate producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
-  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 7511, reason: "createBook StatePatchProposal producer: V1-only; createBook rejects V2 fail-loud upstream (branch + throw message)", gate: ["if (foundationVersion === 2)", "V2 books do not use the legacy StatePatchProposal flow"], gateScope: "file" },
-  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 8001, reason: "applyBookBibleContent producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
+  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 7664, reason: "createBook StatePatchProposal producer: V1-only; createBook rejects V2 fail-loud upstream (branch + throw message)", gate: ["if (foundationVersion === 2)", "V2 books do not use the legacy StatePatchProposal flow"], gateScope: "file" },
+  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 8089, reason: "applyBookBibleContent producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 118, reason: "delta applier: writes patch.roles verbatim; gating is at the producers", gate: "next.bookBible.roles = patch.roles" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 119, reason: "delta applier: writes patch.bookRules verbatim; gating is at the producers", gate: "next.bookBible.bookRules = patch.bookRules" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 121, reason: "delta applier: writes patch.rawPendingHooks verbatim; gating is at the producers", gate: "next.bookBible.rawPendingHooks = patch.rawPendingHooks" },
@@ -167,13 +172,34 @@ const DELETED_SYMBOL_ROOTS =
 function runRg(
   pattern: string,
   roots: string = CONSUMER_ROOTS,
-  { allowEmpty = true }: { allowEmpty?: boolean } = {},
+  {
+    allowEmpty = true,
+    excludeTestUtils = false,
+  }: { allowEmpty?: boolean; excludeTestUtils?: boolean } = {},
 ): AuditHit[] {
   const rg = resolveRgExecutable();
-  const command = String.raw`${rg} -a -n ${JSON.stringify(pattern)} ${roots} -g '!*.test.*' -g '!**/test-support/**' -g '!**/*.test-utils.ts' --no-heading`;
+  // argv form — never shell-interpolate patterns. Windows PATH `rg` + shell
+  // quoting mangles `\s*\{` / `\b` into PCRE parse errors and silent misses.
+  const args = [
+    "-a",
+    "-n",
+    "--no-heading",
+    "-g",
+    "!*.test.*",
+    "-g",
+    "!**/test-support/**",
+    ...(excludeTestUtils ? ["-g", "!**/*.test-utils.ts"] : []),
+    "-e",
+    pattern,
+    ...roots.split(/\s+/).filter(Boolean),
+  ];
   let output: string;
   try {
-    output = execSync(command, { cwd: ROOT, encoding: "utf-8", maxBuffer: 10 * 1024 * 1024 });
+    output = execFileSync(rg, args, {
+      cwd: ROOT,
+      encoding: "utf-8",
+      maxBuffer: 10 * 1024 * 1024,
+    });
   } catch (err) {
     const error = err as { status?: number; stdout?: string };
     if (error.status === 1 && allowEmpty) return [];
@@ -190,7 +216,7 @@ function runRg(
         throw new Error(`stale-field-audit: unexpected rg output line: ${line}`);
       }
       return {
-        file: line.slice(0, firstColon),
+        file: line.slice(0, firstColon).replace(/\\/g, "/"),
         line: Number.parseInt(line.slice(firstColon + 1, secondColon), 10),
         match: line.slice(secondColon + 1).trim(),
       };
@@ -201,8 +227,17 @@ function scanBookBibleMirrorReads(): AuditHit[] {
   // Direct `.bookBible.field` plus local aliases `bible.field` / `b.field`
   // (and optional-chaining `bible?.field` / `b?.field`) after
   // `const bible|b = …bookBible`.
-  const direct = runRg(String.raw`\.bookBible\??\.(roles|bookRules|rawPendingHooks)\b`);
-  const aliases = runRg(String.raw`\b(?:bible|b)\??\.(roles|bookRules|rawPendingHooks)\b`);
+  const opts = { excludeTestUtils: true } as const;
+  const direct = runRg(
+    String.raw`\.bookBible\??\.(roles|bookRules|rawPendingHooks)\b`,
+    CONSUMER_ROOTS,
+    opts,
+  );
+  const aliases = runRg(
+    String.raw`\b(?:bible|b)\??\.(roles|bookRules|rawPendingHooks)\b`,
+    CONSUMER_ROOTS,
+    opts,
+  );
   const seen = new Set<string>();
   const out: AuditHit[] = [];
   for (const hit of [...direct, ...aliases]) {
@@ -216,8 +251,14 @@ function scanBookBibleMirrorReads(): AuditHit[] {
 
 function scanBookBibleMirrorWrites(): AuditHit[] {
   // Union of the two independent sub-scans (producer literals + direct writes).
-  const producers = runRg(String.raw`bookBiblePatch:\s*\{`);
-  const directWrites = runRg(String.raw`\.bookBible\.(roles|bookRules|rawPendingHooks)\s*=`);
+  const producers = runRg(String.raw`bookBiblePatch:\s*\{`, CONSUMER_ROOTS, {
+    excludeTestUtils: true,
+  });
+  const directWrites = runRg(
+    String.raw`\.bookBible\.(roles|bookRules|rawPendingHooks)\s*=`,
+    CONSUMER_ROOTS,
+    { excludeTestUtils: true },
+  );
   return [...producers, ...directWrites];
 }
 
@@ -227,47 +268,18 @@ function scanDeletedSymbols(): AuditHit[] {
 }
 
 function scanDeprecatedReads(): AuditHit[] {
-  // Fail-loud: require ripgrep (CI contract). Force text mode (-a) so null bytes in source files do not cause binary skipping.
-  const rg = resolveRgExecutable();
-  const command = String.raw`${rg} -a -n "\b(?:state|currentTruth|input\.currentTruth|rt)\??\.(characters|hooks|secrets|summaries)\b" packages/writing-core/src/ packages/writing-agents/src/ packages/desktop/main/ -g '!*.test.*' -g '!**/test-support/**' --no-heading`;
-  const output = execSync(command, {
-    cwd: ROOT,
-    encoding: "utf-8",
-    maxBuffer: 10 * 1024 * 1024,
-  });
-  return output
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const firstColon = line.indexOf(":");
-      const secondColon = line.indexOf(":", firstColon + 1);
-      if (firstColon < 0 || secondColon < 0) {
-        throw new Error(`stale-field-audit: unexpected rg output line: ${line}`);
-      }
-      return {
-        file: line.slice(0, firstColon),
-        line: Number.parseInt(line.slice(firstColon + 1, secondColon), 10),
-        match: line.slice(secondColon + 1).trim(),
-      };
-    });
+  // Fail-loud: require ripgrep (CI contract). Force text mode (-a) so null
+  // bytes in source files do not cause binary skipping. Goes through runRg
+  // (argv) — shell-interpolated patterns break on Windows PCRE rg.
+  return runRg(
+    String.raw`\b(?:state|currentTruth|input\.currentTruth|rt)\??\.(characters|hooks|secrets|summaries)\b`,
+  );
 }
 
 function scanProductionImportsOfTestSupport(): string[] {
-  const rg = resolveRgExecutable();
-  const command = String.raw`${rg} -a -n "test-support/" packages/writing-core/src/ packages/writing-agents/src/ packages/desktop/main/ -g '!*.test.*' --no-heading`;
-  try {
-    const output = execSync(command, {
-      cwd: ROOT,
-      encoding: "utf-8",
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    return output.trim().split("\n").filter(Boolean);
-  } catch (err) {
-    const error = err as { status?: number; stdout?: string };
-    if (error.status === 1) return [];
-    throw err;
-  }
+  return runRg(String.raw`test-support/`).map(
+    (hit) => `${hit.file}:${hit.line}:${hit.match}`,
+  );
 }
 
 function isListed(hit: AuditHit, list: readonly AllowedHit[]): boolean {
