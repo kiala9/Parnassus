@@ -9,7 +9,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { FsRunArchiveStore } from "./fs-run-archive-store.js";
+import {
+  createPipelineOwnedFsRunArchiveStoreV0,
+  FsRunArchiveStore,
+} from "./fs-run-archive-store.js";
 import type { RunMeta } from "@muses/writing-contracts";
 import { buildWriterContextLaunchTelemetryV0 } from "../pipeline/writer-context-launch-v0.js";
 
@@ -33,7 +36,7 @@ const meta = (over: Partial<RunMeta> = {}): RunMeta => ({
 
 describe("FsRunArchiveStore", () => {
   it("writes events.jsonl + meta.json and round-trips", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta());
     s.appendEvent("r1", { type: "run-started", t: 0, runId: "r1", chapter: 12, bookId: "b1" });
     s.appendEvent("r1", { type: "delta", t: 5, stage: "writing", agent: "writer", kind: "text", text: "夜色" });
@@ -55,7 +58,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("quarantines later-only launch telemetry without blocking canonical run replay", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta());
     s.writeCheckpoint("r1", {
       checkpoint: {
@@ -97,7 +100,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("retains valid LAUNCH telemetry while quarantining bad-hash and malformed telemetry rows", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({ writerContextLaunchMode: "LEGACY" }));
     const launch = buildWriterContextLaunchTelemetryV0({
       schemaVersion: "writer-context-launch-telemetry-v0",
@@ -130,7 +133,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("persists journal-attested launch genesis and fails closed after sidecar deletion", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     expect(s.beginRun(meta({
       writerContextLaunchMode: "FORMAL_CANARY",
       runArchiveProtocol: "writer-context-launch-v0",
@@ -159,7 +162,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("lists runs newest-first", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     // finalize must carry the run's true startedAt (the real RunRecorder does);
     // otherwise both metas collapse to the default and the sort key ties.
     s.beginRun(meta({ runId: "rA", startedAt: 1000 }));
@@ -171,7 +174,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("includes staged recoverability in the run index", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({
       runId: "r-stage-index",
       status: "staged",
@@ -190,7 +193,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("appendEvent does NOT throw when the run dir is missing (resilience)", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     expect(() =>
       s.appendEvent("ghost", { type: "stage-entered", t: 1, stage: "planning", agent: "planner" }),
     ).not.toThrow();
@@ -199,7 +202,7 @@ describe("FsRunArchiveStore", () => {
   it("appendEvent warns ONCE per runId when the run dir is missing (B1 blackout sentinel)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const s = new FsRunArchiveStore({ rootDir: root });
+      const s = createPipelineOwnedFsRunArchiveStoreV0(root);
       s.appendEvent("ghost-2", { type: "stage-entered", t: 1, stage: "planning", agent: "planner" });
       s.appendEvent("ghost-2", { type: "stage-exited", t: 2, stage: "planning", agent: "planner" });
       const sentinel = warn.mock.calls.filter((c) =>
@@ -217,7 +220,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("purgeRun tombstones a staged run, hides it from list, and removes checkpoints", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({
       runId: "r-stage",
       status: "staged",
@@ -242,7 +245,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("writeCheckpoint writes a json envelope + text sidecar and reads back", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({ runId: "r-cp", status: "running" }));
 
     s.writeCheckpoint("r-cp", {
@@ -277,7 +280,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("readCheckpoints returns checkpoints in write-completion order, not filename order", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({ runId: "r-ord", status: "running" }));
     const cp = (stage: string, productKind: string, endedAt: number) => ({
       checkpoint: {
@@ -301,7 +304,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("writeCheckpoint rejects a non-.json productRef without corrupting the envelope", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({ runId: "r-bad", status: "running" }));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -334,7 +337,7 @@ describe("FsRunArchiveStore", () => {
   });
 
   it("purge counts checkpoint json + sidecars in purgedRefs", () => {
-    const s = new FsRunArchiveStore({ rootDir: root });
+    const s = createPipelineOwnedFsRunArchiveStoreV0(root);
     s.beginRun(meta({
       runId: "r-cp2",
       status: "staged",

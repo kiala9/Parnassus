@@ -1,9 +1,21 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunMeta } from "@muses/writing-contracts";
-import { FsRunArchiveStore } from "../run-archive/fs-run-archive-store.js";
+import {
+  createPipelineOwnedFsRunArchiveStoreV0,
+  FsRunArchiveStore,
+} from "../run-archive/fs-run-archive-store.js";
+import { mintWriterContextLaunchIssuanceCapabilityV0 } from "./writer-context-launch-issuance-capability-v0.js";
+import { WriterContextLaunchAuthorityJournalV0 } from "./writer-context-launch-authority-journal-v0.js";
 import {
   buildWriterContextRunGenesisAuthorityV0,
 } from "./writer-context-launch-v0.js";
@@ -28,24 +40,41 @@ function meta(over: Partial<RunMeta> = {}): RunMeta {
   };
 }
 
+function authorityPaths(bookRoot: string): {
+  readonly journal: string;
+  readonly checkpoint: string;
+} {
+  const dir = path.join(bookRoot, ".swarm", "writer-context-launch-authority");
+  return {
+    journal: path.join(dir, "launch.authority.journal"),
+    checkpoint: path.join(dir, "launch.authority.checkpoint"),
+  };
+}
+
 describe("Writer-context launch authority journal attestation", () => {
   it("rejects reminted genesis plus rewritten meta without journal attestation", () => {
-    const store = new FsRunArchiveStore({ rootDir: root });
+    const store = createPipelineOwnedFsRunArchiveStoreV0(root);
     expect(store.beginRun(meta({
       writerContextLaunchMode: "FORMAL_CANARY",
       runArchiveProtocol: "writer-context-launch-v0",
     })).ok).toBe(true);
 
     // Attacker remints a self-consistent LEGACY genesis and rewrites mutable meta.
-    const forged = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: "writer-context-run-genesis-v0",
-      runId: "r1",
-      bookId: "book-1",
-      chapter: 3,
-      mode: "LEGACY",
-    });
+    const forged = buildWriterContextRunGenesisAuthorityV0(
+      {
+        schemaVersion: "writer-context-run-genesis-v0",
+        runId: "r1",
+        bookId: "book-1",
+        chapter: 3,
+        mode: "LEGACY",
+      },
+      mintWriterContextLaunchIssuanceCapabilityV0(),
+    );
     const genesisPath = path.join(root, ".swarm", "runs", "r1", "launch-genesis.json");
-    writeFileSync(genesisPath, JSON.stringify(forged, null, 2), "utf-8");
+    writeFileSync(genesisPath, JSON.stringify({
+      genesis: forged,
+      journalFrameHash: "a".repeat(64),
+    }, null, 2), "utf-8");
     const metaPath = path.join(root, ".swarm", "runs", "r1", "meta.json");
     const current = JSON.parse(readFileSync(metaPath, "utf-8")) as RunMeta;
     writeFileSync(metaPath, JSON.stringify({
@@ -54,13 +83,13 @@ describe("Writer-context launch authority journal attestation", () => {
     }, null, 2), "utf-8");
 
     expect(() => store.resolveAttestedLaunchMode(store.readMeta("r1")))
-      .toThrow(/ABORTED_RESTART_REQUIRED|diverges from journal/);
+      .toThrow(/ABORTED_RESTART_REQUIRED/);
     // Journal attestation still reports the Pipeline-issued FORMAL_CANARY identity.
     expect(store.readLaunchGenesis("r1")?.mode).toBe("FORMAL_CANARY");
   });
 
   it("rejects forged pre-writer-context-launch-v0 markers on v2-era archives", () => {
-    const store = new FsRunArchiveStore({ rootDir: root });
+    const store = createPipelineOwnedFsRunArchiveStoreV0(root);
     expect(store.beginRun(meta({
       runId: "canary-run",
       writerContextLaunchMode: "FORMAL_CANARY",
@@ -81,8 +110,28 @@ describe("Writer-context launch authority journal attestation", () => {
       .toThrow(/ABORTED_RESTART_REQUIRED/);
   });
 
+  it("does not mint a migration stamp from a forged pre-v0 marker in an authority-empty book", () => {
+    const store = createPipelineOwnedFsRunArchiveStoreV0(root);
+    const forgedMeta = meta({
+      runId: "forged-empty",
+      runArchiveProtocol: "pre-writer-context-launch-v0",
+      writerContextLaunchMode: undefined,
+    });
+    const dir = path.join(root, ".swarm", "runs", "forged-empty");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "meta.json"), JSON.stringify(forgedMeta, null, 2), "utf-8");
+    writeFileSync(path.join(dir, "events.jsonl"), "", "utf-8");
+
+    expect(() => store.resolveAttestedLaunchMode(store.readMeta("forged-empty")))
+      .toThrow(/ABORTED_RESTART_REQUIRED/);
+    // Reopen must still see an authority-empty journal (no auto-stamp).
+    const reopened = createPipelineOwnedFsRunArchiveStoreV0(root);
+    expect(() => reopened.resolveAttestedLaunchMode(reopened.readMeta("forged-empty")))
+      .toThrow(/ABORTED_RESTART_REQUIRED/);
+  });
+
   it("recovers LEGACY for genuinely-old archives via authorized migration stamp", () => {
-    const store = new FsRunArchiveStore({ rootDir: root });
+    const store = createPipelineOwnedFsRunArchiveStoreV0(root);
     expect(store.beginRun(meta({
       runId: "legacy-run",
       runArchiveProtocol: "pre-writer-context-launch-v0",
@@ -91,9 +140,77 @@ describe("Writer-context launch authority journal attestation", () => {
     expect(store.resolveAttestedLaunchMode(store.readMeta("legacy-run"))).toBe("LEGACY");
   });
 
-  it("keeps genesis builders out of the public barrel", () => {
+  it("fails closed when a shorter journal is restored while a newer run dir remains", () => {
+    const store = createPipelineOwnedFsRunArchiveStoreV0(root);
+    expect(store.beginRun(meta({
+      runId: "r1",
+      writerContextLaunchMode: "LEGACY",
+    })).ok).toBe(true);
+
+    const paths = authorityPaths(root);
+    const snapDir = path.join(root, "_snap");
+    mkdirSync(snapDir, { recursive: true });
+    copyFileSync(paths.journal, path.join(snapDir, "journal"));
+    copyFileSync(paths.checkpoint, path.join(snapDir, "checkpoint"));
+
+    expect(store.beginRun(meta({
+      runId: "r2",
+      chapter: 4,
+      writerContextLaunchMode: "LEGACY",
+    })).ok).toBe(true);
+    expect(store.resolveAttestedLaunchMode(store.readMeta("r2"))).toBe("LEGACY");
+
+    // Sol rollback probe: restore pre-r2 journal+checkpoints while r2 dir remains.
+    copyFileSync(path.join(snapDir, "journal"), paths.journal);
+    copyFileSync(path.join(snapDir, "checkpoint"), paths.checkpoint);
+
+    expect(() => createPipelineOwnedFsRunArchiveStoreV0(root))
+      .toThrow(/ABORTED_RESTART_REQUIRED|does not attest run directory r2|suffix rollback/);
+  });
+
+  it("rejects beginRun and journal issuance without a live capability", () => {
+    const bare = new FsRunArchiveStore({ rootDir: root });
+    expect(() => bare.beginRun(meta({ writerContextLaunchMode: "LEGACY" })))
+      .toThrow(/ABORTED_RESTART_REQUIRED|launch-issuance capability/);
+
+    const journal = new WriterContextLaunchAuthorityJournalV0(root);
+    expect(() => journal.issueRunGenesis(
+      {
+        runId: "r-cap",
+        bookId: "book-1",
+        chapter: 1,
+        mode: "LEGACY",
+      },
+      { brand: "writer-context-launch-issuance-v0" },
+    )).toThrow(/ABORTED_RESTART_REQUIRED|live Pipeline capability/);
+    expect(() => journal.issueLegacyMigrationStamp(
+      {
+        runId: "r-cap-legacy",
+        bookId: "book-1",
+        chapter: 1,
+      },
+      { brand: "writer-context-launch-issuance-v0" },
+    )).toThrow(/ABORTED_RESTART_REQUIRED|live Pipeline capability/);
+  });
+
+  it("rejects genesis builder calls without a live capability", () => {
+    expect(() => buildWriterContextRunGenesisAuthorityV0(
+      {
+        schemaVersion: "writer-context-run-genesis-v0",
+        runId: "r1",
+        bookId: "book-1",
+        chapter: 1,
+        mode: "LEGACY",
+      },
+      { brand: "writer-context-launch-issuance-v0" },
+    )).toThrow(/ABORTED_RESTART_REQUIRED|live Pipeline capability/);
+  });
+
+  it("keeps genesis builders and issuance mint out of the public barrel", () => {
     const barrel = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
     expect(barrel).not.toContain("buildWriterContextRunGenesisAuthorityV0");
     expect(barrel).not.toContain("verifyWriterContextRunGenesisAuthorityV0");
+    expect(barrel).not.toContain("mintWriterContextLaunchIssuanceCapabilityV0");
+    expect(barrel).not.toContain("WriterContextLaunchAuthorityJournalV0");
   });
 });

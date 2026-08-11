@@ -5,6 +5,7 @@ import type {
   ValidationSupportRegistryEnvelopeV0,
 } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "../context/canonical-json.js";
+import { mintWriterContextLaunchIssuanceCapabilityV0 } from "./writer-context-launch-issuance-capability-v0.js";
 import {
   WRITER_CONTEXT_CODE_OWNED_REGISTRY_VERSION_V0,
   WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0,
@@ -154,13 +155,16 @@ describe("Writer-context launch core", () => {
   });
 
   it("uses journal-attested genesis and migration stamps, not mutable meta markers", () => {
-    const genesis = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: "writer-context-run-genesis-v0",
-      runId: "run-1",
-      bookId: "book-1",
-      chapter: 3,
-      mode: "FORMAL_CANARY",
-    });
+    const genesis = buildWriterContextRunGenesisAuthorityV0(
+      {
+        schemaVersion: "writer-context-run-genesis-v0",
+        runId: "run-1",
+        bookId: "book-1",
+        chapter: 3,
+        mode: "FORMAL_CANARY",
+      },
+      mintWriterContextLaunchIssuanceCapabilityV0(),
+    );
     expect(resolveArchivedWriterContextLaunchModeV0({
       meta: {
         runId: "run-1",

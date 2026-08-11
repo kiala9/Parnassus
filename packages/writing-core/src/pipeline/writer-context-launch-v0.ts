@@ -18,6 +18,10 @@ import {
   type JsonValue,
 } from "../context/canonical-json.js";
 import { surfaceProjectionRegistrySnapshotV0 } from "../context/surface-projector-v0.js";
+import {
+  assertWriterContextLaunchIssuanceCapabilityV0,
+  type WriterContextLaunchIssuanceCapabilityV0,
+} from "./writer-context-launch-issuance-capability-v0.js";
 
 export const WRITER_CONTEXT_LAUNCH_MODE_DEFAULT_V0: WriterContextLaunchModeV0 = "LEGACY";
 
@@ -280,7 +284,9 @@ type WriterContextRunGenesisPayloadV0 = Omit<WriterContextRunGenesisAuthorityV0,
 
 export function buildWriterContextRunGenesisAuthorityV0(
   input: WriterContextRunGenesisPayloadV0,
+  issuanceCapability: WriterContextLaunchIssuanceCapabilityV0,
 ): WriterContextRunGenesisAuthorityV0 {
+  assertWriterContextLaunchIssuanceCapabilityV0(issuanceCapability);
   const payload = JSON.parse(
     canonicalJsonStringify(input as unknown as JsonValue),
   ) as WriterContextRunGenesisPayloadV0;

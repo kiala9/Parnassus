@@ -6,6 +6,10 @@
  * Resilience (spec §5.3): write methods NEVER throw. A failure is logged and
  * the run is left with recordingComplete=false (the recorder tracks that). Read
  * methods DO throw (a missing/corrupt run is a real error for the caller).
+ *
+ * Launch-authority minting (beginRun genesis / legacy migration stamps) requires
+ * a live Pipeline issuance capability. Construct minting stores via
+ * {@link createPipelineOwnedFsRunArchiveStoreV0}.
  */
 import {
   appendFileSync,
@@ -39,6 +43,11 @@ import {
   WriterContextLaunchTelemetryLedgerV0,
 } from "../pipeline/writer-context-launch-v0.js";
 import {
+  assertWriterContextLaunchIssuanceCapabilityV0,
+  mintWriterContextLaunchIssuanceCapabilityV0,
+  type WriterContextLaunchIssuanceCapabilityV0,
+} from "../pipeline/writer-context-launch-issuance-capability-v0.js";
+import {
   readLaunchGenesisSidecarV0,
   WriterContextLaunchAuthorityJournalV0,
   writeLaunchGenesisSidecarV0,
@@ -46,6 +55,19 @@ import {
 
 export interface FsRunArchiveStoreOptions {
   readonly rootDir: string;
+  /**
+   * Live Pipeline issuance capability. Absent → beginRun genesis/stamp minting
+   * throws; read/recovery paths remain available.
+   */
+  readonly issuanceCapability?: WriterContextLaunchIssuanceCapabilityV0;
+}
+
+/** Pipeline-owned archive store that can mint launch-authority records. */
+export function createPipelineOwnedFsRunArchiveStoreV0(rootDir: string): FsRunArchiveStore {
+  return new FsRunArchiveStore({
+    rootDir,
+    issuanceCapability: mintWriterContextLaunchIssuanceCapabilityV0(),
+  });
 }
 
 function assertSafeRunId(id: string): void {
@@ -80,11 +102,31 @@ export class FsRunArchiveStore implements RunArchiveStore {
   private readonly droppedRunWarned = new Set<string>();
   private readonly launchAuthority: WriterContextLaunchAuthorityJournalV0;
   private readonly bookRoot: string;
+  private readonly issuanceCapability: WriterContextLaunchIssuanceCapabilityV0 | undefined;
 
   constructor(options: FsRunArchiveStoreOptions) {
     this.bookRoot = path.resolve(options.rootDir);
     this.runsDir = path.join(this.bookRoot, ".swarm", "runs");
     this.launchAuthority = new WriterContextLaunchAuthorityJournalV0(this.bookRoot);
+    if (options.issuanceCapability !== undefined) {
+      assertWriterContextLaunchIssuanceCapabilityV0(options.issuanceCapability);
+      this.issuanceCapability = options.issuanceCapability;
+    }
+    // Fail closed on reopen if a prior suffix rollback left unattested run dirs.
+    this.launchAuthority.assertRecoveryIntegrity();
+  }
+
+  private requireIssuanceCapability(): WriterContextLaunchIssuanceCapabilityV0 {
+    if (this.issuanceCapability === undefined) {
+      throw Object.assign(
+        new Error(
+          "ABORTED_RESTART_REQUIRED: FsRunArchiveStore.beginRun requires a live Pipeline launch-issuance capability",
+        ),
+        { code: "ABORTED_RESTART_REQUIRED" as const },
+      );
+    }
+    assertWriterContextLaunchIssuanceCapabilityV0(this.issuanceCapability);
+    return this.issuanceCapability;
   }
 
   private dirOf(runId: string): string {
@@ -113,6 +155,7 @@ export class FsRunArchiveStore implements RunArchiveStore {
   }
 
   beginRun(meta: RunMeta): RunArchiveWriteOutcome {
+    const capability = this.requireIssuanceCapability();
     try {
       const dir = this.dirOf(meta.runId);
       mkdirSync(dir, { recursive: true });
@@ -140,23 +183,55 @@ export class FsRunArchiveStore implements RunArchiveStore {
             };
           }
           if (!existsSync(genesisPath)) {
-            writeLaunchGenesisSidecarV0(genesisPath, retained);
+            const frameHash = this.launchAuthority.committedFrameHashFor(meta.runId);
+            if (frameHash === undefined) {
+              return {
+                ok: false,
+                operation: "begin",
+                reason: `launch genesis frame hash missing for ${meta.runId}`,
+              };
+            }
+            writeLaunchGenesisSidecarV0(genesisPath, {
+              genesis: retained,
+              journalFrameHash: frameHash,
+            });
           }
         } else {
-          const genesis = this.launchAuthority.issueRunGenesis({
+          const issued = this.launchAuthority.issueRunGenesis(
+            {
+              runId: meta.runId,
+              bookId: meta.bookId,
+              chapter: meta.chapter,
+              mode,
+            },
+            capability,
+          );
+          writeLaunchGenesisSidecarV0(genesisPath, {
+            genesis: issued.genesis,
+            journalFrameHash: issued.journalFrameHash,
+          });
+        }
+      } else if (protocol === "pre-writer-context-launch-v0") {
+        // Migration stamps are capability-gated Pipeline issuance at beginRun —
+        // never auto-derived from mutable meta during resolve/recovery.
+        this.launchAuthority.issueLegacyMigrationStamp(
+          {
             runId: meta.runId,
             bookId: meta.bookId,
             chapter: meta.chapter,
-            mode,
-          });
-          writeLaunchGenesisSidecarV0(genesisPath, genesis);
-        }
-      } else if (protocol === "pre-writer-context-launch-v0") {
-        this.maybeIssueLegacyMigrationStamp(persistedMeta);
+          },
+          capability,
+        );
       }
       writeFileSync(path.join(dir, "meta.json"), JSON.stringify(persistedMeta, null, 2), "utf-8");
       return { ok: true };
     } catch (e) {
+      if (
+        e instanceof Error
+        && (e as { code?: string }).code === "ABORTED_RESTART_REQUIRED"
+      ) {
+        throw e;
+      }
       console.warn(`FsRunArchiveStore.beginRun failed for ${meta.runId}:`, e);
       // allow-silent-fallback: run archive writes are best-effort; the
       // recorder leaves recordingComplete=false when persistence degrades.
@@ -361,13 +436,30 @@ export class FsRunArchiveStore implements RunArchiveStore {
   }
 
   /**
-   * Resolve launch mode from journal attestation. Mutable meta markers and
-   * reminted sidecars cannot change the recovered mode.
+   * Resolve launch mode from journal attestation. Mutable meta markers cannot
+   * mint migration stamps here — stamps are capability-gated beginRun issuance.
    */
   resolveAttestedLaunchMode(meta: RunMeta): WriterContextLaunchModeV0 {
-    this.maybeIssueLegacyMigrationStamp(meta);
+    this.launchAuthority.assertRecoveryIntegrity();
     const attestedGenesis = this.launchAuthority.attestedGenesis(meta.runId);
     const sidecar = readLaunchGenesisSidecarV0(this.genesisPathOf(meta.runId));
+    if (attestedGenesis !== undefined) {
+      if (sidecar === undefined) {
+        throw Object.assign(
+          new Error("ABORTED_RESTART_REQUIRED: attested launch genesis sidecar is missing"),
+          { code: "ABORTED_RESTART_REQUIRED" as const },
+        );
+      }
+      const frameHash = this.launchAuthority.committedFrameHashFor(meta.runId);
+      if (frameHash === undefined || sidecar.journalFrameHash !== frameHash) {
+        throw Object.assign(
+          new Error(
+            "ABORTED_RESTART_REQUIRED: launch genesis sidecar journal frame cross-link is stale",
+          ),
+          { code: "ABORTED_RESTART_REQUIRED" as const },
+        );
+      }
+    }
     return resolveArchivedWriterContextLaunchModeV0({
       meta: {
         runId: meta.runId,
@@ -382,24 +474,9 @@ export class FsRunArchiveStore implements RunArchiveStore {
       },
       attestedGenesis,
       hasLegacyMigrationStamp: this.launchAuthority.hasLegacyMigrationStamp(meta.runId),
-      ...(attestedGenesis !== undefined ? { genesisSidecar: sidecar } : {}),
-    });
-  }
-
-  /**
-   * One-time LEGACY migration for archives that predate launch-v0.
-   * Refuses once any genesis attestation exists for the book (v2-era).
-   */
-  private maybeIssueLegacyMigrationStamp(meta: RunMeta): void {
-    if (this.launchAuthority.hasLegacyMigrationStamp(meta.runId)) return;
-    if (this.launchAuthority.attestedGenesis(meta.runId) !== undefined) return;
-    if (this.launchAuthority.hasAnyGenesisAttestation()) return;
-    if (meta.runArchiveProtocol !== "pre-writer-context-launch-v0") return;
-    if (existsSync(this.genesisPathOf(meta.runId))) return;
-    this.launchAuthority.issueLegacyMigrationStamp({
-      runId: meta.runId,
-      bookId: meta.bookId,
-      chapter: meta.chapter,
+      ...(attestedGenesis !== undefined && sidecar !== undefined
+        ? { genesisSidecar: sidecar.genesis }
+        : {}),
     });
   }
 }

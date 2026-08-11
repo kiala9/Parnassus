@@ -5,6 +5,14 @@
  * cannot alone change recovered launch mode. Recovery accepts only genesis or
  * LEGACY migration records attested by this hash-chained, fsynced journal.
  *
+ * Invariants:
+ * - Issuance requires a live Pipeline WeakSet capability (unforgeable).
+ * - Every on-disk run directory with meta.json must have a journal attestation
+ *   (genesis or legacy-migration). A restored shorter journal that leaves an
+ *   unattested run dir is tamper evidence → ABORTED_RESTART_REQUIRED.
+ * - Genesis sidecars cross-link the journal frame hash at issuance so a rolled
+ *   back journal cannot satisfy a newer sidecar.
+ *
  * Platform note: pure Node on Windows cannot prove the journal's initial
  * directory-entry durability without a native API (same Task 15 waiver).
  */
@@ -14,6 +22,7 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
   writeSync,
@@ -26,9 +35,12 @@ import type {
 } from "@muses/writing-contracts";
 import {
   canonicalJsonStringify,
-  sha256CanonicalJson,
   type JsonValue,
 } from "../context/canonical-json.js";
+import {
+  assertWriterContextLaunchIssuanceCapabilityV0,
+  type WriterContextLaunchIssuanceCapabilityV0,
+} from "./writer-context-launch-issuance-capability-v0.js";
 import {
   buildWriterContextRunGenesisAuthorityV0,
   verifyWriterContextRunGenesisAuthorityV0,
@@ -71,6 +83,11 @@ type CheckpointBase = {
 };
 
 type Checkpoint = CheckpointBase & { readonly checksum: string };
+
+export type LaunchGenesisSidecarEnvelopeV0 = {
+  readonly genesis: WriterContextRunGenesisAuthorityV0;
+  readonly journalFrameHash: string;
+};
 
 function sha256Hex(bytes: Buffer | string): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -124,6 +141,29 @@ function encodeFrame(envelope: FrameEnvelope): Buffer {
   return Buffer.concat([header, payload, Buffer.from("\n", "ascii")]);
 }
 
+function assertJournalCoversRunDirectories(
+  bookRoot: string,
+  records: readonly LaunchAuthorityRecordV0[],
+): void {
+  // Authority-empty books have no coverage obligation yet. Once any attestation
+  // exists, every on-disk run meta must be journal-attested — a restored shorter
+  // journal that leaves an unattested run dir is suffix-rollback tamper evidence.
+  if (records.length === 0) return;
+  const runsDir = path.join(bookRoot, ".swarm", "runs");
+  if (!existsSync(runsDir)) return;
+  const attested = new Set(records.map((record) => record.runId));
+  for (const entry of readdirSync(runsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const metaPath = path.join(runsDir, entry.name, "meta.json");
+    if (!existsSync(metaPath)) continue;
+    if (!attested.has(entry.name)) {
+      abort(
+        `launch authority journal does not attest run directory ${entry.name} (possible suffix rollback)`,
+      );
+    }
+  }
+}
+
 export class WriterContextLaunchAuthorityJournalV0 {
   readonly #root: string;
   readonly #journalPath: string;
@@ -174,7 +214,11 @@ export class WriterContextLaunchAuthorityJournalV0 {
     ];
   }
 
-  #loadCommitted(): { checkpoint: Checkpoint; records: LaunchAuthorityRecordV0[]; hashes: string[] } {
+  #loadCommitted(): {
+    checkpoint: Checkpoint;
+    records: LaunchAuthorityRecordV0[];
+    hashes: string[];
+  } {
     const slots = this.#readCheckpointSlots().filter((slot): slot is Checkpoint => slot !== undefined);
     if (slots.length === 0) abort("launch authority checkpoint is missing");
     const checkpoint = [...slots].sort((a, b) => b.sequence - a.sequence)[0]!;
@@ -234,17 +278,23 @@ export class WriterContextLaunchAuthorityJournalV0 {
     ) {
       abort("launch authority checkpoint does not commit journal chain");
     }
+    assertJournalCoversRunDirectories(this.#root, records);
     return { checkpoint, records, hashes };
   }
 
-  #append(record: LaunchAuthorityRecordV0): "APPLIED" | "IDEMPOTENT" {
-    const { checkpoint, records } = this.#loadCommitted();
+  #append(
+    record: LaunchAuthorityRecordV0,
+  ): { readonly outcome: "APPLIED" | "IDEMPOTENT"; readonly frameHash: string } {
+    const { checkpoint, records, hashes } = this.#loadCommitted();
     const existing = records.find((candidate) => {
       if (candidate.kind !== record.kind || candidate.runId !== record.runId) return false;
       return canonicalJsonStringify(candidate as unknown as JsonValue)
         === canonicalJsonStringify(record as unknown as JsonValue);
     });
-    if (existing !== undefined) return "IDEMPOTENT";
+    if (existing !== undefined) {
+      const index = records.findIndex((candidate) => candidate === existing);
+      return { outcome: "IDEMPOTENT", frameHash: hashes[index]! };
+    }
     const conflict = records.find((candidate) => candidate.runId === record.runId && candidate.kind === record.kind);
     if (conflict !== undefined) abort("launch authority record conflicts for run");
 
@@ -276,27 +326,48 @@ export class WriterContextLaunchAuthorityJournalV0 {
     } finally {
       closeSync(checkpointFd);
     }
-    return "APPLIED";
+    return { outcome: "APPLIED", frameHash: digest };
+  }
+
+  /** Force a coverage-validated reopen of the committed journal. */
+  assertRecoveryIntegrity(): void {
+    this.#loadCommitted();
   }
 
   hasAnyGenesisAttestation(): boolean {
     return this.#loadCommitted().records.some((record) => record.kind === "run-genesis-v0");
   }
 
-  issueRunGenesis(input: {
-    readonly runId: string;
-    readonly bookId: string;
-    readonly chapter: number;
-    readonly mode: WriterContextLaunchModeV0;
-  }): WriterContextRunGenesisAuthorityV0 {
-    const genesis = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: "writer-context-run-genesis-v0",
-      runId: input.runId,
-      bookId: input.bookId,
-      chapter: input.chapter,
-      mode: input.mode,
-    });
-    this.#append({
+  committedFrameHashFor(runId: string): string | undefined {
+    const { records, hashes } = this.#loadCommitted();
+    const index = records.findIndex((record) => record.runId === runId);
+    return index >= 0 ? hashes[index] : undefined;
+  }
+
+  issueRunGenesis(
+    input: {
+      readonly runId: string;
+      readonly bookId: string;
+      readonly chapter: number;
+      readonly mode: WriterContextLaunchModeV0;
+    },
+    issuanceCapability: WriterContextLaunchIssuanceCapabilityV0,
+  ): {
+    readonly genesis: WriterContextRunGenesisAuthorityV0;
+    readonly journalFrameHash: string;
+  } {
+    assertWriterContextLaunchIssuanceCapabilityV0(issuanceCapability);
+    const genesis = buildWriterContextRunGenesisAuthorityV0(
+      {
+        schemaVersion: "writer-context-run-genesis-v0",
+        runId: input.runId,
+        bookId: input.bookId,
+        chapter: input.chapter,
+        mode: input.mode,
+      },
+      issuanceCapability,
+    );
+    const appended = this.#append({
       kind: "run-genesis-v0",
       runId: genesis.runId,
       bookId: genesis.bookId,
@@ -304,14 +375,18 @@ export class WriterContextLaunchAuthorityJournalV0 {
       mode: genesis.mode,
       authorityHash: genesis.authorityHash,
     });
-    return genesis;
+    return { genesis, journalFrameHash: appended.frameHash };
   }
 
-  issueLegacyMigrationStamp(input: {
-    readonly runId: string;
-    readonly bookId: string;
-    readonly chapter: number;
-  }): void {
+  issueLegacyMigrationStamp(
+    input: {
+      readonly runId: string;
+      readonly bookId: string;
+      readonly chapter: number;
+    },
+    issuanceCapability: WriterContextLaunchIssuanceCapabilityV0,
+  ): void {
+    assertWriterContextLaunchIssuanceCapabilityV0(issuanceCapability);
     this.#append({
       kind: "legacy-migration-v0",
       runId: input.runId,
@@ -347,12 +422,34 @@ export class WriterContextLaunchAuthorityJournalV0 {
 /** Write-once sidecar cache. Journal attestation remains authoritative. */
 export function writeLaunchGenesisSidecarV0(
   filePath: string,
-  genesis: WriterContextRunGenesisAuthorityV0,
+  envelope: LaunchGenesisSidecarEnvelopeV0,
 ): void {
-  writeFileSync(filePath, JSON.stringify(genesis, null, 2), { encoding: "utf-8", flag: "wx" });
+  const verified = verifyWriterContextRunGenesisAuthorityV0(envelope.genesis);
+  const payload: LaunchGenesisSidecarEnvelopeV0 = {
+    genesis: verified,
+    journalFrameHash: envelope.journalFrameHash,
+  };
+  if (!/^[a-f0-9]{64}$/.test(payload.journalFrameHash)) {
+    abort("launch genesis sidecar journal frame hash is invalid");
+  }
+  writeFileSync(filePath, JSON.stringify(payload, null, 2), { encoding: "utf-8", flag: "wx" });
 }
 
-export function readLaunchGenesisSidecarV0(filePath: string): WriterContextRunGenesisAuthorityV0 | undefined {
+export function readLaunchGenesisSidecarV0(
+  filePath: string,
+): LaunchGenesisSidecarEnvelopeV0 | undefined {
   if (!existsSync(filePath)) return undefined;
-  return verifyWriterContextRunGenesisAuthorityV0(JSON.parse(readFileSync(filePath, "utf-8")));
+  const raw = JSON.parse(readFileSync(filePath, "utf-8")) as unknown;
+  if (raw === null || typeof raw !== "object") {
+    abort("launch genesis sidecar is not an object");
+  }
+  const candidate = raw as { genesis?: unknown; journalFrameHash?: unknown };
+  // Backward-compat: reject bare genesis (no journal cross-link) as incomplete.
+  if (candidate.genesis === undefined || typeof candidate.journalFrameHash !== "string") {
+    abort("launch genesis sidecar missing journal frame cross-link");
+  }
+  return {
+    genesis: verifyWriterContextRunGenesisAuthorityV0(candidate.genesis),
+    journalFrameHash: candidate.journalFrameHash,
+  };
 }
