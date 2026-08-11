@@ -110,6 +110,7 @@ function makeBookBibleCyclePipeline(): {
   setStreamSink: ReturnType<typeof vi.fn>
   setActiveRunId: ReturnType<typeof vi.fn>
   resetAfterAbort: ReturnType<typeof vi.fn>
+  writerContextHostLaunchMode: ReturnType<typeof vi.fn>
 } {
   return {
     createBook: vi.fn(async () => mockArchitectProposal()),
@@ -121,6 +122,7 @@ function makeBookBibleCyclePipeline(): {
     setActiveRunId: vi.fn(),
     // Abort/cleanup path calls resetAfterAbort after runWithActiveRun finally.
     resetAfterAbort: vi.fn(),
+    writerContextHostLaunchMode: vi.fn(() => 'LEGACY' as const),
   }
 }
 
@@ -562,6 +564,7 @@ describe('T2 — LiveRunRegistry projection shims', () => {
         setStreamSink: vi.fn(),
         setActiveRunId: vi.fn(),
         setDraftEventSink: vi.fn(),
+        writerContextHostLaunchMode: vi.fn(() => 'LEGACY' as const),
         beginChapter: vi.fn(async () => { throw new Error('boom') }),
         resetAfterAbort: vi.fn(),
         setRouteOverrideForRun: vi.fn(),

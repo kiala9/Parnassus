@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const source = readFileSync(join(here, 'pipeline-handlers.ts'), 'utf8')
-const outlineBridgeSource = readFileSync(join(here, 'outline-bridge-shared.ts'), 'utf8')
+const source = readFileSync(join(here, 'pipeline-handlers.ts'), 'utf8').replace(/\r\n/g, '\n')
+const outlineBridgeSource = readFileSync(join(here, 'outline-bridge-shared.ts'), 'utf8').replace(/\r\n/g, '\n')
 
 describe('pipeline handler wiring', () => {
   it('registers drafts:read-attempt through the active book root', () => {
@@ -43,7 +43,9 @@ describe('pipeline handler wiring', () => {
       source.indexOf('export function registerPipelineHandlers'),
     )
     const exportedLaunches = [
-      ...exportedSource.matchAll(/launchRecoveryRun\(\{[^\n]*?dependencies: pipelineDeps,/g),
+      ...exportedSource.matchAll(
+        /launchRecoveryRun\(\{[\s\S]*?dependencies:\s*pipelineDeps,/g,
+      ),
     ]
     expect(exportedLaunches.length).toBeGreaterThanOrEqual(2)
     expect(recoverySource).toContain('readonly dependencies: PipelineHandlerDependencies')
