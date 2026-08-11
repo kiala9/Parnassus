@@ -304,9 +304,8 @@ export function verifyWriterContextRunGenesisAuthorityV0(
 }
 
 /**
- * Resolve the archived launch mode. Genesis is authoritative. Telemetry cannot
- * mint or satisfy this check. Missing mode without an explicit pre-launch
- * protocol marker fails closed (field absence is not LEGACY proof).
+ * Resolve the archived launch mode from Pipeline-attested journal authority.
+ * Genesis sidecar / mutable meta markers alone cannot mint or downgrade mode.
  */
 export function resolveArchivedWriterContextLaunchModeV0(input: {
   readonly meta: {
@@ -316,10 +315,12 @@ export function resolveArchivedWriterContextLaunchModeV0(input: {
     readonly writerContextLaunchMode?: WriterContextLaunchModeV0;
     readonly runArchiveProtocol?: "pre-writer-context-launch-v0" | "writer-context-launch-v0";
   };
-  readonly genesis: unknown | undefined;
+  readonly attestedGenesis: unknown | undefined;
+  readonly hasLegacyMigrationStamp: boolean;
+  readonly genesisSidecar?: unknown;
 }): WriterContextLaunchModeV0 {
-  if (input.genesis !== undefined) {
-    const genesis = verifyWriterContextRunGenesisAuthorityV0(input.genesis);
+  if (input.attestedGenesis !== undefined) {
+    const genesis = verifyWriterContextRunGenesisAuthorityV0(input.attestedGenesis);
     if (
       genesis.runId !== input.meta.runId
       || genesis.bookId !== input.meta.bookId
@@ -339,19 +340,45 @@ export function resolveArchivedWriterContextLaunchModeV0(input: {
         { code: "ABORTED_RESTART_REQUIRED" as const },
       );
     }
+    if (input.genesisSidecar !== undefined) {
+      const sidecar = verifyWriterContextRunGenesisAuthorityV0(input.genesisSidecar);
+      if (
+        sidecar.authorityHash !== genesis.authorityHash
+        || sidecar.mode !== genesis.mode
+        || sidecar.runId !== genesis.runId
+        || sidecar.bookId !== genesis.bookId
+        || sidecar.chapter !== genesis.chapter
+      ) {
+        throw Object.assign(
+          new Error("ABORTED_RESTART_REQUIRED: launch genesis sidecar diverges from journal attestation"),
+          { code: "ABORTED_RESTART_REQUIRED" as const },
+        );
+      }
+    } else {
+      throw Object.assign(
+        new Error("ABORTED_RESTART_REQUIRED: attested launch genesis sidecar is missing"),
+        { code: "ABORTED_RESTART_REQUIRED" as const },
+      );
+    }
     return genesis.mode;
   }
 
-  if (
-    input.meta.runArchiveProtocol === "pre-writer-context-launch-v0"
-    && input.meta.writerContextLaunchMode === undefined
-  ) {
+  if (input.hasLegacyMigrationStamp) {
+    if (
+      input.meta.writerContextLaunchMode !== undefined
+      && input.meta.writerContextLaunchMode !== "LEGACY"
+    ) {
+      throw Object.assign(
+        new Error("ABORTED_RESTART_REQUIRED: legacy migration stamp conflicts with RunMeta mode"),
+        { code: "ABORTED_RESTART_REQUIRED" as const },
+      );
+    }
     return "LEGACY";
   }
 
   throw Object.assign(
     new Error(
-      "ABORTED_RESTART_REQUIRED: archived Writer-context launch mode requires write-once genesis (missing mode is not LEGACY proof)",
+      "ABORTED_RESTART_REQUIRED: archived Writer-context launch mode requires journal-attested genesis or migration stamp",
     ),
     { code: "ABORTED_RESTART_REQUIRED" as const },
   );

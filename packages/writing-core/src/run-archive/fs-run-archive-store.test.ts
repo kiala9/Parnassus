@@ -129,7 +129,7 @@ describe("FsRunArchiveStore", () => {
     expect(s.readMeta("r1").writerContextLaunchMode).toBe("LEGACY");
   });
 
-  it("persists write-once launch genesis and refuses meta-only mode downgrade after strip", () => {
+  it("persists journal-attested launch genesis and fails closed after sidecar deletion", () => {
     const s = new FsRunArchiveStore({ rootDir: root });
     expect(s.beginRun(meta({
       writerContextLaunchMode: "FORMAL_CANARY",
@@ -149,10 +149,13 @@ describe("FsRunArchiveStore", () => {
     writeFileSync(metaPath, JSON.stringify(stripped, null, 2), "utf-8");
     expect(s.readMeta("r1").writerContextLaunchMode).toBeUndefined();
     expect(s.readLaunchGenesis("r1")?.mode).toBe("FORMAL_CANARY");
+    expect(s.resolveAttestedLaunchMode(s.readMeta("r1"))).toBe("FORMAL_CANARY");
 
     const genesisPath = path.join(root, ".swarm", "runs", "r1", "launch-genesis.json");
     rmSync(genesisPath, { force: true });
-    expect(s.readLaunchGenesis("r1")).toBeUndefined();
+    // Journal still attests the mode identity, but missing sidecar fails closed.
+    expect(s.readLaunchGenesis("r1")?.mode).toBe("FORMAL_CANARY");
+    expect(() => s.resolveAttestedLaunchMode(s.readMeta("r1"))).toThrow(/ABORTED_RESTART_REQUIRED/);
   });
 
   it("lists runs newest-first", () => {

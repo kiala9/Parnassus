@@ -153,7 +153,7 @@ describe("Writer-context launch core", () => {
     expect(() => ledger.accept(crossMode)).toThrow(/exact retained LAUNCH mode/);
   });
 
-  it("uses write-once genesis as launch authority and rejects stripped-mode and forged-telemetry substitutes", () => {
+  it("uses journal-attested genesis and migration stamps, not mutable meta markers", () => {
     const genesis = buildWriterContextRunGenesisAuthorityV0({
       schemaVersion: "writer-context-run-genesis-v0",
       runId: "run-1",
@@ -168,7 +168,9 @@ describe("Writer-context launch core", () => {
         chapter: 3,
         runArchiveProtocol: "writer-context-launch-v0",
       },
-      genesis,
+      attestedGenesis: genesis,
+      hasLegacyMigrationStamp: false,
+      genesisSidecar: genesis,
     })).toBe("FORMAL_CANARY");
 
     expect(() => resolveArchivedWriterContextLaunchModeV0({
@@ -178,7 +180,20 @@ describe("Writer-context launch core", () => {
         chapter: 3,
         runArchiveProtocol: "writer-context-launch-v0",
       },
-      genesis: undefined,
+      attestedGenesis: undefined,
+      hasLegacyMigrationStamp: false,
+    })).toThrow(/ABORTED_RESTART_REQUIRED/);
+
+    // Mutable pre-launch marker alone is insufficient without a migration stamp.
+    expect(() => resolveArchivedWriterContextLaunchModeV0({
+      meta: {
+        runId: "run-1",
+        bookId: "book-1",
+        chapter: 3,
+        runArchiveProtocol: "pre-writer-context-launch-v0",
+      },
+      attestedGenesis: undefined,
+      hasLegacyMigrationStamp: false,
     })).toThrow(/ABORTED_RESTART_REQUIRED/);
 
     expect(resolveArchivedWriterContextLaunchModeV0({
@@ -188,7 +203,8 @@ describe("Writer-context launch core", () => {
         chapter: 3,
         runArchiveProtocol: "pre-writer-context-launch-v0",
       },
-      genesis: undefined,
+      attestedGenesis: undefined,
+      hasLegacyMigrationStamp: true,
     })).toBe("LEGACY");
 
     const forgedTelemetry = buildWriterContextLaunchTelemetryV0({
@@ -207,7 +223,9 @@ describe("Writer-context launch core", () => {
         chapter: 3,
         runArchiveProtocol: "writer-context-launch-v0",
       },
-      genesis: forgedTelemetry,
+      attestedGenesis: forgedTelemetry,
+      hasLegacyMigrationStamp: false,
+      genesisSidecar: forgedTelemetry,
     })).toThrow();
   });
 });

@@ -25,6 +25,7 @@ import {
   type RunIndexEntry,
   type RunMeta,
   type RunStageCheckpoint,
+  type WriterContextLaunchModeV0,
   type WriterContextRunGenesisAuthorityV0,
 } from "@muses/writing-contracts";
 import type {
@@ -34,10 +35,14 @@ import type {
   RunPurgeResult,
 } from "./run-archive-store.js";
 import {
-  buildWriterContextRunGenesisAuthorityV0,
-  verifyWriterContextRunGenesisAuthorityV0,
+  resolveArchivedWriterContextLaunchModeV0,
   WriterContextLaunchTelemetryLedgerV0,
 } from "../pipeline/writer-context-launch-v0.js";
+import {
+  readLaunchGenesisSidecarV0,
+  WriterContextLaunchAuthorityJournalV0,
+  writeLaunchGenesisSidecarV0,
+} from "../pipeline/writer-context-launch-authority-journal-v0.js";
 
 export interface FsRunArchiveStoreOptions {
   readonly rootDir: string;
@@ -73,9 +78,13 @@ function errorReason(error: unknown): string {
 export class FsRunArchiveStore implements RunArchiveStore {
   private readonly runsDir: string;
   private readonly droppedRunWarned = new Set<string>();
+  private readonly launchAuthority: WriterContextLaunchAuthorityJournalV0;
+  private readonly bookRoot: string;
 
   constructor(options: FsRunArchiveStoreOptions) {
-    this.runsDir = path.join(path.resolve(options.rootDir), ".swarm", "runs");
+    this.bookRoot = path.resolve(options.rootDir);
+    this.runsDir = path.join(this.bookRoot, ".swarm", "runs");
+    this.launchAuthority = new WriterContextLaunchAuthorityJournalV0(this.bookRoot);
   }
 
   private dirOf(runId: string): string {
@@ -115,31 +124,35 @@ export class FsRunArchiveStore implements RunArchiveStore {
         runArchiveProtocol: protocol,
       };
       const genesisPath = this.genesisPathOf(meta.runId);
-      if (existsSync(genesisPath)) {
-        const retained = verifyWriterContextRunGenesisAuthorityV0(
-          JSON.parse(readFileSync(genesisPath, "utf-8")),
-        );
-        if (
-          retained.runId !== meta.runId
-          || retained.bookId !== meta.bookId
-          || retained.chapter !== meta.chapter
-          || retained.mode !== mode
-        ) {
-          return {
-            ok: false,
-            operation: "begin",
-            reason: `launch genesis already exists for ${meta.runId} with a conflicting authority`,
-          };
+      if (protocol === "writer-context-launch-v0") {
+        const retained = this.launchAuthority.attestedGenesis(meta.runId);
+        if (retained !== undefined) {
+          if (
+            retained.runId !== meta.runId
+            || retained.bookId !== meta.bookId
+            || retained.chapter !== meta.chapter
+            || retained.mode !== mode
+          ) {
+            return {
+              ok: false,
+              operation: "begin",
+              reason: `launch genesis already exists for ${meta.runId} with a conflicting authority`,
+            };
+          }
+          if (!existsSync(genesisPath)) {
+            writeLaunchGenesisSidecarV0(genesisPath, retained);
+          }
+        } else {
+          const genesis = this.launchAuthority.issueRunGenesis({
+            runId: meta.runId,
+            bookId: meta.bookId,
+            chapter: meta.chapter,
+            mode,
+          });
+          writeLaunchGenesisSidecarV0(genesisPath, genesis);
         }
-      } else if (protocol === "writer-context-launch-v0") {
-        const genesis = buildWriterContextRunGenesisAuthorityV0({
-          schemaVersion: "writer-context-run-genesis-v0",
-          runId: meta.runId,
-          bookId: meta.bookId,
-          chapter: meta.chapter,
-          mode,
-        });
-        writeFileSync(genesisPath, JSON.stringify(genesis, null, 2), { encoding: "utf-8", flag: "wx" });
+      } else if (protocol === "pre-writer-context-launch-v0") {
+        this.maybeIssueLegacyMigrationStamp(persistedMeta);
       }
       writeFileSync(path.join(dir, "meta.json"), JSON.stringify(persistedMeta, null, 2), "utf-8");
       return { ok: true };
@@ -339,10 +352,54 @@ export class FsRunArchiveStore implements RunArchiveStore {
     return RunMetaSchema.parse(JSON.parse(readFileSync(file, "utf-8")));
   }
 
-  /** Write-once genesis authority. Absent only on pre-launch-mode archives. */
+  /**
+   * Journal-attested genesis. Sidecar alone is not authority.
+   * Absent + no migration stamp fails closed at resolveAttestedLaunchMode.
+   */
   readLaunchGenesis(runId: string): WriterContextRunGenesisAuthorityV0 | undefined {
-    const file = this.genesisPathOf(runId);
-    if (!existsSync(file)) return undefined;
-    return verifyWriterContextRunGenesisAuthorityV0(JSON.parse(readFileSync(file, "utf-8")));
+    return this.launchAuthority.attestedGenesis(runId);
+  }
+
+  /**
+   * Resolve launch mode from journal attestation. Mutable meta markers and
+   * reminted sidecars cannot change the recovered mode.
+   */
+  resolveAttestedLaunchMode(meta: RunMeta): WriterContextLaunchModeV0 {
+    this.maybeIssueLegacyMigrationStamp(meta);
+    const attestedGenesis = this.launchAuthority.attestedGenesis(meta.runId);
+    const sidecar = readLaunchGenesisSidecarV0(this.genesisPathOf(meta.runId));
+    return resolveArchivedWriterContextLaunchModeV0({
+      meta: {
+        runId: meta.runId,
+        bookId: meta.bookId,
+        chapter: meta.chapter,
+        ...(meta.writerContextLaunchMode !== undefined
+          ? { writerContextLaunchMode: meta.writerContextLaunchMode }
+          : {}),
+        ...(meta.runArchiveProtocol !== undefined
+          ? { runArchiveProtocol: meta.runArchiveProtocol }
+          : {}),
+      },
+      attestedGenesis,
+      hasLegacyMigrationStamp: this.launchAuthority.hasLegacyMigrationStamp(meta.runId),
+      ...(attestedGenesis !== undefined ? { genesisSidecar: sidecar } : {}),
+    });
+  }
+
+  /**
+   * One-time LEGACY migration for archives that predate launch-v0.
+   * Refuses once any genesis attestation exists for the book (v2-era).
+   */
+  private maybeIssueLegacyMigrationStamp(meta: RunMeta): void {
+    if (this.launchAuthority.hasLegacyMigrationStamp(meta.runId)) return;
+    if (this.launchAuthority.attestedGenesis(meta.runId) !== undefined) return;
+    if (this.launchAuthority.hasAnyGenesisAttestation()) return;
+    if (meta.runArchiveProtocol !== "pre-writer-context-launch-v0") return;
+    if (existsSync(this.genesisPathOf(meta.runId))) return;
+    this.launchAuthority.issueLegacyMigrationStamp({
+      runId: meta.runId,
+      bookId: meta.bookId,
+      chapter: meta.chapter,
+    });
   }
 }
