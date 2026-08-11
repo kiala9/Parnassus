@@ -13,6 +13,8 @@ import type {
   AuditReport,
   Phase1GuardrailSnapshot,
   RunStagedInfo,
+  WriterContextLaunchModeV0,
+  WriterContextLaunchTelemetryV0,
 } from '@muses/writing-contracts'
 import type {
   AgentDelta,
@@ -35,6 +37,8 @@ export interface RunRecorderOptions {
   readonly broadcast: Broadcast
   readonly tag?: string
   readonly modelOverride?: string
+  /** Canonical per-run rollout authority. New runs persist an explicit LEGACY default. */
+  readonly writerContextLaunchMode?: WriterContextLaunchModeV0
   /** epoch ms; injectable for tests. Default Date.now. */
   readonly now?: () => number
   /** Existing run start time when reopening a staged run for retry. */
@@ -155,6 +159,7 @@ export class RunRecorder {
       bookId: this.o.bookId,
       ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
       ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      writerContextLaunchMode: this.o.writerContextLaunchMode ?? 'LEGACY',
       startedAt: this.startedAt,
       status: 'running',
       recordingComplete: true,
@@ -268,6 +273,15 @@ export class RunRecorder {
       type: 'phase1-guardrail',
       t: this.rel(),
       snapshot,
+    })
+  }
+
+  writerContextLaunchTelemetry(telemetry: WriterContextLaunchTelemetryV0): void {
+    this.flush()
+    this.appendSequenced({
+      type: 'writer-context-launch-telemetry',
+      t: this.rel(),
+      telemetry,
     })
   }
 
@@ -425,6 +439,7 @@ export class RunRecorder {
       bookId: this.o.bookId,
       ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
       ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      writerContextLaunchMode: this.o.writerContextLaunchMode ?? 'LEGACY',
       startedAt: this.startedAt,
       endedAt,
       status: terminated,
@@ -466,6 +481,7 @@ export class RunRecorder {
       bookId: this.o.bookId,
       ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
       ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      writerContextLaunchMode: this.o.writerContextLaunchMode ?? 'LEGACY',
       startedAt: this.startedAt,
       endedAt,
       status: 'staged',
@@ -504,6 +520,7 @@ export class RunRecorder {
       bookId: this.o.bookId,
       ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
       ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      writerContextLaunchMode: this.o.writerContextLaunchMode ?? 'LEGACY',
       startedAt: this.startedAt,
       status: 'running',
       recordingComplete: this.recordingComplete,
@@ -534,6 +551,7 @@ export class RunRecorder {
       bookId: this.o.bookId,
       ...(this.o.tag !== undefined ? { tag: this.o.tag } : {}),
       ...(this.o.modelOverride !== undefined ? { modelOverride: this.o.modelOverride } : {}),
+      writerContextLaunchMode: this.o.writerContextLaunchMode ?? 'LEGACY',
       startedAt: this.startedAt,
       status: 'running',
       recordingComplete: this.recordingComplete,

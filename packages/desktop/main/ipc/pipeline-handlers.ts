@@ -83,6 +83,7 @@ import type {
   LlmCallEvent,
   OutlineDocument,
   OpeningContractTask,
+  Phase1GuardrailSnapshot,
   PipelinePhase,
   RuleWritebackPatch,
   RunArchiveEvent,
@@ -147,6 +148,10 @@ import { buildRuntimeModelResolution } from '../providers/adapter/runtime-resolu
 import { bookManager } from '../book/book-manager'
 import { SynopsisStore } from '../book/synopsis-store'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
+import {
+  bindWriterContextRecoveryBeforeArchiveReadV0,
+  prepareWriterContextRecoveryBeforeRehydrateV0,
+} from './writer-context-run-recovery.js'
 import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -2422,6 +2427,7 @@ export function registerPipelineHandlers(
         ?? BrowserWindow.getAllWindows()[0]
         ?? null
       const internals = current.pipeline as unknown as PipelineInternals
+      const writerContextLaunchMode = current.pipeline.writerContextHostLaunchMode()
       const recorder = new RunRecorder({
         runId,
         chapter: input.chapter,
@@ -2430,10 +2436,11 @@ export function registerPipelineHandlers(
         broadcast: (channel, payload) => broadcast(focusedWindow, channel, payload),
         ...(input.tag !== undefined ? { tag: input.tag } : {}),
         ...(input.modelOverride !== undefined ? { modelOverride: input.modelOverride } : {}),
+        writerContextLaunchMode,
       })
       recorder.begin()
       current.pipeline.setStreamSink((delta) => recorder.record(delta))
-      current.pipeline.setActiveRunId(runId)
+      current.pipeline.setActiveRunId(runId, writerContextLaunchMode)
       activeAuditedDraftAttemptId = undefined
       current.pipeline.setDraftEventSink(bridgeDraftEventsWithAuditAttemptTracking(recorder))
       activeRecorder = recorder
@@ -6752,11 +6759,26 @@ function launchRecoveryRun(args: {
     | { readonly kind: 'gate' }
 }): void {
   const { runId, meta } = args
-  const archivedPhase1Guardrail = latestPhase1GuardrailFromArchive(
-    (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
-    runId,
-    meta.chapter,
-  )
+  let recoveryBinding: {
+    readonly mode: NonNullable<RunMeta['writerContextLaunchMode']>
+    readonly archive: Phase1GuardrailSnapshot | undefined
+  }
+  try {
+    recoveryBinding = bindWriterContextRecoveryBeforeArchiveReadV0({
+      pipeline: args.current.pipeline,
+      meta,
+      readArchive: () => latestPhase1GuardrailFromArchive(
+        (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
+        runId,
+        meta.chapter,
+      ),
+    })
+  } catch (error) {
+    args.current.pipeline.setActiveRunId(null)
+    throw error
+  }
+  const writerContextLaunchMode = recoveryBinding.mode
+  const archivedPhase1Guardrail = recoveryBinding.archive
   const resume = archivedPhase1Guardrail === undefined
     ? args.resume
     : { ...args.resume, phase1Guardrail: archivedPhase1Guardrail }
@@ -6806,9 +6828,9 @@ function launchRecoveryRun(args: {
       priorRecordingComplete: meta.recordingComplete,
       ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
       ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
+      writerContextLaunchMode,
     })
     args.current.pipeline.setStreamSink((delta) => recorder.record(delta))
-    args.current.pipeline.setActiveRunId(runId)
     activeAuditedDraftAttemptId = undefined
     args.current.pipeline.setDraftEventSink(bridgeDraftEventsWithAuditAttemptTracking(recorder))
     activeRecorder = recorder
@@ -6831,6 +6853,7 @@ function launchRecoveryRun(args: {
         bookId: meta.bookId,
         ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
         ...(meta.modelOverride !== undefined ? { modelOverride: meta.modelOverride } : {}),
+        writerContextLaunchMode,
         startedAt: meta.startedAt,
         status: 'running',
         recordingComplete: meta.recordingComplete,
@@ -7038,6 +7061,13 @@ export async function runFullChapter(
       activeRecorder?.phase1Guardrail(event.snapshot)
     },
   )
+  const unsubscribeWriterContextLaunchTelemetry = internals.bus.on(
+    'pipeline.writerContextLaunchTelemetry',
+    (event) => {
+      if (event.telemetry.runId !== runId) return
+      activeRecorder?.writerContextLaunchTelemetry(event.telemetry)
+    },
+  )
 
   const reportPipelineError = (error: unknown): void => {
     errorReported = true
@@ -7166,37 +7196,41 @@ export async function runFullChapter(
     const outlinePlan = stagedSource.outlinePlan
 
     if (resume) {
-      callPipelineSync(() => {
-        pipeline.resetAfterAbort()
-        if (continuityGateResume) {
-          const continuityPipeline = pipeline as unknown as PipelineWithContinuity
-          const storyConflicts = proposalStoryConflicts(
-            continuityGateResumePlan.rehydrate.reconcilerProposal,
-          )
-          continuityPipeline.rehydrateContinuityGate({
-            ...continuityGateResumePlan.rehydrate,
-            ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
-            continuityReview: continuityGateResume.review,
-            preflightWarnings: storyConflicts.storyConflictWarnings,
-          })
-        } else {
-          pipeline.rehydrateForRetry({
-            ...resume.rehydrate,
-            ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
-          })
-        }
-        if (resume.phase1Guardrail !== undefined) {
-          pipeline.rehydratePhase1GuardrailSnapshot(resume.phase1Guardrail)
-        }
-        rehydrateStoryConflictDecisionsFromGateSurface(pipeline, stagedGateSurface)
-        rehydrateContinuityDelegationsFromGateSurface(runId, stagedGateSurface)
-        if (resume.continuation) {
-          ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
-            resume.continuation.partialOutput,
-            resume.continuation.partialAttemptId ?? null,
-          )
-        }
-      })
+      callPipelineSync(() => prepareWriterContextRecoveryBeforeRehydrateV0({
+        pipeline,
+        chapter: input.chapter,
+        rehydrate: () => {
+          pipeline.resetAfterAbort()
+          if (continuityGateResume) {
+            const continuityPipeline = pipeline as unknown as PipelineWithContinuity
+            const storyConflicts = proposalStoryConflicts(
+              continuityGateResumePlan.rehydrate.reconcilerProposal,
+            )
+            continuityPipeline.rehydrateContinuityGate({
+              ...continuityGateResumePlan.rehydrate,
+              ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
+              continuityReview: continuityGateResume.review,
+              preflightWarnings: storyConflicts.storyConflictWarnings,
+            })
+          } else {
+            pipeline.rehydrateForRetry({
+              ...resume.rehydrate,
+              ...(input.tag !== undefined ? { tag: input.tag as ChapterTag } : {}),
+            })
+          }
+          if (resume.phase1Guardrail !== undefined) {
+            pipeline.rehydratePhase1GuardrailSnapshot(resume.phase1Guardrail)
+          }
+          rehydrateStoryConflictDecisionsFromGateSurface(pipeline, stagedGateSurface)
+          rehydrateContinuityDelegationsFromGateSurface(runId, stagedGateSurface)
+          if (resume.continuation) {
+            ;(pipeline as PipelineWithResumeContinuation).setResumeContinuation(
+              resume.continuation.partialOutput,
+              resume.continuation.partialAttemptId ?? null,
+            )
+          }
+        },
+      }))
     } else if (staged) {
       callPipelineSync(() => {
         pipeline.skipPlanning(input.chapter, input.tag as ChapterTag | undefined)
@@ -8487,6 +8521,7 @@ export async function runFullChapter(
     unsubscribePhase()
     unsubscribeComposerContext()
     unsubscribePhase1Guardrail()
+    unsubscribeWriterContextLaunchTelemetry()
     clearUserIssues(runId)
     clearPendingReviseGate(runId)
     clearPendingContinuityGate(runId)

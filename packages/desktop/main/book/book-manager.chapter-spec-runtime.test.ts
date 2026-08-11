@@ -57,18 +57,28 @@ vi.mock('../pipeline-host', () => ({
   },
 }))
 
+vi.mock('./writer-context-launch-mode', () => ({
+  resolveHostWriterContextLaunchModeV0: () => 'FORMAL_CANARY' as const,
+}))
+
 import type { ChapterSpecCandidateV0 } from '@muses/writing-contracts'
 import type { AgentRuntimeRequest, AgentRuntimeResult } from '@muses/writing-core'
 import { PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0 } from '@muses/writing-contracts'
 import {
   type AgentHandler,
   type AgentRegistry,
+  FileSystemChapterSpecAuthorityReaderV0,
   FORMAL_AUDIT_ISSUE_ID_V0,
   chapterSpecCandidateHashV0,
   sha256Utf8,
 } from '@muses/writing-core'
 
 import * as bookManagerModule from './book-manager'
+import {
+  buildBookManagerChapterSpecCatalogV0,
+  detectBookManagerUnboundMentionsV0,
+  type BookManagerChapterSpecCatalogEntityInputV0,
+} from './book-manager-chapter-spec-pure-v0'
 
 const { bookManager } = bookManagerModule
 const require = createRequire(import.meta.url)
@@ -92,6 +102,7 @@ interface PlannerCatalogInput {
 
 afterEach(async () => {
   bookManager.close()
+  vi.restoreAllMocks()
   host.readiness.clear()
   while (roots.length > 0) await rm(roots.pop()!, { recursive: true, force: true })
 })
@@ -148,6 +159,85 @@ function strictCandidate(
   }
 }
 
+function scalarCanaryCandidate(
+  entityId: string,
+  planningCatalogSnapshotId: string,
+  useLegacyFakeSupport = false,
+): ChapterSpecCandidateV0 {
+  return {
+    schemaVersion: 0,
+    chapterId: 'chapter-1',
+    chapterNumber: 1,
+    planningCatalogSnapshotId,
+    objective: 'State the exact typed ceiling',
+    narrativeFunctions: ['HOOK'],
+    riskFlags: [],
+    beats: [{
+      beatId: 'beat-1',
+      required: true,
+      dependency: { kind: 'BOUND', codexUseIds: ['use-1'] },
+      intent: 'State the exact ceiling',
+      orderAfter: [],
+      proofCriteria: [{
+        criterionId: 'criterion-1',
+        claimSchemaId: useLegacyFakeSupport ? 'claim.scalar' : 'claim.m1.scalar.number',
+        claimSchemaVersion: 0,
+        expected: 10,
+      }],
+      expectedStateDeltaIds: [],
+    }],
+    codexUses: [{
+      useId: 'use-1',
+      entityId,
+      profile: 'CONSTRAIN',
+      surfaceIntent: 'EXPLICIT',
+      required: true,
+    }],
+    focalization: { mode: 'OMNISCIENT', scopeIds: ['narrator'] },
+    length: {
+      target: 3000,
+      minAcceptable: 2500,
+      metric: 'CJK_CONTENT_CHARS',
+      includePunctuation: true,
+      countingPolicyVersion: 'count-v1',
+    },
+    expectedStateDeltas: [],
+  }
+}
+
+function pureCatalog(entities: readonly BookManagerChapterSpecCatalogEntityInputV0[]) {
+  return buildBookManagerChapterSpecCatalogV0({
+    bookId: 'pure-book',
+    authorityPrefix: 'pure:chapter-spec',
+    entities,
+  })
+}
+
+function pureEntity(input: Partial<BookManagerChapterSpecCatalogEntityInputV0> & Pick<BookManagerChapterSpecCatalogEntityInputV0, 'entityId' | 'canonicalName'>): BookManagerChapterSpecCatalogEntityInputV0 {
+  return {
+    aliases: [],
+    kind: 'character',
+    supportedProfiles: ['MENTION'],
+    ...input,
+  }
+}
+
+function detectPure(catalog: ReturnType<typeof pureCatalog>, memoText: string, boundEntityIds: readonly string[] = []) {
+  return detectBookManagerUnboundMentionsV0({
+    candidate: {
+      codexUses: boundEntityIds.map((entityId, index) => ({
+        useId: `use-${index}`,
+        entityId,
+        profile: 'MENTION' as const,
+        surfaceIntent: 'NONE' as const,
+        required: false,
+      })),
+    },
+    plannerMemoArtifact: { memoText, memoUtf8Hash: sha256Utf8(memoText) },
+    planningCatalog: catalog,
+  })
+}
+
 function resolveCatalogEntityId(input: unknown, surface: string): string {
   const catalogInput = input as PlannerCatalogInput
   const entity = catalogInput.planningCatalogView.entities.find((item) =>
@@ -195,6 +285,7 @@ describe('BookManager ChapterSpec production composition', () => {
   })
 
   it('runs an accepted empty-universe ChapterSpec through the durable formal Writer runtime', async () => {
+    const authorityReads = vi.spyOn(FileSystemChapterSpecAuthorityReaderV0.prototype, 'listHeads')
     const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-writer-context-'))
     roots.push(parent)
     const created = await bookManager.create({
@@ -207,6 +298,8 @@ describe('BookManager ChapterSpec production composition', () => {
       synopsis: 'A minimal formal runtime canary.',
     })
     const current = bookManager.getCurrent()!
+    await expect(readdir(path.join(created.path, '.muses', 'runtime', 'writer-context-v0'))).rejects.toBeDefined()
+    expect(authorityReads).not.toHaveBeenCalled()
     const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
     const handlers = (registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
     handlers.set('planner', {
@@ -244,6 +337,7 @@ describe('BookManager ChapterSpec production composition', () => {
 
     current.pipeline.setActiveRunId('run-production-formal')
     current.pipeline.beginChapter(1)
+    expect(authorityReads).toHaveBeenCalled()
     await current.pipeline.plan({ chapterNumber: 1 })
     current.pipeline.approvePlanMemo()
     const composed = await current.pipeline.compose({})
@@ -349,7 +443,10 @@ describe('BookManager ChapterSpec production composition', () => {
     const tamperIndex = Math.floor(journal.length / 2)
     journal[tamperIndex] = journal[tamperIndex]! ^ 0x01
     await writeFile(journalPath, journal)
-    await expect(bookManager.open(created.path)).rejects.toThrow(/CONTEXT_HASH_MISMATCH/)
+    await expect(bookManager.open(created.path)).resolves.toMatchObject({ bookId: current.summary.bookId })
+    const tampered = bookManager.getCurrent()!
+    tampered.pipeline.setActiveRunId('run-production-formal')
+    expect(() => tampered.pipeline.skipPlanning(1)).toThrow(/CONTEXT_HASH_MISMATCH/)
 
   }, 180_000)
 
@@ -643,12 +740,10 @@ describe('BookManager ChapterSpec production composition', () => {
         }
       },
     })
-    current.pipeline.beginChapter(1)
-    await current.pipeline.plan({ chapterNumber: 1 })
-    current.pipeline.approvePlanMemo()
-    await expect(current.pipeline.compose({})).rejects.toThrow(/UNSUPPORTED_CANON_CONSTRAINT/)
+    expect(() => current.pipeline.beginChapter(1)).toThrow(/UNSUPPORTED_CANON_CONSTRAINT/)
     expect(composer).not.toHaveBeenCalled()
     expect(writer).not.toHaveBeenCalled()
+    await expect(readFile(path.join(parent, '.muses', 'runtime', 'writer-context-v0', 'writer-context.authority.journal'))).rejects.toBeDefined()
   })
 
   it('runs a strict Planner result through the real BookManager-owned Pipeline authorities', async () => {
@@ -665,32 +760,24 @@ describe('BookManager ChapterSpec production composition', () => {
     })
     const current = bookManager.getCurrent()!
     current.codexStore.create({
-      id: 'codex:character:lin',
-      kind: 'character',
-      name: '林秋',
-      data: { role: 'protagonist' },
+      id: 'codex:cheat:scalar',
+      kind: 'cheat',
+      name: '天演外挂',
+      data: { cheatType: 'system', maxLevel: 10, abilities: [], usageConstraints: [] },
     })
-    const memoText = '---\nchapter: 1\ngoal: trusted\n---\n林秋必须做出选择。'
-    const plannerResult = (
-      input: unknown,
-      text: string,
-      useLegacyFakeSupport = false,
-    ) => {
+    const memoText = '---\nchapter: 1\ngoal: trusted\n---\n天演外挂的最高等级是10。'
+    const plannerResult = (input: unknown) => {
       const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
-      const candidate = strictCandidate(
-        resolveCatalogEntityId(input, '林秋'),
-        planningCatalogSnapshotId,
-        useLegacyFakeSupport,
-      )
+      const candidate = scalarCanaryCandidate('codex:cheat:scalar', planningCatalogSnapshotId)
       return {
         chapterSpecCandidate: candidate,
         plannerMemoArtifact: {
           schemaVersion: 0 as const,
           parserVersion: 'planner-chapter-spec-v2',
           chapterNumber: 1,
-          memoText: text,
-          memoUtf8Hash: sha256Utf8(text),
-          memoByteLength: new TextEncoder().encode(text).byteLength,
+          memoText,
+          memoUtf8Hash: sha256Utf8(memoText),
+          memoByteLength: new TextEncoder().encode(memoText).byteLength,
           candidateHash: chapterSpecCandidateHashV0(candidate),
         },
       }
@@ -701,9 +788,10 @@ describe('BookManager ChapterSpec production composition', () => {
     }).handlers
     handlers.set('planner', {
       name: 'planner',
-      invoke: async (input) => plannerResult(input, memoText),
+      invoke: async (input) => plannerResult(input),
     })
 
+    current.pipeline.setActiveRunId('run-book-manager-scalar-authority')
     current.pipeline.beginChapter(1)
     await expect(current.pipeline.plan({ chapterNumber: 1 })).resolves.toBeDefined()
     expect(current.pipeline.pendingChapterSpecReceiptView()).toMatchObject({
@@ -715,84 +803,23 @@ describe('BookManager ChapterSpec production composition', () => {
       },
     })
 
-    current.pipeline.rejectPlanMemo('exercise retained Codex detector')
-    current.pipeline.reset()
-    const alou = current.codexStore.create({
-      id: 'codex:character:alou',
-      kind: 'character',
-      name: '阿萝',
-      aliases: ['A-Luo', 'A Luo'],
-      data: { role: 'ally' },
-    })
-    const unboundMemoText = `${memoText}\nＡ　　ＬＵＯ，也就是Ａ\u200b－ＬＵＯ，在门外等待。`
-    const listSpy = vi.spyOn(current.codexStore, 'list')
-    let listCallsAtPlanner = -1
-    handlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        listCallsAtPlanner = listSpy.mock.calls.length
-        current.codexStore.archive(alou.id, alou.version)
-        return plannerResult(input, unboundMemoText)
-      },
-    })
-    current.pipeline.beginChapter(1)
-    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
-      code: 'UNBOUND_CODEX_MENTION',
-    })
-    expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
-    expect(listCallsAtPlanner).toBeGreaterThan(0)
-    expect(listSpy).toHaveBeenCalledTimes(listCallsAtPlanner)
   })
 
   it('detects a decomposed Greek combining sequence against the frozen precomposed catalog surface', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-greek-normalization-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Pinned Greek Normalization',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '组合序列必须使用固定的全字符串归一化。',
-    })
-    const current = bookManager.getCurrent()!
-    current.codexStore.create({ id: 'codex:character:lin', kind: 'character', name: '林秋', data: { role: 'protagonist' } })
-    current.codexStore.create({ id: 'codex:character:greek', kind: 'character', name: '\u1f88', data: { role: 'ally' } })
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as { readonly handlers: Map<string, AgentHandler> }).handlers
-    handlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        const catalogInput = input as PlannerCatalogInput
-        expect(catalogInput.planningCatalogView.normalizationPolicyVersion)
-          .toBe(PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0)
-        const source = strictCandidate(
-          resolveCatalogEntityId(input, '林秋'),
-          catalogInput.planningCatalogSnapshotId,
-        )
-        const text = '---\nchapter: 1\ngoal: greek\n---\n\u0391\u0313\u0345 arrives.'
-        return {
-          chapterSpecCandidate: source,
-          plannerMemoArtifact: {
-            schemaVersion: 0,
-            parserVersion: 'planner-chapter-spec-v2',
-            chapterNumber: 1,
-            memoText: text,
-            memoUtf8Hash: sha256Utf8(text),
-            memoByteLength: new TextEncoder().encode(text).byteLength,
-            candidateHash: chapterSpecCandidateHashV0(source),
-          },
-        }
-      },
-    })
-    current.pipeline.beginChapter(1)
-    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
-      code: 'UNBOUND_CODEX_MENTION',
-    })
+    const catalog = pureCatalog([
+      pureEntity({ entityId: 'codex:character:lin', canonicalName: '林秋' }),
+      pureEntity({ entityId: 'codex:character:greek', canonicalName: '\u1f88' }),
+    ])
+    expect(catalog.normalizationPolicyVersion).toBe(PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0)
+    expect(detectPure(catalog, '\u0391\u0313\u0345 arrives.', ['codex:character:lin']))
+      .toMatchObject([{ mentionId: 'codex:codex:character:greek' }])
   })
 
   it('detects unbound mentions across every forbidden embedded control class', async () => {
+    const catalog = pureCatalog([
+      pureEntity({ entityId: 'codex:character:lin', canonicalName: '林秋' }),
+      pureEntity({ entityId: 'codex:character:alice', canonicalName: 'Alice' }),
+    ])
     for (const [label, control] of [
       ['c1', '\u0085'],
       ['c0', '\u0001'],
@@ -800,217 +827,40 @@ describe('BookManager ChapterSpec production composition', () => {
       ['lone-surrogate', '\ud800'],
       ['line-separator', '\u2028'],
     ] as const) {
-      const parent = await mkdtemp(path.join(tmpdir(), `muses-book-manager-control-${label}-`))
-      roots.push(parent)
-      await bookManager.create({
-        path: parent,
-        bookTitle: `Control ${label}`,
-        genre: 'fantasy',
-        platform: 'qidian',
-        targetChapters: 10,
-        chapterWordCount: 3000,
-        synopsis: '控制字符不能绕过未绑定提及检测。',
-      })
-      const current = bookManager.getCurrent()!
-      current.codexStore.create({
-        id: 'codex:character:lin',
-        kind: 'character',
-        name: '林秋',
-        data: { role: 'protagonist' },
-      })
-      current.codexStore.create({
-        id: 'codex:character:alice',
-        kind: 'character',
-        name: 'Alice',
-        data: { role: 'ally' },
-      })
-      const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-      const handlers = (registry as unknown as {
-        readonly handlers: Map<string, AgentHandler>
-      }).handlers
-      handlers.set('planner', {
-        name: 'planner',
-        invoke: async (input) => {
-          const catalogInput = input as PlannerCatalogInput
-          const source = strictCandidate(
-            resolveCatalogEntityId(input, '林秋'),
-            catalogInput.planningCatalogSnapshotId,
-          )
-          const text = `---\nchapter: 1\ngoal: controls\n---\nAl${control}ice arrives.`
-          return {
-            chapterSpecCandidate: source,
-            plannerMemoArtifact: {
-              schemaVersion: 0,
-              parserVersion: 'planner-chapter-spec-v2',
-              chapterNumber: 1,
-              memoText: text,
-              memoUtf8Hash: sha256Utf8(text),
-              memoByteLength: new TextEncoder().encode(text).byteLength,
-              candidateHash: chapterSpecCandidateHashV0(source),
-            },
-          }
-        },
-      })
-
-      current.pipeline.beginChapter(1)
-      await expect(current.pipeline.plan({ chapterNumber: 1 }), label).rejects.toMatchObject({
-        code: 'UNBOUND_CODEX_MENTION',
-      })
-      expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
-      bookManager.close()
+      expect(detectPure(catalog, `Al${control}ice arrives.`, ['codex:character:lin']), label)
+        .toMatchObject([{ mentionId: 'codex:codex:character:alice' }])
     }
   })
 
   it('maps bounded memo-fold expansion to CONTEXT_WORK_LIMIT', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-memo-fold-limit-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Bounded Memo Fold',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '备忘录折叠必须保持确定的工作量上限。',
-    })
-    const current = bookManager.getCurrent()!
-    current.codexStore.create({
-      id: 'codex:character:lin',
-      kind: 'character',
-      name: '林秋',
-      data: { role: 'protagonist' },
-    })
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
-    handlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        const catalogInput = input as PlannerCatalogInput
-        const source = strictCandidate(
-          resolveCatalogEntityId(input, '林秋'),
-          catalogInput.planningCatalogSnapshotId,
-        )
-        const text = '\ufdfa'.repeat(130_000)
-        return {
-          chapterSpecCandidate: source,
-          plannerMemoArtifact: {
-            schemaVersion: 0,
-            parserVersion: 'planner-chapter-spec-v2',
-            chapterNumber: 1,
-            memoText: text,
-            memoUtf8Hash: sha256Utf8(text),
-            memoByteLength: new TextEncoder().encode(text).byteLength,
-            candidateHash: chapterSpecCandidateHashV0(source),
-          },
-        }
-      },
-    })
-
-    current.pipeline.beginChapter(1)
-    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+    const catalog = pureCatalog([pureEntity({ entityId: 'codex:character:lin', canonicalName: '林秋' })])
+    expect(() => detectPure(catalog, '\ufdfa'.repeat(130_000))).toThrow(expect.objectContaining({
       code: 'CONTEXT_WORK_LIMIT',
-    })
-    expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
+    }))
   })
 
   it('maps a one-million-mark combining run to CONTEXT_WORK_LIMIT without leaking RangeError', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-combining-limit-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Bounded Combining Normalization',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '组合符运行必须保持标准错误边界。',
-    })
-    const current = bookManager.getCurrent()!
-    current.codexStore.create({
-      id: 'codex:character:lin',
-      kind: 'character',
-      name: '林秋',
-      data: { role: 'protagonist' },
-    })
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
-    handlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        const catalogInput = input as PlannerCatalogInput
-        const source = strictCandidate(
-          resolveCatalogEntityId(input, '林秋'),
-          catalogInput.planningCatalogSnapshotId,
-        )
-        const text = '\u0301'.repeat(1_000_000)
-        return {
-          chapterSpecCandidate: source,
-          plannerMemoArtifact: {
-            schemaVersion: 0,
-            parserVersion: 'planner-chapter-spec-v2',
-            chapterNumber: 1,
-            memoText: text,
-            memoUtf8Hash: sha256Utf8(text),
-            memoByteLength: new TextEncoder().encode(text).byteLength,
-            candidateHash: chapterSpecCandidateHashV0(source),
-          },
-        }
-      },
-    })
-
-    current.pipeline.beginChapter(1)
     let caught: unknown
     try {
-      await current.pipeline.plan({ chapterNumber: 1 })
+      detectPure(
+        pureCatalog([pureEntity({ entityId: 'codex:character:lin', canonicalName: '林秋' })]),
+        '\u0301'.repeat(1_000_000),
+      )
     } catch (error) {
       caught = error
     }
     expect(caught).toMatchObject({ code: 'CONTEXT_WORK_LIMIT' })
     expect(caught).not.toBeInstanceOf(RangeError)
-    expect(current.pipeline.pendingChapterSpecReceiptView()).toBeUndefined()
   })
 
   it('rejects normalized cross-entity catalog collisions before invoking Planner', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-collision-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Ambiguous ChapterSpec Catalog',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '目录表面必须唯一。',
-    })
-    const current = bookManager.getCurrent()!
-    current.codexStore.create({
-      id: 'codex:character:one',
-      kind: 'character',
-      name: 'Ａ－ＬＵＯ',
-      data: { role: 'ally' },
-    })
-    current.codexStore.create({
-      id: 'codex:character:two',
-      kind: 'character',
-      name: '旁人',
-      aliases: ['a-luo'],
-      data: { role: 'minor' },
-    })
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
     const invoke = vi.fn()
-    handlers.set('planner', { name: 'planner', invoke })
-
-    current.pipeline.beginChapter(1)
     let caught: unknown
     try {
-      await current.pipeline.plan({ chapterNumber: 1 })
+      pureCatalog([
+        pureEntity({ entityId: 'codex:character:one', canonicalName: 'Ａ－ＬＵＯ' }),
+        pureEntity({ entityId: 'codex:character:two', canonicalName: '旁人', aliases: ['a-luo'] }),
+      ])
     } catch (error) {
       caught = error
     }
@@ -1021,75 +871,28 @@ describe('BookManager ChapterSpec production composition', () => {
   })
 
   it('rejects an oversized catalog surface before hashing or prompting', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-limit-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Bounded ChapterSpec Catalog',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '目录必须有工作量上限。',
-    })
-    const current = bookManager.getCurrent()!
-    current.codexStore.create({
-      id: 'codex:character:oversized',
-      kind: 'character',
-      name: '界'.repeat(700_000),
-      data: { role: 'minor' },
-    })
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
     const invoke = vi.fn()
-    handlers.set('planner', { name: 'planner', invoke })
-
-    current.pipeline.beginChapter(1)
-    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+    expect(() => pureCatalog([
+      pureEntity({ entityId: 'codex:character:oversized', canonicalName: '界'.repeat(700_000) }),
+    ])).toThrow(expect.objectContaining({
       code: 'CONTEXT_WORK_LIMIT',
-    })
+    }))
     expect(invoke).not.toHaveBeenCalled()
   })
 
   it('rejects 300k raw aliases by count before reading or normalizing alias items', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-alias-limit-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Bounded ChapterSpec Aliases',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '别名输入必须先限流。',
-    })
-    const current = bookManager.getCurrent()!
-    const entry = current.codexStore.create({
-      id: 'codex:character:alias-limit',
-      kind: 'character',
-      name: '别名角色',
-      data: { role: 'minor' },
-    })
     const rawAliases = new Proxy(Array<string>(300_001).fill('duplicate'), {
       get(target, property, receiver) {
         if (property === 'length') return Reflect.get(target, property, receiver)
         throw new Error(`raw alias item ${String(property)} was read before count rejection`)
       },
     })
-    vi.spyOn(current.codexStore, 'list').mockReturnValue([{ ...entry, aliases: rawAliases }])
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
     const invoke = vi.fn()
-    handlers.set('planner', { name: 'planner', invoke })
-
-    current.pipeline.beginChapter(1)
-    await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
+    expect(() => pureCatalog([
+      pureEntity({ entityId: 'codex:character:alias-limit', canonicalName: '别名角色', aliases: rawAliases }),
+    ])).toThrow(expect.objectContaining({
       code: 'CONTEXT_WORK_LIMIT',
-    })
+    }))
     expect(invoke).not.toHaveBeenCalled()
   })
 
@@ -1107,10 +910,10 @@ describe('BookManager ChapterSpec production composition', () => {
     })
     const current = bookManager.getCurrent()!
     current.codexStore.create({
-      id: 'codex:character:lin',
-      kind: 'character',
-      name: '林秋',
-      data: { role: 'protagonist' },
+      id: 'codex:cheat:scalar',
+      kind: 'cheat',
+      name: '天演外挂',
+      data: { cheatType: 'system', maxLevel: 10, abilities: [], usageConstraints: [] },
     })
     const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
     const handlers = (registry as unknown as {
@@ -1120,8 +923,8 @@ describe('BookManager ChapterSpec production composition', () => {
       name: 'planner',
       invoke: async (input) => {
         const planningCatalogSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
-        const fake = strictCandidate(resolveCatalogEntityId(input, '林秋'), planningCatalogSnapshotId, true)
-        const text = '---\nchapter: 1\ngoal: unsupported\n---\n林秋必须做出选择。'
+        const fake = scalarCanaryCandidate('codex:cheat:scalar', planningCatalogSnapshotId, true)
+        const text = '---\nchapter: 1\ngoal: unsupported\n---\n天演外挂的最高等级是10。'
         return {
           chapterSpecCandidate: fake,
           plannerMemoArtifact: {
@@ -1137,6 +940,7 @@ describe('BookManager ChapterSpec production composition', () => {
       },
     })
 
+    current.pipeline.setActiveRunId('run-book-manager-fake-support')
     current.pipeline.beginChapter(1)
     await expect(current.pipeline.plan({ chapterNumber: 1 })).rejects.toMatchObject({
       code: 'UNSUPPORTED_CANON_CONSTRAINT',
@@ -1145,101 +949,18 @@ describe('BookManager ChapterSpec production composition', () => {
   })
 
   it('changes the runtime catalog identity when canonical name, aliases, or kind drift', async () => {
-    const parent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-identity-'))
-    roots.push(parent)
-    await bookManager.create({
-      path: parent,
-      bookTitle: 'Catalog Identity Character',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '目录身份必须固定。',
-    })
-    const current = bookManager.getCurrent()!
-    let entity = current.codexStore.create({
-      id: 'codex:stable:entity',
-      kind: 'character',
-      name: '林秋',
+    const baseline = pureEntity({
+      entityId: 'codex:stable:entity',
+      canonicalName: '林秋',
       aliases: ['Lin Qiu'],
-      data: { role: 'protagonist' },
     })
-    const registry = (current.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const handlers = (registry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
-    const snapshotIds: string[] = []
-    handlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        snapshotIds.push((input as PlannerCatalogInput).planningCatalogSnapshotId)
-        return {
-          frontmatter: { chapter: 1, goal: 'catalog', isGoldenOpening: false, threadRefs: [], wordBudget: 3000 },
-          body: 'Catalog-only legacy memo.',
-          rawResponse: 'Catalog-only legacy memo.',
-        }
-      },
-    })
-
-    current.pipeline.beginChapter(1)
-    await current.pipeline.plan({ chapterNumber: 1 })
-    current.pipeline.rejectPlanMemo('rename')
-    current.pipeline.reset()
-    entity = current.codexStore.update(entity.id, entity.version, {
-      kind: 'character',
-      ops: [{ op: 'set', field: 'name', value: '林秋改名' }],
-    }).entry
-    current.pipeline.beginChapter(1)
-    await current.pipeline.plan({ chapterNumber: 1 })
-    current.pipeline.rejectPlanMemo('alias')
-    current.pipeline.reset()
-    entity = current.codexStore.update(entity.id, entity.version, {
-      kind: 'character',
-      ops: [{ op: 'set', field: 'aliases', value: ['Lin Qiu', '小秋'] }],
-    }).entry
-    current.pipeline.beginChapter(1)
-    await current.pipeline.plan({ chapterNumber: 1 })
-    expect(new Set(snapshotIds)).toHaveLength(3)
-
-    bookManager.close()
-    const kindParent = await mkdtemp(path.join(tmpdir(), 'muses-book-manager-catalog-kind-'))
-    roots.push(kindParent)
-    await bookManager.create({
-      path: kindParent,
-      bookTitle: 'Catalog Identity Glossary',
-      genre: 'fantasy',
-      platform: 'qidian',
-      targetChapters: 10,
-      chapterWordCount: 3000,
-      synopsis: '目录身份必须固定。',
-    })
-    const kindCurrent = bookManager.getCurrent()!
-    kindCurrent.codexStore.create({
-      id: 'codex:stable:entity',
-      kind: 'glossary',
-      name: '林秋',
-      aliases: ['Lin Qiu'],
-      data: { fields: {} },
-    })
-    const kindRegistry = (kindCurrent.pipeline as unknown as { readonly registry: AgentRegistry }).registry
-    const kindHandlers = (kindRegistry as unknown as {
-      readonly handlers: Map<string, AgentHandler>
-    }).handlers
-    let kindSnapshotId = ''
-    kindHandlers.set('planner', {
-      name: 'planner',
-      invoke: async (input) => {
-        kindSnapshotId = (input as PlannerCatalogInput).planningCatalogSnapshotId
-        return {
-          frontmatter: { chapter: 1, goal: 'catalog', isGoldenOpening: false, threadRefs: [], wordBudget: 3000 },
-          body: 'Catalog-only legacy memo.',
-          rawResponse: 'Catalog-only legacy memo.',
-        }
-      },
-    })
-    kindCurrent.pipeline.beginChapter(1)
-    await kindCurrent.pipeline.plan({ chapterNumber: 1 })
-    expect(kindSnapshotId).not.toBe(snapshotIds[0])
+    const snapshotIds = [
+      pureCatalog([baseline]).planningCatalogSnapshotId,
+      pureCatalog([{ ...baseline, canonicalName: '林秋改名' }]).planningCatalogSnapshotId,
+      pureCatalog([{ ...baseline, aliases: ['Lin Qiu', '小秋'] }]).planningCatalogSnapshotId,
+      pureCatalog([{ ...baseline, kind: 'glossary' }]).planningCatalogSnapshotId,
+    ]
+    expect(new Set(snapshotIds)).toHaveLength(4)
   })
 })
 import { execFileSync } from 'node:child_process'

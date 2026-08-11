@@ -485,22 +485,22 @@ function accepted(scalar: boolean) {
     mentions: [],
   };
   const registry = surfaceProjectionRegistrySnapshotV0();
+  const scalarRegistry = registry.entries.find((entry) =>
+    entry.predicateSchemaId === "m1.scalar.number" && entry.predicateSchemaVersion === 0);
+  if (scalar && scalarRegistry === undefined) throw new Error("scalar registry fixture missing");
   const support = buildValidationSupportRegistryEnvelopeV0({
     registryVersion: registry.registryVersion,
-    claimSchemas: registry.entries.map((entry) => ({
-      claimSchemaId: entry.claimSchemaId,
-      claimSchemaVersion: entry.claimSchemaVersion,
-    })),
-    claimMatchers: registry.entries.map((entry) => ({
-      claimSchemaId: entry.claimSchemaId,
-      claimSchemaVersion: entry.claimSchemaVersion,
-      matcherVersion: entry.matcherVersion,
-      matcherKinds: [entry.matcherKind],
-    })),
-    expectedStateDeltaSchemas: registry.entries.map((entry) => ({
-      schemaId: entry.deltaSchemaId,
-      schemaVersion: entry.deltaSchemaVersion,
-    })),
+    claimSchemas: scalarRegistry === undefined || !scalar ? [] : [{
+      claimSchemaId: scalarRegistry.claimSchemaId,
+      claimSchemaVersion: scalarRegistry.claimSchemaVersion,
+    }],
+    claimMatchers: scalarRegistry === undefined || !scalar ? [] : [{
+      claimSchemaId: scalarRegistry.claimSchemaId,
+      claimSchemaVersion: scalarRegistry.claimSchemaVersion,
+      matcherVersion: scalarRegistry.matcherVersion,
+      matcherKinds: [scalarRegistry.matcherKind],
+    }],
+    expectedStateDeltaSchemas: [],
   });
   const codexEntry = scalar
     ? CodexEntrySchema.parse({
@@ -576,6 +576,16 @@ function chapterSpecRuntimeDependencies(scalar: boolean): PipelineChapterSpecRun
     prepareRevision: () => { throw new Error("formal fixture must reuse its accepted ChapterSpec"); },
     commitRevision: () => { throw new Error("formal fixture must not issue a new ChapterSpec"); },
     loadAcceptedAuthorityRecords: () => [record],
+  };
+}
+
+function canaryRuntimeOptions(runtimeDependencies: PipelineChapterSpecRuntimeDependenciesV0) {
+  return {
+    chapterSpecCanaryPreflight: {
+      pinPlanningCatalog: runtimeDependencies.pinPlanningCatalog,
+      pinValidationSupportRegistry: runtimeDependencies.pinValidationSupportRegistry,
+    },
+    chapterSpecRuntimeDependenciesFactory: () => runtimeDependencies,
   };
 }
 
@@ -751,6 +761,7 @@ function pipelineHarness(
   const routerResolve = vi.spyOn(router, "resolve");
   const routerAlternates = vi.spyOn(router, "alternates");
   const snapshotStore = new InMemorySnapshotStore();
+  const runtimeDependencies = chapterSpecRuntimeDependencies(input.scalar);
   const pipeline = new Pipeline({
     bus,
     router,
@@ -761,7 +772,8 @@ function pipelineHarness(
     draftStore,
     codexStore,
     generationReadinessGuard,
-    chapterSpecRuntimeDependencies: chapterSpecRuntimeDependencies(input.scalar),
+    writerContextLaunchMode: "FORMAL_CANARY",
+    ...canaryRuntimeOptions(runtimeDependencies),
     writerContextRuntimeRootDir: artifactRoot,
     formalPersistenceBoundary: options.formalPersistenceBoundary,
     ...(options.maliciousRuntimeFactory === undefined

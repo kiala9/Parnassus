@@ -104,6 +104,7 @@ describe('RunRecorder', () => {
     const ev = store.readEvents('r1')
     expect(ev[0]).toMatchObject({ type: 'run-started', t: 0, runId: 'r1', chapter: 12, seq: 0 })
     expect(store.readMeta('r1').status).toBe('running')
+    expect(store.readMeta('r1').writerContextLaunchMode).toBe('LEGACY')
   })
 
   it('appends the shared Phase -1 snapshot in stable sequence order', () => {
@@ -245,6 +246,7 @@ describe('RunRecorder', () => {
       chapter: 12,
       bookId: 'b1',
       modelOverride: 'opencode-go::deepseek-v4-flash',
+      writerContextLaunchMode: 'SHADOW',
       store,
       broadcast: vi.fn(),
       now: () => 1000,
@@ -253,6 +255,7 @@ describe('RunRecorder', () => {
     rec.begin()
     expect((store.readMeta('r-model-override') as { modelOverride?: string }).modelOverride)
       .toBe('opencode-go::deepseek-v4-flash')
+    expect(store.readMeta('r-model-override').writerContextLaunchMode).toBe('SHADOW')
 
     rec.stage({
       reason: 'stage-error',
@@ -263,6 +266,7 @@ describe('RunRecorder', () => {
 
     expect((store.readMeta('r-model-override') as { modelOverride?: string }).modelOverride)
       .toBe('opencode-go::deepseek-v4-flash')
+    expect(store.readMeta('r-model-override').writerContextLaunchMode).toBe('SHADOW')
   })
 
   it('record merges same-kind deltas and broadcasts event:pipeline-stream with seq', () => {

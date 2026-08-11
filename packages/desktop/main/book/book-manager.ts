@@ -32,6 +32,7 @@ import {
   type EnsureLegacyCodexMigrationResult,
   type ExecuteAuthorCodexTransactionResult,
   type JsonValue,
+  type PipelineChapterSpecCanaryPreflightV0,
   type PipelineChapterSpecRuntimeDependenciesV0,
   type PipelineAcceptedChapterSpecAuthorityRecordV0,
   type RunArchiveStore,
@@ -39,20 +40,10 @@ import {
 import {
   SynopsisStateSchema,
   ChapterSpecArtifactV2Schema,
-  PLANNING_CATALOG_MAX_UTF8_BYTES_V0,
   PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
-  PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
-  PlanningCatalogSurfaceTextV0Schema,
-  PlanningCatalogStableIdV0Schema,
-  PlanningCatalogNormalizationLimitV0Error,
   activeSynopsisVersion,
   isBlankBook,
   emptyRuntimeState,
-  normalizePlanningCatalogSurfaceV0,
-  planningCatalogRawAliasesLimitV0,
-  planningCatalogUtf8BytesV0,
-  type CodexUseProfile,
-  type CodexKind,
   type CodexEntry,
   type RevisionRef,
   type RuntimeState,
@@ -60,6 +51,7 @@ import {
   type SynopsisPhase,
   type SynopsisState,
   type ValidationSupportRegistryEnvelopeV0,
+  type WriterContextLaunchModeV0,
 } from '@muses/writing-contracts'
 import {
   AuthorCodexBookMismatchError,
@@ -97,6 +89,11 @@ import {
 import { isFoundationV2Content } from '../../shared/bookbible-draft-content.js'
 import { FOUNDATION_ANCHOR_KEYS } from '../../shared/session'
 import { SynopsisStore } from './synopsis-store'
+import { resolveHostWriterContextLaunchModeV0 } from './writer-context-launch-mode'
+import {
+  buildBookManagerChapterSpecCatalogV0,
+  detectBookManagerUnboundMentionsV0,
+} from './book-manager-chapter-spec-pure-v0'
 
 /** Host readiness while cache-hit ensure has not yet finished. */
 const MIGRATION_PENDING_READINESS: BookGenerationReadiness = {
@@ -107,80 +104,6 @@ const MIGRATION_PENDING_READINESS: BookGenerationReadiness = {
       message: 'Legacy Codex migration ensure is pending',
     },
   ],
-}
-
-const CHAPTER_SPEC_CODEX_PROFILES: Readonly<Record<CodexKind, readonly CodexUseProfile[]>> = {
-  character: ['MENTION', 'PARTICIPATE', 'OPERATE', 'CONSTRAIN', 'FORESHADOW', 'REVEAL'],
-  hook: ['MENTION', 'CONSTRAIN', 'FORESHADOW', 'REVEAL'],
-  secret: ['MENTION', 'CONSTRAIN', 'FORESHADOW', 'REVEAL'],
-  world_rule: ['CONSTRAIN'],
-  cheat: ['MENTION', 'OPERATE', 'CONSTRAIN', 'REVEAL'],
-  glossary: ['MENTION', 'CONSTRAIN'],
-}
-
-function compareChapterSpecCatalogText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0
-}
-
-function normalizeChapterSpecCatalogSurface(value: string): string {
-  if (new TextEncoder().encode(value).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0) {
-    throw new ChapterSpecV0Error(
-      'CONTEXT_WORK_LIMIT',
-      `BookManager ChapterSpec catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} raw UTF-8 bytes`,
-    )
-  }
-  const raw = PlanningCatalogSurfaceTextV0Schema.safeParse(value)
-  if (!raw.success) {
-    throw new ChapterSpecV0Error(
-      'INCOMPLETE_CONTEXT_CONTRACT',
-      'BookManager ChapterSpec catalog surface is not safe canonical source text',
-    )
-  }
-  let normalized: string
-  try {
-    normalized = normalizePlanningCatalogSurfaceV0(value, {
-      maxInputCodePoints: PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
-      maxOutputUtf8Bytes: PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0,
-    })
-  } catch (error) {
-    if (!(error instanceof PlanningCatalogNormalizationLimitV0Error)) throw error
-    throw new ChapterSpecV0Error('CONTEXT_WORK_LIMIT', error.message)
-  }
-  if (normalized.length === 0) {
-    throw new ChapterSpecV0Error(
-      'INCOMPLETE_CONTEXT_CONTRACT',
-      'BookManager ChapterSpec catalog surfaces must not normalize to empty text',
-    )
-  }
-  if (new TextEncoder().encode(normalized).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0) {
-    throw new ChapterSpecV0Error(
-      'CONTEXT_WORK_LIMIT',
-      `BookManager normalized ChapterSpec catalog surface exceeds ${PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0} UTF-8 bytes`,
-    )
-  }
-  return normalized
-}
-
-function assertChapterSpecCatalogStableId(value: string, label: string): void {
-  if (PlanningCatalogStableIdV0Schema.safeParse(value).success) return
-  const code = new TextEncoder().encode(value).byteLength > PLANNING_CATALOG_STRING_MAX_UTF8_BYTES_V0
-    ? 'CONTEXT_WORK_LIMIT'
-    : 'INCOMPLETE_CONTEXT_CONTRACT'
-  throw new ChapterSpecV0Error(code, `BookManager ChapterSpec ${label} is not a stable ID`)
-}
-
-function chapterSpecCatalogAliases(canonicalName: string, aliases: readonly string[]): string[] {
-  const rawLimit = planningCatalogRawAliasesLimitV0(aliases)
-  if (rawLimit !== null) {
-    throw new ChapterSpecV0Error(
-      'CONTEXT_WORK_LIMIT',
-      `BookManager ChapterSpec raw aliases exceed the ${rawLimit.toLowerCase()} work limit`,
-    )
-  }
-  return [...new Set(aliases
-    .map(normalizeChapterSpecCatalogSurface)
-    .filter((alias) => alias !== canonicalName))]
-    .sort(compareChapterSpecCatalogText)
 }
 
 function chapterSpecRuntimeHash(value: unknown): Sha256 {
@@ -203,6 +126,110 @@ function chapterSpecRevision(input: {
   }
 }
 
+function activeChapterSpecCodexEntries(codexStore: CodexStore): CodexEntry[] {
+  return codexStore.list()
+    .filter((entry) => entry.status === 'active')
+    .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+}
+
+function scalarChapterSpecCanaryEntry(
+  codexStore: CodexStore,
+): Extract<CodexEntry, { readonly kind: 'cheat' }> | undefined {
+  const active = activeChapterSpecCodexEntries(codexStore)
+  if (active.length !== 1) return undefined
+  const entry = active[0]!
+  return entry.kind === 'cheat'
+    && entry.revealChapter === undefined
+    && entry.visibilityRange === undefined
+    && entry.data.currentLevel === undefined
+    && entry.data.progress === undefined
+    && entry.data.abilities.length === 0
+    && entry.data.usageConstraints.length === 0
+    && (entry.data.sideEffects === undefined || entry.data.sideEffects.length === 0)
+    ? entry as Extract<CodexEntry, { readonly kind: 'cheat' }>
+    : undefined
+}
+
+/** Read-only canary admission pins. Construction opens no ChapterSpec authority store. */
+function createChapterSpecCanaryPreflight(input: {
+  readonly rootDir: string
+  readonly bookId: string
+  readonly codexStore: CodexStore
+}): PipelineChapterSpecCanaryPreflightV0 {
+  const authorityPrefix = `book-manager:${input.bookId}:chapter-spec`
+  const synopsisStore = new SynopsisStore(input.rootDir)
+  const executableRegistry = surfaceProjectionRegistrySnapshotV0()
+  const scalarRegistry = executableRegistry.entries.find((entry) =>
+    entry.predicateSchemaId === 'm1.scalar.number'
+    && entry.predicateSchemaVersion === 0)
+  if (scalarRegistry === undefined) {
+    throw new ChapterSpecV0Error(
+      'UNSUPPORTED_CANON_CONSTRAINT',
+      'BookManager formal canary scalar registry is unavailable',
+    )
+  }
+  const emptySupportRegistry = buildValidationSupportRegistryEnvelopeV0({
+    registryVersion: executableRegistry.registryVersion,
+    claimSchemas: [],
+    claimMatchers: [],
+    expectedStateDeltaSchemas: [],
+  })
+  const scalarSupportRegistry = buildValidationSupportRegistryEnvelopeV0({
+    registryVersion: executableRegistry.registryVersion,
+    claimSchemas: [{
+      claimSchemaId: scalarRegistry.claimSchemaId,
+      claimSchemaVersion: scalarRegistry.claimSchemaVersion,
+    }],
+    claimMatchers: [{
+      claimSchemaId: scalarRegistry.claimSchemaId,
+      claimSchemaVersion: scalarRegistry.claimSchemaVersion,
+      matcherVersion: scalarRegistry.matcherVersion,
+      matcherKinds: [scalarRegistry.matcherKind],
+    }],
+    expectedStateDeltaSchemas: [],
+  })
+  const preflight: PipelineChapterSpecCanaryPreflightV0 = {
+    pinPlanningCatalog: (request) => {
+      const scalarEntry = scalarChapterSpecCanaryEntry(input.codexStore)
+      const entities = (scalarEntry === undefined ? [] : [scalarEntry]).map((entry) => ({
+        entityId: entry.id,
+        canonicalName: entry.name,
+        aliases: entry.aliases,
+        kind: entry.kind,
+        supportedProfiles: ['CONSTRAIN'] as const,
+      }))
+      const synopsis = synopsisStore.read(request.chapterNumber >= 1 ? 'canonical' : 'pre-chapter-one')
+      const opening = synopsis.state.openingContract
+      const openingContracts = (opening?.definition.promises ?? []).map((promise) => ({
+        openingContractId: promise.id,
+        revision: chapterSpecRevision({
+          authority: `${authorityPrefix}:opening-contract`,
+          artifactId: promise.id,
+          revision: `architect:${opening!.architectRevision}`,
+          payload: {
+            architectDraftIndex: opening!.architectDraftIndex,
+            architectRevision: opening!.architectRevision,
+            publishedWithSynopsisVersion: opening!.publishedWithSynopsisVersion,
+            promise,
+          },
+        }),
+      }))
+      return buildBookManagerChapterSpecCatalogV0({
+        bookId: input.bookId,
+        authorityPrefix,
+        entities,
+        openingContracts,
+      })
+    },
+    pinValidationSupportRegistry: () => structuredClone(
+      scalarChapterSpecCanaryEntry(input.codexStore) === undefined
+        ? emptySupportRegistry
+        : scalarSupportRegistry,
+    ) as ValidationSupportRegistryEnvelopeV0,
+  }
+  return Object.freeze(preflight)
+}
+
 /**
  * BookManager-owned ChapterSpec authorities. Every pin is derived from the
  * retained stores used by this exact Pipeline instance; Planner output supplies
@@ -214,9 +241,9 @@ function createChapterSpecRuntimeDependencies(input: {
   readonly codexStore: CodexStore
   readonly snapshotStore: FileSystemSnapshotStore
   readonly initialState: RuntimeState
+  readonly preflight: PipelineChapterSpecCanaryPreflightV0
 }): PipelineChapterSpecRuntimeDependenciesV0 {
   const authorityPrefix = `book-manager:${input.bookId}:chapter-spec`
-  const synopsisStore = new SynopsisStore(input.rootDir)
   const writerRuntimeRoot = path.join(input.rootDir, '.muses', 'runtime', 'writer-context-v0')
   const authorityReader = new FileSystemChapterSpecAuthorityReaderV0(writerRuntimeRoot)
   const loadAcceptedAuthorityRecords = (): PipelineAcceptedChapterSpecAuthorityRecordV0[] => {
@@ -284,91 +311,15 @@ function createChapterSpecRuntimeDependencies(input: {
     }
   }
   hydrateIssued()
-  const executableRegistry = surfaceProjectionRegistrySnapshotV0()
-  const supportRegistry = buildValidationSupportRegistryEnvelopeV0({
-    registryVersion: executableRegistry.registryVersion,
-    claimSchemas: executableRegistry.entries.map((entry) => ({
-      claimSchemaId: entry.claimSchemaId,
-      claimSchemaVersion: entry.claimSchemaVersion,
-    })),
-    claimMatchers: executableRegistry.entries.map((entry) => ({
-      claimSchemaId: entry.claimSchemaId,
-      claimSchemaVersion: entry.claimSchemaVersion,
-      matcherVersion: entry.matcherVersion,
-      matcherKinds: [entry.matcherKind],
-    })),
-    expectedStateDeltaSchemas: executableRegistry.entries.map((entry) => ({
-      schemaId: entry.deltaSchemaId,
-      schemaVersion: entry.deltaSchemaVersion,
-    })),
-  })
-
   function activeCodexEntries(): CodexEntry[] {
-    return input.codexStore.list()
-      .filter((entry) => entry.status === 'active')
-      .sort((left, right) => compareChapterSpecCatalogText(left.id, right.id))
+    return activeChapterSpecCodexEntries(input.codexStore)
   }
 
   const dependencies: PipelineChapterSpecRuntimeDependenciesV0 = {
     detectorId: 'book-manager-codex-surface-detector',
     detectorVersion: 'v2',
     normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
-    pinPlanningCatalog: (request) => {
-      const entities = activeCodexEntries().map((entry) => {
-        assertChapterSpecCatalogStableId(entry.id, 'entity ID')
-        const canonicalName = normalizeChapterSpecCatalogSurface(entry.name)
-        return {
-          entityId: entry.id,
-          canonicalName,
-          aliases: chapterSpecCatalogAliases(canonicalName, entry.aliases),
-          kind: entry.kind,
-          supportedProfiles: [...CHAPTER_SPEC_CODEX_PROFILES[entry.kind]].sort(compareChapterSpecCatalogText),
-        }
-      })
-      const synopsis = synopsisStore.read(request.chapterNumber >= 1 ? 'canonical' : 'pre-chapter-one')
-      const opening = synopsis.state.openingContract
-      const openingContracts = (opening?.definition.promises ?? [])
-        .map((promise) => {
-          assertChapterSpecCatalogStableId(promise.id, 'opening contract ID')
-          return {
-            openingContractId: promise.id,
-            revision: chapterSpecRevision({
-              authority: `${authorityPrefix}:opening-contract`,
-              artifactId: promise.id,
-              revision: `architect:${opening!.architectRevision}`,
-              payload: {
-                architectDraftIndex: opening!.architectDraftIndex,
-                architectRevision: opening!.architectRevision,
-                publishedWithSynopsisVersion: opening!.publishedWithSynopsisVersion,
-                promise,
-              },
-            }),
-          }
-        })
-        .sort((left, right) => compareChapterSpecCatalogText(left.openingContractId, right.openingContractId))
-      const payload = {
-        normalizationPolicyVersion: PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0,
-        entities,
-        openingContracts,
-      }
-      if (planningCatalogUtf8BytesV0(payload) > PLANNING_CATALOG_MAX_UTF8_BYTES_V0) {
-        throw new ChapterSpecV0Error(
-          'CONTEXT_WORK_LIMIT',
-          `BookManager ChapterSpec catalog exceeds ${PLANNING_CATALOG_MAX_UTF8_BYTES_V0} aggregate UTF-8 bytes`,
-        )
-      }
-      const catalogHash = chapterSpecRuntimeHash(payload)
-      return {
-        planningCatalogSnapshotId: `planning-catalog:${catalogHash}`,
-        revision: chapterSpecRevision({
-          authority: `${authorityPrefix}:planning-catalog`,
-          artifactId: `planning-catalog:${input.bookId}`,
-          revision: catalogHash,
-          payload,
-        }),
-        ...payload,
-      }
-    },
+    pinPlanningCatalog: input.preflight.pinPlanningCatalog,
     pinPlanningInputSnapshot: (request) => {
       const latest = input.snapshotStore.list().at(-1)
       const payload = latest === undefined
@@ -382,36 +333,8 @@ function createChapterSpecRuntimeDependencies(input: {
         contentHash,
       }
     },
-    pinValidationSupportRegistry: () =>
-      structuredClone(supportRegistry) as ValidationSupportRegistryEnvelopeV0,
-    detectUnboundMentions: ({ candidate, plannerMemoArtifact, planningCatalog }) => {
-      const boundEntityIds = new Set(candidate.codexUses.map((use) => use.entityId))
-      const mentions: Array<{ mentionId: string; detectedSurfaceHash: Sha256 }> = []
-      let normalizedMemo: string
-      try {
-        normalizedMemo = normalizePlanningCatalogSurfaceV0(plannerMemoArtifact.memoText)
-      } catch (error) {
-        if (!(error instanceof PlanningCatalogNormalizationLimitV0Error)) throw error
-        throw new ChapterSpecV0Error('CONTEXT_WORK_LIMIT', error.message)
-      }
-      for (const entity of planningCatalog.entities) {
-        if (boundEntityIds.has(entity.entityId)) continue
-        const surface = [entity.canonicalName, ...entity.aliases]
-          .filter((value) => value.trim().length >= 2)
-          .find((value) => normalizedMemo.includes(value))
-        if (surface === undefined) continue
-        mentions.push({
-          mentionId: `codex:${entity.entityId}`,
-          detectedSurfaceHash: chapterSpecRuntimeHash({
-            entityId: entity.entityId,
-            kind: entity.kind,
-            surface,
-            memoUtf8Hash: plannerMemoArtifact.memoUtf8Hash,
-          }),
-        })
-      }
-      return mentions
-    },
+    pinValidationSupportRegistry: input.preflight.pinValidationSupportRegistry,
+    detectUnboundMentions: detectBookManagerUnboundMentionsV0,
     prepareRevision: (request) => {
       hydrateIssued()
       const current = issued.get(request.chapterId)
@@ -739,8 +662,10 @@ class DefaultBookManager implements BookManager {
   private readonly instances = new Map<string, ManagedBookInstance>()
   private runInFlight = false
   private runBindingsProbe: (bookId: string) => boolean = () => false
+  private readonly writerContextLaunchMode: WriterContextLaunchModeV0
 
   constructor() {
+    this.writerContextLaunchMode = resolveHostWriterContextLaunchModeV0()
     providerStore.onRoutingChanged((cfg) => {
       if (this.current) {
         const nextRouter = new Router(cfg, {
@@ -1246,6 +1171,27 @@ class DefaultBookManager implements BookManager {
     let readinessRegistered = true
     try {
       const runtime = PipelineHost.get().buildAgentRuntime(bus)
+      const chapterSpecCanaryOptions = this.writerContextLaunchMode === 'FORMAL_CANARY'
+        ? (() => {
+            const preflight = createChapterSpecCanaryPreflight({
+              rootDir,
+              bookId: metadata.bookId,
+              codexStore,
+            })
+            return {
+              chapterSpecCanaryPreflight: preflight,
+              chapterSpecRuntimeDependenciesFactory: () => createChapterSpecRuntimeDependencies({
+                rootDir,
+                bookId: metadata.bookId,
+                codexStore,
+                snapshotStore,
+                initialState: effective,
+                preflight,
+              }),
+              writerContextRuntimeRootDir: path.join(rootDir, '.muses', 'runtime', 'writer-context-v0'),
+            }
+          })()
+        : {}
       const pipeline = new Pipeline({
         bus,
         router,
@@ -1269,14 +1215,8 @@ class DefaultBookManager implements BookManager {
         generationReadinessGuard: () => {
           PipelineHost.get().assertBookGenerationReady(metadata.bookId)
         },
-        chapterSpecRuntimeDependencies: createChapterSpecRuntimeDependencies({
-          rootDir,
-          bookId: metadata.bookId,
-          codexStore,
-          snapshotStore,
-          initialState: effective,
-        }),
-        writerContextRuntimeRootDir: path.join(rootDir, '.muses', 'runtime', 'writer-context-v0'),
+        writerContextLaunchMode: this.writerContextLaunchMode,
+        ...chapterSpecCanaryOptions,
         initialState: effective,
         initialChapter: chapter,
       })
