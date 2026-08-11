@@ -14,11 +14,10 @@ import {
   waitForRunCompleted,
 } from './pipeline-host.test-utils'
 
-// Word-count governance (chapter-end/self-repair overhaul spec §B/§C).
-// Book target 3000 → softMin 2550, hardMin 1500, resolve threshold
-// ceil(2550×0.95) = 2423. The shared mock writer draft is exactly 2100
-// latin words: in the band (accepted by the writer gate, no self-repair)
-// but under softMin → the pipeline must inject wc-001 as the first issue.
+// Word-count governance (writer-context-contract v2 + chapter-end overhaul).
+// Book target 3000 → minAcceptable = floor(3000×0.85) = 2550, hardMin 1500.
+// The shared mock writer draft is exactly 2100 latin words: above hardMin but
+// below minAcceptable → pipeline injects wc-001; skip/accept is NEVER-overridable.
 const TARGET_WORDS = 3000
 
 function longText(label: string, words: number): string {
@@ -46,7 +45,7 @@ describe('pipeline host word-count governance', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       chapterWordCount: TARGET_WORDS,
     })
-    // 2600 ≥ 2423 → the revise crosses the tolerance threshold.
+    // 2600 ≥ minAcceptable 2550 → revise clears the NEVER length violation.
     const expandedText = longText('expanded-revision', 2600)
     setReviserTextOverride(expandedText)
 
@@ -85,12 +84,13 @@ describe('pipeline host word-count governance', () => {
     expect(savedText).toBe(expandedText)
   })
 
-  it('revise that stays short: wc-001 re-injected with updated counts', { timeout: 30_000 }, async () => {
+  it('revise that stays short: wc-001 re-injected; skip rejected under NEVER', { timeout: 30_000 }, async () => {
     await createCurrentPipelineBook({
       initialState: makeRuntimeStateWithSummaries([]),
       chapterWordCount: TARGET_WORDS,
     })
-    // 2200 < 2423 → still short after the round.
+    // 2200 < softMin 2550 → still short after the round; v2 makes minAcceptable
+    // non-skippable (overridePolicy NEVER), so boss/author approval cannot promote.
     setReviserTextOverride(longText('still-short-revision', 2200))
 
     const { runId } = await beginFullRun({ chapter: 1, tag: 'opening' })
@@ -112,10 +112,20 @@ describe('pipeline host word-count governance', () => {
     const secondGate = settledGates()[1]
     expect(secondGate?.reviseIssues?.[0]).toMatchObject({ id: 'wc-001' })
     expect(String(secondGate?.reviseIssues?.[0]?.description ?? '')).toContain('2200')
+    expect(secondGate?.availableActions).toEqual(['run', 'revert', 'revert-best'])
+    expect(secondGate?.availableActions).not.toContain('skip')
+    expect(secondGate?.lengthValidation).toMatchObject({
+      coverage: 'AVAILABLE',
+      valid: false,
+      actualCount: 2200,
+      contract: { minAcceptable: 2550, target: TARGET_WORDS },
+      violation: { code: 'LENGTH_FAIL', overridePolicy: 'NEVER' },
+    })
 
-    // Boss can still release the short draft — no new loop is forced.
-    await resolveReviseGate({ runId, chapter: 1, action: 'skip' })
-    await waitForRunCompleted(runId)
+    // Author/boss "accept current" must not promote a draft below minAcceptable.
+    await expect(
+      resolveReviseGate({ runId, chapter: 1, action: 'skip' }),
+    ).rejects.toThrow(/LENGTH_FAIL: chapter length 2200 is below required minimum 2550/)
   })
 
   it('draft at/above softMin: no wc-001 anywhere', async () => {
