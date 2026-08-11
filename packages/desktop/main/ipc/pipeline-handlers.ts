@@ -149,6 +149,7 @@ import { bookManager } from '../book/book-manager'
 import { SynopsisStore } from '../book/synopsis-store'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import {
+  admitStagedRunBeforeTakeoverV0,
   bindWriterContextRecoveryBeforeArchiveReadV0,
   prepareWriterContextRecoveryBeforeRehydrateV0,
 } from './writer-context-run-recovery.js'
@@ -1368,7 +1369,26 @@ async function launchStagedRecovery(
     throw new Error(`pipeline:staged-resolve: run ${runId} is not staged (status: ${meta.status})`)
   }
 
-  const candidate = buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore)
+  const archiveAuthority = {
+    readLaunchGenesis: (id: string) =>
+      typeof (internals.runArchiveStore as { readLaunchGenesis?: (runId: string) => unknown }).readLaunchGenesis === 'function'
+        ? (internals.runArchiveStore as { readLaunchGenesis: (runId: string) => unknown }).readLaunchGenesis(id)
+        : undefined,
+  }
+  let candidate: ReturnType<typeof buildTakeoverCandidate>
+  try {
+    candidate = admitStagedRunBeforeTakeoverV0({
+      pipeline: current.pipeline,
+      meta,
+      archive: archiveAuthority,
+      buildTakeoverCandidate: () => buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore),
+    }).candidate
+  } catch (error) {
+    if (current.pipeline.phase() === 'idle' || current.pipeline.phase() === 'completed' || current.pipeline.phase() === 'failed') {
+      current.pipeline.setActiveRunId(null)
+    }
+    throw error
+  }
   if (!candidate) {
     throw new Error(`pipeline:staged-resolve: no takeover candidate for run ${runId}`)
   }
@@ -4641,17 +4661,17 @@ async function runWithActiveRun<T>(
 
     throw error
   } finally {
-    try {
-      current.pipeline.setStreamSink(null)
-      current.pipeline.setActiveRunId(null)
-    } catch {
-      // best-effort cleanup
-    }
     const terminated: 'completed' | 'aborted' | 'errored' =
       (errorWasAbort || abortedRunIds.has(runId)) ? 'aborted'
       : errorReported ? 'errored'
       : 'completed'
     resetPipelineForRetry(current.pipeline, runId, terminated)
+    try {
+      current.pipeline.setStreamSink(null)
+      clearWriterContextLaunchBinding(current.pipeline)
+    } catch {
+      // best-effort cleanup
+    }
     // P3-2-1.5 BC1: clear active state BEFORE broadcasting event:run-ended.
     // Renderer's usePipelineStatus refreshes on event:run-ended and calls
     // pipeline:status which derives 'idle' from activeRun===null (P3-2-1 T2).
@@ -6733,6 +6753,18 @@ function resetPipelineForRetry(
   }
 }
 
+/**
+ * Clear the Writer-context launch fence only after the pipeline is idle or
+ * terminal. Mid-run clears fail closed; hosts must reset/abort first.
+ */
+function clearWriterContextLaunchBinding(pipeline: Pipeline): void {
+  const phase = pipeline.phase()
+  if (phase !== 'idle' && phase !== 'completed' && phase !== 'failed') {
+    pipeline.resetAfterAbort()
+  }
+  pipeline.setActiveRunId(null)
+}
+
 function activeRunKindToPhase(
   k: Exclude<ActiveRunKind, 'chapter'>,
 ): string {
@@ -6767,6 +6799,14 @@ function launchRecoveryRun(args: {
     recoveryBinding = bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline: args.current.pipeline,
       meta,
+      archive: {
+        readLaunchGenesis: (id: string) => {
+          const store = (args.current.pipeline as unknown as PipelineInternals).runArchiveStore as {
+            readLaunchGenesis?: (runId: string) => unknown
+          }
+          return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
+        },
+      },
       readArchive: () => latestPhase1GuardrailFromArchive(
         (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
         runId,
@@ -6774,7 +6814,13 @@ function launchRecoveryRun(args: {
       ),
     })
   } catch (error) {
-    args.current.pipeline.setActiveRunId(null)
+    if (
+      args.current.pipeline.phase() === 'idle'
+      || args.current.pipeline.phase() === 'completed'
+      || args.current.pipeline.phase() === 'failed'
+    ) {
+      args.current.pipeline.setActiveRunId(null)
+    }
     throw error
   }
   const writerContextLaunchMode = recoveryBinding.mode
@@ -6866,7 +6912,7 @@ function launchRecoveryRun(args: {
     activeAuditedDraftAttemptId = undefined
     try {
       args.current.pipeline.setStreamSink(null)
-      args.current.pipeline.setActiveRunId(null)
+      clearWriterContextLaunchBinding(args.current.pipeline)
       args.current.pipeline.setDraftEventSink(null)
     } catch {
       // Best-effort cleanup; preserve the original setup failure.
@@ -8381,7 +8427,7 @@ export async function runFullChapter(
     }
     flushPendingStageExits()
     pipeline.setStreamSink(null)
-    pipeline.setActiveRunId(null)
+    clearWriterContextLaunchBinding(pipeline)
     pipeline.setDraftEventSink(null)
     activeAuditedDraftAttemptId = undefined
     if (terminated === 'staged' && releasableProduct) {
