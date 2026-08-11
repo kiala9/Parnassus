@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  createPipelineOwnedFsRunArchiveStoreV0,
+  FsRunArchiveStore,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import type { AuditReport, RunMeta } from '@muses/writing-contracts'
@@ -104,8 +104,9 @@ function findLatestCompletedAudit(store: RunArchiveStore, chapter: number): Cand
 export function deriveChapterAudit(
   bookRoot: string,
   chapter: number,
+  // Read-only reopen — never mint launch authority from the public surface.
   makeStore: (rootDir: string) => RunArchiveStore = (rootDir) =>
-    createPipelineOwnedFsRunArchiveStoreV0(rootDir),
+    new FsRunArchiveStore({ rootDir }),
 ): DerivedChapterAudit | null {
   const store = makeStore(bookRoot)
   const candidate = findLatestCompletedAudit(store, chapter)

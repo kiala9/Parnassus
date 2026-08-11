@@ -283,6 +283,11 @@ import {
   NoopArchiveStore,
 } from "../archive/archive-store.js";
 import {
+  NoopRunArchiveStore,
+  type RunArchiveStore,
+} from "../run-archive/run-archive-store.js";
+import { createPipelineOwnedFsRunArchiveStoreV0 } from "../run-archive/fs-run-archive-store.js";
+import {
   DraftCasError,
   type DraftStore,
   type DraftRevisionWorkspace,
@@ -2272,6 +2277,12 @@ export interface PipelineOptions {
   readonly chapterSpecRuntimeDependenciesFactory?: () => PipelineChapterSpecRuntimeDependenciesV0;
   /** Durable root enables Pipeline-owned Writer-context composition. */
   readonly writerContextRuntimeRootDir?: string;
+  /**
+   * Book root for Pipeline-owned run-archive construction. When set, Pipeline
+   * mints the launch-issuance capability internally and exposes the store via
+   * {@link Pipeline.runArchiveStore}. Desktop must not mint independently.
+   */
+  readonly runArchiveRootDir?: string;
   /** Non-authorizing durability fault seam. It exposes no bytes, stores, or capability. */
   readonly formalPersistenceBoundary?: (event: Readonly<{
     readonly boundary: PipelineFormalPersistenceBoundaryV1;
@@ -2376,6 +2387,11 @@ export class Pipeline {
   readonly #committedWriterArtifacts = new Map<number, CommittedArtifactReceiptV0>();
   private outlineDocument: OutlineDocument | undefined;
   private readonly archiveStore: ArchiveStore;
+  /**
+   * Pipeline-owned run archive. Minting-capable only when constructed with
+   * {@link PipelineOptions.runArchiveRootDir}; otherwise a noop.
+   */
+  readonly runArchiveStore: RunArchiveStore;
   private state: RuntimeState;
   private routeOverride: PipelineRouteOverride | undefined = undefined;
   private streamSink: ((d: AgentDelta) => void) | null = null;
@@ -2961,6 +2977,9 @@ export class Pipeline {
       });
     }
     this.archiveStore = options.archiveStore ?? new NoopArchiveStore();
+    this.runArchiveStore = options.runArchiveRootDir !== undefined
+      ? createPipelineOwnedFsRunArchiveStoreV0(options.runArchiveRootDir)
+      : new NoopRunArchiveStore();
     this.draftStore = options.draftStore;
     this.onFeedDog = options.onFeedDog;
     this.continuityAuditIntervalChapters =

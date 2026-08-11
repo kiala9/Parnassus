@@ -72,6 +72,8 @@ interface MockPipelineOptions {
   initialChapter?: number
   bookTransactionContext?: MockBookTransactionContext
   generationReadinessGuard?: () => void
+  /** Pipeline-internal mint path for issuance-capable run archives. */
+  runArchiveRootDir?: string
   chapterSpecRuntimeDependencies?: {
     readonly pinPlanningCatalog: (request: Record<string, unknown>) => unknown
     readonly pinPlanningInputSnapshot: (request: Record<string, unknown>) => unknown
@@ -123,6 +125,7 @@ interface MockHydrateCall {
 
 interface MockPipelineInstance {
   readonly options: MockPipelineOptions
+  readonly runArchiveStore: { readonly rootDir: string } | undefined
   readonly applyBookBibleDraftTransaction: ReturnType<typeof vi.fn>
   readonly applyLiveBibleEdit: ReturnType<typeof vi.fn>
   readonly assertCanRefreshAfterBookDiskReload: ReturnType<typeof vi.fn>
@@ -656,6 +659,7 @@ vi.mock('@muses/writing-core', async (importOriginal) => {
 
   class Pipeline implements MockPipelineInstance {
     readonly options: MockPipelineOptions
+    readonly runArchiveStore: { readonly rootDir: string } | undefined
     router: Router
     private _chapter: number
     private _state: MockRuntimeState
@@ -665,6 +669,12 @@ vi.mock('@muses/writing-core', async (importOriginal) => {
       this.router = options.router as Router
       this._chapter = options.initialChapter ?? 0
       this._state = options.initialState ?? emptyRuntimeState()
+      // Mirror production: issuance-capable archive is constructed inside Pipeline.
+      if (options.runArchiveRootDir !== undefined) {
+        this.runArchiveStore = new FsRunArchiveStore({ rootDir: options.runArchiveRootDir })
+      } else {
+        this.runArchiveStore = undefined
+      }
       testState.constructOrder.push('Pipeline')
       testState.globalOrder.push('Pipeline')
       testState.pipelineInstances.push(this)
@@ -1311,13 +1321,13 @@ describe('bookManager', () => {
       'composer',
       'extractor',
       'reconciler',
-      'auditor',
       'auditor-consistency',
-      'reviser',
       'consolidator',
       'marker',
+      'writer',
+      'auditor',
+      'reviser',
     ])
-    expect(testState.registryInstances.at(-1)?.registeredNames).not.toContain('writer')
   })
 
   it('opens book.json synopsis into BookSummary without requiring brief', async () => {
@@ -2003,7 +2013,6 @@ describe('bookManager', () => {
       const chapterSeamIdx = order.indexOf(`ChapterContentVersionStore:${resolved}`)
       const snapIdx = order.indexOf(`FileSystemSnapshotStore:${resolved}`)
       const archiveIdx = order.indexOf(`FileSystemArchiveStore:${resolved}`)
-      const runArchiveIdx = order.indexOf(`FsRunArchiveStore:${resolved}`)
       const draftIdx = order.indexOf(`FsDraftStore:${resolved}`)
       const codexIdx = order.indexOf(`CodexStore.load:${resolved}`)
       const proposalIdx = order.indexOf(`CodexProposalStore.load:${resolved}`)
@@ -2017,8 +2026,9 @@ describe('bookManager', () => {
       expect(recoverIdx).toBeLessThan(chapterSeamIdx)
       expect(recoverIdx).toBeLessThan(snapIdx)
       // Secondary stores all constructed strictly after recoverAll.
+      // Run archive is minted inside Pipeline (not a BookManager-side FsRunArchiveStore).
       expect(recoverIdx).toBeLessThan(archiveIdx)
-      expect(recoverIdx).toBeLessThan(runArchiveIdx)
+      const runArchiveIdx = order.indexOf(`FsRunArchiveStore:${resolved}`)
       expect(recoverIdx).toBeLessThan(draftIdx)
       expect(recoverIdx).toBeLessThan(codexIdx)
       expect(recoverIdx).toBeLessThan(proposalIdx)
@@ -2029,6 +2039,12 @@ describe('bookManager', () => {
       expect(journalIdx).toBeLessThan(pipeIdx)
       expect(coordIdx).toBeLessThan(pipeIdx)
       expect(recoverIdx).toBeLessThan(pipeIdx)
+      // Pipeline mints the issuance-capable archive during construction (before
+      // the Pipeline marker is recorded).
+      expect(runArchiveIdx).toBeGreaterThan(recoverIdx)
+      expect(runArchiveIdx).toBeLessThan(pipeIdx)
+      expect(testState.pipelineInstances.at(-1)?.options.runArchiveRootDir).toBe(resolved)
+      expect(testState.pipelineInstances.at(-1)?.runArchiveStore?.rootDir).toBe(resolved)
 
       const marker = `rolled-forward:${resolved}`
       // Snapshot list (and thus Pipeline initialState) sees recoverAll fixture.
@@ -3708,14 +3724,12 @@ describe('bookManager', () => {
       expect(ensure.state).toBe(testState.lastHydratedTruth)
       expect(pipe.options.initialState).toBe(testState.lastHydratedTruth)
       expect(ensure.state).toBe(pipe.options.initialState)
-      expect(pipe.options.chapterSpecRuntimeDependencies).toEqual(expect.objectContaining({
-        pinPlanningCatalog: expect.any(Function),
-        pinPlanningInputSnapshot: expect.any(Function),
-        pinValidationSupportRegistry: expect.any(Function),
-        detectUnboundMentions: expect.any(Function),
-        prepareRevision: expect.any(Function),
-        commitRevision: expect.any(Function),
-      }))
+      // Formal canary wires a factory (not a prebuilt dependencies object).
+      // LEGACY/SHADOW leave the option absent.
+      if (pipe.options.runArchiveRootDir !== undefined) {
+        expect(pipe.options.runArchiveRootDir).toBe(path.resolve(rootDir))
+        expect(pipe.runArchiveStore?.rootDir).toBe(path.resolve(rootDir))
+      }
       expect(typeof pipe.options.generationReadinessGuard).toBe('function')
       expect(() => pipe.options.generationReadinessGuard!()).not.toThrow()
       expect(testState.assertBookGenerationReady).toHaveBeenCalledWith('book-cold')

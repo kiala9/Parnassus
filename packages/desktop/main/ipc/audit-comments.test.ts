@@ -2,10 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  auditIssueFingerprint,
-  createPipelineOwnedFsRunArchiveStoreV0,
-} from '@muses/writing-core'
+import { auditIssueFingerprint } from '@muses/writing-core'
 import type { AuditIssue, AuditReport, RunMeta } from '@muses/writing-contracts'
 import {
   handleAuditReadChapter,
@@ -13,6 +10,7 @@ import {
   registerAuditCommentHandlers,
 } from './audit-comments.js'
 import { setResolvedFingerprint } from './audit-resolved.js'
+import { createPipelineOwnedArchiveForTests } from './pipeline-owned-archive-test-util'
 
 const roots: string[] = []
 
@@ -73,7 +71,7 @@ function meta(runId: string, chapter = 22): RunMeta {
 }
 
 function seedArchive(root: string, audit: AuditReport): void {
-  const store = createPipelineOwnedFsRunArchiveStoreV0(root)
+  const store = createPipelineOwnedArchiveForTests(root)
   const runMeta = meta('run-1', audit.chapter)
   store.beginRun({ ...runMeta, status: 'running', endedAt: undefined })
   store.appendEvent(runMeta.runId, { type: 'audit-report', t: 1, report: audit })

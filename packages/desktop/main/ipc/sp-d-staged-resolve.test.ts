@@ -46,11 +46,32 @@ function writeStagedGateRun(
   chapter: number,
   bookId: string,
   // SP-K T5b: allow worker-phase staged fixtures (resume/retry paths).
-  stagedOverride?: { phase: string; availableActions: string[] },
+  stagedOverride?: {
+    phase?: string
+    availableActions?: string[]
+    store?: RunArchiveStore
+  },
 ) {
+  const store = stagedOverride?.store
+  if (store === undefined) {
+    throw new Error('writeStagedGateRun requires an issuance-capable store')
+  }
+  const begin = store.beginRun({
+    runId,
+    chapter,
+    bookId,
+    startedAt: 1000,
+    status: 'running',
+    recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
+  })
+  if (begin && 'ok' in begin && begin.ok === false) {
+    throw new Error(`beginRun failed for ${runId}: ${begin.reason}`)
+  }
+
   const runsDir = path.join(rootDir, '.swarm', 'runs', runId)
   const checkpointsDir = path.join(runsDir, 'checkpoints')
-  mkdirSync(runsDir, { recursive: true })
   mkdirSync(checkpointsDir, { recursive: true })
 
   const gateSurface = {
@@ -81,6 +102,8 @@ function writeStagedGateRun(
     startedAt: 1000,
     status: 'staged',
     recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
     staged: {
       reason: 'manual-pause',
       phase: (stagedOverride?.phase ?? 'awaiting_decisions') as never,
@@ -136,7 +159,7 @@ function writeStagedGateRun(
   })
   writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
     chapterTitle: 'T',
-    chapterText: '正文'.repeat(50),
+    chapterText: '正文'.repeat(900),
   })
   writeCheckpoint('auditing', 'auditor', 'audit-report', 'checkpoints/auditing-attempt-1.json',
     makeAuditReport(runId, chapter))
@@ -158,12 +181,10 @@ describe('SP-D P2 staged resolve integration (Fatal1 — fusion takeover)', () =
       continuityAuditIntervalChapters: 999,
     })
 
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'staged-resolve-test'
-    writeStagedGateRun(book.rootDir, runId, 1, 'book-staged')
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-staged', { store: runArchiveStore })
 
     // Bind the pipeline in the registry (as if the run had been live before staging).
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
@@ -209,9 +230,7 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
     const bookBSummary = bookB.summary
     // SP-D round-3: wire an FsRunArchiveStore onto book-B's pipeline so
     // launchStagedRecovery can readMeta + buildTakeoverCandidate on book-B.
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const bookBRunArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(bookBRoot)
-    ;(bookBPipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = bookBRunArchiveStore
+    const bookBRunArchiveStore = bookBPipeline.runArchiveStore
 
     const bookA = await createCurrentPipelineBook({
       bookId: 'book-A',
@@ -222,7 +241,7 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
 
     // Write a staged run on book-B's archive.
     const runId = 'cross-book-staged-run'
-    writeStagedGateRun(bookBRoot, runId, 1, 'book-B')
+    writeStagedGateRun(bookBRoot, runId, 1, 'book-B', { store: bookBRunArchiveStore })
 
     // Bind book-B's pipeline in the registry (as if the run was live before staging).
     const { getLiveRunsRegistry, wirePipelineHandlers } = await import('./pipeline-handlers')
@@ -322,12 +341,10 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'seed-leak-run'
-    writeStagedGateRun(book.rootDir, runId, 1, 'book-seed-leak')
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-seed-leak', { store: runArchiveStore })
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-seed-leak')
 
@@ -363,12 +380,10 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'seed-dup-run'
-    writeStagedGateRun(book.rootDir, runId, 1, 'book-seed-dup')
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-seed-dup', { store: runArchiveStore })
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-seed-dup')
 
@@ -398,12 +413,10 @@ describe('SP-D P2 round-3 Important C — staged selectedIssueIds validation', (
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'staged-issueids-run'
-    writeStagedGateRun(book.rootDir, runId, 1, 'book-c')
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-c', { store: runArchiveStore })
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-c')
 
@@ -419,12 +432,10 @@ describe('SP-D P2 round-3 Important C — staged selectedIssueIds validation', (
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'staged-issueids-valid'
-    writeStagedGateRun(book.rootDir, runId, 1, 'book-c-valid')
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-c-valid', { store: runArchiveStore })
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-c-valid')
 
@@ -451,12 +462,10 @@ describe('SP-D P2 round-3 Important D — staged skip-once carries reason', () =
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'staged-skiponce-run'
-    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-d')
+    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-d', runArchiveStore)
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-d')
 
@@ -494,12 +503,10 @@ describe('SP-D P2 round-3 Important D — staged skip-once carries reason', () =
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'staged-skiponce-noreason'
-    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-d-noreason')
+    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-d-noreason', runArchiveStore)
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-d-noreason')
 
@@ -518,10 +525,24 @@ function writeStagedContinuityGateRun(
   runId: string,
   chapter: number,
   bookId: string,
+  store: RunArchiveStore,
 ) {
+  const begin = store.beginRun({
+    runId,
+    chapter,
+    bookId,
+    startedAt: 1000,
+    status: 'running',
+    recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
+  })
+  if (begin && 'ok' in begin && begin.ok === false) {
+    throw new Error(`beginRun failed for ${runId}: ${begin.reason}`)
+  }
+
   const runsDir = path.join(rootDir, '.swarm', 'runs', runId)
   const checkpointsDir = path.join(runsDir, 'checkpoints')
-  mkdirSync(runsDir, { recursive: true })
   mkdirSync(checkpointsDir, { recursive: true })
 
   const gateSurface = {
@@ -552,6 +573,8 @@ function writeStagedContinuityGateRun(
     startedAt: 1000,
     status: 'staged',
     recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
     staged: {
       reason: 'manual-pause',
       phase: 'awaiting_continuity_acceptance',
@@ -574,7 +597,7 @@ function writeStagedContinuityGateRun(
   }
   writeCheckpoint('planning', 'planner', 'plan', 'checkpoints/planning-attempt-1.json', { body: 'memo' })
   writeCheckpoint('composing', 'composer', 'composer-context', 'checkpoints/composing-attempt-1.json', { sources: [], assembledContext: 'ctx' })
-  writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', { chapterTitle: 'T', chapterText: '正文'.repeat(50) })
+  writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', { chapterTitle: 'T', chapterText: '正文'.repeat(900) })
   writeCheckpoint('extracting', 'extractor', 'extractor-output', 'checkpoints/extracting-attempt-1.json', { candidates: [], entities: [] })
   writeCheckpoint('reconciling', 'reconciler', 'reconciler-proposal', 'checkpoints/reconciling-attempt-1.json', {
     proposalId: `${runId}-proposal`,
@@ -617,12 +640,10 @@ describe('SP-D round-3 follow-up ① — skipContinuityGateOnce(reason) called o
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'staged-skiponce-effect-run'
-    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-skiponce-effect')
+    writeStagedContinuityGateRun(book.rootDir, runId, 1, 'book-skiponce-effect', runArchiveStore)
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     getLiveRunsRegistry().bindPipeline(runId, book.pipeline, 'book-skiponce-effect')
 
@@ -669,9 +690,7 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
     const bookBRoot = bookB.rootDir
     const bookBPipeline = bookB.pipeline
     const bookBSummary = bookB.summary
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const bookBRunArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(bookBRoot)
-    ;(bookBPipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = bookBRunArchiveStore
+    const bookBRunArchiveStore = bookBPipeline.runArchiveStore
 
     const bookA = await createCurrentPipelineBook({
       bookId: 'book-A-unbound',
@@ -681,7 +700,7 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
 
     // Write a staged run on book-B's archive.
     const runId = 'cross-book-unbound-run'
-    writeStagedGateRun(bookBRoot, runId, 1, 'book-B-unbound')
+    writeStagedGateRun(bookBRoot, runId, 1, 'book-B-unbound', { store: bookBRunArchiveStore })
 
     // Register the run as a LiveRun card (so pipelineForOrRehydrate can find
     // bookId via card) but do NOT bindPipeline — forces rehydration via open.
@@ -732,12 +751,10 @@ describe('SP-K T3 — terminal unbind keeps the card', () => {
       continuityAuditIntervalChapters: 999,
     })
 
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'sp-k-t3-terminal-unbind'
-    writeStagedGateRun(book.rootDir, runId, 1, 'book-t3')
+    writeStagedGateRun(book.rootDir, runId, 1, 'book-t3', { store: runArchiveStore })
 
     const { getLiveRunsRegistry } = await import('./pipeline-handlers')
     const registry = getLiveRunsRegistry()
@@ -776,12 +793,10 @@ describe('SP-K T5b — cross-book resume/retry launch in the BACKGROUND (no focu
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    ;(bookB.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore =
-      createPipelineOwnedFsRunArchiveStoreV0(bookB.rootDir)
     writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B5', {
       phase: 'writing',
       availableActions: ['resume', 'retry'],
+      store: bookB.pipeline.runArchiveStore,
     })
 
     const bookA = await createCurrentPipelineBook({
@@ -870,7 +885,7 @@ describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B6')
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B6', { store: bookB.pipeline.runArchiveStore })
 
     const bookA = await createCurrentPipelineBook({
       bookId: 'book-A6',
@@ -899,8 +914,7 @@ describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
     expect(typeof result.purgedRefs).toBe('number')
 
     // Purged in book-B's archive (meta rewritten to purged / run gone there).
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const storeB = createPipelineOwnedFsRunArchiveStoreV0(bookB.rootDir)
+    const storeB = bookB.pipeline.runArchiveStore
     const metaAfter = storeB.readMeta(runId)
     expect(metaAfter.status).not.toBe('staged')
 
@@ -916,16 +930,13 @@ describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    ;(bookB.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore =
-      new (((await import('@muses/writing-core')).FsRunArchiveStore) as unknown as {
-        new (opts: { rootDir: string }): RunArchiveStore
-      })({ rootDir: bookB.rootDir })
     // Staged at writing WITHOUT 'release' in availableActions → the release
     // handler must reject with the TARGET book's validation error, proving it
     // read book-B's archive (book-A has no such run at all).
     writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B6r', {
       phase: 'writing',
       availableActions: ['resume', 'retry'],
+      store: bookB.pipeline.runArchiveStore,
     })
 
     const bookA = await createCurrentPipelineBook({
@@ -983,7 +994,7 @@ describe('SP-K T7 — runs:read scoped by bookId', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B7')
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B7', { store: bookB.pipeline.runArchiveStore })
 
     const bookA = await createCurrentPipelineBook({
       bookId: 'book-A7',
@@ -1069,7 +1080,7 @@ describe('SP-K bugfix — gate-draft scoped by the run\u2019s book', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B9')
+    writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B9', { store: bookB.pipeline.runArchiveStore })
 
     const bookA = await createCurrentPipelineBook({
       bookId: 'book-A9',

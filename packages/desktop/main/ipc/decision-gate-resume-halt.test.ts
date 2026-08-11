@@ -52,11 +52,29 @@ function writeStagedDecisionGateRun(
     includeExtractReconcile?: boolean
     versionlessCodexOps?: boolean
     versionedCodexOps?: boolean
+    store?: RunArchiveStore
   } = {},
 ) {
+  const store = opts.store
+  if (store === undefined) {
+    throw new Error('writeStagedDecisionGateRun requires an issuance-capable store')
+  }
+  const begin = store.beginRun({
+    runId,
+    chapter,
+    bookId,
+    startedAt: 1000,
+    status: 'running',
+    recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
+  })
+  if (begin && 'ok' in begin && begin.ok === false) {
+    throw new Error(`beginRun failed for ${runId}: ${begin.reason}`)
+  }
+
   const runsDir = path.join(rootDir, '.swarm', 'runs', runId)
   const checkpointsDir = path.join(runsDir, 'checkpoints')
-  mkdirSync(runsDir, { recursive: true })
   mkdirSync(checkpointsDir, { recursive: true })
 
   const meta: RunMeta = {
@@ -66,6 +84,8 @@ function writeStagedDecisionGateRun(
     startedAt: 1000,
     status: 'staged',
     recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
     staged: {
       reason: 'manual-pause',
       phase: 'awaiting_decisions',
@@ -120,7 +140,7 @@ function writeStagedDecisionGateRun(
   })
   writeCheckpoint('writing', 'writer', 'chapter-draft', 'checkpoints/writing-attempt-1.json', {
     chapterTitle: 'T',
-    chapterText: '正文'.repeat(50),
+    chapterText: '正文'.repeat(900),
   })
   // NOTE: deliberately NO extractor-output / reconciler-proposal — that is the
   // real pre-approve shape for a continuity-audit-due chapter.
@@ -191,12 +211,10 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       initialState: makeRuntimeStateWithSummaries([]),
     })
 
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     const runId = 'gate-resume-test'
-    writeStagedDecisionGateRun(book.rootDir, runId, 1, 'book-test')
+    writeStagedDecisionGateRun(book.rootDir, runId, 1, 'book-test', { store: runArchiveStore })
 
     const result = await takeoverAndSettle(runId)
 
@@ -227,16 +245,14 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       continuityAuditIntervalChapters: 999,
       initialState: makeRuntimeStateWithSummaries([]),
     })
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
     const runId = 'versionless-occ-resume'
     writeStagedDecisionGateRun(
       book.rootDir,
       runId,
       1,
       'book-versionless-occ',
-      { includeExtractReconcile: true, versionlessCodexOps: true },
+      { includeExtractReconcile: true, versionlessCodexOps: true, store: runArchiveStore },
     )
 
     const takeover = await invokeIpc('pipeline:takeover-staged-run', { chapter: 1 }) as {
@@ -290,10 +306,8 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       continuityAuditIntervalChapters: 999,
       initialState: makeRuntimeStateWithSummaries([]),
     })
-    const writingCore = await import('@muses/writing-core')
-    const runArchiveStore = writingCore.createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
-    const codexStore = writingCore.CodexStore.load(book.rootDir)
+    const runArchiveStore = book.pipeline.runArchiveStore
+    const codexStore = book.codexStore
     codexStore.upsert({
       kind: 'character',
       id: 'codex:character:legacy',
@@ -307,7 +321,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       runId,
       1,
       'book-stale-occ',
-      { includeExtractReconcile: true, versionedCodexOps: true },
+      { includeExtractReconcile: true, versionedCodexOps: true, store: runArchiveStore },
     )
 
     const takeover = await invokeIpc('pipeline:takeover-staged-run', { chapter: 1 }) as {
@@ -360,9 +374,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       initialState: makeRuntimeStateWithSummaries([]),
     })
 
-    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
-    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+    const runArchiveStore = book.pipeline.runArchiveStore
 
     // 1. Drive a REAL chapter run to the decision gate (produces authentic
     //    checkpoints + leaves the pipeline at awaiting_decisions in-memory).

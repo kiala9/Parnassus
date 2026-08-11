@@ -19,7 +19,6 @@ import {
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   FsDraftStore,
-  createPipelineOwnedFsRunArchiveStoreV0,
   hydrateRuntimeState,
   OutlineSnapshotStore,
   Pipeline,
@@ -1096,7 +1095,6 @@ class DefaultBookManager implements BookManager {
     const chapterContentVersionStore = new ChapterContentVersionStore({ rootDir })
     const snapshotStore = new FileSystemSnapshotStore({ rootDir, chapterSeam: chapterContentVersionStore })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
-    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(rootDir)
     const draftStore = new FsDraftStore({ rootDir })
     const codexStore = CodexStore.load(rootDir)
     const codexProposalStore = CodexProposalStore.load(rootDir)
@@ -1219,8 +1217,11 @@ class DefaultBookManager implements BookManager {
         ...chapterSpecCanaryOptions,
         initialState: effective,
         initialChapter: chapter,
+        // Issuance-capable archive is minted inside Pipeline — never via a
+        // public writing-core factory reachable from desktop.
+        runArchiveRootDir: rootDir,
       })
-      ;(pipeline as Pipeline & { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
+      const runArchiveStore = pipeline.runArchiveStore
 
       try {
         bookBibleDraftStore.reconcileOnStartup(rootDir)

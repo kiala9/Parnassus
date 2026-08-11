@@ -212,5 +212,124 @@ describe("Writer-context launch authority journal attestation", () => {
     expect(barrel).not.toContain("verifyWriterContextRunGenesisAuthorityV0");
     expect(barrel).not.toContain("mintWriterContextLaunchIssuanceCapabilityV0");
     expect(barrel).not.toContain("WriterContextLaunchAuthorityJournalV0");
+    expect(barrel).not.toContain("createPipelineOwnedFsRunArchiveStoreV0");
+  });
+
+  it("enumerates the live package surface and seals issuance mint/factory reachability", async () => {
+    const publicCore = await import("../index.js") as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(publicCore, "createPipelineOwnedFsRunArchiveStoreV0"))
+      .toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(publicCore, "mintWriterContextLaunchIssuanceCapabilityV0"))
+      .toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(publicCore, "WriterContextLaunchAuthorityJournalV0"))
+      .toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(publicCore, "FsRunArchiveStore")).toBe(true);
+
+    const pkg = JSON.parse(
+      readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+    ) as { exports?: Record<string, unknown> };
+    expect(pkg.exports).toEqual({
+      ".": {
+        types: "./dist/index.d.ts",
+        import: "./dist/index.js",
+      },
+    });
+    const exportKeys = Object.keys(pkg.exports ?? {});
+    expect(exportKeys).toEqual(["."]);
+    expect(exportKeys.some((key) => key.includes("run-archive") || key.includes("issuance")))
+      .toBe(false);
+  });
+
+  it("public-surface exploit (a): forged pre-v0 meta cannot mint a LEGACY stamp", () => {
+    // Only public constructor remaining — no issuance capability.
+    const publicStore = new FsRunArchiveStore({ rootDir: root });
+    const forgedMeta = meta({
+      runId: "forged-public",
+      runArchiveProtocol: "pre-writer-context-launch-v0",
+      writerContextLaunchMode: undefined,
+    });
+    const dir = path.join(root, ".swarm", "runs", "forged-public");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "meta.json"), JSON.stringify(forgedMeta, null, 2), "utf-8");
+    writeFileSync(path.join(dir, "events.jsonl"), "", "utf-8");
+
+    expect(() => publicStore.beginRun(forgedMeta))
+      .toThrow(/ABORTED_RESTART_REQUIRED|launch-issuance capability/);
+    expect(() => publicStore.resolveAttestedLaunchMode(publicStore.readMeta("forged-public")))
+      .toThrow(/ABORTED_RESTART_REQUIRED/);
+
+    const journal = new WriterContextLaunchAuthorityJournalV0(root);
+    expect(journal.hasLegacyMigrationStamp({
+      runId: "forged-public",
+      bookId: "book-1",
+      chapter: 3,
+    })).toBe(false);
+  });
+
+  it("public-surface exploit (b): deleting authority + public beginRun cannot re-mint LEGACY", () => {
+    const owned = createPipelineOwnedFsRunArchiveStoreV0(root);
+    expect(owned.beginRun(meta({
+      runId: "canary-public",
+      writerContextLaunchMode: "FORMAL_CANARY",
+      runArchiveProtocol: "writer-context-launch-v0",
+    })).ok).toBe(true);
+
+    const authDir = path.join(root, ".swarm", "writer-context-launch-authority");
+    rmSync(authDir, { recursive: true, force: true });
+    const runDir = path.join(root, ".swarm", "runs", "canary-public");
+    rmSync(path.join(runDir, "launch-genesis.json"), { force: true });
+    const metaPath = path.join(runDir, "meta.json");
+    const current = JSON.parse(readFileSync(metaPath, "utf-8")) as RunMeta;
+    writeFileSync(metaPath, JSON.stringify({
+      ...current,
+      writerContextLaunchMode: "LEGACY",
+      runArchiveProtocol: "pre-writer-context-launch-v0",
+    }, null, 2), "utf-8");
+
+    const publicStore = new FsRunArchiveStore({ rootDir: root });
+    expect(() => publicStore.beginRun({
+      ...current,
+      writerContextLaunchMode: "LEGACY",
+      runArchiveProtocol: "pre-writer-context-launch-v0",
+    })).toThrow(/ABORTED_RESTART_REQUIRED|launch-issuance capability/);
+
+    // Resolve must also fail closed — no stamp was minted.
+    expect(() => publicStore.resolveAttestedLaunchMode(publicStore.readMeta("canary-public")))
+      .toThrow(/ABORTED_RESTART_REQUIRED/);
+  });
+
+  it("rejects legacy migration stamps whose bookId/chapter diverge from expected identity", () => {
+    const store = createPipelineOwnedFsRunArchiveStoreV0(root);
+    expect(store.beginRun(meta({
+      runId: "legacy-id",
+      bookId: "book-1",
+      chapter: 3,
+      runArchiveProtocol: "pre-writer-context-launch-v0",
+      writerContextLaunchMode: undefined,
+    })).ok).toBe(true);
+
+    const journal = new WriterContextLaunchAuthorityJournalV0(root);
+    expect(journal.hasLegacyMigrationStamp({
+      runId: "legacy-id",
+      bookId: "book-1",
+      chapter: 3,
+    })).toBe(true);
+    expect(() => journal.hasLegacyMigrationStamp({
+      runId: "legacy-id",
+      bookId: "book-forged",
+      chapter: 3,
+    })).toThrow(/ABORTED_RESTART_REQUIRED|identity mismatch/);
+    expect(() => journal.hasLegacyMigrationStamp({
+      runId: "legacy-id",
+      bookId: "book-1",
+      chapter: 99,
+    })).toThrow(/ABORTED_RESTART_REQUIRED|identity mismatch/);
+
+    // Store resolve uses meta identity; a rewritten chapter fails closed.
+    const metaPath = path.join(root, ".swarm", "runs", "legacy-id", "meta.json");
+    const current = JSON.parse(readFileSync(metaPath, "utf-8")) as RunMeta;
+    writeFileSync(metaPath, JSON.stringify({ ...current, chapter: 99 }, null, 2), "utf-8");
+    expect(() => store.resolveAttestedLaunchMode(store.readMeta("legacy-id")))
+      .toThrow(/ABORTED_RESTART_REQUIRED|identity mismatch/);
   });
 });

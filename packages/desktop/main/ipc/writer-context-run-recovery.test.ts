@@ -3,10 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { RunMeta, WriterContextLaunchModeV0 } from '@muses/writing-contracts'
-import {
-  createPipelineOwnedFsRunArchiveStoreV0,
-  FsRunArchiveStore,
-} from '@muses/writing-core'
+import type { FsRunArchiveStore, RunArchiveStore } from '@muses/writing-core'
 import {
   admitStagedRunBeforeTakeoverV0,
   assertWriterContextArchiveReadBindingV0,
@@ -17,6 +14,7 @@ import {
   type WriterContextArchiveReadBindingV0,
   type WriterContextRecoveryPipelineV0,
 } from './writer-context-run-recovery'
+import { createPipelineOwnedArchiveForTests } from './pipeline-owned-archive-test-util'
 
 function meta(mode?: WriterContextLaunchModeV0, protocol?: RunMeta['runArchiveProtocol']): RunMeta {
   return {
@@ -39,18 +37,18 @@ const expected = {
 
 describe('Writer-context staged-run recovery binding', () => {
   let root = ''
-  let store: FsRunArchiveStore
+  let store: RunArchiveStore & FsRunArchiveStore
 
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'recovery-bind-'))
-    store = createPipelineOwnedFsRunArchiveStoreV0(root)
+    store = createPipelineOwnedArchiveForTests(root) as RunArchiveStore & FsRunArchiveStore
   })
   afterEach(() => {
     rmSync(root, { recursive: true, force: true })
   })
 
   it('binds explicit pre-launch archives as LEGACY before the first recovery archive read', () => {
-    expect(store.beginRun(meta(undefined, 'pre-writer-context-launch-v0')).ok).toBe(true)
+    expect(store.beginRun(meta(undefined, 'pre-writer-context-launch-v0'))).toMatchObject({ ok: true })
     const order: string[] = []
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
@@ -70,7 +68,7 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('structurally validates expected run/book/chapter before binding', () => {
-    expect(store.beginRun(meta('LEGACY', 'writer-context-launch-v0')).ok).toBe(true)
+    expect(store.beginRun(meta('LEGACY', 'writer-context-launch-v0'))).toMatchObject({ ok: true })
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn(),
       prepareWriterContextRecovery: vi.fn(),
@@ -86,7 +84,7 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('runs FORMAL_CANARY preflight before rehydrate reaches a formal phase', () => {
-    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0')).ok).toBe(true)
+    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0'))).toMatchObject({ ok: true })
     const order: string[] = []
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
@@ -108,7 +106,7 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('stops an unavailable archived FORMAL_CANARY before archive, preflight, rehydrate, or provider', () => {
-    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0')).ok).toBe(true)
+    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0'))).toMatchObject({ ok: true })
     const archive = vi.fn()
     const preflight = vi.fn()
     const rehydrate = vi.fn()
@@ -186,7 +184,7 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('admits journal-attested FORMAL_CANARY before takeover reads', () => {
-    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0')).ok).toBe(true)
+    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0'))).toMatchObject({ ok: true })
     const order: string[] = []
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
@@ -209,7 +207,7 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('rejects forged binding tokens and gates checkpoint reads behind a live binding', () => {
-    expect(store.beginRun(meta('LEGACY', 'writer-context-launch-v0')).ok).toBe(true)
+    expect(store.beginRun(meta('LEGACY', 'writer-context-launch-v0'))).toMatchObject({ ok: true })
     const forged = {
       runId: 'run-recovery',
       bookId: 'book-1',

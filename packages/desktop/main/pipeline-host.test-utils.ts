@@ -312,6 +312,8 @@ export async function createCurrentPipelineBook(
     codexStore,
     continuityAuditIntervalChapters:
       options.continuityAuditIntervalChapters ?? 9999,
+    // Pipeline-internal mint — test harnesses consume pipeline.runArchiveStore.
+    runArchiveRootDir: rootDir,
     ...(options.initialState !== undefined
       ? { initialState: options.initialState }
       : {}),
