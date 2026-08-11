@@ -420,13 +420,9 @@ const api = {
     ): Promise<IpcResponse['continuity:resolve-interval-suggestion']> =>
       ipcRenderer.invoke('continuity:resolve-interval-suggestion', payload),
     runNow: (): Promise<unknown> => ipcRenderer.invoke('continuity:run-now'),
-    resolveGate: (payload: {
-      runId: string
-      action: 'accept-issue' | 'revoke-issue' | 'accept-all-warn' | 'skip-once' | 'retry' | 'approve'
-      issueId?: string
-      note?: string
-      reason?: string
-    }): Promise<void> =>
+    resolveGate: (
+      payload: IpcRequest['continuity:resolve-gate'],
+    ): Promise<void> =>
       ipcRenderer.invoke('continuity:resolve-gate', payload),
     resolveSidecar: (payload: {
       action: 'confirm' | 'override-unavailable'
