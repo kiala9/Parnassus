@@ -15,7 +15,7 @@ import {
   ContractViolationError,
   ExtractionWorkspace,
   FeedDogQueue,
-  FsRunArchiveStore,
+  createPipelineOwnedFsRunArchiveStoreV0,
   PipelineAbortError,
   STAGE_ORDER,
   SPAN_PRESERVATION_THRESHOLD,
@@ -1300,7 +1300,7 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
         return readRunMetaBookId(runArchiveStore, runId)
       }
       try {
-        const store = new FsRunArchiveStore({ rootDir: bookRoot })
+        const store = createPipelineOwnedFsRunArchiveStoreV0(bookRoot)
         return readRunMetaBookId(store, runId)
       } catch {
         return undefined
@@ -1314,7 +1314,7 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
         return readRunMetaBookIdFull(runArchiveStore, runId)
       }
       try {
-        const store = new FsRunArchiveStore({ rootDir: bookRoot })
+        const store = createPipelineOwnedFsRunArchiveStoreV0(bookRoot)
         return readRunMetaBookIdFull(store, runId)
       } catch {
         return undefined
@@ -1507,7 +1507,7 @@ function locateRunArchiveStore(runId: string): { store: RunArchiveStore; bookId:
   if (!bookRoot) {
     throw new Error(`cannot resolve book root for book ${bookId} (run ${runId})`)
   }
-  return { store: new FsRunArchiveStore({ rootDir: bookRoot }), bookId }
+  return { store: createPipelineOwnedFsRunArchiveStoreV0(bookRoot), bookId }
 }
 
 /**
@@ -2225,7 +2225,7 @@ export function registerPipelineHandlers(
         if (!bookRoot) {
           throw new Error(`runs:read: cannot resolve book root for book ${input.bookId}`)
         }
-        const store = new FsRunArchiveStore({ rootDir: bookRoot })
+        const store = createPipelineOwnedFsRunArchiveStoreV0(bookRoot)
         stageOrphanedRunningRuns(store)
         return handleRunsRead(store, input)
       }

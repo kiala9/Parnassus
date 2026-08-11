@@ -158,10 +158,8 @@ describe('SP-D P2 staged resolve integration (Fatal1 — fusion takeover)', () =
       continuityAuditIntervalChapters: 999,
     })
 
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'staged-resolve-test'
@@ -211,10 +209,8 @@ describe('SP-D P2 round-3 Fatal A — cross-book staged resolve', () => {
     const bookBSummary = bookB.summary
     // SP-D round-3: wire an FsRunArchiveStore onto book-B's pipeline so
     // launchStagedRecovery can readMeta + buildTakeoverCandidate on book-B.
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const bookBRunArchiveStore = new FsRunArchiveStore({ rootDir: bookBRoot })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const bookBRunArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(bookBRoot)
     ;(bookBPipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = bookBRunArchiveStore
 
     const bookA = await createCurrentPipelineBook({
@@ -326,10 +322,8 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'seed-leak-run'
@@ -369,10 +363,8 @@ describe('SP-D P2 round-3 Fatal B — seed race/leak', () => {
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'seed-dup-run'
@@ -406,10 +398,8 @@ describe('SP-D P2 round-3 Important C — staged selectedIssueIds validation', (
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'staged-issueids-run'
@@ -429,10 +419,8 @@ describe('SP-D P2 round-3 Important C — staged selectedIssueIds validation', (
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'staged-issueids-valid'
@@ -463,10 +451,8 @@ describe('SP-D P2 round-3 Important D — staged skip-once carries reason', () =
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'staged-skiponce-run'
@@ -508,10 +494,8 @@ describe('SP-D P2 round-3 Important D — staged skip-once carries reason', () =
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'staged-skiponce-noreason'
@@ -633,10 +617,8 @@ describe('SP-D round-3 follow-up ① — skipContinuityGateOnce(reason) called o
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'staged-skiponce-effect-run'
@@ -687,10 +669,8 @@ describe('SP-D round-3 follow-up ② — unbound cross-book rehydrate e2e', () =
     const bookBRoot = bookB.rootDir
     const bookBPipeline = bookB.pipeline
     const bookBSummary = bookB.summary
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const bookBRunArchiveStore = new FsRunArchiveStore({ rootDir: bookBRoot })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const bookBRunArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(bookBRoot)
     ;(bookBPipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = bookBRunArchiveStore
 
     const bookA = await createCurrentPipelineBook({
@@ -752,10 +732,8 @@ describe('SP-K T3 — terminal unbind keeps the card', () => {
       continuityAuditIntervalChapters: 999,
     })
 
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'sp-k-t3-terminal-unbind'
@@ -798,11 +776,9 @@ describe('SP-K T5b — cross-book resume/retry launch in the BACKGROUND (no focu
       initialState: makeRuntimeStateWithSummaries([]),
       continuityAuditIntervalChapters: 999,
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
     ;(bookB.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore =
-      new FsRunArchiveStore({ rootDir: bookB.rootDir })
+      createPipelineOwnedFsRunArchiveStoreV0(bookB.rootDir)
     writeStagedGateRun(bookB.rootDir, runId, 1, 'book-B5', {
       phase: 'writing',
       availableActions: ['resume', 'retry'],
@@ -923,10 +899,8 @@ describe('SP-K T6 — cross-book purge/release + abort by runId', () => {
     expect(typeof result.purgedRefs).toBe('number')
 
     // Purged in book-B's archive (meta rewritten to purged / run gone there).
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const storeB = new FsRunArchiveStore({ rootDir: bookB.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const storeB = createPipelineOwnedFsRunArchiveStoreV0(bookB.rootDir)
     const metaAfter = storeB.readMeta(runId)
     expect(metaAfter.status).not.toBe('staged')
 

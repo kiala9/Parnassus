@@ -191,10 +191,8 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       initialState: makeRuntimeStateWithSummaries([]),
     })
 
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     const runId = 'gate-resume-test'
@@ -229,10 +227,8 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       continuityAuditIntervalChapters: 999,
       initialState: makeRuntimeStateWithSummaries([]),
     })
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
     const runId = 'versionless-occ-resume'
     writeStagedDecisionGateRun(
@@ -295,7 +291,7 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       initialState: makeRuntimeStateWithSummaries([]),
     })
     const writingCore = await import('@muses/writing-core')
-    const runArchiveStore = new writingCore.FsRunArchiveStore({ rootDir: book.rootDir })
+    const runArchiveStore = writingCore.createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
     const codexStore = writingCore.CodexStore.load(book.rootDir)
     codexStore.upsert({
@@ -364,10 +360,8 @@ describe('decision-gate takeover resume halts at gate (not forward-run)', () => 
       initialState: makeRuntimeStateWithSummaries([]),
     })
 
-    const FsRunArchiveStore = (await import('@muses/writing-core')).FsRunArchiveStore as unknown as {
-      new (opts: { rootDir: string }): RunArchiveStore
-    }
-    const runArchiveStore = new FsRunArchiveStore({ rootDir: book.rootDir })
+    const { createPipelineOwnedFsRunArchiveStoreV0 } = await import('@muses/writing-core')
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = runArchiveStore
 
     // 1. Drive a REAL chapter run to the decision gate (produces authentic

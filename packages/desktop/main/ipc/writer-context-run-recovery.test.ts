@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { RunMeta, WriterContextLaunchModeV0 } from '@muses/writing-contracts'
-import { FsRunArchiveStore } from '@muses/writing-core'
+import {
+  createPipelineOwnedFsRunArchiveStoreV0,
+  FsRunArchiveStore,
+} from '@muses/writing-core'
 import {
   admitStagedRunBeforeTakeoverV0,
   assertWriterContextArchiveReadBindingV0,
@@ -40,7 +43,7 @@ describe('Writer-context staged-run recovery binding', () => {
 
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'recovery-bind-'))
-    store = new FsRunArchiveStore({ rootDir: root })
+    store = createPipelineOwnedFsRunArchiveStoreV0(root)
   })
   afterEach(() => {
     rmSync(root, { recursive: true, force: true })

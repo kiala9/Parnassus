@@ -1,6 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { FsRunArchiveStore, type RunArchiveStore } from '@muses/writing-core'
+import {
+  createPipelineOwnedFsRunArchiveStoreV0,
+  type RunArchiveStore,
+} from '@muses/writing-core'
 import type { AuditReport, RunMeta } from '@muses/writing-contracts'
 
 export interface DerivedChapterAudit {
@@ -101,7 +104,8 @@ function findLatestCompletedAudit(store: RunArchiveStore, chapter: number): Cand
 export function deriveChapterAudit(
   bookRoot: string,
   chapter: number,
-  makeStore: (rootDir: string) => RunArchiveStore = (rootDir) => new FsRunArchiveStore({ rootDir }),
+  makeStore: (rootDir: string) => RunArchiveStore = (rootDir) =>
+    createPipelineOwnedFsRunArchiveStoreV0(rootDir),
 ): DerivedChapterAudit | null {
   const store = makeStore(bookRoot)
   const candidate = findLatestCompletedAudit(store, chapter)

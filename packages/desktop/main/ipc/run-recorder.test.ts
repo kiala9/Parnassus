@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { RunRecorder } from './run-recorder.js'
-import { FsRunArchiveStore, InMemoryRunArchiveStore } from '@muses/writing-core'
+import {
+  createPipelineOwnedFsRunArchiveStoreV0,
+  InMemoryRunArchiveStore,
+} from '@muses/writing-core'
 import type {
   AuditReport,
   Phase1GuardrailSnapshot,
@@ -963,7 +966,7 @@ describe('RunRecorder', () => {
   it('marks the actual Fs archive incomplete when a missing run dir drops guardrail evidence', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'muses-run-recorder-'))
     try {
-      const store = new FsRunArchiveStore({ rootDir: root })
+      const store = createPipelineOwnedFsRunArchiveStoreV0(root)
       const rec = new RunRecorder({
         runId: 'r-fs-missing',
         chapter: 12,

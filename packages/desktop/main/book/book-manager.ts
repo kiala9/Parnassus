@@ -19,7 +19,7 @@ import {
   FileSystemArchiveStore,
   FileSystemSnapshotStore,
   FsDraftStore,
-  FsRunArchiveStore,
+  createPipelineOwnedFsRunArchiveStoreV0,
   hydrateRuntimeState,
   OutlineSnapshotStore,
   Pipeline,
@@ -1096,7 +1096,7 @@ class DefaultBookManager implements BookManager {
     const chapterContentVersionStore = new ChapterContentVersionStore({ rootDir })
     const snapshotStore = new FileSystemSnapshotStore({ rootDir, chapterSeam: chapterContentVersionStore })
     const archiveStore = new FileSystemArchiveStore({ rootDir })
-    const runArchiveStore = new FsRunArchiveStore({ rootDir })
+    const runArchiveStore = createPipelineOwnedFsRunArchiveStoreV0(rootDir)
     const draftStore = new FsDraftStore({ rootDir })
     const codexStore = CodexStore.load(rootDir)
     const codexProposalStore = CodexProposalStore.load(rootDir)

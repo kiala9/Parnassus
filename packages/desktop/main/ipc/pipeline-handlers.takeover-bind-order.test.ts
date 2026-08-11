@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  FsRunArchiveStore,
+  createPipelineOwnedFsRunArchiveStoreV0,
   type RunArchiveStore,
 } from '@muses/writing-core'
 import type {
@@ -27,7 +27,7 @@ type ProbeStore = RunArchiveStore & {
 }
 
 function probeArchiveStore(rootDir: string): ProbeStore {
-  const inner = new FsRunArchiveStore({ rootDir })
+  const inner = createPipelineOwnedFsRunArchiveStoreV0(rootDir)
   const order: string[] = []
   return new Proxy(inner, {
     get(target, property, receiver) {
@@ -296,17 +296,24 @@ describe('pipeline:takeover-staged-run bind-before-read order', () => {
     const store = probeArchiveStore(book.rootDir)
     ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = store
 
+    // Attested but recovery-inadmissible: journal covers the run, sidecar deleted
+    // so bind fails closed before any checkpoint/product read.
     writeStagedGateRun({
       store,
       rootDir: book.rootDir,
       runId: 'run-inadmissible',
       bookId: 'book-probe',
       chapter: 1,
+      mode: 'FORMAL_CANARY',
       protocol: 'writer-context-launch-v0',
-      withGenesis: false,
+      withGenesis: true,
       withCheckpoints: true,
       startedAt: 3000,
     })
+    rmSync(
+      path.join(book.rootDir, '.swarm', 'runs', 'run-inadmissible', 'launch-genesis.json'),
+      { force: true },
+    )
 
     writeStagedGateRun({
       store,
