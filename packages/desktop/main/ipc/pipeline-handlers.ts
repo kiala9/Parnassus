@@ -8686,6 +8686,8 @@ export async function runFullChapter(
     // buildContinuityGatePayload reads pipeline.phase() into the archived
     // continuityGate — capturing after the clear would stamp phase:'idle' into
     // coexisting/continuity staged surfaces (Task 19 abort-order regression).
+    // Fence revoke lives in the inner `finally` so finalize/attach/materialize/
+    // stage throws cannot leave an ended run's launch binding alive (fail-open).
     pipeline.setDraftEventSink(null)
     activeAuditedDraftAttemptId = undefined
     if (terminated === 'staged' && releasableProduct) {
@@ -8721,7 +8723,6 @@ export async function runFullChapter(
     try {
       if (terminated === 'completed') {
         activeRecorder?.finalize('completed', totals)
-        clearWriterContextLaunchBinding(pipeline)
       } else {
         const info = stagedInfo ?? makeStageErrorInfo(
           safePhase(pipeline),
@@ -8759,10 +8760,11 @@ export async function runFullChapter(
           runId,
           input.chapter,
         )
-        clearWriterContextLaunchBinding(pipeline)
-        // Ship 1: pin the in-flight prose before archiving the staged record.
-        // Skipped when a releasable product exists (softMin case above — the
-        // full text already lives in the chapter-draft checkpoint).
+        // Keep the launch fence bound through materializeWritingPartial + stage:
+        // bind-before-read permits archive/draft reads while bound. Today
+        // materialize uses the raw RunArchiveStore (readEvents) + DraftStore
+        // writes, but staging still happens under the ended run's authority
+        // window; revoke only after those complete (or throw) via finally.
         if (infoWithGateSurface.phase === 'writing' && !releasableProduct) {
           activeRecorder?.flushPending()
           const materialized = materializeWritingPartial(
@@ -8785,7 +8787,16 @@ export async function runFullChapter(
           })
         }
       }
+    } catch (error) {
+      // Do not let snapshot/finalize failures skip fence revoke or the rest of
+      // this outer finally (resetAfterAbort / emitRunEnded / unsubscribes).
+      console.warn('[pipeline] terminal gate/archive snapshot failed:', { runId, error })
     } finally {
+      try {
+        clearWriterContextLaunchBinding(pipeline)
+      } catch {
+        // Best-effort fence revoke; do not skip activeRecorder cleanup.
+      }
       activeRecorder = null
     }
     // P6-3c fix: a staged chapter run archives its evidence (above) but MUST

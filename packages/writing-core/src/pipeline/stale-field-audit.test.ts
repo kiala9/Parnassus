@@ -8,20 +8,35 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "../../../..");
 
 function resolveRgExecutable(): string {
-  const candidates = [
-    // Cursor / VS Code bundled ripgrep (Windows-friendly argv path).
-    "e:/cursor/resources/app/node_modules/@vscode/ripgrep/bin/rg.exe",
+  const candidates: string[] = [];
+  // Portable Cursor / VS Code install roots via env (no machine-specific drive letters).
+  for (const root of [
+    process.env.CURSOR_INSTALL,
+    process.env.VSCODE_INSTALL,
+    process.env.VSCODE_PATH,
+  ]) {
+    if (!root) continue;
+    candidates.push(
+      resolve(root, "resources/app/node_modules/@vscode/ripgrep/bin/rg.exe"),
+      resolve(root, "resources/app/node_modules/@vscode/ripgrep/bin/rg"),
+    );
+  }
+  candidates.push(
+    // Common default install locations (portable across machines on that OS).
     "C:/Program Files/cursor/resources/app/node_modules/@vscode/ripgrep/bin/rg.exe",
+    "C:/Program Files/Microsoft VS Code/resources/app/node_modules/@vscode/ripgrep/bin/rg.exe",
     "/usr/share/code/resources/app/node_modules/@vscode/ripgrep/bin/rg",
     "/usr/bin/rg",
     resolve(ROOT, "node_modules/vscode-ripgrep/bin/rg"),
     resolve(ROOT, "node_modules/vscode-ripgrep/bin/rg.exe"),
     resolve(ROOT, "node_modules/.pnpm/vscode-ripgrep@1.15.9/node_modules/vscode-ripgrep/bin/rg"),
     resolve(ROOT, "node_modules/.pnpm/vscode-ripgrep@1.15.9/node_modules/vscode-ripgrep/bin/rg.exe"),
-  ];
+  );
   for (const bin of candidates) {
     if (existsSync(bin)) return bin;
   }
+  // Fall through to PATH `rg`. Missing binary still fails loud in runRg
+  // (ENOENT / non-1 exit), preserving the deliberate CI fail-loud contract.
   return "rg";
 }
 

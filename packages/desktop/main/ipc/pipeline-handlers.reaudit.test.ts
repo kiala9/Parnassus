@@ -2876,6 +2876,9 @@ type FullChapterPipeline = {
   writerContextHostLaunchMode: ReturnType<typeof vi.fn>
   prepareWriterContextRecovery: ReturnType<typeof vi.fn>
   rehydratePhase1GuardrailSnapshot: ReturnType<typeof vi.fn>
+  setActiveRunId: ReturnType<typeof vi.fn>
+  setStreamSink: ReturnType<typeof vi.fn>
+  setDraftEventSink: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -6679,6 +6682,48 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       kind: 'coexisting-gates',
       continuitySettled: false,
     })
+  })
+
+  it('revokes the launch fence even when gate-surface attach throws on abort cleanup', async () => {
+    // Fail-open regression: clearWriterContextLaunchBinding used to sit after
+    // attach*GateSurface / finalize inside the try body. If attach threw, the
+    // ended run kept its launch binding. Fence revoke must live in finally.
+    const store = createAttestedInMemoryRunArchiveStore()
+    const continuityReview = blockedContinuityReview({
+      reviewId: 'ca-fence-revoke-on-attach-throw',
+      acceptances: [],
+    })
+    const pipeline = makeFullChapterPipeline({
+      store,
+      isContinuityAuditDue: () => true,
+      sidecarGate: {
+        pendingAudit: continuityReview,
+        attached: true,
+        requiresSecondConfirmation: true,
+      },
+    })
+    await registerFullChapterBook(bookId, tmpRoot, pipeline)
+
+    const begin = handlers.get('pipeline:begin-chapter-full-run')!
+    const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
+    await waitForContinuityGatePending()
+    await waitForReviseGatePending()
+
+    expect(pipeline.setActiveRunId).toHaveBeenCalledWith(runId, expect.any(String))
+    // Poison the continuity gate payload path used by attachCoexistingGateSurface
+    // (buildContinuityGatePayload → currentLengthValidation) after live gates
+    // have already been emitted, so only abort cleanup attach throws.
+    vi.mocked(pipeline.currentLengthValidation).mockImplementation(() => {
+      throw new Error('boom: gate-surface attach')
+    })
+
+    await handlers.get('pipeline:abort')!(null, undefined)
+    await waitForRunEnded()
+
+    expect(pipeline.setActiveRunId).toHaveBeenCalledWith(null)
+    // Binding must be revoked even though attach threw.
+    const bindCalls = vi.mocked(pipeline.setActiveRunId).mock.calls.map(([id]) => id)
+    expect(bindCalls.indexOf(null)).toBeGreaterThan(bindCalls.indexOf(runId))
   })
 
   it('takeover restores an archived coexisting gate surface without rerun', async () => {
