@@ -6,9 +6,16 @@ import type {
 } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "../context/canonical-json.js";
 import {
+  WRITER_CONTEXT_CODE_OWNED_REGISTRY_VERSION_V0,
+  WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0,
+  WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_VERSION_V0,
+  WRITER_CONTEXT_SCALAR_MATCHER_KIND_V0,
+  WRITER_CONTEXT_SCALAR_MATCHER_VERSION_V0,
   WriterContextLaunchTelemetryLedgerV0,
   assessWriterContextFormalCanaryEligibilityV0,
   buildWriterContextLaunchTelemetryV0,
+  buildWriterContextRunGenesisAuthorityV0,
+  resolveArchivedWriterContextLaunchModeV0,
   verifyWriterContextLaunchTelemetryV0,
 } from "./writer-context-launch-v0.js";
 
@@ -16,9 +23,21 @@ const HASH = `sha256:${"1".repeat(64)}` as const;
 
 function registry(scalar: boolean): ValidationSupportRegistryEnvelopeV0 {
   const payload = {
-    registryVersion: HASH,
-    claimSchemas: scalar ? [{ claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0 }] : [],
-    claimMatchers: scalar ? [{ claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0, matcherVersion: "scalar-v0", matcherKinds: ["EXACT"] }] : [],
+    registryVersion: WRITER_CONTEXT_CODE_OWNED_REGISTRY_VERSION_V0,
+    claimSchemas: scalar
+      ? [{
+        claimSchemaId: WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0,
+        claimSchemaVersion: WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_VERSION_V0,
+      }]
+      : [],
+    claimMatchers: scalar
+      ? [{
+        claimSchemaId: WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0,
+        claimSchemaVersion: WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_VERSION_V0,
+        matcherVersion: WRITER_CONTEXT_SCALAR_MATCHER_VERSION_V0,
+        matcherKinds: [WRITER_CONTEXT_SCALAR_MATCHER_KIND_V0],
+      }]
+      : [],
     expectedStateDeltaSchemas: [],
   } as unknown as ValidationSupportRegistryEnvelopeV0["payload"];
   return { payload, registryHash: sha256CanonicalJson(payload as unknown as JsonValue) };
@@ -73,15 +92,25 @@ describe("Writer-context launch core", () => {
     })).toMatchObject({ eligible: false, universe: "INELIGIBLE", blocker: { code: "UNSUPPORTED_CANON_UNIVERSE_V0" } });
   });
 
-  it("rejects outline links, opening contracts, catalog profile overclaims, and delta support", () => {
+  it("rejects outline links, opening contracts, catalog surface overclaims, and delta support", () => {
     const exactCatalog = catalog([{ entityId: "cheat-1", canonicalName: "等级上限", aliases: [], kind: "cheat", supportedProfiles: ["CONSTRAIN"] }]);
     const base = { codexEntries: [cheat()], outlineCodexEntryIds: [], planningCatalog: exactCatalog, validationSupportRegistry: registry(true) };
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, outlineCodexEntryIds: ["cheat-1"] }).blocker?.code).toBe("OUTLINE_CODEX_LINKS_UNSUPPORTED_V0");
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, planningCatalog: { ...exactCatalog, openingContracts: [{ openingContractId: "opening-1", revision: exactCatalog.revision }] } }).blocker?.code).toBe("OPENING_CONTRACT_UNSUPPORTED_V0");
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, planningCatalog: catalog([{ ...exactCatalog.entities[0]!, supportedProfiles: ["CONSTRAIN", "MENTION"] }]) }).blocker?.code).toBe("PLANNING_CATALOG_OVERCLAIM_V0");
+    expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, planningCatalog: catalog([{ ...exactCatalog.entities[0]!, canonicalName: "伪造名" }]) }).blocker?.code).toBe("PLANNING_CATALOG_OVERCLAIM_V0");
     const overclaimRegistry = registry(true);
     overclaimRegistry.payload.expectedStateDeltaSchemas.push({ schemaId: "delta", schemaVersion: 0 });
+    overclaimRegistry.registryHash = sha256CanonicalJson(overclaimRegistry.payload as unknown as JsonValue);
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, validationSupportRegistry: overclaimRegistry }).blocker?.code).toBe("EXPECTED_DELTA_UNSUPPORTED_V0");
+    const swappedMatcher = registry(true);
+    swappedMatcher.payload.claimMatchers[0] = {
+      ...swappedMatcher.payload.claimMatchers[0]!,
+      matcherVersion: "forged-v0",
+    };
+    swappedMatcher.registryHash = sha256CanonicalJson(swappedMatcher.payload as unknown as JsonValue);
+    expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, validationSupportRegistry: swappedMatcher }).blocker?.code)
+      .toBe("VALIDATION_REGISTRY_OVERCLAIM_V0");
   });
 
   it("self-hashes telemetry and exact-dedupes each run/chapter/stage key", () => {
@@ -118,5 +147,63 @@ describe("Writer-context launch core", () => {
       blocker: null,
     });
     expect(() => ledger.accept(crossMode)).toThrow(/exact retained LAUNCH mode/);
+  });
+
+  it("uses write-once genesis as launch authority and rejects stripped-mode and forged-telemetry substitutes", () => {
+    const genesis = buildWriterContextRunGenesisAuthorityV0({
+      schemaVersion: "writer-context-run-genesis-v0",
+      runId: "run-1",
+      bookId: "book-1",
+      chapter: 3,
+      mode: "FORMAL_CANARY",
+    });
+    expect(resolveArchivedWriterContextLaunchModeV0({
+      meta: {
+        runId: "run-1",
+        bookId: "book-1",
+        chapter: 3,
+        runArchiveProtocol: "writer-context-launch-v0",
+      },
+      genesis,
+    })).toBe("FORMAL_CANARY");
+
+    expect(() => resolveArchivedWriterContextLaunchModeV0({
+      meta: {
+        runId: "run-1",
+        bookId: "book-1",
+        chapter: 3,
+        runArchiveProtocol: "writer-context-launch-v0",
+      },
+      genesis: undefined,
+    })).toThrow(/ABORTED_RESTART_REQUIRED/);
+
+    expect(resolveArchivedWriterContextLaunchModeV0({
+      meta: {
+        runId: "run-1",
+        bookId: "book-1",
+        chapter: 3,
+        runArchiveProtocol: "pre-writer-context-launch-v0",
+      },
+      genesis: undefined,
+    })).toBe("LEGACY");
+
+    const forgedTelemetry = buildWriterContextLaunchTelemetryV0({
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId: "run-1",
+      bookId: "book-1",
+      chapter: 3,
+      stage: "LAUNCH",
+      mode: "FORMAL_CANARY",
+      launchConfigHash: HASH,
+    });
+    expect(() => resolveArchivedWriterContextLaunchModeV0({
+      meta: {
+        runId: "run-1",
+        bookId: "book-1",
+        chapter: 3,
+        runArchiveProtocol: "writer-context-launch-v0",
+      },
+      genesis: forgedTelemetry,
+    })).toThrow();
   });
 });

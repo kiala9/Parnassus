@@ -77,7 +77,21 @@ export * from "./events/event-bus.js";
 export * from "./routing/router.js";
 export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
-export * from "./pipeline/writer-context-launch-v0.js";
+export {
+  WRITER_CONTEXT_LAUNCH_MODE_DEFAULT_V0,
+  WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0,
+  WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_VERSION_V0,
+  WRITER_CONTEXT_SCALAR_MATCHER_VERSION_V0,
+  WRITER_CONTEXT_SCALAR_MATCHER_KIND_V0,
+  WRITER_CONTEXT_CODE_OWNED_REGISTRY_VERSION_V0,
+  assessWriterContextFormalCanaryEligibilityV0,
+  buildWriterContextRunGenesisAuthorityV0,
+  resolveArchivedWriterContextLaunchModeV0,
+  verifyWriterContextRunGenesisAuthorityV0,
+  type WriterContextFormalCanaryAdmittedInstallV0,
+  type WriterContextFormalCanaryEligibilityInputV0,
+  type WriterContextFormalCanaryEligibilityV0,
+} from "./pipeline/writer-context-launch-v0.js";
 export * from "./diff/diff-generator.js";
 export * from "./diff/apply-delta.js";
 export * from "./codex/fs-codex-store.js";

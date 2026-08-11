@@ -25,6 +25,7 @@ import {
   type RunIndexEntry,
   type RunMeta,
   type RunStageCheckpoint,
+  type WriterContextRunGenesisAuthorityV0,
 } from "@muses/writing-contracts";
 import type {
   RunArchiveStore,
@@ -32,7 +33,11 @@ import type {
   RunCheckpointInput,
   RunPurgeResult,
 } from "./run-archive-store.js";
-import { WriterContextLaunchTelemetryLedgerV0 } from "../pipeline/writer-context-launch-v0.js";
+import {
+  buildWriterContextRunGenesisAuthorityV0,
+  verifyWriterContextRunGenesisAuthorityV0,
+  WriterContextLaunchTelemetryLedgerV0,
+} from "../pipeline/writer-context-launch-v0.js";
 
 export interface FsRunArchiveStoreOptions {
   readonly rootDir: string;
@@ -94,11 +99,49 @@ export class FsRunArchiveStore implements RunArchiveStore {
     return path.join(this.checkpointsDirOf(runId), safe);
   }
 
+  private genesisPathOf(runId: string): string {
+    return path.join(this.dirOf(runId), "launch-genesis.json");
+  }
+
   beginRun(meta: RunMeta): RunArchiveWriteOutcome {
     try {
       const dir = this.dirOf(meta.runId);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf-8");
+      const mode = meta.writerContextLaunchMode ?? "LEGACY";
+      const protocol = meta.runArchiveProtocol ?? "writer-context-launch-v0";
+      const persistedMeta: RunMeta = {
+        ...meta,
+        writerContextLaunchMode: mode,
+        runArchiveProtocol: protocol,
+      };
+      const genesisPath = this.genesisPathOf(meta.runId);
+      if (existsSync(genesisPath)) {
+        const retained = verifyWriterContextRunGenesisAuthorityV0(
+          JSON.parse(readFileSync(genesisPath, "utf-8")),
+        );
+        if (
+          retained.runId !== meta.runId
+          || retained.bookId !== meta.bookId
+          || retained.chapter !== meta.chapter
+          || retained.mode !== mode
+        ) {
+          return {
+            ok: false,
+            operation: "begin",
+            reason: `launch genesis already exists for ${meta.runId} with a conflicting authority`,
+          };
+        }
+      } else if (protocol === "writer-context-launch-v0") {
+        const genesis = buildWriterContextRunGenesisAuthorityV0({
+          schemaVersion: "writer-context-run-genesis-v0",
+          runId: meta.runId,
+          bookId: meta.bookId,
+          chapter: meta.chapter,
+          mode,
+        });
+        writeFileSync(genesisPath, JSON.stringify(genesis, null, 2), { encoding: "utf-8", flag: "wx" });
+      }
+      writeFileSync(path.join(dir, "meta.json"), JSON.stringify(persistedMeta, null, 2), "utf-8");
       return { ok: true };
     } catch (e) {
       console.warn(`FsRunArchiveStore.beginRun failed for ${meta.runId}:`, e);
@@ -294,5 +337,12 @@ export class FsRunArchiveStore implements RunArchiveStore {
     const file = path.join(this.dirOf(runId), "meta.json");
     if (!existsSync(file)) throw new Error(`FsRunArchiveStore: no meta for ${runId}`);
     return RunMetaSchema.parse(JSON.parse(readFileSync(file, "utf-8")));
+  }
+
+  /** Write-once genesis authority. Absent only on pre-launch-mode archives. */
+  readLaunchGenesis(runId: string): WriterContextRunGenesisAuthorityV0 | undefined {
+    const file = this.genesisPathOf(runId);
+    if (!existsSync(file)) return undefined;
+    return verifyWriterContextRunGenesisAuthorityV0(JSON.parse(readFileSync(file, "utf-8")));
   }
 }

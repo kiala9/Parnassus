@@ -1,5 +1,6 @@
 import {
   WriterContextLaunchTelemetryV0Schema,
+  WriterContextRunGenesisAuthorityV0Schema,
   type CodexEntry,
   type PlanningCatalogSnapshotV0,
   type Sha256,
@@ -9,14 +10,51 @@ import {
   type WriterContextLaunchModeV0,
   type WriterContextLaunchTelemetryStageV0,
   type WriterContextLaunchTelemetryV0,
+  type WriterContextRunGenesisAuthorityV0,
 } from "@muses/writing-contracts";
 import {
   canonicalJsonStringify,
   sha256CanonicalJson,
   type JsonValue,
 } from "../context/canonical-json.js";
+import { surfaceProjectionRegistrySnapshotV0 } from "../context/surface-projector-v0.js";
 
 export const WRITER_CONTEXT_LAUNCH_MODE_DEFAULT_V0: WriterContextLaunchModeV0 = "LEGACY";
+
+function codeOwnedScalarClaimMatcherV0(): {
+  readonly registryVersion: string;
+  readonly claimSchemaId: string;
+  readonly claimSchemaVersion: number;
+  readonly matcherVersion: string;
+  readonly matcherKinds: readonly ["TYPED_COMPARATOR"];
+} {
+  const snapshot = surfaceProjectionRegistrySnapshotV0();
+  const entry = snapshot.entries.find((candidate) =>
+    candidate.predicateSchemaId === "m1.scalar.number"
+    && candidate.predicateSchemaVersion === 0
+  );
+  if (entry === undefined) {
+    throw Object.assign(
+      new Error("INCOMPLETE_CONTEXT_CONTRACT: code-owned scalar claim matcher is unavailable"),
+      { code: "INCOMPLETE_CONTEXT_CONTRACT" as const },
+    );
+  }
+  return Object.freeze({
+    registryVersion: snapshot.registryVersion,
+    claimSchemaId: entry.claimSchemaId,
+    claimSchemaVersion: entry.claimSchemaVersion,
+    matcherVersion: entry.matcherVersion,
+    matcherKinds: Object.freeze(["TYPED_COMPARATOR"] as const),
+  });
+}
+
+const CODE_OWNED_SCALAR_CLAIM_MATCHER_V0 = codeOwnedScalarClaimMatcherV0();
+
+export const WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0 = CODE_OWNED_SCALAR_CLAIM_MATCHER_V0.claimSchemaId;
+export const WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_VERSION_V0 = CODE_OWNED_SCALAR_CLAIM_MATCHER_V0.claimSchemaVersion;
+export const WRITER_CONTEXT_SCALAR_MATCHER_VERSION_V0 = CODE_OWNED_SCALAR_CLAIM_MATCHER_V0.matcherVersion;
+export const WRITER_CONTEXT_SCALAR_MATCHER_KIND_V0 = CODE_OWNED_SCALAR_CLAIM_MATCHER_V0.matcherKinds[0];
+export const WRITER_CONTEXT_CODE_OWNED_REGISTRY_VERSION_V0 = CODE_OWNED_SCALAR_CLAIM_MATCHER_V0.registryVersion;
 
 export interface WriterContextFormalCanaryEligibilityInputV0 {
   readonly codexEntries: readonly CodexEntry[];
@@ -31,8 +69,17 @@ export interface WriterContextFormalCanaryEligibilityV0 {
   readonly frozenInputHash: Sha256;
   readonly planningCatalogHash: Sha256;
   readonly validationSupportHash: Sha256;
+  readonly planningCatalog: PlanningCatalogSnapshotV0;
+  readonly validationSupportRegistry: ValidationSupportRegistryEnvelopeV0;
   readonly scalarEntryId?: string;
   readonly blocker: { readonly code: string; readonly detail: string } | null;
+}
+
+export interface WriterContextFormalCanaryAdmittedInstallV0 {
+  readonly planningCatalog: PlanningCatalogSnapshotV0;
+  readonly validationSupportRegistry: ValidationSupportRegistryEnvelopeV0;
+  readonly planningCatalogHash: Sha256;
+  readonly validationSupportHash: Sha256;
 }
 
 function ineligible(
@@ -46,6 +93,8 @@ function ineligible(
     frozenInputHash: sha256CanonicalJson(input as unknown as JsonValue),
     planningCatalogHash: sha256CanonicalJson(input.planningCatalog as unknown as JsonValue),
     validationSupportHash: sha256CanonicalJson(input.validationSupportRegistry as unknown as JsonValue),
+    planningCatalog: input.planningCatalog,
+    validationSupportRegistry: input.validationSupportRegistry,
     blocker: Object.freeze({ code, detail }),
   });
 }
@@ -60,6 +109,22 @@ function isClosedScalarCheatEntry(entry: CodexEntry): boolean {
     && entry.data.abilities.length === 0
     && entry.data.usageConstraints.length === 0
     && (entry.data.sideEffects === undefined || entry.data.sideEffects.length === 0);
+}
+
+function assertRegistryEnvelopeHash(
+  input: WriterContextFormalCanaryEligibilityInputV0,
+): WriterContextFormalCanaryEligibilityV0 | null {
+  const recomputed = sha256CanonicalJson(
+    input.validationSupportRegistry.payload as unknown as JsonValue,
+  );
+  if (recomputed !== input.validationSupportRegistry.registryHash) {
+    return ineligible(
+      input,
+      "VALIDATION_REGISTRY_HASH_MISMATCH_V0",
+      "Formal canary validation registry envelope hash must equal the payload digest",
+    );
+  }
+  return null;
 }
 
 /**
@@ -82,17 +147,45 @@ export function assessWriterContextFormalCanaryEligibilityV0(
   if (input.validationSupportRegistry.payload.expectedStateDeltaSchemas.length !== 0) {
     return ineligible(input, "EXPECTED_DELTA_UNSUPPORTED_V0", "Formal canary advertises no expected-state delta capability");
   }
+  const hashMismatch = assertRegistryEnvelopeHash(input);
+  if (hashMismatch !== null) return hashMismatch;
+
+  const planningCatalogHash = sha256CanonicalJson(input.planningCatalog as unknown as JsonValue);
+  const validationSupportHash = sha256CanonicalJson(
+    input.validationSupportRegistry as unknown as JsonValue,
+  );
+
+  const codeOwned = CODE_OWNED_SCALAR_CLAIM_MATCHER_V0;
+  if (input.validationSupportRegistry.payload.registryVersion !== codeOwned.registryVersion) {
+    return ineligible(
+      input,
+      "VALIDATION_REGISTRY_OVERCLAIM_V0",
+      "Formal canary validation registryVersion must equal the code-owned surface registry",
+    );
+  }
 
   if (activeEntries.length === 0) {
     if (input.planningCatalog.entities.length !== 0) {
       return ineligible(input, "PLANNING_CATALOG_OVERCLAIM_V0", "Empty canary universe requires an empty planning catalog");
     }
+    if (
+      input.validationSupportRegistry.payload.claimSchemas.length !== 0
+      || input.validationSupportRegistry.payload.claimMatchers.length !== 0
+    ) {
+      return ineligible(
+        input,
+        "VALIDATION_REGISTRY_OVERCLAIM_V0",
+        "Empty canary universe requires an empty claim/matcher registry",
+      );
+    }
     return Object.freeze({
       eligible: true,
       universe: "EMPTY",
       frozenInputHash: sha256CanonicalJson(input as unknown as JsonValue),
-      planningCatalogHash: sha256CanonicalJson(input.planningCatalog as unknown as JsonValue),
-      validationSupportHash: sha256CanonicalJson(input.validationSupportRegistry as unknown as JsonValue),
+      planningCatalogHash,
+      validationSupportHash,
+      planningCatalog: input.planningCatalog,
+      validationSupportRegistry: input.validationSupportRegistry,
       blocker: null,
     });
   }
@@ -101,31 +194,53 @@ export function assessWriterContextFormalCanaryEligibilityV0(
     return ineligible(input, "UNSUPPORTED_CANON_UNIVERSE_V0", "Formal canary supports only one closed maxLevel cheat entry");
   }
   const entry = activeEntries[0]!;
+  const catalogEntity = input.planningCatalog.entities[0];
   if (
     input.planningCatalog.entities.length !== 1
-    || input.planningCatalog.entities[0]!.entityId !== entry.id
-    || input.planningCatalog.entities[0]!.kind !== "cheat"
-    || canonicalJsonStringify(input.planningCatalog.entities[0]!.supportedProfiles as unknown as JsonValue)
+    || catalogEntity === undefined
+    || catalogEntity.entityId !== entry.id
+    || catalogEntity.kind !== "cheat"
+    || catalogEntity.canonicalName !== entry.name
+    || canonicalJsonStringify(catalogEntity.aliases as unknown as JsonValue)
+      !== canonicalJsonStringify(entry.aliases as unknown as JsonValue)
+    || canonicalJsonStringify(catalogEntity.supportedProfiles as unknown as JsonValue)
       !== canonicalJsonStringify(["CONSTRAIN"])
   ) {
-    return ineligible(input, "PLANNING_CATALOG_OVERCLAIM_V0", "Scalar canary catalog must advertise only the exact cheat CONSTRAIN profile");
+    return ineligible(
+      input,
+      "PLANNING_CATALOG_OVERCLAIM_V0",
+      "Scalar canary catalog must advertise the exact cheat name/aliases/CONSTRAIN profile",
+    );
   }
+  const claim = input.validationSupportRegistry.payload.claimSchemas[0];
+  const matcher = input.validationSupportRegistry.payload.claimMatchers[0];
   if (
     input.validationSupportRegistry.payload.claimSchemas.length !== 1
     || input.validationSupportRegistry.payload.claimMatchers.length !== 1
-    || input.validationSupportRegistry.payload.claimSchemas[0]!.claimSchemaId !== "claim.m1.scalar.number"
-    || input.validationSupportRegistry.payload.claimSchemas[0]!.claimSchemaVersion !== 0
-    || input.validationSupportRegistry.payload.claimMatchers[0]!.claimSchemaId !== "claim.m1.scalar.number"
-    || input.validationSupportRegistry.payload.claimMatchers[0]!.claimSchemaVersion !== 0
+    || claim === undefined
+    || matcher === undefined
+    || claim.claimSchemaId !== codeOwned.claimSchemaId
+    || claim.claimSchemaVersion !== codeOwned.claimSchemaVersion
+    || matcher.claimSchemaId !== codeOwned.claimSchemaId
+    || matcher.claimSchemaVersion !== codeOwned.claimSchemaVersion
+    || matcher.matcherVersion !== codeOwned.matcherVersion
+    || canonicalJsonStringify(matcher.matcherKinds as unknown as JsonValue)
+      !== canonicalJsonStringify(codeOwned.matcherKinds as unknown as JsonValue)
   ) {
-    return ineligible(input, "VALIDATION_REGISTRY_OVERCLAIM_V0", "Scalar canary requires exactly the code-owned scalar claim and matcher");
+    return ineligible(
+      input,
+      "VALIDATION_REGISTRY_OVERCLAIM_V0",
+      "Scalar canary requires exactly the code-owned scalar claim and TYPED_COMPARATOR matcher",
+    );
   }
   return Object.freeze({
     eligible: true,
     universe: "SCALAR",
     frozenInputHash: sha256CanonicalJson(input as unknown as JsonValue),
-    planningCatalogHash: sha256CanonicalJson(input.planningCatalog as unknown as JsonValue),
-    validationSupportHash: sha256CanonicalJson(input.validationSupportRegistry as unknown as JsonValue),
+    planningCatalogHash,
+    validationSupportHash,
+    planningCatalog: input.planningCatalog,
+    validationSupportRegistry: input.validationSupportRegistry,
     scalarEntryId: entry.id,
     blocker: null,
   });
@@ -159,6 +274,87 @@ export function verifyWriterContextLaunchTelemetryV0(
     });
   }
   return parsed;
+}
+
+type WriterContextRunGenesisPayloadV0 = Omit<WriterContextRunGenesisAuthorityV0, "authorityHash">;
+
+export function buildWriterContextRunGenesisAuthorityV0(
+  input: WriterContextRunGenesisPayloadV0,
+): WriterContextRunGenesisAuthorityV0 {
+  const payload = JSON.parse(
+    canonicalJsonStringify(input as unknown as JsonValue),
+  ) as WriterContextRunGenesisPayloadV0;
+  return WriterContextRunGenesisAuthorityV0Schema.parse({
+    ...payload,
+    authorityHash: sha256CanonicalJson(payload as unknown as JsonValue),
+  });
+}
+
+export function verifyWriterContextRunGenesisAuthorityV0(
+  input: unknown,
+): WriterContextRunGenesisAuthorityV0 {
+  const parsed = WriterContextRunGenesisAuthorityV0Schema.parse(input);
+  const { authorityHash, ...payload } = parsed;
+  if (authorityHash !== sha256CanonicalJson(payload as unknown as JsonValue)) {
+    throw Object.assign(new Error("CONTEXT_HASH_MISMATCH: Writer-context run genesis authority hash is stale"), {
+      code: "CONTEXT_HASH_MISMATCH" as const,
+    });
+  }
+  return parsed;
+}
+
+/**
+ * Resolve the archived launch mode. Genesis is authoritative. Telemetry cannot
+ * mint or satisfy this check. Missing mode without an explicit pre-launch
+ * protocol marker fails closed (field absence is not LEGACY proof).
+ */
+export function resolveArchivedWriterContextLaunchModeV0(input: {
+  readonly meta: {
+    readonly runId: string;
+    readonly bookId: string;
+    readonly chapter: number;
+    readonly writerContextLaunchMode?: WriterContextLaunchModeV0;
+    readonly runArchiveProtocol?: "pre-writer-context-launch-v0" | "writer-context-launch-v0";
+  };
+  readonly genesis: unknown | undefined;
+}): WriterContextLaunchModeV0 {
+  if (input.genesis !== undefined) {
+    const genesis = verifyWriterContextRunGenesisAuthorityV0(input.genesis);
+    if (
+      genesis.runId !== input.meta.runId
+      || genesis.bookId !== input.meta.bookId
+      || genesis.chapter !== input.meta.chapter
+    ) {
+      throw Object.assign(
+        new Error("ABORTED_RESTART_REQUIRED: Writer-context run genesis does not match RunMeta identity"),
+        { code: "ABORTED_RESTART_REQUIRED" as const },
+      );
+    }
+    if (
+      input.meta.writerContextLaunchMode !== undefined
+      && input.meta.writerContextLaunchMode !== genesis.mode
+    ) {
+      throw Object.assign(
+        new Error("ABORTED_RESTART_REQUIRED: RunMeta launch mode conflicts with write-once genesis"),
+        { code: "ABORTED_RESTART_REQUIRED" as const },
+      );
+    }
+    return genesis.mode;
+  }
+
+  if (
+    input.meta.runArchiveProtocol === "pre-writer-context-launch-v0"
+    && input.meta.writerContextLaunchMode === undefined
+  ) {
+    return "LEGACY";
+  }
+
+  throw Object.assign(
+    new Error(
+      "ABORTED_RESTART_REQUIRED: archived Writer-context launch mode requires write-once genesis (missing mode is not LEGACY proof)",
+    ),
+    { code: "ABORTED_RESTART_REQUIRED" as const },
+  );
 }
 
 export function writerContextLaunchTelemetryKeyV0(input: Readonly<{

@@ -129,6 +129,32 @@ describe("FsRunArchiveStore", () => {
     expect(s.readMeta("r1").writerContextLaunchMode).toBe("LEGACY");
   });
 
+  it("persists write-once launch genesis and refuses meta-only mode downgrade after strip", () => {
+    const s = new FsRunArchiveStore({ rootDir: root });
+    expect(s.beginRun(meta({
+      writerContextLaunchMode: "FORMAL_CANARY",
+      runArchiveProtocol: "writer-context-launch-v0",
+    })).ok).toBe(true);
+    const genesis = s.readLaunchGenesis("r1");
+    expect(genesis).toMatchObject({
+      runId: "r1",
+      bookId: "b1",
+      chapter: 12,
+      mode: "FORMAL_CANARY",
+    });
+
+    const metaPath = path.join(root, ".swarm", "runs", "r1", "meta.json");
+    const stripped = JSON.parse(readFileSync(metaPath, "utf-8")) as RunMeta;
+    delete (stripped as { writerContextLaunchMode?: string }).writerContextLaunchMode;
+    writeFileSync(metaPath, JSON.stringify(stripped, null, 2), "utf-8");
+    expect(s.readMeta("r1").writerContextLaunchMode).toBeUndefined();
+    expect(s.readLaunchGenesis("r1")?.mode).toBe("FORMAL_CANARY");
+
+    const genesisPath = path.join(root, ".swarm", "runs", "r1", "launch-genesis.json");
+    rmSync(genesisPath, { force: true });
+    expect(s.readLaunchGenesis("r1")).toBeUndefined();
+  });
+
   it("lists runs newest-first", () => {
     const s = new FsRunArchiveStore({ rootDir: root });
     // finalize must carry the run's true startedAt (the real RunRecorder does);
