@@ -46,7 +46,7 @@ function emptyAcceptedRecord(chapter: number): PipelineAcceptedChapterSpecAuthor
     openingContracts: [],
   };
   const validationSupportRegistry = buildValidationSupportRegistryEnvelopeV0({
-    registryVersion: "empty-v0",
+    registryVersion: "surface-registry-v0",
     claimSchemas: [],
     claimMatchers: [],
     expectedStateDeltaSchemas: [],

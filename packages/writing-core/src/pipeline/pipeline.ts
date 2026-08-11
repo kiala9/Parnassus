@@ -187,6 +187,7 @@ import {
   assessWriterContextFormalCanaryEligibilityV0,
   buildWriterContextFormalCanaryPreflightTelemetryV0,
   buildWriterContextLaunchTelemetryV0,
+  type WriterContextFormalCanaryAdmittedInstallV0,
 } from "./writer-context-launch-v0.js";
 import { hydrateRuntimeState } from "./hydrate-runtime-state.js";
 import { genId, nowIso } from "../util/id.js";
@@ -2358,7 +2359,9 @@ export class Pipeline {
   #writerContextRuntime: WriterContextRuntimeV0 | undefined;
   #writerContextArtifactPersistence: RuntimeOwnedArtifactCommitPersistenceV0 | undefined;
   #writerContextFormalPersistence: PipelineFormalPersistenceV0 | undefined;
-  #installWriterContextFormalRuntime: (() => void) | undefined;
+  #installWriterContextFormalRuntime:
+    | ((admitted: WriterContextFormalCanaryAdmittedInstallV0) => void)
+    | undefined;
   readonly #writerContextHostLaunchMode: WriterContextLaunchModeV0;
   #writerContextBoundLaunch: PipelineWriterContextBoundLaunchV0 | undefined;
   readonly #chapterSpecCanaryPreflight: PipelineChapterSpecCanaryPreflightV0 | undefined;
@@ -2591,13 +2594,64 @@ export class Pipeline {
     this.#writerContextArtifactPersistence = undefined;
     this.#writerContextFormalPersistence = undefined;
     this.#installWriterContextFormalRuntime = undefined;
-    const installWriterContextFormalRuntime = (): void => {
-    if (this.#writerContextRuntime !== undefined) return;
-    const dependencies = this.#chapterSpecRuntimeDependencies
-      ?? this.#chapterSpecRuntimeDependenciesFactory?.();
-    if (dependencies === undefined) {
+    const installWriterContextFormalRuntime = (
+      admitted: WriterContextFormalCanaryAdmittedInstallV0,
+    ): void => {
+    const factoryDependencies = this.#chapterSpecRuntimeDependenciesFactory?.();
+    if (factoryDependencies === undefined) {
       pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal Writer runtime dependencies factory is unavailable");
     }
+    const chapterNumber = this.#writerContextBoundLaunch?.chapter;
+    if (chapterNumber === null || chapterNumber === undefined) {
+      pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal canary install requires a bound chapter");
+    }
+    const request = Object.freeze({ bookId: this.bookId, chapterNumber });
+    const factoryCatalog = pipelineChapterSpecParse(
+      factoryDependencies.pinPlanningCatalog(request),
+      PlanningCatalogSnapshotV0Schema,
+      "formal canary factory planning catalog",
+    );
+    const factoryRegistry = pipelineChapterSpecParse(
+      factoryDependencies.pinValidationSupportRegistry(request),
+      ValidationSupportRegistryEnvelopeV0Schema,
+      "formal canary factory validation support registry",
+    );
+    const factoryCatalogHash = sha256CanonicalJson(factoryCatalog as unknown as JsonValue);
+    const factoryRegistryHash = sha256CanonicalJson(factoryRegistry as unknown as JsonValue);
+    if (
+      factoryCatalogHash !== admitted.planningCatalogHash
+      || factoryRegistryHash !== admitted.validationSupportHash
+      || canonicalJsonStringify(factoryCatalog as unknown as JsonValue)
+        !== canonicalJsonStringify(admitted.planningCatalog as unknown as JsonValue)
+      || canonicalJsonStringify(factoryRegistry as unknown as JsonValue)
+        !== canonicalJsonStringify(admitted.validationSupportRegistry as unknown as JsonValue)
+    ) {
+      pipelineChapterSpecFail(
+        "CONTEXT_HASH_MISMATCH",
+        "Formal canary runtime factory diverged from the admitted preflight catalog/registry",
+      );
+    }
+    if (this.#writerContextRuntime !== undefined) {
+      const live = this.#chapterSpecRuntimeDependencies;
+      if (live === undefined) {
+        pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal canary runtime pins are unavailable for refresh");
+      }
+      // Mutate the same dependency object the runtime owner already closed over.
+      (live as {
+        pinPlanningCatalog: PipelineChapterSpecRuntimeDependenciesV0["pinPlanningCatalog"];
+        pinValidationSupportRegistry: PipelineChapterSpecRuntimeDependenciesV0["pinValidationSupportRegistry"];
+      }).pinPlanningCatalog = () => admitted.planningCatalog;
+      (live as {
+        pinPlanningCatalog: PipelineChapterSpecRuntimeDependenciesV0["pinPlanningCatalog"];
+        pinValidationSupportRegistry: PipelineChapterSpecRuntimeDependenciesV0["pinValidationSupportRegistry"];
+      }).pinValidationSupportRegistry = () => admitted.validationSupportRegistry;
+      return;
+    }
+    const dependencies: PipelineChapterSpecRuntimeDependenciesV0 = {
+      ...factoryDependencies,
+      pinPlanningCatalog: () => admitted.planningCatalog,
+      pinValidationSupportRegistry: () => admitted.validationSupportRegistry,
+    };
     this.#chapterSpecRuntimeDependencies = dependencies;
     this.#chapterSpecRuntimeOwner = createPipelineChapterSpecRuntimeOwner(this.bookId, dependencies);
     const writerContextRuntimeRoot = options.writerContextRuntimeRootDir === undefined
@@ -2885,7 +2939,6 @@ export class Pipeline {
       this.#writerContextArtifactPersistence = undefined;
       this.#writerContextFormalPersistence = undefined;
     }
-    this.#installWriterContextFormalRuntime = undefined;
     };
     if (this.#writerContextHostLaunchMode === "FORMAL_CANARY") {
       if (
@@ -4233,7 +4286,12 @@ export class Pipeline {
         blocker: eligibility.blocker,
       });
     }
-    this.#installWriterContextFormalRuntime?.();
+    this.#installWriterContextFormalRuntime?.(Object.freeze({
+      planningCatalog: eligibility.planningCatalog,
+      validationSupportRegistry: eligibility.validationSupportRegistry,
+      planningCatalogHash: eligibility.planningCatalogHash,
+      validationSupportHash: eligibility.validationSupportHash,
+    }));
     if (this.activeFormalCapabilityView(chapter) === undefined) {
       pipelineChapterSpecFail("INCOMPLETE_CONTEXT_CONTRACT", "Formal canary runtime installation did not complete");
     }
@@ -4292,6 +4350,15 @@ export class Pipeline {
 
   setActiveRunId(runId: string | null, archivedMode?: WriterContextLaunchModeV0): void {
     if (runId === null) {
+      const phase = this.sm.phase();
+      if (phase !== "idle" && phase !== "completed" && phase !== "failed") {
+        throw Object.assign(
+          new Error(
+            "ABORTED_RESTART_REQUIRED: cannot clear Writer-context launch binding while pipeline is non-idle",
+          ),
+          { code: "ABORTED_RESTART_REQUIRED" as const },
+        );
+      }
       this.activeRunId = null;
       this.#writerContextBoundLaunch = undefined;
       this.clearFormalRunState();

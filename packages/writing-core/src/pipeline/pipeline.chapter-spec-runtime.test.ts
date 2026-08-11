@@ -135,12 +135,12 @@ interface DependencyOverrides {
 
 function dependencies(overrides: DependencyOverrides = {}): PipelineChapterSpecRuntimeDependenciesV0 {
   const support = buildValidationSupportRegistryEnvelopeV0({
-    registryVersion: "support-v0",
+    registryVersion: "surface-registry-v0",
     claimSchemas: [{ claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0 }],
     claimMatchers: [{
       claimSchemaId: "claim.m1.scalar.number",
       claimSchemaVersion: 0,
-      matcherVersion: "scalar-number-v0",
+      matcherVersion: "matcher.m1.scalar.number.v0",
       matcherKinds: ["TYPED_COMPARATOR"],
     }],
     expectedStateDeltaSchemas: [],
@@ -511,17 +511,18 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
     await expectCode(() => accept(source, dependencies({ mentions: () => [{ mentionId: "m1", detectedSurfaceHash: HASH_A }] })), "UNBOUND_CODEX_MENTION");
 
     const badRegistry = buildValidationSupportRegistryEnvelopeV0({
-      registryVersion: "support-v0",
+      registryVersion: "surface-registry-v0",
       claimSchemas: [{ claimSchemaId: "claim.m1.scalar.number", claimSchemaVersion: 0 }],
       claimMatchers: [{
         claimSchemaId: "claim.m1.scalar.number",
         claimSchemaVersion: 0,
-        matcherVersion: "scalar-number-v0",
+        matcherVersion: "matcher.m1.scalar.number.v0",
         matcherKinds: ["TYPED_COMPARATOR"],
       }],
       expectedStateDeltaSchemas: [],
     });
-    await expectCode(() => accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) })), "STALE_CONTEXT");
+    await expect(accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) })))
+      .rejects.toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
   });
 
   it("maps trusted catalog field limits to CONTEXT_WORK_LIMIT", async () => {

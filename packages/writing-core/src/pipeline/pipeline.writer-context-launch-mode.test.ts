@@ -39,7 +39,7 @@ function emptyDependencies(): PipelineChapterSpecRuntimeDependenciesV0 {
     openingContracts: [],
   };
   const registry = buildValidationSupportRegistryEnvelopeV0({
-    registryVersion: "empty-v0",
+    registryVersion: "surface-registry-v0",
     claimSchemas: [],
     claimMatchers: [],
     expectedStateDeltaSchemas: [],
@@ -354,7 +354,8 @@ describe("Pipeline Writer-context launch modes", () => {
     value.resetAfterAbort();
     value.setActiveRunId("run-formal-d", "FORMAL_CANARY");
     value.beginChapter(1);
-    expect(runtimeFactory).toHaveBeenCalledTimes(1);
+    // Fresh FORMAL_CANARY begin re-verifies the factory against the admitted freeze.
+    expect(runtimeFactory).toHaveBeenCalledTimes(2);
     let formalRebindError: unknown;
     try {
       await value.plan({ chapterNumber: 1 });
@@ -387,11 +388,46 @@ describe("Pipeline Writer-context launch modes", () => {
     const before = bus.historyOf("pipeline.writerContextLaunchTelemetry").length;
     expect(() => value.beginChapter(2)).toThrow(/only allowed at idle/);
     expect(() => value.setActiveRunId("run-other")).toThrow(/non-idle/);
+    expect(() => value.setActiveRunId(null)).toThrow(/ABORTED_RESTART_REQUIRED/);
+    expect((value as unknown as { activeRunId: string | null }).activeRunId).toBe("run-mid");
     expect(bus.historyOf("pipeline.writerContextLaunchTelemetry")).toHaveLength(before);
+    // Fence retained: mid-run cannot silently land on LEGACY by clearing the binding.
+    expect(() => value.setActiveRunId("run-mid", "LEGACY")).toThrow(/CONTRACT_EDGE_MISMATCH/);
 
     value.resetAfterAbort();
     expect(() => value.beginChapter(2)).toThrow(/different chapter/);
     expect(bus.historyOf("pipeline.writerContextLaunchTelemetry")).toHaveLength(before);
+    expect(() => value.setActiveRunId(null)).not.toThrow();
+    expect((value as unknown as { activeRunId: string | null }).activeRunId).toBeNull();
+  });
+
+  it("refuses formal install when the runtime factory diverges from admitted preflight pins", () => {
+    const parent = mkdtempSync(join(tmpdir(), "muses-launch-factory-diverge-v0-"));
+    const root = join(parent, "formal-root");
+    const admitted = emptyDependencies();
+    const divergent = emptyDependencies();
+    const divergentCatalog: PlanningCatalogSnapshotV0 = {
+      ...divergent.pinPlanningCatalog({ bookId: "launch-mode-book", chapterNumber: 1 }),
+      planningCatalogSnapshotId: "catalog-divergent-v0",
+    };
+    disposals.push(() => rmSync(parent, { recursive: true, force: true }));
+    const { value, bus } = pipeline({
+      writerContextLaunchMode: "FORMAL_CANARY",
+      chapterSpecCanaryPreflight: {
+        pinPlanningCatalog: admitted.pinPlanningCatalog,
+        pinValidationSupportRegistry: admitted.pinValidationSupportRegistry,
+      },
+      chapterSpecRuntimeDependenciesFactory: () => ({
+        ...divergent,
+        pinPlanningCatalog: () => divergentCatalog,
+      }),
+      writerContextRuntimeRootDir: root,
+    });
+    value.setActiveRunId("run-factory-diverge");
+    expect(() => value.beginChapter(1)).toThrow(/CONTEXT_HASH_MISMATCH|diverged from the admitted/);
+    expect(existsSync(root)).toBe(false);
+    expect(bus.historyOf("pipeline.writerContextLaunchTelemetry").map((event) => event.telemetry.stage))
+      .toEqual(["LAUNCH", "CANARY_PREFLIGHT"]);
   });
 
   it.each(["beginChapter", "skipPlanning"] as const)(
