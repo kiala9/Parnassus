@@ -41,7 +41,7 @@ describe('ReviewBoardGates continuity gate integration', () => {
         runId: 'r1',
         status: 'awaiting-revise-decision',
         phase: 'awaiting_continuity_acceptance',
-        chapter: 3,
+        chapter: 99,
         continuityGate: {
           phase: 'c-phase',
           pending: { some: 'data' },
@@ -69,8 +69,8 @@ describe('ReviewBoardGates continuity gate integration', () => {
 
     const props = JSON.parse(gate.getAttribute('data-props') || '{}')
     expect(props.runId).toBe('r1')
-    // Authoritative chapter comes from BoardsView (runs list / staged view),
-    // not state.chapter || 1.
+    // Authoritative chapter comes from BoardsView (view.chapter=3), NOT
+    // state.chapter (deliberately 99) — proves Round 6 Finding A source.
     expect(props.chapter).toBe(3)
     expect(props.phase).toBe('c-phase')
     expect(props.pending).toEqual({ some: 'data' })
