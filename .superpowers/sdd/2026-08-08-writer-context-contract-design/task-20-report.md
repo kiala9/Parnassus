@@ -12,7 +12,7 @@ Base: `6b143cca`
   - `resolveDisplayChapterTag()` — prefers derived tag, falls back to `storedLegacyTag` for old archives
   - `LEGACY_GOLDEN_OPENING_MAX_CHAPTER` (= 3) gates opening derivation
 - Named exports from `packages/writing-core/src/index.ts:80-85` (`resolveDisplayChapterTag`, `deriveLegacyChapterTagFromRouteSignals`, input types only — no dead `deriveLegacyChapterTagFromExecutionContext`)
-- Unit tests: `packages/writing-core/src/routing/legacy-tag-adapter.test.ts` (43 tests)
+- Unit tests: `packages/writing-core/src/routing/legacy-tag-adapter.test.ts` (**43 cases total**, including **22 import-guard cases**)
   - Predicate matrix, early-chapter opening gating, late-chapter REVERSAL + opening-contract → `climax`
   - Import guard: `routing/*`, `pipeline/pipeline.ts`, `pipeline/agent-dispatcher.ts`, `context/*.ts` (non-test)
 
@@ -24,6 +24,7 @@ Base: `6b143cca`
 4. lone `TRANSITION` → `transit`
 5. `HOOK` / `SETUP` / `ESCALATION` / `REVEAL` / mixed `TRANSITION+*` → `buildup`
 6. non-empty but unmatched function sets → `undefined` (falls through to stored legacy tag)
+7. **`filler` is not derivable from typed signals** — it can only appear via legacy `storedLegacyTag` fallback (e.g. old archives with non-enum tags like `"rising"`)
 
 ### 2. Stop writing `chapterTag` (new artifacts)
 
@@ -40,7 +41,7 @@ Base: `6b143cca`
 
 | Location | Change |
 |---|---|
-| `pipeline-handlers.ts:4454-4482` | `resolvePlannerDisplayChapterTag` / `resolveStagedDisplayChapterTag` pass `chapterNumber` |
+| `pipeline-handlers.ts:4454-4482` | `resolvePlannerDisplayChapterTag` / `resolveStagedDisplayChapterTag` pass authoritative run `chapterNumber` |
 | `pipeline-handlers.ts:4481-4493` | `stagedPlanTranscriptText` derives tag for display transcript |
 | `pipeline-handlers.ts:7478-7485` | `activeRun.tag` refreshed post-planning from adapter |
 | `pipeline-handlers.ts:8747-8760` | `auditChapter` uses `ChapterTagSchema.safeParse` — non-enum stored strings omitted from auditor input |
@@ -98,7 +99,25 @@ pnpm --filter @muses/desktop test -- --run main/ipc/pipeline-handlers.reaudit.te
 | `746628e0` | fix: tighten LegacyTagAdapter and extend import guard |
 | `039c3fae` | fix: restore stored chapterTag pass-through for outline display |
 | `ed5c58e2` | fix: address Task 20 review findings in desktop IPC |
-| `b152511e` | docs: update Task 20 report with fix round and open scope |
+| `714d42c6` | docs: update Task 20 report with fix round and open scope |
+| `58210375` | fix: prefer authoritative chapter for display tag |
+| `ce75c50f` | docs: polish Task 20 report after re-review PASS |
+
+## Micro polish (re-review PASS)
+
+| Item | Fix |
+|---|---|
+| Doc filler + guard counts + commit hash | `task-20-report.md` mapping §7; guard **22 cases / 43 total**; hash `714d42c6` |
+| NEW-1 authoritative chapter | `planner-display-chapter-tag.ts` — `authoritativeChapterNumber` preferred over frontmatter (`:11-13`); call site `pipeline-handlers.ts:7482-7487` passes `input.chapter`; test `planner-display-chapter-tag.test.ts` |
+
+## Gate results (micro polish)
+
+| Gate | Result |
+|---|---|
+| `legacy-tag-adapter.test.ts` | **43 passed** (22 import-guard cases) |
+| `planner-display-chapter-tag.test.ts` | **1 passed** |
+| `pnpm --filter @muses/writing-core typecheck` | **pass** |
+| `pnpm --filter @muses/desktop typecheck` | **pass** |
 
 ## Gate results (fix round)
 
