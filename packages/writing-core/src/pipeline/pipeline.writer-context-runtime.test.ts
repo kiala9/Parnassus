@@ -198,7 +198,7 @@ function harness(
       const custom = runtime.invokeFormalWriterUnderCurrentPinFence;
       return custom !== undefined
         ? custom(candidate, invoke)
-        : runtime.verifyReadyForWriterInvocation(candidate).then((verified) => invoke(verified));
+        : runtime.verifyReadyForWriterInvocation(candidate).then((verified) => invoke(verified, () => undefined));
     }),
     vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation(function (input) {
       onFinalizerOwner?.(this, input);
@@ -244,6 +244,7 @@ function harness(
     }),
   });
   return { pipeline, composer, writer, provider, rootDir, dispose: () => {
+    pipeline.disposeWriterContextRuntime();
     for (const spy of spies) spy.mockRestore();
     codex.dispose();
     rmSync(rootDir, { recursive: true, force: true });

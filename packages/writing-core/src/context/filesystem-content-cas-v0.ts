@@ -1,25 +1,13 @@
 import {
-  closeSync,
-  constants,
-  fstatSync,
-  fsyncSync,
-  ftruncateSync,
-  linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
-  opendirSync,
   readFileSync,
-  readSync,
   realpathSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
 } from "node:fs";
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { platform } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative as relativePath, resolve } from "node:path";
 import {
   ChapterSpecArtifactV2Schema,
   ArtifactCommitEnvelopeV2Schema,
@@ -55,6 +43,12 @@ import type { AgentBundleBlob, AgentBundleStoreBackendV0, ExecutionManifestCasRe
 import type { ContentCasBackendV0, ExecutionManifestStoreBackendV0 } from "./content-cas-v0.js";
 import { canonicalJsonStringify, type JsonValue } from "./canonical-json.js";
 import type { DisclosureDeltaAttestationAuthorityV0, ValidationAttestationAuthorityV0 } from "./validation-v0.js";
+import {
+  openStableRuntimeRootIoV0,
+  type StableRootFileIdentityV0,
+  type StableRootIoV0,
+  type StableRootMutableFileV0,
+} from "./stable-root-io-v0.js";
 import {
   createArtifactCommitPersistenceCapabilityV0,
   buildArtifactPendingRecordV0,
@@ -124,6 +118,18 @@ function fsCall<T>(message: string, action: () => T): T {
   }
 }
 
+export interface FileSystemRuntimeRootIdentityV0 {
+  readonly directory: string;
+  readonly assertCurrent: () => void;
+}
+
+const fileSystemRuntimeRootIdentitiesV0 = new WeakSet<object>();
+const fileSystemRuntimeRootIdentityMetadataV0 = new WeakMap<object, StableRootFileIdentityV0>();
+
+function fileSystemRuntimeRootStatIdentityV0(stat: Readonly<{ dev: bigint; ino: bigint }>): string {
+  return `${stat.dev.toString()}:${stat.ino.toString()}`;
+}
+
 function verifyDirectRuntimeRoot(rootDir: string): string {
   const directory = resolve(rootDir);
   fsCall("journal directory verification failed", () => {
@@ -163,6 +169,63 @@ function verifyDirectRuntimeRoot(rootDir: string): string {
   return directory;
 }
 
+/** Read-only physical root identity. It grants no store or publication authority and is not barrel-exported. */
+export function captureFileSystemRuntimeRootIdentityV0(rootDir: string): FileSystemRuntimeRootIdentityV0 {
+  const directory = verifyDirectRuntimeRoot(rootDir);
+  const captured = fsCall("journal runtime root native capture failed", () => openStableRuntimeRootIoV0(directory));
+  const identity = captured.rootIdentity;
+  captured.close();
+  const issued = Object.freeze({
+    directory,
+    assertCurrent: (): void => {
+      const scope = fsCall("journal runtime root identity verification failed", () => openStableRuntimeRootIoV0(directory));
+      try {
+        if (
+          scope.rootIdentity.volumeSerial !== identity.volumeSerial ||
+          scope.rootIdentity.fileIdHex !== identity.fileIdHex
+        ) throw new FileSystemWriterContextStoreError(
+          "CONTEXT_HASH_MISMATCH",
+          "journal runtime root identity changed after construction",
+        );
+        scope.assertCurrent();
+      } finally {
+        scope.close();
+      }
+    },
+  });
+  fileSystemRuntimeRootIdentitiesV0.add(issued);
+  fileSystemRuntimeRootIdentityMetadataV0.set(issued, identity);
+  return issued;
+}
+
+function requireFileSystemRuntimeRootIdentityV0(candidate: FileSystemRuntimeRootIdentityV0): FileSystemRuntimeRootIdentityV0 {
+  if (!fileSystemRuntimeRootIdentitiesV0.has(candidate)) {
+    throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "journal runtime root identity is not one exact filesystem issuance");
+  }
+  candidate.assertCurrent();
+  return candidate;
+}
+
+function openFileSystemRuntimeRootScopeV0(candidate: FileSystemRuntimeRootIdentityV0): StableRootIoV0 {
+  const rootIdentity = requireFileSystemRuntimeRootIdentityV0(candidate);
+  const expected = fileSystemRuntimeRootIdentityMetadataV0.get(rootIdentity);
+  if (expected === undefined) {
+    throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "journal runtime root native identity is unavailable");
+  }
+  const scope = fsCall("journal runtime root native scope open failed", () => openStableRuntimeRootIoV0(rootIdentity.directory));
+  try {
+    if (
+      scope.rootIdentity.volumeSerial !== expected.volumeSerial ||
+      scope.rootIdentity.fileIdHex !== expected.fileIdHex
+    ) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal runtime root native scope identity changed");
+    scope.assertCurrent();
+    return scope;
+  } catch (cause) {
+    try { scope.close(); } catch { /* preserve verification cause */ }
+    throw cause;
+  }
+}
+
 function hashHex(hash: Sha256): string {
   const match = HASH.exec(hash);
   if (match === null) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "invalid SHA-256 identity");
@@ -179,167 +242,48 @@ function exactKeys(value: object, expected: readonly string[], label: string): v
   }
 }
 
-function writeAll(handle: number, bytes: Buffer, position: number, maxChunkBytes?: number): void {
-  let offset = 0;
-  while (offset < bytes.length) {
-    const requested = Math.min(bytes.length - offset, maxChunkBytes ?? bytes.length);
-    const count = fsCall("persisted write failed", () => writeSync(handle, bytes, offset, requested, position + offset));
-    if (count <= 0 || count > requested) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "persisted write made invalid progress");
-    offset += count;
-  }
-}
-
-function fsyncParentPosix(path: string): void {
-  if (platform() === "win32") return;
-  let handle: number | undefined;
+function readStableJsonIfPresentV0(scope: StableRootIoV0, relativePath: string): unknown | undefined {
+  const retained = scope.readFile(relativePath, MAX_PERSISTED_JSON_BYTES);
+  if (retained === undefined) return undefined;
   try {
-    handle = fsCall(`parent directory open failed: ${path}`, () => openSync(path, "r"));
-    fsCall(`parent directory fsync failed: ${path}`, () => fsyncSync(handle!));
-  } finally {
-    if (handle !== undefined) fsCall(`parent directory close failed: ${path}`, () => closeSync(handle!));
-  }
-}
-
-function assertSingleLinkedMutableFile(path: string, handle: number): void {
-  const linked = fsCall(`mutable authority path inspect failed: ${path}`, () => lstatSync(path));
-  const opened = fsCall(`mutable authority file inspect failed: ${path}`, () => fstatSync(handle));
-  if (
-    linked.isSymbolicLink() || !linked.isFile() || !opened.isFile() ||
-    linked.nlink !== 1 || opened.nlink !== 1 ||
-    linked.dev !== opened.dev || linked.ino !== opened.ino || linked.size !== opened.size
-  ) {
-    throw new FileSystemWriterContextStoreError(
-      "CONTEXT_HASH_MISMATCH",
-      `mutable authority file is not one exact single-linked path: ${path}`,
-    );
-  }
-}
-
-function openExistingRegular(path: string, flags: number | "r+", requireSingleLink = false): number {
-  let handle: number | undefined;
-  try {
-    const before = fsCall(`persisted path inspect failed: ${path}`, () => lstatSync(path));
-    if (before.isSymbolicLink() || !before.isFile() || (requireSingleLink && before.nlink !== 1)) {
-      throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path is not a direct regular file: ${path}`);
-    }
-    handle = fsCall(`persisted file open failed: ${path}`, () => openSync(path, flags));
-    const opened = fsCall(`persisted file fstat failed: ${path}`, () => fstatSync(handle!));
-    const after = fsCall(`persisted path re-inspect failed: ${path}`, () => lstatSync(path));
-    if (
-      !opened.isFile() || after.isSymbolicLink() ||
-      before.dev !== opened.dev || before.ino !== opened.ino || before.size !== opened.size ||
-      after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size ||
-      (requireSingleLink && (opened.nlink !== 1 || after.nlink !== 1))
-    ) {
-      throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted path identity changed during safe open: ${path}`);
-    }
-    return handle;
-  } catch (cause) {
-    if (handle !== undefined) try { closeSync(handle); } catch { /* preserve verification error */ }
-    throw cause;
-  }
-}
-
-function readBoundedFile(path: string, maxBytes = MAX_PERSISTED_JSON_BYTES): Buffer | undefined {
-  let handle: number;
-  try { handle = openExistingRegular(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); }
-  catch (cause) {
-    if ((cause as Error & { cause?: NodeJS.ErrnoException }).cause?.code === "ENOENT" || (cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw cause;
-  }
-  try {
-    const size = fsCall(`persisted file fstat failed: ${path}`, () => fstatSync(handle)).size;
-    if (size > maxBytes) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", `persisted file exceeds ${maxBytes} bytes`);
-    const bytes = Buffer.alloc(size + 1);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const count = fsCall(`persisted file read failed: ${path}`, () => readSync(handle, bytes, offset, bytes.length - offset, offset));
-      if (count === 0) break;
-      offset += count;
-    }
-    if (offset !== size) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted file changed during bounded read: ${path}`);
-    return bytes.subarray(0, offset);
-  } finally { fsCall(`persisted file close failed: ${path}`, () => closeSync(handle)); }
-}
-
-function readJsonIfPresent(path: string): unknown | undefined {
-  const bytes = readBoundedFile(path);
-  if (bytes === undefined) return undefined;
-  try {
-    const parsed = JSON.parse(bytes.toString("utf8")) as unknown;
-    if (canonicalJsonStringify(parsed as JsonValue) !== bytes.toString("utf8")) throw new Error("non-canonical JSON");
+    const text = retained.toString("utf8");
+    const parsed = JSON.parse(text) as unknown;
+    if (canonicalJsonStringify(parsed as JsonValue) !== text) throw new Error("non-canonical JSON");
     return parsed;
   } catch (cause) {
-    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", `persisted JSON cannot be verified: ${path}`, { cause });
+    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "stable-root cache JSON cannot be verified", { cause });
   }
 }
 
-function writeAndFsyncNew(path: string, bytes: Buffer, maxWriteChunkBytes?: number): void {
-  let handle: number | undefined;
-  try {
-    handle = fsCall(`persisted file create failed: ${path}`, () => openSync(path, "wx", 0o600));
-    writeAll(handle, bytes, 0, maxWriteChunkBytes);
-    fsCall(`persisted file fsync failed: ${path}`, () => fsyncSync(handle!));
-  } finally { if (handle !== undefined) fsCall(`persisted file close failed: ${path}`, () => closeSync(handle!)); }
-}
-
-function publishImmutable(path: string, value: JsonValue, maxWriteChunkBytes?: number): "APPLIED" | "EXISTS" {
-  const directory = dirname(path);
-  fsCall(`persisted directory create failed: ${directory}`, () => mkdirSync(directory, { recursive: true }));
-  const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeAndFsyncNew(temp, Buffer.from(canonicalJsonStringify(value), "utf8"), maxWriteChunkBytes);
-  try {
-    try { linkSync(temp, path); } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === "EEXIST") return "EXISTS";
-      throw mappedFsError(`immutable publication failed: ${path}`, cause);
-    }
-    const target = openExistingRegular(path, "r+");
-    try { fsCall(`published file fsync failed: ${path}`, () => fsyncSync(target)); }
-    finally { fsCall(`published file close failed: ${path}`, () => closeSync(target)); }
-    fsyncParentPosix(directory);
-    return "APPLIED";
-  } finally {
-    try { unlinkSync(temp); } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError(`temporary publication cleanup failed: ${temp}`, cause);
-    }
-    fsyncParentPosix(directory);
-  }
-}
-
-function replaceCache(path: string, value: JsonValue, maxWriteChunkBytes?: number): void {
-  const directory = dirname(path);
-  fsCall(`cache directory create failed: ${directory}`, () => mkdirSync(directory, { recursive: true }));
-  const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeAndFsyncNew(temp, Buffer.from(canonicalJsonStringify(value), "utf8"), maxWriteChunkBytes);
-  try {
-    fsCall(`cache replace failed: ${path}`, () => renameSync(temp, path));
-    const target = openExistingRegular(path, "r+");
-    try { fsCall(`cache target fsync failed: ${path}`, () => fsyncSync(target)); }
-    finally { fsCall(`cache target close failed: ${path}`, () => closeSync(target)); }
-    fsyncParentPosix(directory);
-  }
-  finally {
-    try { unlinkSync(temp); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw mappedFsError(`cache cleanup failed: ${temp}`, cause); }
-  }
-}
-
-function verifyOrRepairCache(path: string, value: JsonValue, maxWriteChunkBytes?: number): void {
-  let cache: unknown | undefined;
-  try { cache = readJsonIfPresent(path); }
+function verifyOrRepairStableCacheV0(scope: StableRootIoV0, relativePath: string, value: JsonValue): void {
+  const canonical = canonicalJsonStringify(value);
+  let retained: unknown | undefined;
+  try { retained = readStableJsonIfPresentV0(scope, relativePath); }
   catch (cause) {
-    let stat;
-    try { stat = lstatSync(path); } catch (statCause) {
-      if ((statCause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    const separator = relativePath.lastIndexOf("/");
+    const directory = separator < 0 ? "" : relativePath.slice(0, separator);
+    const leaf = separator < 0 ? relativePath : relativePath.slice(separator + 1);
+    let entry: ReturnType<StableRootIoV0["listDirectory"]>[number] | undefined;
+    try {
+      entry = scope.listDirectory(directory, MAX_LOCK_DIRECTORY_ENTRIES)
+        .find((candidate) => candidate.name === leaf);
+    } catch {
+      throw cause;
     }
-    if (stat !== undefined && (!stat.isFile() || stat.isSymbolicLink())) throw cause;
-    replaceCache(path, value, maxWriteChunkBytes);
+    // Only a direct regular cache file with corrupt/non-canonical contents is
+    // repairable. A reparse point, symlink, directory, or other path kind is
+    // an authority-path violation and must retain the stable-root failure.
+    if (entry !== undefined && entry.kind !== "FILE") throw cause;
+    scope.replaceFile(relativePath, Buffer.from(canonical, "utf8"));
     return;
   }
-  if (cache === undefined) {
-    publishImmutable(path, value, maxWriteChunkBytes);
-    const reread = readJsonIfPresent(path);
-    if (reread === undefined || canonicalJsonStringify(reread as JsonValue) !== canonicalJsonStringify(value)) replaceCache(path, value, maxWriteChunkBytes);
-  } else if (canonicalJsonStringify(cache as JsonValue) !== canonicalJsonStringify(value)) replaceCache(path, value, maxWriteChunkBytes);
+  if (retained === undefined) {
+    scope.writeFileExclusive(relativePath, Buffer.from(canonical, "utf8"));
+    retained = readStableJsonIfPresentV0(scope, relativePath);
+  }
+  if (retained === undefined || canonicalJsonStringify(retained as JsonValue) !== canonical) {
+    scope.replaceFile(relativePath, Buffer.from(canonical, "utf8"));
+  }
 }
 
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
@@ -351,6 +295,11 @@ type LockEpochClaim = {
   readonly previousToken: string | null;
   readonly processIdentity: string | null;
 };
+type LockEpochFileMetadata = Readonly<{
+  birthtimeMs: number;
+  fileIdentity: string;
+}>;
+const lockEpochFileMetadata = new WeakMap<object, LockEpochFileMetadata>();
 function parseLockEpochClaim(value: unknown, expectedEpoch: number): LockEpochClaim {
   if (value === null || typeof value !== "object") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch claim is null");
   const keys = Object.keys(value).sort();
@@ -393,7 +342,7 @@ function readProcessIdentity(pid: number): string | undefined {
           "-Command",
           `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
         ],
-        { encoding: "utf8", timeout: 5_000, windowsHide: true },
+        { encoding: "utf8", timeout: 5_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
       ).trim();
       return /^\d+$/.test(output) ? `windows-start-ticks:${output}` : undefined;
     }
@@ -407,6 +356,45 @@ function readProcessIdentity(pid: number): string | undefined {
     return undefined;
   }
 }
+function readProcessStartTimeMs(pid: number): number | undefined {
+  try {
+    if (platform() === "win32") {
+      const output = execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `([DateTimeOffset]((Get-Process -Id ${pid} -ErrorAction Stop).StartTime)).ToUnixTimeMilliseconds()`,
+        ],
+        { encoding: "utf8", timeout: 5_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
+      ).trim();
+      const parsed = Number(output);
+      return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+    }
+    const output = execFileSync(
+      "ps",
+      ["-o", "lstart=", "-p", String(pid)],
+      { encoding: "utf8", timeout: 5_000, windowsHide: true },
+    ).trim();
+    const parsed = Date.parse(output);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const LEGACY_PROCESS_START_TOLERANCE_MS = 5_000;
+function legacyProcessStartTimeMs(claim: LockEpochClaim): number | undefined {
+  const fields = claim.token.split(":");
+  if (
+    fields.length < 4 || fields[0] !== String(claim.pid) ||
+    !/^\d{10,}$/.test(fields[1] ?? "") ||
+    !/^[a-f0-9-]{36}$/i.test(fields[2] ?? "") ||
+    !/^[a-f0-9-]{36}$/i.test(fields[3] ?? "")
+  ) return undefined;
+  const parsed = Number(fields[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
 function ownProcessIdentity(): string {
   currentProcessIdentity ??= readProcessIdentity(process.pid);
   if (currentProcessIdentity === undefined) {
@@ -417,10 +405,47 @@ function ownProcessIdentity(): string {
   }
   return currentProcessIdentity;
 }
-function lockClaimIsLive(claim: LockEpochClaim | undefined): boolean {
+function lockClaimIsLive(
+  claim: LockEpochClaim | undefined,
+  legacyLiveCache?: Map<string, true>,
+): boolean {
   if (claim?.state !== "ACTIVE" || !processIsAlive(claim.pid)) return false;
   if (claim.processIdentity === null) {
-    return claim.pid === process.pid ? claim.token.startsWith(`${PROCESS_OWNER_TOKEN}:`) : true;
+    if (claim.pid === process.pid) return claim.token.startsWith(`${PROCESS_OWNER_TOKEN}:`);
+    const cacheKey = `${claim.pid}:${claim.token}`;
+    if (legacyLiveCache?.get(cacheKey) === true) return true;
+    const metadata = lockEpochFileMetadata.get(claim);
+    const claimedProcessStart = legacyProcessStartTimeMs(claim);
+    let processStart = readProcessStartTimeMs(claim.pid);
+    if (processStart === undefined) {
+      if (!processIsAlive(claim.pid)) return false;
+      processStart = readProcessStartTimeMs(claim.pid);
+    }
+    if (
+      processStart === undefined || claimedProcessStart === undefined || metadata === undefined ||
+      !Number.isFinite(metadata.birthtimeMs) || metadata.birthtimeMs <= 0
+    ) {
+      if (!processIsAlive(claim.pid)) return false;
+      throw new FileSystemWriterContextStoreError(
+        "CONTEXT_HASH_MISMATCH",
+        "legacy journal lock owner process incarnation cannot be proven from token start and immutable birth metadata",
+      );
+    }
+    // Reclaim only when the native process incarnation began after the
+    // immutable claim file existed. A token timestamp mismatch alone is
+    // caller-controlled/ambiguous and therefore remains fenced fail-closed.
+    if (processStart > metadata.birthtimeMs + LEGACY_PROCESS_START_TOLERANCE_MS) return false;
+    if (
+      claimedProcessStart > metadata.birthtimeMs + LEGACY_PROCESS_START_TOLERANCE_MS ||
+      Math.abs(processStart - claimedProcessStart) > LEGACY_PROCESS_START_TOLERANCE_MS
+    ) {
+      throw new FileSystemWriterContextStoreError(
+        "CONTEXT_HASH_MISMATCH",
+        "legacy journal lock token start conflicts without immutable proof of a later process incarnation",
+      );
+    }
+    legacyLiveCache?.set(cacheKey, true);
+    return true;
   }
   let observed = claim.pid === process.pid ? ownProcessIdentity() : readProcessIdentity(claim.pid);
   if (observed === undefined) {
@@ -439,29 +464,56 @@ function lockClaimIsLive(claim: LockEpochClaim | undefined): boolean {
 export type FileSystemEpochLockGuardV0 = { readonly assertOwned: () => void; readonly release: () => void };
 type LockGuard = FileSystemEpochLockGuardV0;
 function lockEpochPath(prefix: string, epoch: number): string { return `${prefix}-epoch-${epoch.toString().padStart(6, "0")}`; }
-function readLockEpochs(prefix: string): readonly LockEpochClaim[] {
-  const directory = dirname(prefix);
-  const namePrefix = `${prefix.slice(directory.length + 1)}-epoch-`;
-  const claims = new Map<number, LockEpochClaim>();
-  let entries = 0;
-  const handle = fsCall("journal lock epoch directory open failed", () => opendirSync(directory));
+function stableRelativePathV0(scope: StableRootIoV0, absolutePath: string): string {
+  const relative = relativePath(scope.rootDir, resolve(absolutePath));
+  if (relative.length === 0 || relative.startsWith("..") || resolve(scope.rootDir, relative) !== resolve(absolutePath)) {
+    throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "journal stable-root path is outside the retained runtime root");
+  }
+  return relative.replaceAll("\\", "/");
+}
+function readCanonicalStableJsonV0(scope: StableRootIoV0, relativePath: string): { readonly value: unknown; readonly metadata: ReturnType<StableRootIoV0["readFileWithMetadata"]> } {
+  const retained = scope.readFileWithMetadata(relativePath, MAX_PERSISTED_JSON_BYTES);
+  if (retained === undefined) {
+    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal stable-root JSON disappeared");
+  }
   try {
-    for (;;) {
-      const entry = fsCall("journal lock epoch directory read failed", () => handle.readSync());
-      if (entry === null) break;
-      entries += 1;
-      if (entries > MAX_LOCK_DIRECTORY_ENTRIES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch directory exceeds bounded entry limit");
-      if (!entry.name.startsWith(namePrefix)) continue;
-      const suffix = entry.name.slice(namePrefix.length);
-      if (/^\d{6}\.[^.]+\.[^.]+\.tmp$/.test(suffix)) continue;
-      if (!/^\d{6}$/.test(suffix)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch filename is invalid");
-      const epoch = Number(suffix);
-      if (epoch < 1 || epoch > MAX_LOCK_EPOCHS) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch cap exceeded");
-      const raw = readJsonIfPresent(join(directory, entry.name));
-      if (raw === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch disappeared during enumeration");
-      claims.set(epoch, parseLockEpochClaim(raw, epoch));
-    }
-  } finally { fsCall("journal lock epoch directory close failed", () => handle.closeSync()); }
+    const text = retained.bytes.toString("utf8");
+    const value = JSON.parse(text) as unknown;
+    if (canonicalJsonStringify(value as JsonValue) !== text) throw new Error("non-canonical JSON");
+    return Object.freeze({ value, metadata: retained });
+  } catch (cause) {
+    throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal stable-root JSON cannot be verified", { cause });
+  }
+}
+function publishStableJsonV0(scope: StableRootIoV0, relativePath: string, value: JsonValue): "APPLIED" | "EXISTS" {
+  const bytes = Buffer.from(canonicalJsonStringify(value), "utf8");
+  return scope.writeFileExclusive(relativePath, bytes);
+}
+function readLockEpochs(scope: StableRootIoV0, prefix: string): readonly LockEpochClaim[] {
+  const relativePrefix = stableRelativePathV0(scope, prefix);
+  const slash = relativePrefix.lastIndexOf("/");
+  const directory = slash < 0 ? "" : relativePrefix.slice(0, slash);
+  const prefixLeaf = slash < 0 ? relativePrefix : relativePrefix.slice(slash + 1);
+  const namePrefix = `${prefixLeaf}-epoch-`;
+  const claims = new Map<number, LockEpochClaim>();
+  const entries = scope.listDirectory(directory, MAX_LOCK_DIRECTORY_ENTRIES);
+  for (const entry of entries) {
+    if (entry.name === `.${namePrefix}${entry.name.slice(namePrefix.length)}.muses-publish-v0.tmp`) continue;
+    if (!entry.name.startsWith(namePrefix)) continue;
+    const suffix = entry.name.slice(namePrefix.length);
+    if (/^\d{6}\.[^.]+\.[^.]+\.tmp$/.test(suffix) || /^\.?.*\.muses-publish-v0\.tmp$/.test(entry.name)) continue;
+    if (!/^\d{6}$/.test(suffix)) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch filename is invalid");
+    if (entry.kind !== "FILE") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch is not one immutable direct file");
+    const epoch = Number(suffix);
+    if (epoch < 1 || epoch > MAX_LOCK_EPOCHS) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch cap exceeded");
+    const retained = readCanonicalStableJsonV0(scope, directory.length === 0 ? entry.name : `${directory}/${entry.name}`);
+    const claim = parseLockEpochClaim(retained.value, epoch);
+    lockEpochFileMetadata.set(claim, Object.freeze({
+      birthtimeMs: retained.metadata?.birthtimeMs ?? Number.NaN,
+      fileIdentity: `${retained.metadata?.identity.volumeSerial ?? ""}:${retained.metadata?.identity.fileIdHex ?? ""}`,
+    }));
+    claims.set(epoch, claim);
+  }
   const ordered = [...claims.entries()].sort(([left], [right]) => left - right);
   for (let index = 0; index < ordered.length; index += 1) {
     const [epoch, claim] = ordered[index]!;
@@ -471,15 +523,33 @@ function readLockEpochs(prefix: string): readonly LockEpochClaim[] {
   }
   return ordered.map(([, claim]) => claim);
 }
-function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0): FileSystemEpochLockGuardV0 {
-  fsCall("journal lock directory create failed", () => mkdirSync(dirname(prefix), { recursive: true }));
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const claims = readLockEpochs(prefix);
+function acquireLock(
+  prefix: string,
+  hooks?: FileSystemWriterContextFaultHooksV0,
+  expectedRootIdentity?: FileSystemRuntimeRootIdentityV0,
+  retainedScope?: StableRootIoV0,
+): FileSystemEpochLockGuardV0 {
+  const rootIdentity = requireFileSystemRuntimeRootIdentityV0(
+    expectedRootIdentity ?? captureFileSystemRuntimeRootIdentityV0(dirname(prefix)),
+  );
+  const scope = retainedScope ?? openFileSystemRuntimeRootScopeV0(rootIdentity);
+  const ownsScope = retainedScope === undefined;
+  scope.assertCurrent();
+  // A legacy claim is immutable. Cache only a proven-live exact token for this
+  // one bounded acquisition attempt; processIsAlive is still checked on every
+  // loop and the cache never survives into a later acquisition where the PID
+  // may have been reused.
+  const legacyLiveCache = new Map<string, true>();
+  try {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+    scope.assertCurrent();
+    const claims = readLockEpochs(scope, prefix);
+    scope.assertCurrent();
     const latest = claims.at(-1);
-    if (lockClaimIsLive(latest)) { Atomics.wait(LOCK_WAIT, 0, 0, 5); continue; }
+    if (lockClaimIsLive(latest, legacyLiveCache)) { Atomics.wait(LOCK_WAIT, 0, 0, 5); continue; }
     hooks?.beforeLockEpochPublish?.();
-    const verified = readLockEpochs(prefix).at(-1);
-    if (verified?.token !== latest?.token || verified?.epoch !== latest?.epoch || lockClaimIsLive(verified)) continue;
+    const verified = readLockEpochs(scope, prefix).at(-1);
+    if (verified?.token !== latest?.token || verified?.epoch !== latest?.epoch || lockClaimIsLive(verified, legacyLiveCache)) continue;
     const epoch = (latest?.epoch ?? 0) + 1;
     if (epoch > MAX_LOCK_EPOCHS) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock epoch cap exceeded");
     const owner: LockEpochClaim = {
@@ -490,37 +560,102 @@ function acquireLock(prefix: string, hooks?: FileSystemWriterContextFaultHooksV0
       previousToken: latest?.token ?? null,
       processIdentity: ownProcessIdentity(),
     };
-    if (publishImmutable(lockEpochPath(prefix, epoch), owner) === "APPLIED") {
+    scope.assertCurrent();
+    if (publishStableJsonV0(scope, stableRelativePathV0(scope, lockEpochPath(prefix, epoch)), owner) === "APPLIED") {
+      scope.assertCurrent();
       hooks?.afterLockEpochPublished?.();
-      const assertOwned = (): void => {
-        const current = readLockEpochs(prefix).at(-1);
+      const assertOwnedIn = (activeScope: StableRootIoV0): void => {
+        activeScope.assertCurrent();
+        const current = readLockEpochs(activeScope, prefix).at(-1);
         if (current?.epoch !== owner.epoch || current.token !== owner.token || current.state !== "ACTIVE") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch ownership fence was lost");
+        activeScope.assertCurrent();
       };
+      const assertOwned = (): void => {
+        if (!ownsScope) {
+          assertOwnedIn(scope);
+          return;
+        }
+        const activeScope = openFileSystemRuntimeRootScopeV0(rootIdentity);
+        try { assertOwnedIn(activeScope); }
+        finally { activeScope.close(); }
+      };
+      if (ownsScope) scope.close();
       return {
         assertOwned,
         release: () => {
-          assertOwned();
-          const release: LockEpochClaim = {
-            epoch: owner.epoch + 1,
-            state: "RELEASED",
-            pid: process.pid,
-            token: `${PROCESS_OWNER_TOKEN}:released:${randomUUID()}`,
-            previousToken: owner.token,
-            processIdentity: ownProcessIdentity(),
-          };
-          if (release.epoch > MAX_LOCK_EPOCHS || publishImmutable(lockEpochPath(prefix, release.epoch), release) !== "APPLIED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release lost ownership");
-          const current = readLockEpochs(prefix).at(-1);
-          if (current?.epoch !== release.epoch || current.token !== release.token || current.state !== "RELEASED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release cannot be verified");
+          const activeScope = ownsScope ? openFileSystemRuntimeRootScopeV0(rootIdentity) : scope;
+          try {
+            assertOwnedIn(activeScope);
+            const release: LockEpochClaim = {
+              epoch: owner.epoch + 1,
+              state: "RELEASED",
+              pid: process.pid,
+              token: `${PROCESS_OWNER_TOKEN}:released:${randomUUID()}`,
+              previousToken: owner.token,
+              processIdentity: ownProcessIdentity(),
+            };
+            activeScope.assertCurrent();
+            if (release.epoch > MAX_LOCK_EPOCHS || publishStableJsonV0(activeScope, stableRelativePathV0(activeScope, lockEpochPath(prefix, release.epoch)), release) !== "APPLIED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release lost ownership");
+            activeScope.assertCurrent();
+            const current = readLockEpochs(activeScope, prefix).at(-1);
+            if (current?.epoch !== release.epoch || current.token !== release.token || current.state !== "RELEASED") throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal lock epoch release cannot be verified");
+            activeScope.assertCurrent();
+          } finally {
+            if (ownsScope) activeScope.close();
+          }
         },
       };
     }
+    }
+    throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
+  } catch (cause) {
+    if (ownsScope) {
+      try { scope.close(); } catch { /* preserve acquisition cause */ }
+    }
+    throw cause;
   }
-  throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal lock wait exceeded bounded limit");
 }
 
 /** Shared immutable contiguous-epoch authority fence for other same-package stores. */
-export function acquireFileSystemEpochLockV0(prefix: string): FileSystemEpochLockGuardV0 {
-  return acquireLock(prefix);
+export function acquireFileSystemEpochLockV0(
+  prefix: string,
+  expectedRootIdentity?: FileSystemRuntimeRootIdentityV0,
+): FileSystemEpochLockGuardV0 {
+  return acquireLock(prefix, undefined, expectedRootIdentity);
+}
+
+/** @internal Retained-root lock lease used only by the Pipeline formal journal.
+ * It is intentionally not barrel-exported. The lock and every formal file
+ * operation share this exact native root scope until release. */
+export function acquireFileSystemEpochLockScopeV0(
+  prefix: string,
+  expectedRootIdentity: FileSystemRuntimeRootIdentityV0,
+): Readonly<{
+  guard: FileSystemEpochLockGuardV0;
+  scope: StableRootIoV0;
+  release: () => void;
+}> {
+  const scope = openFileSystemRuntimeRootScopeV0(expectedRootIdentity);
+  let guard: FileSystemEpochLockGuardV0 | undefined;
+  try {
+    guard = acquireLock(prefix, undefined, expectedRootIdentity, scope);
+    let released = false;
+    return Object.freeze({
+      guard,
+      scope,
+      release: () => {
+        if (released) return;
+        let failure: unknown;
+        try { guard!.release(); } catch (cause) { failure = cause; }
+        try { scope.close(); } catch (cause) { failure ??= cause; }
+        released = true;
+        if (failure !== undefined) throw failure;
+      },
+    });
+  } catch (cause) {
+    try { scope.close(); } catch { /* preserve acquisition cause */ }
+    throw cause;
+  }
 }
 
 type ContentRecord = { readonly kind: "content-cas-v0"; readonly namespace: string; readonly key: Sha256; readonly value: JsonValue };
@@ -776,73 +911,92 @@ type VerifiedJournalSnapshot = {
 };
 
 class WriterContextAuthorityJournal {
-  readonly #journalPath: string;
-  readonly #checkpointPath: string;
+  readonly #journalPath = "writer-context.authority.journal";
+  readonly #checkpointPath = "writer-context.authority.checkpoint";
   readonly #lockPath: string;
+  readonly #rootIdentity: FileSystemRuntimeRootIdentityV0;
   #verified?: VerifiedJournalSnapshot;
-  constructor(rootDir: string, private readonly hooks?: FileSystemWriterContextFaultHooksV0) {
-    const directory = verifyDirectRuntimeRoot(rootDir);
-    this.#journalPath = join(directory, "writer-context.authority.journal");
-    this.#checkpointPath = join(directory, "writer-context.authority.checkpoint");
+  constructor(
+    rootDir: string,
+    private readonly hooks?: FileSystemWriterContextFaultHooksV0,
+    rootIdentity?: FileSystemRuntimeRootIdentityV0,
+  ) {
+    this.#rootIdentity = requireFileSystemRuntimeRootIdentityV0(
+      rootIdentity ?? captureFileSystemRuntimeRootIdentityV0(rootDir),
+    );
+    const directory = this.#rootIdentity.directory;
     this.#lockPath = join(directory, "writer-context.authority.lock");
-    const guard = acquireLock(this.#lockPath, this.hooks);
-    try { this.#provision(directory, guard); }
-    finally { guard.release(); }
+    const scope = openFileSystemRuntimeRootScopeV0(this.#rootIdentity);
+    let guard: LockGuard | undefined;
+    try {
+      guard = acquireLock(this.#lockPath, this.hooks, this.#rootIdentity, scope);
+      this.#provision(scope, guard);
+    } finally {
+      try { guard?.release(); }
+      finally { scope.close(); }
+    }
   }
-  #provision(directory: string, guard: LockGuard): void {
+  #provision(scope: StableRootIoV0, guard: LockGuard): void {
     let createdJournal = false;
     let journalSize = 0;
-    let journal: number | undefined;
+    let journal: StableRootMutableFileV0 | undefined;
     try {
-      try { journal = openSync(this.#journalPath, "wx+", 0o600); createdJournal = true; }
-      catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("journal create failed", cause); journal = openExistingRegular(this.#journalPath, "r+", true); }
-      assertSingleLinkedMutableFile(this.#journalPath, journal);
+      journal = scope.openMutableFile(this.#journalPath, "CREATE");
+      if (journal === undefined) journal = scope.openMutableFile(this.#journalPath, "OPEN");
+      if (journal === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal disappeared during stable open");
+      createdJournal = journal.created;
+      journal.assertCurrent();
       if (createdJournal) this.hooks?.afterJournalProvision?.();
       guard.assertOwned();
-      assertSingleLinkedMutableFile(this.#journalPath, journal);
-      fsCall("journal provision fsync failed", () => fsyncSync(journal!));
+      journal.assertCurrent();
+      journal.fsync();
       guard.assertOwned();
-      assertSingleLinkedMutableFile(this.#journalPath, journal);
-      journalSize = fsCall("journal provision fstat failed", () => fstatSync(journal!)).size;
-    } finally { if (journal !== undefined) fsCall("journal provision close failed", () => closeSync(journal!)); }
+      journal.assertCurrent();
+      journalSize = journal.size();
+    } finally { journal?.close(); }
     let createdCheckpoint = false;
-    let checkpoint: number | undefined;
+    let checkpoint: StableRootMutableFileV0 | undefined;
     try {
-      try {
-        checkpoint = openSync(this.#checkpointPath, "wx+", 0o600);
-        createdCheckpoint = true;
-        if (journalSize !== 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint disappeared after journal authority was committed");
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw mappedFsError("checkpoint create failed", cause);
-        checkpoint = openExistingRegular(this.#checkpointPath, "r+", true);
-      }
-      assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
-      const checkpointSize = fsCall("checkpoint provision fstat failed", () => fstatSync(checkpoint!)).size;
+      checkpoint = scope.openMutableFile(this.#checkpointPath, "CREATE");
+      if (checkpoint === undefined) checkpoint = scope.openMutableFile(this.#checkpointPath, "OPEN");
+      if (checkpoint === undefined) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint disappeared during stable open");
+      createdCheckpoint = checkpoint.created;
+      if (createdCheckpoint && journalSize !== 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint disappeared after journal authority was committed");
+      checkpoint.assertCurrent();
+      const checkpointSize = checkpoint.size();
       let blankCheckpoint = false;
       if (journalSize === 0 && checkpointSize === CHECKPOINT_BYTES) {
         blankCheckpoint = this.#readCheckpointSlots(checkpoint!).every((slot) => slot === undefined);
       }
       if (journalSize === 0 && (createdCheckpoint || checkpointSize !== CHECKPOINT_BYTES || blankCheckpoint)) {
         guard.assertOwned();
-        fsCall("checkpoint size provision failed", () => ftruncateSync(checkpoint!, CHECKPOINT_BYTES));
+        checkpoint.truncate(CHECKPOINT_BYTES);
         this.hooks?.afterCheckpointTruncate?.();
-        assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
+        checkpoint.assertCurrent();
         const genesis = this.#encodeCheckpoint({ sequence: 0, committedOffset: 0, frameHash: ZERO_HASH, prevFrameHash: ZERO_HASH });
-        writeAll(checkpoint!, genesis, 0, this.hooks?.maxWriteChunkBytes);
+        this.#writeStableAll(checkpoint, genesis, 0);
         this.hooks?.afterFirstGenesisSlotWrite?.();
         guard.assertOwned();
-        assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
-        writeAll(checkpoint!, genesis, CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
-        fsCall("checkpoint genesis fsync failed", () => fsyncSync(checkpoint!));
+        checkpoint.assertCurrent();
+        this.#writeStableAll(checkpoint, genesis, CHECKPOINT_SLOT_BYTES);
+        checkpoint.fsync();
         guard.assertOwned();
       } else if (checkpointSize !== CHECKPOINT_BYTES) {
         throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint fixed size is invalid");
       }
-      fsCall("checkpoint provision fsync failed", () => fsyncSync(checkpoint!));
+      checkpoint.fsync();
       guard.assertOwned();
-      assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
-    } finally { if (checkpoint !== undefined) fsCall("checkpoint provision close failed", () => closeSync(checkpoint!)); }
-    if (createdJournal || createdCheckpoint) fsyncParentPosix(directory);
+      checkpoint.assertCurrent();
+    } finally { checkpoint?.close(); }
+  }
+  #writeStableAll(file: StableRootMutableFileV0, bytes: Buffer, position: number): void {
+    const maxChunkBytes = this.hooks?.maxWriteChunkBytes ?? bytes.length;
+    let offset = 0;
+    while (offset < bytes.length) {
+      const chunkLength = Math.min(maxChunkBytes, bytes.length - offset);
+      file.writeAll(position + offset, bytes.subarray(offset, offset + chunkLength));
+      offset += chunkLength;
+    }
   }
   #encodeCheckpoint(base: CheckpointBase): Buffer {
     const checkpoint: Checkpoint = { ...base, checksum: sha256Hex(canonicalJsonStringify(base as unknown as JsonValue)) };
@@ -864,51 +1018,47 @@ class WriterContextAuthorityJournal {
       return cp.checksum === sha256Hex(canonicalJsonStringify(base as unknown as JsonValue)) ? cp : undefined;
     } catch { return undefined; }
   }
-  #readCheckpointSlots(handle: number): readonly [Checkpoint | undefined, Checkpoint | undefined] {
-    if (fsCall("checkpoint fstat failed", () => fstatSync(handle)).size !== CHECKPOINT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint was truncated or extended");
-    const bytes = Buffer.alloc(CHECKPOINT_BYTES);
-    let offset = 0;
-    while (offset < bytes.length) { const count = fsCall("checkpoint read failed", () => readSync(handle, bytes, offset, bytes.length - offset, offset)); if (count <= 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint read made no progress"); offset += count; }
+  #readCheckpointSlots(handle: StableRootMutableFileV0): readonly [Checkpoint | undefined, Checkpoint | undefined] {
+    if (handle.size() !== CHECKPOINT_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint was truncated or extended");
+    const bytes = handle.readExact(0, CHECKPOINT_BYTES);
     return [this.#decodeCheckpoint(bytes.subarray(0, CHECKPOINT_SLOT_BYTES)), this.#decodeCheckpoint(bytes.subarray(CHECKPOINT_SLOT_BYTES))];
   }
   #checkpointEqual(left: Checkpoint, right: Checkpoint): boolean {
     return canonicalJsonStringify(left as unknown as JsonValue) === canonicalJsonStringify(right as unknown as JsonValue);
   }
-  #writeCheckpointSlots(handle: number, base: CheckpointBase, guard: LockGuard, invokeHooks: boolean): void {
+  #writeCheckpointSlots(handle: StableRootMutableFileV0, base: CheckpointBase, guard: LockGuard, invokeHooks: boolean): void {
     const normalized: CheckpointBase = { sequence: base.sequence, committedOffset: base.committedOffset, frameHash: base.frameHash, prevFrameHash: base.prevFrameHash };
     const encoded = this.#encodeCheckpoint(normalized);
     guard.assertOwned();
-    assertSingleLinkedMutableFile(this.#checkpointPath, handle);
-    writeAll(handle, encoded, 0, this.hooks?.maxWriteChunkBytes);
-    fsCall("checkpoint first-slot fsync failed", () => fsyncSync(handle));
+    handle.assertCurrent();
+    this.#writeStableAll(handle, encoded, 0);
+    handle.fsync();
     if (invokeHooks) this.hooks?.afterFirstCheckpointSlotFsync?.();
     guard.assertOwned();
-    assertSingleLinkedMutableFile(this.#checkpointPath, handle);
-    writeAll(handle, encoded, CHECKPOINT_SLOT_BYTES, this.hooks?.maxWriteChunkBytes);
-    fsCall("checkpoint second-slot fsync failed", () => fsyncSync(handle));
+    handle.assertCurrent();
+    this.#writeStableAll(handle, encoded, CHECKPOINT_SLOT_BYTES);
+    handle.fsync();
     if (invokeHooks) this.hooks?.afterCheckpointFsync?.();
     guard.assertOwned();
-    assertSingleLinkedMutableFile(this.#checkpointPath, handle);
+    handle.assertCurrent();
   }
-  #readCheckpoint(journal: number, handle: number, guard: LockGuard): Checkpoint {
+  #readCheckpoint(journal: StableRootMutableFileV0, handle: StableRootMutableFileV0, guard: LockGuard): Checkpoint {
     const slots = this.#readCheckpointSlots(handle);
     const valid = slots.filter((value): value is Checkpoint => value !== undefined);
     if (valid.length === 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "no valid checkpoint slot");
     if (valid.length === 2 && this.#checkpointEqual(valid[0]!, valid[1]!)) return valid[0]!;
     const candidate = [...valid].sort((a, b) => b.sequence - a.sequence)[0]!;
-    const journalSize = fsCall("journal recovery fstat failed", () => fstatSync(journal)).size;
+    const journalSize = journal.size();
     if (candidate.committedOffset !== journalSize) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint slot loss is ambiguous with an uncommitted journal suffix");
     this.#parseCommitted(journal, candidate);
     this.#writeCheckpointSlots(handle, candidate, guard, false);
     return candidate;
   }
-  #parseCommitted(journal: number, checkpoint: Checkpoint): { records: AuthorityRecord[]; hashes: string[]; hashState: Hash; prefixDigest: string } {
-    const size = fsCall("journal fstat failed", () => fstatSync(journal)).size;
+  #parseCommitted(journal: StableRootMutableFileV0, checkpoint: Checkpoint): { records: AuthorityRecord[]; hashes: string[]; hashState: Hash; prefixDigest: string } {
+    const size = journal.size();
     if (size > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal byte limit exceeded");
     if (checkpoint.committedOffset > size) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "checkpoint points beyond journal suffix");
-    const bytes = Buffer.alloc(checkpoint.committedOffset);
-    let offset = 0;
-    while (offset < bytes.length) { const count = fsCall("journal read failed", () => readSync(journal, bytes, offset, bytes.length - offset, offset)); if (count <= 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal read made no progress"); offset += count; }
+    const bytes = journal.readExact(0, checkpoint.committedOffset);
     this.hooks?.onJournalBytesRead?.(bytes.length);
     const records: AuthorityRecord[] = [];
     const hashes: string[] = [];
@@ -945,22 +1095,22 @@ class WriterContextAuthorityJournal {
     const hashState = createHash("sha256").update(bytes);
     return { records, hashes, hashState, prefixDigest: hashState.copy().digest("hex") };
   }
-  #statIdentity(journal: number): JournalStatIdentity {
-    const stat = fsCall("journal identity fstat failed", () => fstatSync(journal, { bigint: true }));
-    return { dev: String(stat.dev), ino: String(stat.ino), size: String(stat.size), mtimeNs: String(stat.mtimeNs), ctimeNs: String(stat.ctimeNs) };
+  #statIdentity(journal: StableRootMutableFileV0): JournalStatIdentity {
+    const stat = journal.snapshot();
+    return {
+      dev: stat.identity.volumeSerial,
+      ino: stat.identity.fileIdHex,
+      size: String(stat.size),
+      mtimeNs: stat.mtimeToken,
+      ctimeNs: stat.ctimeToken,
+    };
   }
   #sameStat(left: JournalStatIdentity, right: JournalStatIdentity): boolean {
     return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
   }
-  #readRange(journal: number, start: number, end: number): Buffer {
+  #readRange(journal: StableRootMutableFileV0, start: number, end: number): Buffer {
     if (start < 0 || end < start || end > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "journal read range exceeds aggregate byte budget");
-    const bytes = Buffer.alloc(end - start);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const count = fsCall("journal range read failed", () => readSync(journal, bytes, offset, bytes.length - offset, start + offset));
-      if (count <= 0) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal range read made no progress");
-      offset += count;
-    }
+    const bytes = journal.readExact(start, end - start);
     this.hooks?.onJournalBytesRead?.(bytes.length);
     return bytes;
   }
@@ -1002,9 +1152,9 @@ class WriterContextAuthorityJournal {
     }
     return { records, hashes };
   }
-  #loadVerified(journal: number, checkpointHandle: number, guard: LockGuard): VerifiedJournalSnapshot {
-    assertSingleLinkedMutableFile(this.#journalPath, journal);
-    assertSingleLinkedMutableFile(this.#checkpointPath, checkpointHandle);
+  #loadVerified(journal: StableRootMutableFileV0, checkpointHandle: StableRootMutableFileV0, guard: LockGuard): VerifiedJournalSnapshot {
+    journal.assertCurrent();
+    checkpointHandle.assertCurrent();
     const checkpoint = this.#readCheckpoint(journal, checkpointHandle, guard);
     const stat = this.#statIdentity(journal);
     const size = Number(stat.size);
@@ -1041,25 +1191,31 @@ class WriterContextAuthorityJournal {
     this.#verified = next;
     return next;
   }
-  #withLockedHandles<T>(action: (journal: number, checkpoint: number, guard: LockGuard) => T): T {
-    const guard = acquireLock(this.#lockPath, this.hooks);
-    let journal: number | undefined;
-    let checkpoint: number | undefined;
+  #withLockedHandles<T>(action: (journal: StableRootMutableFileV0, checkpoint: StableRootMutableFileV0, guard: LockGuard) => T): T {
+    const scope = openFileSystemRuntimeRootScopeV0(this.#rootIdentity);
+    let guard: LockGuard | undefined;
+    let journal: StableRootMutableFileV0 | undefined;
+    let checkpoint: StableRootMutableFileV0 | undefined;
     let result: T | undefined;
     let failure: unknown;
     try {
-      journal = openExistingRegular(this.#journalPath, "r+", true);
-      checkpoint = openExistingRegular(this.#checkpointPath, "r+", true);
+      guard = acquireLock(this.#lockPath, this.hooks, this.#rootIdentity, scope);
+      journal = scope.openMutableFile(this.#journalPath, "OPEN");
+      checkpoint = scope.openMutableFile(this.#checkpointPath, "OPEN");
+      if (journal === undefined || checkpoint === undefined) {
+        throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "journal fixed-file set is incomplete");
+      }
       guard.assertOwned();
       result = action(journal, checkpoint, guard);
       guard.assertOwned();
-      assertSingleLinkedMutableFile(this.#journalPath, journal);
-      assertSingleLinkedMutableFile(this.#checkpointPath, checkpoint);
+      journal.assertCurrent();
+      checkpoint.assertCurrent();
     } catch (cause) { failure = cause; }
     for (const cleanup of [
-      () => { if (checkpoint !== undefined) fsCall("checkpoint close failed", () => closeSync(checkpoint!)); },
-      () => { if (journal !== undefined) fsCall("journal close failed", () => closeSync(journal!)); },
-      guard.release,
+      () => { checkpoint?.close(); },
+      () => { journal?.close(); },
+      () => { guard?.release(); },
+      () => { scope.close(); },
     ]) {
       try { cleanup(); } catch (cause) { failure ??= cause; }
     }
@@ -1090,22 +1246,22 @@ class WriterContextAuthorityJournal {
       const digest = sha256Hex(payload);
       const frame = Buffer.concat([Buffer.from(`${payload.length.toString(16).padStart(8, "0")} ${digest} `, "ascii"), payload, Buffer.from("\n")]);
       if (checkpoint.committedOffset + frame.length > MAX_JOURNAL_BYTES) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "prospective journal bytes exceed limit");
-      const actualSize = fsCall("journal append fstat failed", () => fstatSync(journal)).size;
+      const actualSize = journal.size();
       if (actualSize !== checkpoint.committedOffset) {
         this.hooks?.beforeJournalMutation?.();
         guard.assertOwned();
-        assertSingleLinkedMutableFile(this.#journalPath, journal);
-        fsCall("uncommitted journal suffix truncate failed", () => ftruncateSync(journal, checkpoint.committedOffset));
-        fsCall("journal suffix truncate fsync failed", () => fsyncSync(journal));
+        journal.assertCurrent();
+        journal.truncate(checkpoint.committedOffset);
+        journal.fsync();
       }
       this.hooks?.beforeJournalMutation?.();
       guard.assertOwned();
-      assertSingleLinkedMutableFile(this.#journalPath, journal);
-      writeAll(journal, frame, checkpoint.committedOffset, this.hooks?.maxWriteChunkBytes);
+      journal.assertCurrent();
+      this.#writeStableAll(journal, frame, checkpoint.committedOffset);
       this.hooks?.afterFrameWriteBeforeFsync?.();
       guard.assertOwned();
-      fsCall("journal append fsync failed", () => fsyncSync(journal));
-      assertSingleLinkedMutableFile(this.#journalPath, journal);
+      journal.fsync();
+      journal.assertCurrent();
       const nextBase: CheckpointBase = { sequence: envelope.sequence, committedOffset: checkpoint.committedOffset + frame.length, frameHash: digest, prevFrameHash: checkpoint.frameHash };
       this.#writeCheckpointSlots(checkpointHandle, nextBase, guard, true);
       const verifiedCheckpoint = this.#readCheckpoint(journal, checkpointHandle, guard);
@@ -1126,7 +1282,9 @@ class WriterContextAuthorityJournal {
 
 export interface FileSystemContentCasOptionsV0 { readonly maxDirectoryEntries?: number; readonly faultHooks?: FileSystemWriterContextFaultHooksV0 }
 export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
-  readonly #directory: string; readonly #journal: WriterContextAuthorityJournal;
+  readonly #directory: string;
+  readonly #journal: WriterContextAuthorityJournal;
+  readonly #rootIdentity: FileSystemRuntimeRootIdentityV0;
   constructor(
     rootDir: string,
     private readonly namespace: string,
@@ -1136,19 +1294,28 @@ export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
     if (rootDir.trim().length === 0 || !NAMESPACE.test(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "invalid content CAS root/namespace");
     if (RESERVED_CONTENT_NAMESPACES.has(namespace)) throw new FileSystemWriterContextStoreError("CONTRACT_EDGE_MISMATCH", "content CAS namespace is reserved for private runtime publication authority");
     if (options?.maxDirectoryEntries !== undefined && (!Number.isInteger(options.maxDirectoryEntries) || options.maxDirectoryEntries < 1 || options.maxDirectoryEntries > MAX_JOURNAL_FRAMES)) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "invalid content CAS scan cap");
-    verifyDirectRuntimeRoot(rootKey);
-    this.#directory = resolve(rootKey, namespace);
-    fsCall("content cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
-    this.#journal = new WriterContextAuthorityJournal(rootDir, options?.faultHooks);
+    this.#rootIdentity = captureFileSystemRuntimeRootIdentityV0(rootKey);
+    this.#directory = namespace;
+    const scope = openFileSystemRuntimeRootScopeV0(this.#rootIdentity);
+    try { scope.pinDirectory(this.#directory, true); }
+    finally { scope.close(); }
+    this.#journal = new WriterContextAuthorityJournal(rootDir, options?.faultHooks, this.#rootIdentity);
   }
-  #records(): ContentRecord[] { return this.#journal.records().filter((record): record is ContentRecord => record.kind === "content-cas-v0" && record.namespace === this.namespace); }
-  #path(key: Sha256): string { return join(this.#directory, `${hashHex(key)}.json`); }
+  #records(): ContentRecord[] {
+    this.#rootIdentity.assertCurrent();
+    const records = this.#journal.records().filter((record): record is ContentRecord => record.kind === "content-cas-v0" && record.namespace === this.namespace);
+    this.#rootIdentity.assertCurrent();
+    return records;
+  }
+  #path(key: Sha256): string { return `${this.#directory}/${hashHex(key)}.json`; }
   read(key: Sha256): unknown {
     const records = this.#records().filter((record) => record.key === key);
     if (records.length === 0) return { state: "ABSENT" };
     if (records.length !== 1) throw new FileSystemWriterContextStoreError("CONTEXT_HASH_MISMATCH", "content journal contains duplicate hash identity");
     const value = records[0]!.value;
-    verifyOrRepairCache(this.#path(key), value, this.options?.faultHooks?.maxWriteChunkBytes);
+    const scope = openFileSystemRuntimeRootScopeV0(this.#rootIdentity);
+    try { verifyOrRepairStableCacheV0(scope, this.#path(key), value); }
+    finally { scope.close(); }
     return { state: "PRESENT", value };
   }
   compareAndSetAbsent(key: Sha256, value: unknown): unknown {
@@ -1162,11 +1329,14 @@ export class FileSystemContentCasBackendV0 implements ContentCasBackendV0 {
     return { status, current: reread.value };
   }
   listKeys(cursor: string | undefined, limit: number): unknown {
+    this.#rootIdentity.assertCurrent();
     if (!Number.isInteger(limit) || limit < 1 || limit > 1_000) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", "content CAS page limit must be 1..1000");
     const cap = this.options?.maxDirectoryEntries ?? MAX_JOURNAL_FRAMES;
     const keys = this.#records().map((record) => record.key);
     if (keys.length > cap) throw new FileSystemWriterContextStoreError("CONTEXT_WORK_LIMIT", `content CAS enumeration exceeds ${cap}`);
-    return keys.sort().filter((key) => cursor === undefined || key > cursor).slice(0, limit);
+    const page = keys.sort().filter((key) => cursor === undefined || key > cursor).slice(0, limit);
+    this.#rootIdentity.assertCurrent();
+    return page;
   }
 }
 
@@ -1178,15 +1348,20 @@ export class FileSystemAgentBundleStoreBackendV0 implements AgentBundleStoreBack
 }
 
 export class FileSystemExecutionManifestStoreBackendV0 implements ExecutionManifestStoreBackendV0 {
-  readonly #directory: string; readonly #journal: WriterContextAuthorityJournal;
+  readonly #directory: string;
+  readonly #journal: WriterContextAuthorityJournal;
+  readonly #rootIdentity: FileSystemRuntimeRootIdentityV0;
   constructor(rootDir: string, private readonly hooks?: { readonly beforeReplace?: () => void; readonly afterReplace?: () => void; readonly faultHooks?: FileSystemWriterContextFaultHooksV0 }) {
-    verifyDirectRuntimeRoot(rootDir);
-    this.#directory = resolve(rootDir, "execution-manifests");
-    fsCall("manifest cache directory create failed", () => mkdirSync(this.#directory, { recursive: true }));
-    this.#journal = new WriterContextAuthorityJournal(rootDir, hooks?.faultHooks);
+    this.#rootIdentity = captureFileSystemRuntimeRootIdentityV0(rootDir);
+    this.#directory = "execution-manifests";
+    const scope = openFileSystemRuntimeRootScopeV0(this.#rootIdentity);
+    try { scope.pinDirectory(this.#directory, true); }
+    finally { scope.close(); }
+    this.#journal = new WriterContextAuthorityJournal(rootDir, hooks?.faultHooks, this.#rootIdentity);
   }
-  #path(id: Sha256): string { return join(this.#directory, `${hashHex(id)}.state.json`); }
+  #path(id: Sha256): string { return `${this.#directory}/${hashHex(id)}.state.json`; }
   #authority(id: Sha256): JsonValue | undefined {
+    this.#rootIdentity.assertCurrent();
     let state: "ABSENT" | "PENDING" | "READY" = "ABSENT";
     let latest: JsonValue | undefined;
     for (const record of this.#journal.records()) {
@@ -1197,13 +1372,16 @@ export class FileSystemExecutionManifestStoreBackendV0 implements ExecutionManif
       state = next as "PENDING" | "READY";
       latest = record.value;
     }
+    this.#rootIdentity.assertCurrent();
     return latest;
   }
   read(executionContextId: Sha256): unknown {
     hashHex(executionContextId);
     const authority = this.#authority(executionContextId);
     if (authority === undefined) return { state: "ABSENT", executionContextId };
-    verifyOrRepairCache(this.#path(executionContextId), authority, this.hooks?.faultHooks?.maxWriteChunkBytes);
+    const scope = openFileSystemRuntimeRootScopeV0(this.#rootIdentity);
+    try { verifyOrRepairStableCacheV0(scope, this.#path(executionContextId), authority); }
+    finally { scope.close(); }
     return authority;
   }
   compareAndSet(request: ExecutionManifestCasRequest): unknown {

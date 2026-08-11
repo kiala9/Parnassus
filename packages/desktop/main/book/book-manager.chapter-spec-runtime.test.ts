@@ -20,11 +20,23 @@ vi.mock('../providers/provider-store', () => ({
   },
 }))
 
-const host = vi.hoisted(() => ({
-  readiness: new Map<string, unknown>(),
-  runtime: { execute: vi.fn() },
-  bus: { emit: vi.fn() },
-}))
+const host = vi.hoisted(() => {
+  const execute = vi.fn<(request: AgentRuntimeRequest) => Promise<AgentRuntimeResult>>()
+  return {
+    readiness: new Map<string, unknown>(),
+    runtime: {
+      execute,
+      executeWithPhysicalProviderFence: async (
+        request: AgentRuntimeRequest,
+        beforePhysicalProviderCall: () => void,
+      ): Promise<AgentRuntimeResult> => {
+        beforePhysicalProviderCall()
+        return execute(request)
+      },
+    },
+    bus: { emit: vi.fn() },
+  }
+})
 
 vi.mock('../pipeline-host', () => ({
   PipelineHost: {
@@ -46,6 +58,7 @@ vi.mock('../pipeline-host', () => ({
 }))
 
 import type { ChapterSpecCandidateV0 } from '@muses/writing-contracts'
+import type { AgentRuntimeRequest, AgentRuntimeResult } from '@muses/writing-core'
 import { PLANNING_CATALOG_NORMALIZATION_POLICY_VERSION_V0 } from '@muses/writing-contracts'
 import {
   type AgentHandler,
@@ -454,7 +467,9 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(readinessReads).not.toHaveBeenCalled()
     expect(routeResolve).not.toHaveBeenCalled()
     expect(routeAlternates).not.toHaveBeenCalled()
-    expect(pinCalls).toHaveBeenCalledTimes(2)
+    // Writer and Auditor each perform one ready-invocation check plus the final
+    // synchronous physical-provider-start fence.
+    expect(pinCalls).toHaveBeenCalledTimes(4)
     const journalPath = path.join(created.path, '.muses', 'runtime', 'writer-context-v0', 'writer-context.authority.journal')
     const beforeRevision = await readFile(journalPath).then((value) => value.toString('utf8'), () => '')
     expect(beforeRevision).not.toContain('"schemaVersion":"artifact-commit-v3"')
@@ -489,8 +504,9 @@ describe('BookManager ChapterSpec production composition', () => {
     expect(reopenedReadiness).not.toHaveBeenCalled()
     expect(reopenedRouteResolve).not.toHaveBeenCalled()
     expect(reopenedRouteAlternates).not.toHaveBeenCalled()
-    // One exact pre-provider Reviser fence plus one synchronous source-publication fence.
-    expect(reopenedPins).toHaveBeenCalledTimes(2)
+    // One ready-invocation check, one synchronous physical-provider-start
+    // fence, and one synchronous source-publication fence for Reviser.
+    expect(reopenedPins).toHaveBeenCalledTimes(3)
     const journal = (await readFile(journalPath)).toString('utf8')
     expect(journal).toContain('"schemaVersion":"artifact-commit-v3"')
     expect(journal).toContain('"producerAgent":"REVISER"')

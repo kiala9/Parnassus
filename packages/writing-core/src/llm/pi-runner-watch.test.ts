@@ -10,7 +10,7 @@ import {
   executeWithInstrumentation,
 } from './pi-runner.js'
 import { WatchTimeoutError, hardCapForAgent } from './request-watch.js'
-import type { AgentRuntimeRequest } from './agent-runtime.js'
+import type { AgentRuntimeRequest, PhysicalProviderCallPhaseV0 } from './agent-runtime.js'
 import type {
   PresetConfig,
   ProviderConfig,
@@ -131,11 +131,112 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('complete() path with watch', () => {
+  it('fences CONNECT and MODEL_REQUEST but counts only the successful model request', async () => {
+    const phases: PhysicalProviderCallPhaseV0[] = []
+    piAiMocks.complete.mockImplementation(
+      (_model: unknown, _context: unknown, options: {
+        beforePhysicalProviderCall?: (phase: PhysicalProviderCallPhaseV0) => void
+      }) => {
+        options.beforePhysicalProviderCall?.('CONNECT')
+        options.beforePhysicalProviderCall?.('MODEL_REQUEST')
+        return Promise.resolve(responseWithText('phase-safe'))
+      },
+    )
+    const { bus, events } = makeBus()
+    const result = await executeWithInstrumentation(providerStore, bus, undefined, baseReq({
+      beforePhysicalProviderCall: (phase) => { phases.push(phase) },
+    }))
+    expect(result.content).toBe('phase-safe')
+    expect(phases).toEqual(['CONNECT', 'MODEL_REQUEST'])
+    expect(events.find((event) => event.type === 'llm.call')).toMatchObject({
+      status: 'success',
+      providerRequestCount: 1,
+    })
+  })
+
+  it('restores exact STALE_CONTEXT when a microtask drifts between CONNECT and MODEL_REQUEST', async () => {
+    let stale = false
+    const phases: PhysicalProviderCallPhaseV0[] = []
+    const staleError = Object.assign(new Error('STALE_CONTEXT: drift after transport connect'), {
+      code: 'STALE_CONTEXT' as const,
+    })
+    piAiMocks.complete.mockImplementation(
+      (_model: unknown, _context: unknown, options: {
+        beforePhysicalProviderCall?: (phase: PhysicalProviderCallPhaseV0) => void
+      }) => {
+        options.beforePhysicalProviderCall?.('CONNECT')
+        return Promise.resolve().then(() => {
+          options.beforePhysicalProviderCall?.('MODEL_REQUEST')
+          return responseWithText('must-not-start')
+        })
+      },
+    )
+    const { bus, events } = makeBus()
+    let received: unknown
+    try {
+      await executeWithInstrumentation(providerStore, bus, undefined, baseReq({
+        beforePhysicalProviderCall: (phase) => {
+          phases.push(phase)
+          if (phase === 'CONNECT') queueMicrotask(() => { stale = true })
+          if (phase === 'MODEL_REQUEST' && stale) throw staleError
+        },
+      }))
+    } catch (cause) {
+      received = cause
+    }
+    expect(received).toBe(staleError)
+    expect(phases).toEqual(['CONNECT', 'MODEL_REQUEST'])
+    expect(events.find((event) => event.type === 'llm.call')).toMatchObject({
+      status: 'failed',
+      providerRequestCount: 0,
+    })
+  })
+
+  it('re-fences the final physical complete start after transient retry microtask drift', async () => {
+    vi.useFakeTimers()
+    let stale = false
+    let physicalCalls = 0
+    piAiMocks.complete.mockImplementation(
+      (_model: unknown, _context: unknown, options: { beforePhysicalProviderCall?: () => void }) => {
+        options.beforePhysicalProviderCall?.()
+        physicalCalls += 1
+        if (physicalCalls === 1) {
+          queueMicrotask(() => { stale = true })
+          return Promise.reject(new Error('connect ECONNREFUSED 1.2.3.4:443'))
+        }
+        return Promise.resolve(responseWithText('must-not-run'))
+      },
+    )
+    const { bus } = makeBus()
+    const promise = executeWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({
+        beforePhysicalProviderCall: () => {
+          if (stale) throw new Error('STALE_CONTEXT: exact provider pin drifted')
+        },
+      }),
+    )
+    const rejected = expect(promise).rejects.toThrow(/STALE_CONTEXT/)
+    await vi.advanceTimersByTimeAsync(2_001)
+    await rejected
+    expect(piAiMocks.complete).toHaveBeenCalledTimes(2)
+    expect(physicalCalls).toBe(1)
+  })
+
   it('transient connection error retries with backoff and succeeds on attempt 2', async () => {
     vi.useFakeTimers()
-    piAiMocks.complete
-      .mockRejectedValueOnce(new Error('connect ECONNREFUSED 1.2.3.4:443'))
-      .mockResolvedValueOnce(responseWithText('recovered'))
+    let call = 0
+    piAiMocks.complete.mockImplementation(
+      (_model: unknown, _context: unknown, options: { beforePhysicalProviderCall?: () => void }) => {
+        options.beforePhysicalProviderCall?.()
+        call += 1
+        return call === 1
+          ? Promise.reject(new Error('connect ECONNREFUSED 1.2.3.4:443'))
+          : Promise.resolve(responseWithText('recovered'))
+      },
+    )
     const { bus, events } = makeBus()
 
     const promise = executeWithInstrumentation(providerStore, bus, undefined, baseReq())
@@ -201,7 +302,12 @@ describe('complete() path with watch', () => {
 
   it('hang past the hard cap → expensive-timeout, exactly 1 retry, typed failure', async () => {
     vi.useFakeTimers()
-    piAiMocks.complete.mockImplementation(() => new Promise(() => {}))
+    piAiMocks.complete.mockImplementation(
+      (_model: unknown, _context: unknown, options: { beforePhysicalProviderCall?: () => void }) => {
+        options.beforePhysicalProviderCall?.()
+        return new Promise(() => {})
+      },
+    )
     const { bus, events } = makeBus()
     const cap = hardCapForAgent('planner') // 20min
 
@@ -272,6 +378,44 @@ describe('complete() path with watch', () => {
 // ---------------------------------------------------------------------------
 
 describe('stream path with watch', () => {
+  it('re-fences the final physical stream start after retry microtask drift', async () => {
+    vi.useFakeTimers()
+    let stale = false
+    let physicalCalls = 0
+    piAiMocks.stream.mockImplementation(
+      (_model: unknown, _context: unknown, options: { beforePhysicalProviderCall?: () => void }) => {
+        options.beforePhysicalProviderCall?.()
+        physicalCalls += 1
+        if (physicalCalls === 1) {
+          queueMicrotask(() => { stale = true })
+          return (async function* () {
+            throw new Error('connect ECONNREFUSED 1.2.3.4:443')
+          })()
+        }
+        return (async function* () {
+          yield { type: 'done', reason: 'stop', message: responseWithText('must-not-run') } as const
+        })()
+      },
+    )
+    const { bus } = makeBus()
+    const promise = executeStreamWithInstrumentation(
+      providerStore,
+      bus,
+      undefined,
+      baseReq({
+        beforePhysicalProviderCall: () => {
+          if (stale) throw new Error('STALE_CONTEXT: exact stream pin drifted')
+        },
+      }),
+      {},
+    )
+    const rejected = expect(promise).rejects.toThrow(/STALE_CONTEXT/)
+    await vi.advanceTimersByTimeAsync(2_001)
+    await rejected
+    expect(piAiMocks.stream).toHaveBeenCalledTimes(2)
+    expect(physicalCalls).toBe(1)
+  })
+
   it('TTFB hang (no first event within 90s) → transient retry → succeeds on attempt 2', async () => {
     vi.useFakeTimers()
     let call = 0
@@ -537,7 +681,11 @@ describe('stream path with watch', () => {
     const keysSeen: string[] = []
     let call = 0
     piAiMocks.stream.mockImplementation(
-      (_model: unknown, _ctx: unknown, opts: { apiKey: string }) => {
+      (_model: unknown, _ctx: unknown, opts: {
+        apiKey: string
+        beforePhysicalProviderCall?: () => void
+      }) => {
+        opts.beforePhysicalProviderCall?.()
         keysSeen.push(opts.apiKey)
         call += 1
         if (call === 1) {

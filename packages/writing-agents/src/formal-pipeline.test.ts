@@ -596,15 +596,19 @@ function pipelineHarness(
     }>) => void;
     readonly maliciousRuntimeFactory?: () => unknown;
     readonly writerContinuation?: boolean;
+    readonly afterWriterProviderCall?: (attempt: number) => void;
+    readonly writerProviderResponseOnNextMicrotask?: boolean;
     readonly runId?: string;
   } = {},
 ) {
   const bus = new EventBus();
   const provider = new ScriptedRuntime(bus);
-  const writerDraft = input.scalar
-    ? `天演外挂的最高等级是10。${"字".repeat(1_800)}`
-    : options.writerContinuation === true
-      ? `${"甲".repeat(700)}${"乙".repeat(1_300)}`
+  const writerDraft = options.writerContinuation === true
+    ? input.scalar
+      ? `天演外挂的最高等级是10。${"字".repeat(2_500)}`
+      : `${"甲".repeat(700)}${"乙".repeat(1_300)}`
+    : input.scalar
+      ? `天演外挂的最高等级是10。${"字".repeat(1_800)}`
       : "字".repeat(2_000);
   const revisedDraft = input.scalar
     ? `天演外挂的最高等级是10。文${"字".repeat(1_799)}`
@@ -633,7 +637,8 @@ function pipelineHarness(
         hasTools: Object.prototype.hasOwnProperty.call(request, "tools"),
       }));
       writerAttempt += 1;
-      return writerAttempt === 1
+      options.afterWriterProviderCall?.(writerAttempt);
+      const response = writerAttempt === 1
         ? {
             content: ["=== CHAPTER_TITLE ===", "Formal", "=== CHAPTER_CONTENT ===", writerDraft.slice(0, 700)].join("\n"),
             stopReason: "length",
@@ -644,6 +649,9 @@ function pipelineHarness(
             stopReason: "stop",
             sessionId: "formal-writer-continuation",
           };
+      return options.writerProviderResponseOnNextMicrotask === true
+        ? new Promise<typeof response>((resolveResponse) => queueMicrotask(() => resolveResponse(response)))
+        : response;
     });
   }
   provider.when((request) => request.agent === "auditor", (request) => {
@@ -692,6 +700,32 @@ function pipelineHarness(
   registry.register({ name: "writer", invoke: legacyWriter });
   registry.register({ name: "auditor", invoke: legacyAuditor });
   registry.register({ name: "reviser", invoke: legacyReviser });
+  registry.register({ name: "extractor", invoke: async () => ({ candidates: [] }) });
+  registry.register({
+    name: "reconciler",
+    invoke: async () => ({
+      proposalId: "formal-e2e-proposal",
+      generatedAt: "2026-08-11T00:00:00.000Z",
+      generatedBy: {
+        agent: "reconciler",
+        agentVersion: "1.0.0",
+        promptVersion: "1.0.0",
+        model: "mock-model",
+        provider: "mock",
+      },
+      chapter: 1,
+      jsonDelta: {
+        chapter: 1,
+        summaryAppends: [],
+        summaryConsolidations: [],
+        notes: [],
+      },
+      diffView: { line: "", table: "", yamlPatch: "" },
+      rationale: "formal e2e approval fixture",
+      crossVersionWarnings: [],
+      decision: "pending",
+    }),
+  });
   const artifactRoot = options.artifactRoot ?? mkdtempSync(join(tmpdir(), "muses-formal-pipeline-e2e-"));
   const runtimeBackends = options.runtimeBackends ?? Object.freeze({});
   const draftStore = new InMemoryDraftStore();
@@ -716,10 +750,11 @@ function pipelineHarness(
   });
   const routerResolve = vi.spyOn(router, "resolve");
   const routerAlternates = vi.spyOn(router, "alternates");
+  const snapshotStore = new InMemorySnapshotStore();
   const pipeline = new Pipeline({
     bus,
     router,
-    snapshotStore: new InMemorySnapshotStore(),
+    snapshotStore,
     registry,
     runtime: provider.runtime,
     bookId: "formal-e2e",
@@ -755,6 +790,7 @@ function pipelineHarness(
     legacyAuditor,
     legacyReviser,
     draftStore,
+    snapshotStore,
     artifactRoot,
     codexRoot,
     codexStore,
@@ -798,6 +834,110 @@ describe("formal Pipeline production chain", () => {
       expect(secondBundlePrompt).toContain("writer-bundle:");
       expect(secondBundlePrompt).toContain("继续完成同一冻结 WRITER invocation");
       expect(h.legacyWriter).not.toHaveBeenCalled();
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("rejects editDraft and revision-snapshot mutation while the formal draft is nonterminal", async () => {
+    const h = pipelineHarness({ scalar: false, safeIssue: false });
+    const manualDraft = `人工未审改稿。${"改".repeat(2_000)}`;
+    try {
+      const composed = await h.pipeline.compose({});
+      await h.pipeline.write({ context: composed, targetWords: 2_000 });
+      expect(() => h.pipeline.editDraft({ newText: manualDraft })).toThrow(/CONTEXT_HASH_MISMATCH/);
+      expect(() => h.pipeline.loadRevisionSnapshot({
+        chapterText: manualDraft,
+        audit: {
+          reportId: "formal-manual-revision-audit",
+          generatedAt: "2026-08-11T00:00:00.000Z",
+          chapter: 1,
+          passed: true,
+          issues: [],
+          summary: "must not install",
+          generatedBy: {
+            agent: { name: "auditor", version: "1.0.0" },
+            promptRef: { agent: "auditor", version: "1.0.0", language: "zh", domain: "webnovel" },
+            model: "formal-test-model",
+            provider: "formal-test-provider",
+          },
+        },
+      })).toThrow(/CONTEXT_HASH_MISMATCH/);
+      expect(h.snapshotStore.get(1)).toBeUndefined();
+      expect(h.providerRequests).toEqual(["writer"]);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("rejects approve when the current draft drifts from the verified formal COMMITTED receipt", async () => {
+    const h = pipelineHarness({ scalar: false, safeIssue: false });
+    const manualDraft = `人工未审改稿。${"改".repeat(2_000)}`;
+    try {
+      const composed = await h.pipeline.compose({});
+      const written = await h.pipeline.write({ context: composed, targetWords: 2_000 });
+      const extracted = await h.pipeline.extract({ chapterText: written.chapterText });
+      await h.pipeline.reconcile({ candidates: extracted, chapterText: written.chapterText });
+      await expect(h.pipeline.audit({ chapterText: written.chapterText })).resolves.toMatchObject({ passed: true });
+
+      Object.assign(h.pipeline, { latestChapterText: manualDraft });
+      expect(() => h.pipeline.approve()).toThrow(/CONTEXT_HASH_MISMATCH/);
+      expect(h.snapshotStore.get(1)).toBeUndefined();
+      expect(h.providerRequests).toEqual(["writer", "auditor"]);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("re-fences the next Writer continuation after provider-response microtask drift", async () => {
+    let driftEntry: (() => void) | undefined;
+    const h = pipelineHarness(
+      { scalar: true, safeIssue: false },
+      {
+        writerContinuation: true,
+        afterWriterProviderCall: (attempt) => {
+          if (attempt === 1) queueMicrotask(() => driftEntry?.());
+        },
+        writerProviderResponseOnNextMicrotask: true,
+      },
+    );
+    try {
+      const composed = await h.pipeline.compose({});
+      const pinCalls = vi.spyOn(h.codexStore, "assertEntryCurrent");
+      const entryPath = join(
+        h.codexRoot,
+        ".swarm",
+        "codex",
+        codexEntryFilename("codex:cheat:scalar"),
+      );
+      const retainedBytes = readFileSync(entryPath);
+      const drifted = JSON.parse(retainedBytes.toString("utf8")) as Record<string, unknown>;
+      drifted["data"] = { ...(drifted["data"] as Record<string, unknown>), maxLevel: 11 };
+      driftEntry = () => writeFileSync(entryPath, JSON.stringify(drifted));
+
+      let error: unknown;
+      try {
+        await h.pipeline.write({ context: composed, targetWords: 2_000 });
+      } catch (cause) {
+        error = cause;
+      }
+      expect({
+        code: error !== null && typeof error === "object" && "code" in error
+          ? (error as { readonly code?: unknown }).code
+          : undefined,
+        pinCalls: pinCalls.mock.calls.length,
+        providerRequests: h.providerRequests,
+        diskChanged: readFileSync(entryPath).equals(retainedBytes) === false,
+      }).toEqual({
+        code: "STALE_CONTEXT",
+        pinCalls: 3,
+        providerRequests: ["writer"],
+        diskChanged: true,
+      });
+      expect(h.providerRequests).toEqual(["writer"]);
+      expect(h.continuationRequests).toHaveLength(1);
+      expect(h.pipeline.phase()).toBe("awaiting_write");
+      writeFileSync(entryPath, retainedBytes);
     } finally {
       h.dispose();
     }
@@ -868,9 +1008,7 @@ describe("formal Pipeline production chain", () => {
         { scalar: false, safeIssue: false },
         { artifactRoot: root },
       );
-      await expect(h.pipeline.compose({})).rejects.toThrow(
-        /ELOOP|formal journal authority must be direct regular files|formal journal replicas have invalid fixed size/,
-      );
+      await expect(h.pipeline.compose({})).rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
       expect(h.providerRequests).toEqual([]);
       expect(readFileSync(outsideFile, "utf8")).toBe("outside-unchanged");
       expect(readdirSync(outside)).toEqual(["sentinel"]);
@@ -1665,7 +1803,7 @@ describe("formal Pipeline production chain", () => {
       const journalBeforeRelease = readFileSync(journalPath);
       const checkpointBeforeRelease = readFileSync(checkpointPath);
       first.release();
-      await expect(first.pipeline.audit({})).rejects.toThrow(/formal journal is closed|no longer owns this runtime root/);
+      await expect(first.pipeline.audit({})).rejects.toMatchObject({ code: "CONTEXT_HASH_MISMATCH" });
       expect(first.providerRequests).toEqual(["writer"]);
       expect(readFileSync(journalPath)).toEqual(journalBeforeRelease);
       expect(readFileSync(checkpointPath)).toEqual(checkpointBeforeRelease);
@@ -1852,7 +1990,7 @@ describe("formal Pipeline production chain", () => {
         chapterText: h.writerDraft,
         formalDraftStatus: "AWAITING_AUDITOR",
       });
-      expect(pinCalls).toHaveBeenCalledTimes(2);
+      expect(pinCalls).toHaveBeenCalledTimes(3);
       expect(h.providerRequests).toEqual(["writer"]);
     } finally {
       h.dispose();

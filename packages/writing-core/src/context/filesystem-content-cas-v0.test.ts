@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -222,6 +222,20 @@ describe("filesystem Writer context stores", () => {
     }).status).toBe("APPLIED");
     expect(reopenedManifest.read(executionContextId)).toMatchObject({ state: "READY", executionContextId });
   });
+
+  it("reopens and replays an authenticated Task15 journal larger than one 8 MiB frame budget", () => {
+    const runtimeRoot = root();
+    const namespace = "large-journal-replay";
+    const values = Array.from({ length: 10 }, (_, index) =>
+      blob(`${index}-${String.fromCharCode(97 + index).repeat(1024 * 1024)}`));
+    const writer = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, namespace), codec);
+    for (const value of values) expect(writer.compareAndSetAbsent(value).status).toBe("APPLIED");
+    expect(statSync(join(runtimeRoot, "writer-context.authority.journal")).size).toBeGreaterThan(8 * 1024 * 1024);
+
+    const reopened = new ContentCasStoreBoundaryV0(new FileSystemContentCasBackendV0(runtimeRoot, namespace), codec);
+    for (const value of values) expect(reopened.read(value.hash)).toMatchObject({ state: "PRESENT" });
+    expect(reopened.listKeys()).toEqual(values.map((value) => value.hash).sort());
+  }, 30_000);
 
   it("reconstructs a missing or tampered blob cache from authoritative journal bytes", () => {
     const runtimeRoot = root();

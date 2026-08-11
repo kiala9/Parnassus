@@ -7,19 +7,73 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { canonicalJsonStringify, sha256CanonicalJson } from "./canonical-json.js";
-import { FileSystemContentCasBackendV0 } from "./filesystem-content-cas-v0.js";
+import {
+  acquireFileSystemEpochLockScopeV0,
+  captureFileSystemRuntimeRootIdentityV0,
+  FileSystemContentCasBackendV0,
+} from "./filesystem-content-cas-v0.js";
 
 function root(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+async function liveChildIdentity(): Promise<{
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly pid: number;
+  readonly startedAtMs: number;
+}> {
+  const child = spawn(
+    process.execPath,
+    ["--input-type=module", "--eval", "process.stdout.write(JSON.stringify({pid:process.pid,startedAtMs:Math.floor(Date.now()-process.uptime()*1000)})+'\\n');setInterval(()=>{},1000)"],
+    { stdio: "pipe" },
+  );
+  const line = await new Promise<string>((resolveLine, rejectLine) => {
+    let buffered = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffered += chunk.toString("utf8");
+      const newline = buffered.indexOf("\n");
+      if (newline >= 0) resolveLine(buffered.slice(0, newline));
+    });
+    child.once("error", rejectLine);
+    child.once("exit", (code) => rejectLine(new Error(`identity child exited early: ${code}`)));
+  });
+  const parsed = JSON.parse(line) as { readonly pid: number; readonly startedAtMs: number };
+  return { child, ...parsed };
+}
+
+async function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+  if (child.exitCode !== null) return;
+  child.kill();
+  await new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
+}
+
 describe("Task18 filesystem authority review regressions", () => {
+  it("revokes the exact retained formal lock scope after release", () => {
+    const runtimeRoot = root("muses-task18-retained-formal-scope-");
+    const identity = captureFileSystemRuntimeRootIdentityV0(runtimeRoot);
+    const lease = acquireFileSystemEpochLockScopeV0(join(runtimeRoot, "formal-scope-owner"), identity);
+    let released = false;
+    try {
+      expect(() => lease.scope.fsyncDirectory("")).not.toThrow();
+      expect(lease.scope.writeFileExclusive("formal-scope-canary", Buffer.from("bound", "utf8"))).toBe("APPLIED");
+      lease.release();
+      released = true;
+      expect(() => lease.scope.listDirectory("", 10)).toThrow(/stable runtime root is closed/);
+      expect(() => rmSync(runtimeRoot, { recursive: true, force: true })).not.toThrow();
+    } finally {
+      if (!released) lease.release();
+      rmSync(runtimeRoot, { recursive: true, force: true });
+    }
+  });
+
   it.each(["journal", "checkpoint"] as const)(
     "rejects preexisting and active-owner Task15 %s hard links without changing alias bytes",
     (suffix) => {
@@ -119,4 +173,99 @@ describe("Task18 filesystem authority review regressions", () => {
       rmSync(runtimeRoot, { recursive: true, force: true });
     }
   });
+
+  it("keeps a legacy ACTIVE epoch fenced while its exact foreign process incarnation is live", async () => {
+    const runtimeRoot = root("muses-task18-task15-live-legacy-owner-");
+    const { child, pid, startedAtMs } = await liveChildIdentity();
+    try {
+      new FileSystemContentCasBackendV0(runtimeRoot, "task18-live-legacy-owner");
+      const epochs = readdirSync(runtimeRoot)
+        .filter((name) => name.startsWith("writer-context.authority.lock-epoch-"))
+        .sort();
+      const previous = JSON.parse(readFileSync(join(runtimeRoot, epochs.at(-1)!), "utf8")) as {
+        readonly epoch: number;
+        readonly token: string;
+      };
+      const epoch = previous.epoch + 1;
+      writeFileSync(
+        join(runtimeRoot, `writer-context.authority.lock-epoch-${String(epoch).padStart(6, "0")}`),
+        canonicalJsonStringify({
+          epoch,
+          pid,
+          previousToken: previous.token,
+          state: "ACTIVE",
+          token: `${pid}:${startedAtMs}:${randomUUID()}:${randomUUID()}`,
+        }),
+        "utf8",
+      );
+
+      const started = Date.now();
+      expect(() => new FileSystemContentCasBackendV0(runtimeRoot, "task18-live-legacy-owner"))
+        .toThrowError(expect.objectContaining({ code: "CONTEXT_WORK_LIMIT" }));
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(child.exitCode).toBeNull();
+      expect(readdirSync(runtimeRoot).filter((name) => name.startsWith("writer-context.authority.lock-epoch-")).at(-1))
+        .toBe(`writer-context.authority.lock-epoch-${String(epoch).padStart(6, "0")}`);
+    } finally {
+      await stopChild(child);
+      rmSync(runtimeRoot, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("reclaims a legacy epoch when the same live PID started after the immutable claim birth", async () => {
+    const runtimeRoot = root("muses-task18-task15-reused-legacy-pid-");
+    let child: ChildProcessWithoutNullStreams | undefined;
+    try {
+      new FileSystemContentCasBackendV0(runtimeRoot, "task18-reused-legacy-pid");
+      const epochs = readdirSync(runtimeRoot)
+        .filter((name) => name.startsWith("writer-context.authority.lock-epoch-"))
+        .sort();
+      const previous = JSON.parse(readFileSync(join(runtimeRoot, epochs.at(-1)!), "utf8")) as {
+        readonly epoch: number;
+        readonly token: string;
+      };
+      const epoch = previous.epoch + 1;
+      const claimPath = join(runtimeRoot, `writer-context.authority.lock-epoch-${String(epoch).padStart(6, "0")}`);
+      const priorStart = Date.now() - 60_000;
+      writeFileSync(
+        claimPath,
+        canonicalJsonStringify({
+          epoch,
+          pid: 2_147_483_647,
+          previousToken: previous.token,
+          state: "ACTIVE",
+          token: `2147483647:${priorStart}:${randomUUID()}:${randomUUID()}`,
+        }),
+        "utf8",
+      );
+      // The legacy token timestamp is not reclaim authority. Establish the
+      // only accepted synthetic PID-reuse evidence instead: this immutable
+      // claim file predates the live replacement process by more than the
+      // cross-platform process-start timestamp tolerance.
+      await new Promise((resolveWait) => setTimeout(resolveWait, 6_000));
+      const identity = await liveChildIdentity();
+      child = identity.child;
+      writeFileSync(
+        claimPath,
+        canonicalJsonStringify({
+          epoch,
+          pid: identity.pid,
+          previousToken: previous.token,
+          state: "ACTIVE",
+          token: `${identity.pid}:${priorStart}:${randomUUID()}:${randomUUID()}`,
+        }),
+        "utf8",
+      );
+
+      expect(() => new FileSystemContentCasBackendV0(runtimeRoot, "task18-reused-legacy-pid")).not.toThrow();
+      expect(child.exitCode).toBeNull();
+      const recoveredEpochs = readdirSync(runtimeRoot)
+        .filter((name) => name.startsWith("writer-context.authority.lock-epoch-"))
+        .sort();
+      expect(recoveredEpochs.at(-1)).toBe(`writer-context.authority.lock-epoch-${String(epoch + 2).padStart(6, "0")}`);
+    } finally {
+      if (child !== undefined) await stopChild(child);
+      rmSync(runtimeRoot, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

@@ -52,7 +52,26 @@ export class MockAgentRuntime implements AgentRuntime {
         `MockAgentRuntime: no responder registered for agent='${req.agent}' and no default set`,
       )
     }
+    req.beforePhysicalProviderCall?.('MODEL_REQUEST')
     return responder(req)
+  }
+
+  async executeWithPhysicalProviderFence(
+    req: AgentRuntimeRequest,
+    beforePhysicalProviderCall: () => void,
+  ): Promise<AgentRuntimeResult> {
+    let consumed = 0
+    const result = await this.execute({
+      ...req,
+      beforePhysicalProviderCall: (phase) => {
+        beforePhysicalProviderCall()
+        if (phase === 'MODEL_REQUEST') consumed += 1
+      },
+    })
+    if (consumed === 0) {
+      throw new Error('CONTRACT_EDGE_MISMATCH: MockAgentRuntime did not consume the physical-call fence')
+    }
+    return result
   }
 
   async stream(
@@ -66,6 +85,7 @@ export class MockAgentRuntime implements AgentRuntime {
     }
     const streamResponder = this.streamResponders.get(req.agent) ?? this.defaultStreamResponder
     if (streamResponder) {
+      req.beforePhysicalProviderCall?.('MODEL_REQUEST')
       return streamResponder(req, callbacks)
     }
     // Fallback: use the non-stream responder; emit the whole final content as
@@ -77,6 +97,7 @@ export class MockAgentRuntime implements AgentRuntime {
         `MockAgentRuntime: no stream responder for agent='${req.agent}' and no fallback non-stream responder either`,
       )
     }
+    req.beforePhysicalProviderCall?.('MODEL_REQUEST')
     const result = await responder(req)
     callbacks.onTextDelta?.(result.content)
     result.toolCalls?.forEach((tc) => callbacks.onToolCall?.(tc))

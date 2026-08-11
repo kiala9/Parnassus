@@ -1,0 +1,226 @@
+diff --git a/dist/providers/anthropic.js b/dist/providers/anthropic.js
+index 763ef8c8e835fcedacc501de53660714ab7894d3..3a9725d601beb147fe866ffb794b8879aff9c6d8 100644
+--- a/dist/providers/anthropic.js
++++ b/dist/providers/anthropic.js
+@@ -317,7 +317,7 @@ export const streamAnthropic = (model, context, options) => {
+                 }
+                 const cacheRetention = options?.cacheRetention ?? resolveCacheRetention();
+                 const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
+-                const created = createClient(model, apiKey, options?.interleavedThinking ?? true, shouldUseFineGrainedToolStreamingBeta(model, context), options?.headers, copilotDynamicHeaders, cacheSessionId);
++                const created = createClient(model, apiKey, options?.interleavedThinking ?? true, shouldUseFineGrainedToolStreamingBeta(model, context), options?.headers, copilotDynamicHeaders, cacheSessionId, options?.beforePhysicalProviderCall);
+                 client = created.client;
+                 isOAuth = created.isOAuthToken;
+             }
+@@ -589,7 +589,7 @@ export const streamSimpleAnthropic = (model, context, options) => {
+ function isOAuthToken(apiKey) {
+     return apiKey.includes("sk-ant-oat");
+ }
+-function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStreamingBeta, optionsHeaders, dynamicHeaders, sessionId) {
++function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStreamingBeta, optionsHeaders, dynamicHeaders, sessionId, beforePhysicalProviderCall) {
+     // Adaptive thinking models (Opus 4.6, Sonnet 4.6) have interleaved thinking built-in.
+     // The beta header is deprecated on Opus 4.6 and redundant on Sonnet 4.6, so skip it.
+     const needsInterleavedBeta = interleavedThinking && !supportsAdaptiveThinking(model.id);
+@@ -600,6 +600,12 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+     if (needsInterleavedBeta) {
+         betaFeatures.push(INTERLEAVED_THINKING_BETA);
+     }
++    const physicalFetch = beforePhysicalProviderCall
++        ? (input, init) => {
++            beforePhysicalProviderCall("MODEL_REQUEST");
++            return fetch(input, init);
++        }
++        : undefined;
+     if (model.provider === "cloudflare-ai-gateway") {
+         const client = new Anthropic({
+             apiKey: null,
+@@ -614,6 +620,7 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+                 Authorization: null,
+                 ...(betaFeatures.length > 0 ? { "anthropic-beta": betaFeatures.join(",") } : {}),
+             }, model.headers, optionsHeaders),
++            ...(physicalFetch ? { fetch: physicalFetch } : {}),
+         });
+         return { client, isOAuthToken: false };
+     }
+@@ -629,6 +636,7 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+                 "anthropic-dangerous-direct-browser-access": "true",
+                 ...(betaFeatures.length > 0 ? { "anthropic-beta": betaFeatures.join(",") } : {}),
+             }, model.headers, dynamicHeaders, optionsHeaders),
++            ...(physicalFetch ? { fetch: physicalFetch } : {}),
+         });
+         return { client, isOAuthToken: false };
+     }
+@@ -646,6 +654,7 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+                 "user-agent": `claude-cli/${claudeCodeVersion}`,
+                 "x-app": "cli",
+             }, model.headers, optionsHeaders),
++            ...(physicalFetch ? { fetch: physicalFetch } : {}),
+         });
+         return { client, isOAuthToken: true };
+     }
+@@ -660,6 +669,7 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+             "anthropic-dangerous-direct-browser-access": "true",
+             ...(betaFeatures.length > 0 ? { "anthropic-beta": betaFeatures.join(",") } : {}),
+         }, sessionAffinityHeaders, model.headers, optionsHeaders),
++        ...(physicalFetch ? { fetch: physicalFetch } : {}),
+     });
+     return { client, isOAuthToken: false };
+ }
+diff --git a/dist/providers/openai-codex-responses.js b/dist/providers/openai-codex-responses.js
+index 0401f69099f2294318aa8e4261ec81a62a9d0231..071feafea44378a820f313522484b832304d242e 100644
+--- a/dist/providers/openai-codex-responses.js
++++ b/dist/providers/openai-codex-responses.js
+@@ -141,6 +141,7 @@ export const streamOpenAICodexResponses = (model, context, options) => {
+                     throw new Error("Request was aborted");
+                 }
+                 try {
++                    options?.beforePhysicalProviderCall?.("MODEL_REQUEST");
+                     response = await fetch(resolveCodexUrl(model.baseUrl), {
+                         method: "POST",
+                         headers: sseHeaders,
+@@ -593,7 +594,7 @@ function scheduleSessionWebSocketExpiry(sessionId, entry) {
+         websocketSessionCache.delete(sessionId);
+     }, SESSION_WEBSOCKET_CACHE_TTL_MS);
+ }
+-async function connectWebSocket(url, headers, signal) {
++async function connectWebSocket(url, headers, signal, beforePhysicalProviderCall) {
+     const WebSocketCtor = await getWebSocketConstructor();
+     if (!WebSocketCtor) {
+         throw new Error("WebSocket transport is not available in this runtime");
+@@ -604,6 +605,7 @@ async function connectWebSocket(url, headers, signal) {
+         let settled = false;
+         let socket;
+         try {
++            beforePhysicalProviderCall?.("CONNECT");
+             socket = new WebSocketCtor(url, { headers: wsHeaders });
+         }
+         catch (error) {
+@@ -653,9 +655,9 @@ async function connectWebSocket(url, headers, signal) {
+         signal?.addEventListener("abort", onAbort);
+     });
+ }
+-async function acquireWebSocket(url, headers, sessionId, signal) {
++async function acquireWebSocket(url, headers, sessionId, signal, beforePhysicalProviderCall) {
+     if (!sessionId) {
+-        const socket = await connectWebSocket(url, headers, signal);
++        const socket = await connectWebSocket(url, headers, signal, beforePhysicalProviderCall);
+         return {
+             socket,
+             reused: false,
+@@ -692,7 +694,7 @@ async function acquireWebSocket(url, headers, sessionId, signal) {
+             };
+         }
+         if (cached.busy) {
+-            const socket = await connectWebSocket(url, headers, signal);
++            const socket = await connectWebSocket(url, headers, signal, beforePhysicalProviderCall);
+             return {
+                 socket,
+                 reused: false,
+@@ -706,7 +708,7 @@ async function acquireWebSocket(url, headers, sessionId, signal) {
+             websocketSessionCache.delete(sessionId);
+         }
+     }
+-    const socket = await connectWebSocket(url, headers, signal);
++    const socket = await connectWebSocket(url, headers, signal, beforePhysicalProviderCall);
+     const entry = { socket, busy: true };
+     websocketSessionCache.set(sessionId, entry);
+     return {
+@@ -931,7 +933,7 @@ async function* startWebSocketOutputOnFirstEvent(events, output, stream, onStart
+     }
+ }
+ async function processWebSocketStream(url, body, headers, output, stream, model, onStart, options) {
+-    const { socket, entry, reused, release } = await acquireWebSocket(url, headers, options?.sessionId, options?.signal);
++    const { socket, entry, reused, release } = await acquireWebSocket(url, headers, options?.sessionId, options?.signal, options?.beforePhysicalProviderCall);
+     let keepConnection = true;
+     const useCachedContext = options?.transport === "websocket-cached" || options?.transport === "auto";
+     // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false").
+@@ -962,6 +964,7 @@ async function processWebSocketStream(url, body, headers, output, stream, model,
+         }
+     }
+     try {
++        options?.beforePhysicalProviderCall?.("MODEL_REQUEST");
+         socket.send(JSON.stringify({ type: "response.create", ...requestBody }));
+         await processResponsesStream(startWebSocketOutputOnFirstEvent(mapCodexEvents(parseWebSocket(socket, options?.signal)), output, stream, onStart), output, stream, model, {
+             serviceTier: options?.serviceTier,
+diff --git a/dist/providers/openai-completions.js b/dist/providers/openai-completions.js
+index 4f2e1d5a36539144a1dd15643be58ec0a7ec1979..80cabc07ff9b5e72d1f9f7d4c73277124292ab22 100644
+--- a/dist/providers/openai-completions.js
++++ b/dist/providers/openai-completions.js
+@@ -73,7 +73,7 @@ export const streamOpenAICompletions = (model, context, options) => {
+             const compat = getCompat(model);
+             const cacheRetention = resolveCacheRetention(options?.cacheRetention);
+             const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
+-            const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, compat);
++            const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, compat, options?.beforePhysicalProviderCall);
+             let params = buildParams(model, context, options, compat, cacheRetention);
+             const nextParams = await options?.onPayload?.(params, model);
+             if (nextParams !== undefined) {
+@@ -345,7 +345,7 @@ export const streamSimpleOpenAICompletions = (model, context, options) => {
+         toolChoice,
+     });
+ };
+-function createClient(model, context, apiKey, optionsHeaders, sessionId, compat = getCompat(model)) {
++function createClient(model, context, apiKey, optionsHeaders, sessionId, compat = getCompat(model), beforePhysicalProviderCall) {
+     if (!apiKey) {
+         if (!process.env.OPENAI_API_KEY) {
+             throw new Error("OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass it as an argument.");
+@@ -382,6 +382,12 @@ function createClient(model, context, apiKey, optionsHeaders, sessionId, compat
+         baseURL: isCloudflareProvider(model.provider) ? resolveCloudflareBaseUrl(model) : model.baseUrl,
+         dangerouslyAllowBrowser: true,
+         defaultHeaders,
++        ...(beforePhysicalProviderCall
++            ? { fetch: (input, init) => {
++                    beforePhysicalProviderCall("MODEL_REQUEST");
++                    return fetch(input, init);
++                } }
++            : {}),
+     });
+ }
+ function buildParams(model, context, options, compat = getCompat(model), cacheRetention = resolveCacheRetention(options?.cacheRetention)) {
+diff --git a/dist/providers/openai-responses.js b/dist/providers/openai-responses.js
+index 0c7ec025b680f6229f041c1cdcb58d17eb33eabf..79263d4d71dbe566aa6aadb7d6aebbe5b85cbb65 100644
+--- a/dist/providers/openai-responses.js
++++ b/dist/providers/openai-responses.js
+@@ -59,7 +59,7 @@ export const streamOpenAIResponses = (model, context, options) => {
+             const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
+             const cacheRetention = resolveCacheRetention(options?.cacheRetention);
+             const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
+-            const client = createClient(model, context, apiKey, options?.headers, cacheSessionId);
++            const client = createClient(model, context, apiKey, options?.headers, cacheSessionId, options?.beforePhysicalProviderCall);
+             let params = buildParams(model, context, options);
+             const nextParams = await options?.onPayload?.(params, model);
+             if (nextParams !== undefined) {
+@@ -113,7 +113,7 @@ export const streamSimpleOpenAIResponses = (model, context, options) => {
+         reasoningEffort,
+     });
+ };
+-function createClient(model, context, apiKey, optionsHeaders, sessionId) {
++function createClient(model, context, apiKey, optionsHeaders, sessionId, beforePhysicalProviderCall) {
+     if (!apiKey) {
+         if (!process.env.OPENAI_API_KEY) {
+             throw new Error("OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass it as an argument.");
+@@ -152,6 +152,12 @@ function createClient(model, context, apiKey, optionsHeaders, sessionId) {
+         baseURL: isCloudflareProvider(model.provider) ? resolveCloudflareBaseUrl(model) : model.baseUrl,
+         dangerouslyAllowBrowser: true,
+         defaultHeaders,
++        ...(beforePhysicalProviderCall
++            ? { fetch: (input, init) => {
++                    beforePhysicalProviderCall("MODEL_REQUEST");
++                    return fetch(input, init);
++                } }
++            : {}),
+     });
+ }
+ function buildParams(model, context, options) {
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 452747553ed8f0b30310b1653df641f49a7a8135..9479caf7a6adb47dee7056729c34b8e0a5fce84e 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -80,6 +80,8 @@ export interface StreamOptions {
+      * Default: 60000 (60 seconds). Set to 0 to disable the cap.
+      */
+     maxRetryDelayMs?: number;
++    /** Synchronous fence invoked immediately before each physical provider request starts. */
++    beforePhysicalProviderCall?: (phase: "CONNECT" | "MODEL_REQUEST") => void;
+     /**
+      * Optional metadata to include in API requests.
+      * Providers extract the fields they understand and ignore the rest.

@@ -74,6 +74,15 @@ export interface AgentRuntimeStreamCallbacks {
 
 export interface AgentRuntime {
   execute(req: AgentRuntimeRequest): Promise<AgentRuntimeResult>
+  /**
+   * Formal-chain dispatch only. The runtime must thread the supplied synchronous
+   * fence to every physical provider request (including transport-internal
+   * retries) and fail closed if no provider request consumes it.
+   */
+  executeWithPhysicalProviderFence?(
+    req: AgentRuntimeRequest,
+    beforePhysicalProviderCall: () => void,
+  ): Promise<AgentRuntimeResult>
   /** Streaming variant. Callbacks fire in event arrival order. Resolves with the
    * same shape as execute() when stream completes naturally; throws AbortError
    * when signal aborted; throws underlying error on LLM failure. */
@@ -120,6 +129,10 @@ export type AgentReasoningEffort =
  * payload transform when pi-ai does not expose the option for that transport. */
 export type AgentToolChoice = 'auto' | 'required' | 'none'
 
+/** Exact physical transport boundary. CONNECT establishes transport only;
+ * MODEL_REQUEST starts one billable/model-visible generation attempt. */
+export type PhysicalProviderCallPhaseV0 = 'CONNECT' | 'MODEL_REQUEST'
+
 export interface AgentRuntimeRequest {
   readonly agent: AgentName | 'chat'
   readonly stage: PipelinePhase | 'chat'
@@ -153,6 +166,8 @@ export interface AgentRuntimeRequest {
    * OpenAI/DeepSeek prefix caching is automatic.
    */
   readonly cacheBoundaryMessageIndex?: number
+  /** Internal transport fence; formal callers must issue this through executeWithPhysicalProviderFence. */
+  readonly beforePhysicalProviderCall?: (phase: PhysicalProviderCallPhaseV0) => void
 }
 
 export interface AgentMessage {
@@ -239,6 +254,24 @@ export class PiAiAgentRuntime implements AgentRuntime {
         this.options.oauthStore,
       ),
     )
+  }
+
+  async executeWithPhysicalProviderFence(
+    req: AgentRuntimeRequest,
+    beforePhysicalProviderCall: () => void,
+  ): Promise<AgentRuntimeResult> {
+    let consumed = 0
+    const result = await this.execute({
+      ...req,
+      beforePhysicalProviderCall: () => {
+        beforePhysicalProviderCall()
+        consumed += 1
+      },
+    })
+    if (consumed === 0) {
+      throw new Error('CONTRACT_EDGE_MISMATCH: formal provider runtime did not consume the physical-call fence')
+    }
+    return result
   }
 
   async stream(

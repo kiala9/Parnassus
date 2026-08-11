@@ -625,15 +625,15 @@ export interface WriterContextRuntimeV0 {
   ): Promise<VerifiedFormalReviserInvocationV0>;
   readonly invokeFormalWriterUnderCurrentPinFence?: <T>(
     candidate: VerifiedReadyWriterContextV0,
-    invoke: (verified: VerifiedReadyWriterContextV0) => T | Promise<T>,
+    invoke: (verified: VerifiedReadyWriterContextV0, beforePhysicalProviderCall: () => void) => T | Promise<T>,
   ) => Promise<T>;
   readonly invokeFormalAuditorUnderCurrentPinFence?: <T>(
     candidate: FormalAuditorInvocationHandleV0,
-    invoke: (verified: VerifiedFormalAuditorInvocationV0) => T | Promise<T>,
+    invoke: (verified: VerifiedFormalAuditorInvocationV0, beforePhysicalProviderCall: () => void) => T | Promise<T>,
   ) => Promise<T>;
   readonly invokeFormalReviserUnderCurrentPinFence?: <T>(
     candidate: FormalReviserInvocationHandleV0,
-    invoke: (verified: VerifiedFormalReviserInvocationV0) => T | Promise<T>,
+    invoke: (verified: VerifiedFormalReviserInvocationV0, beforePhysicalProviderCall: () => void) => T | Promise<T>,
   ) => Promise<T>;
   finalizeWriterDraft(input: {
     readonly ready: VerifiedReadyWriterContextV0;
@@ -1298,33 +1298,44 @@ export class WriterContextMaterializerV0 {
 
   async invokeFormalWriterUnderCurrentPinFence<T>(
     candidate: VerifiedReadyWriterContextV0,
-    invoke: (verified: VerifiedReadyWriterContextV0) => T | Promise<T>,
+    invoke: (verified: VerifiedReadyWriterContextV0, beforePhysicalProviderCall: () => void) => T | Promise<T>,
   ): Promise<T> {
     const verified = await this.verifyReadyWriterContext(candidate);
     const authority = this.#readyAuthorities.get(verified.result.executionContextId);
     if (authority === undefined) fail("CONTEXT_HASH_MISMATCH", "formal Writer source authority is unavailable");
     const fence = this.#dependencies.runUnderCurrentInvocationPinFence;
     if (fence === undefined) fail("CONTRACT_EDGE_MISMATCH", "formal Writer invocation lacks one synchronous current-pin fence");
+    const beforePhysicalProviderCall = (): void => fence(
+      authority.snapshot,
+      "BEFORE_WRITER_INVOCATION",
+      () => undefined,
+    );
     return fence(authority.snapshot, "BEFORE_WRITER_INVOCATION", () => {
       this.#preverifiedWriterInvocations.add(verified);
-      return invoke(verified);
+      return invoke(verified, beforePhysicalProviderCall);
     });
   }
 
   async invokeFormalAuditorUnderCurrentPinFence<T>(
     candidate: FormalAuditorInvocationHandleV0,
-    invoke: (verified: VerifiedFormalAuditorInvocationV0) => T | Promise<T>,
+    invoke: (verified: VerifiedFormalAuditorInvocationV0, beforePhysicalProviderCall: () => void) => T | Promise<T>,
   ): Promise<T> {
     const verified = await this.#verifyFormalAuditorInvocation(candidate, false);
     const intent = this.#loadAuditorIntentAuthority(verified.handle.authorityHash);
     const fence = this.#dependencies.runUnderCurrentInvocationPinFence;
     if (fence === undefined) fail("CONTRACT_EDGE_MISMATCH", "formal Auditor invocation lacks one synchronous current-pin fence");
-    return fence(intent.readyAuthority.snapshot, "BEFORE_AUDITOR_INVOCATION", () => invoke(verified));
+    const beforePhysicalProviderCall = (): void => fence(
+      intent.readyAuthority.snapshot,
+      "BEFORE_AUDITOR_INVOCATION",
+      () => undefined,
+    );
+    return fence(intent.readyAuthority.snapshot, "BEFORE_AUDITOR_INVOCATION", () =>
+      invoke(verified, beforePhysicalProviderCall));
   }
 
   async invokeFormalReviserUnderCurrentPinFence<T>(
     candidate: FormalReviserInvocationHandleV0,
-    invoke: (verified: VerifiedFormalReviserInvocationV0) => T | Promise<T>,
+    invoke: (verified: VerifiedFormalReviserInvocationV0, beforePhysicalProviderCall: () => void) => T | Promise<T>,
   ): Promise<T> {
     const verified = await this.#verifyFormalReviserInvocation(candidate, false);
     const reviserIntent = this.#loadReviserIntentAuthority(verified.handle.authorityHash);
@@ -1332,7 +1343,13 @@ export class WriterContextMaterializerV0 {
     const auditorIntent = this.#loadAuditorIntentAuthority(auditorResult.auditorIntentAuthorityHash);
     const fence = this.#dependencies.runUnderCurrentInvocationPinFence;
     if (fence === undefined) fail("CONTRACT_EDGE_MISMATCH", "formal Reviser invocation lacks one synchronous current-pin fence");
-    return fence(auditorIntent.readyAuthority.snapshot, "BEFORE_REVISER_INVOCATION", () => invoke(verified));
+    const beforePhysicalProviderCall = (): void => fence(
+      auditorIntent.readyAuthority.snapshot,
+      "BEFORE_REVISER_INVOCATION",
+      () => undefined,
+    );
+    return fence(auditorIntent.readyAuthority.snapshot, "BEFORE_REVISER_INVOCATION", () =>
+      invoke(verified, beforePhysicalProviderCall));
   }
 
   async prepareFormalAuditor(input: {

@@ -79,6 +79,7 @@ describe('google-gemini-cli transport', () => {
   })
 
   it('streams gemini text from mocked SSE fetch', async () => {
+    const physicalPhases: string[] = []
     const sseChunk = {
       response: {
         candidates: [
@@ -106,12 +107,14 @@ describe('google-gemini-cli transport', () => {
 
     const result = await collectStream(makeModel(), makeContext(), {
       apiKey: JSON.stringify({ token: 'tok', projectId: 'proj' }),
+      beforePhysicalProviderCall: (phase) => { physicalPhases.push(phase) },
     })
 
     expect(fetchMock).toHaveBeenCalled()
     expect(fetchMock.mock.calls[0]?.[1]?.body).toContain('"project":"proj"')
     expect(result.text).toBe('Hi there')
     expect(result.error).toBeUndefined()
+    expect(physicalPhases).toEqual(['MODEL_REQUEST'])
   })
 
   it('streams text when the final SSE data line has no trailing newline', async () => {

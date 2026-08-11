@@ -307,6 +307,7 @@ export const streamGoogleGeminiCli = (
         try {
           const endpoint = endpoints[endpointIndex]
           requestUrl = `${endpoint}/v1internal:streamGenerateContent?alt=sse`
+          options?.beforePhysicalProviderCall?.('MODEL_REQUEST')
           response = await fetch(requestUrl, {
             method: 'POST',
             headers: requestHeaders,
@@ -677,6 +678,7 @@ export const streamGoogleGeminiCli = (
           if (!requestUrl) {
             throw new Error('Missing request URL')
           }
+          options?.beforePhysicalProviderCall?.('MODEL_REQUEST')
           currentResponse = await fetch(requestUrl, {
             method: 'POST',
             headers: requestHeaders,

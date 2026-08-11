@@ -293,6 +293,45 @@ function isStreamingUnsupportedError(err: unknown): boolean {
   )
 }
 
+interface PhysicalProviderFenceAttemptV0 {
+  readonly request: AgentRuntimeRequest
+  readonly rethrowFenceFailure: () => void
+}
+
+/**
+ * Install the Muses fence at pi-ai's final transport boundary.  The patched
+ * provider SDKs may normalize a synchronous fetch-hook exception into a
+ * provider error (and may call the hook again for an SDK-owned retry), so keep
+ * the first exact exception out-of-band and restore it before the runner can
+ * classify or retry it.  A request counts only after the fence returns: stale
+ * attempts therefore remain providerRequestCount=0 and never reach the wire.
+ */
+function buildPhysicalProviderFenceAttemptV0(
+  req: AgentRuntimeRequest,
+  onPhysicalStart: () => void,
+): PhysicalProviderFenceAttemptV0 {
+  let fenceFailed = false
+  let fenceFailure: unknown
+  const beforePhysicalProviderCall = (phase: 'CONNECT' | 'MODEL_REQUEST' = 'MODEL_REQUEST'): void => {
+    try {
+      req.beforePhysicalProviderCall?.(phase)
+    } catch (cause) {
+      if (!fenceFailed) {
+        fenceFailed = true
+        fenceFailure = cause
+      }
+      throw cause
+    }
+    if (phase === 'MODEL_REQUEST') onPhysicalStart()
+  }
+  return {
+    request: { ...req, beforePhysicalProviderCall },
+    rethrowFenceFailure: () => {
+      if (fenceFailed) throw fenceFailure
+    },
+  }
+}
+
 /**
  * P5-5: build per-call options for pi-ai's complete() / stream().
  *
@@ -585,6 +624,9 @@ export function buildLlmCallOptions(
       ...(modelHandle.headers ? { headers: modelHandle.headers } : {}),
       ...(toolChoice ? { toolChoice } : {}),
       ...(onPayload ? { onPayload } : {}),
+      ...(req.beforePhysicalProviderCall
+        ? { beforePhysicalProviderCall: req.beforePhysicalProviderCall }
+        : {}),
     }
   }
   // Codex Responses (openai-codex-responses) rejects temperature + maxTokens.
@@ -648,6 +690,9 @@ export function buildLlmCallOptions(
     // so sibling audit calls read the bundle prefix at cache price. Other
     // providers ignore the field (their prefix caching is automatic).
     ...(onPayload ? { onPayload } : {}),
+    ...(req.beforePhysicalProviderCall
+      ? { beforePhysicalProviderCall: req.beforePhysicalProviderCall }
+      : {}),
   }
 }
 
@@ -824,9 +869,12 @@ export async function executeWithInstrumentation(
       const attemptSignal = req.signal
         ? AbortSignal.any([req.signal, attemptController.signal])
         : attemptController.signal
-      const attemptReq: AgentRuntimeRequest = { ...req, signal: attemptSignal }
+      const physicalAttempt = buildPhysicalProviderFenceAttemptV0(
+        { ...req, signal: attemptSignal },
+        () => { providerRequestCount += 1 },
+      )
+      const attemptReq = physicalAttempt.request
       try {
-        providerRequestCount += 1
         const attempt = complete(
           modelHandle.model,
           toPiAiContext(attemptReq, modelHandle),
@@ -836,10 +884,12 @@ export async function executeWithInstrumentation(
         response = await raceWatchDeadline(attempt, watch, req.signal, () =>
           attemptController.abort(),
         )
+        physicalAttempt.rethrowFenceFailure()
         watch.succeed()
         emitLlmHealth(bus, req, watch, 'ok')
         break
       } catch (err) {
+        physicalAttempt.rethrowFenceFailure()
         apiKey = await prepareWatchRetry(
           bus,
           req,
@@ -1072,12 +1122,12 @@ export async function executeStreamWithInstrumentation(
       const streamSignal = req.signal
         ? AbortSignal.any([req.signal, streamController.signal])
         : streamController.signal
-      const streamReq: AgentRuntimeRequest = {
-        ...req,
-        signal: streamSignal,
-      }
+      const physicalAttempt = buildPhysicalProviderFenceAttemptV0(
+        { ...req, signal: streamSignal },
+        () => { providerRequestCount += 1 },
+      )
+      const streamReq = physicalAttempt.request
       try {
-        providerRequestCount += 1
         const stream = piAi.stream(
           modelHandle.model,
           toPiAiContext(streamReq, modelHandle),
@@ -1215,6 +1265,7 @@ export async function executeStreamWithInstrumentation(
               break
             }
             case 'error': {
+              physicalAttempt.rethrowFenceFailure()
               finalMessage = event.error
               // P5-3 fix: pi-ai delivers stop-induced cancellation as an error event
               // with stopReason='aborted'. Promote to AbortError so session-handlers
@@ -1241,6 +1292,7 @@ export async function executeStreamWithInstrumentation(
           }
         }
       } catch (err) {
+        physicalAttempt.rethrowFenceFailure()
         // User abort and the streaming-unsupported fallback keep their
         // existing outer-catch semantics (no health noise for either).
         if (isAbortError(err)) throw err

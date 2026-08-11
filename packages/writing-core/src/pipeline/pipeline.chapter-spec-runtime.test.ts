@@ -227,7 +227,7 @@ function makePipeline(
         const custom = runtime.invokeFormalWriterUnderCurrentPinFence;
         return custom !== undefined
           ? custom(candidate, invoke)
-          : runtime.verifyReadyForWriterInvocation(candidate).then((verified) => invoke(verified));
+          : runtime.verifyReadyForWriterInvocation(candidate).then((verified) => invoke(verified, () => undefined));
       }),
       vi.spyOn(WriterContextMaterializerV0.prototype, "finalizeWriterDraft").mockImplementation((input) => runtime.finalizeWriterDraft(input)),
       vi.spyOn(WriterContextMaterializerV0.prototype, "prepareFormalAuditor").mockImplementation((input) => runtime.prepareFormalAuditor(input)),
@@ -254,6 +254,7 @@ function makePipeline(
       writerContextRuntimeRootDir: writerRoot,
     }),
   });
+  disposals.push(() => pipeline.disposeWriterContextRuntime());
   pipeline.beginChapter(1);
   return pipeline;
 }

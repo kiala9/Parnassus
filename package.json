@@ -34,6 +34,9 @@
       "cpu": [
         "x64"
       ]
+    },
+    "patchedDependencies": {
+      "@earendil-works/pi-ai@0.74.2": "patches/@earendil-works__pi-ai@0.74.2.patch"
     }
   }
 }
