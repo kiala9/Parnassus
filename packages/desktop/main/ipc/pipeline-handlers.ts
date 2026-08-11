@@ -7000,8 +7000,14 @@ function recoveryExpectedIdentityFromCaller(input: {
     return { runId: input.runId, bookId: input.bookId, chapter: input.chapter }
   }
   const card = liveRuns.list().runs.find((run) => run.id === input.runId)
-  if (typeof card?.chapter === 'number') {
-    return { runId: input.runId, bookId: input.bookId, chapter: card.chapter }
+  const cardChapter =
+    card !== undefined
+    && 'chapter' in card
+    && typeof card.chapter === 'number'
+      ? card.chapter
+      : undefined
+  if (cardChapter !== undefined) {
+    return { runId: input.runId, bookId: input.bookId, chapter: cardChapter }
   }
   return { runId: input.runId, bookId: input.bookId, chapter: input.meta.chapter }
 }
