@@ -175,7 +175,7 @@ describe('ContinuityAuditGate', () => {
     expectNoStatusGlyphs(passStatus!)
     await waitFor(() =>
       expect(mockResolveGate).toHaveBeenCalledWith(
-        expect.objectContaining({ runId: 'run-123', action: 'approve' }),
+        expect.objectContaining({ runId: 'run-123', chapter: 5, action: 'approve' }),
       ),
     )
     expect(mockResolveGate.mock.calls.filter((c: any[]) => c[0]?.action === 'approve')).toHaveLength(1)
@@ -233,6 +233,7 @@ describe('ContinuityAuditGate', () => {
 
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'accept-issue',
       issueId: 'iss-1',
       note: 'Accept this risk for now'
@@ -254,6 +255,7 @@ describe('ContinuityAuditGate', () => {
 
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'revoke-issue',
       issueId: 'iss-1'
     })
@@ -274,6 +276,7 @@ describe('ContinuityAuditGate', () => {
 
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'accept-all-warn'
     })
   })
@@ -292,6 +295,7 @@ describe('ContinuityAuditGate', () => {
 
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'delegate-to-reviser',
       issueId: 'iss-1',
     })
@@ -315,6 +319,7 @@ describe('ContinuityAuditGate', () => {
     fireEvent.click(screen.getByRole('button', { name: '撤回' }))
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'revoke-delegation',
       issueId: 'iss-1',
     })
@@ -442,6 +447,7 @@ describe('ContinuityAuditGate', () => {
     fireEvent.click(retryBtn)
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'retry'
     })
 
@@ -465,6 +471,7 @@ describe('ContinuityAuditGate', () => {
     fireEvent.click(confirmSkipBtn)
     expect(mockResolveGate).toHaveBeenCalledWith({
       runId: 'run-123',
+      chapter: 5,
       action: 'skip-once',
       reason: 'API is down'
     })

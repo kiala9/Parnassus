@@ -7,7 +7,8 @@ import { emptySlice } from '../../../../contexts/gate-slice-reducer'
 import { ReviewBoardGates } from './ReviewBoardGates'
 
 // SP-D: ReviewBoardGates resolves gates through the per-runId store, which calls
-// window.muses.pipeline.resolveReviseGate({ runId, chapter: 1, action, selectedIssueIds? }).
+// window.muses.pipeline.resolveReviseGate({ runId, chapter, action, selectedIssueIds? }).
+// Chapter must be the authoritative slice value (never a fabricated 1).
 const resolveReviseGateMock = vi.fn()
 beforeEach(() => {
   ;(window as any).muses = {
@@ -57,6 +58,7 @@ describe('ReviewBoardGates revise features', () => {
   const liveValue = {
     state: {
       runId: 'r1',
+      chapter: 12,
       status: 'awaiting-revise-decision',
       reviseGate: {
         auditReport: {
@@ -76,6 +78,7 @@ describe('ReviewBoardGates revise features', () => {
   it('renders picker replacement on active audit card and keeps old cards read-only', () => {
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -104,6 +107,7 @@ describe('ReviewBoardGates revise features', () => {
   it('renders fallback picker when all audits are stale', () => {
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -123,6 +127,7 @@ describe('ReviewBoardGates revise features', () => {
   it('calls resolveRevise with skip and run options on button clicks', () => {
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -136,7 +141,7 @@ describe('ReviewBoardGates revise features', () => {
 
     const acceptBtn = screen.getByRole('button', { name: /接受现稿/ })
     fireEvent.click(acceptBtn)
-    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'skip' })
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', chapter: 12, action: 'skip' })
 
     // SP-D: resolving optimistically clears the gate (store.resolveRevise →
     // reduceResumeRunning), so re-render for the next action.
@@ -144,7 +149,12 @@ describe('ReviewBoardGates revise features', () => {
     wrap(liveValue, view, true)
     const runBtn = screen.getByRole('button', { name: /运行 Revise/ })
     fireEvent.click(runBtn)
-    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'run', selectedIssueIds: ['iss-1'] })
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({
+      runId: 'r1',
+      chapter: 12,
+      action: 'run',
+      selectedIssueIds: ['iss-1'],
+    })
   })
 
   it('explains LENGTH_FAIL counts and policy while hiding accept-current', () => {
@@ -174,6 +184,7 @@ describe('ReviewBoardGates revise features', () => {
     } as any
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: { blocks: [], audits: [{ seq: 2, stale: false, againstAttemptId: 'a2', report: { issues: [] } }] },
     } as any
@@ -188,6 +199,7 @@ describe('ReviewBoardGates revise features', () => {
     const onJump = vi.fn()
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -218,6 +230,7 @@ describe('ReviewBoardGates revise features', () => {
     const revertLiveValue = {
       state: {
         runId: 'r1',
+        chapter: 12,
         status: 'awaiting-revise-decision',
         reviseGate: {
           auditReport: {
@@ -239,6 +252,7 @@ describe('ReviewBoardGates revise features', () => {
 
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -262,13 +276,13 @@ describe('ReviewBoardGates revise features', () => {
 
     // Assert revert button
     fireEvent.click(screen.getByTitle('回到上一稿'))
-    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'revert' })
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', chapter: 12, action: 'revert' })
 
     // SP-D: resolving clears the gate; re-render for the next action.
     cleanup()
     doRender()
     fireEvent.click(screen.getByTitle('回到最优稿 · 90分'))
-    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', action: 'revert-best' })
+    expect(resolveReviseGateMock).toHaveBeenCalledWith({ runId: 'r1', chapter: 12, action: 'revert-best' })
   })
 
   it('disables accept when continuity is unsettled, and disables accept+run when smallCa is pending', () => {
@@ -276,6 +290,7 @@ describe('ReviewBoardGates revise features', () => {
     const guardValue = {
       state: {
         runId: 'r1',
+        chapter: 12,
         status: 'awaiting-revise-decision',
         reviseGate: {
           auditReport: {
@@ -300,6 +315,7 @@ describe('ReviewBoardGates revise features', () => {
 
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -325,6 +341,7 @@ describe('ReviewBoardGates revise features', () => {
   it('toggles selection when clicking checkbox itself', () => {
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],
@@ -353,6 +370,7 @@ describe('ReviewBoardGates revise features', () => {
 
     const view = {
       runId: 'r1',
+      chapter: 12,
       prose: { attempts: [] },
       review: {
         blocks: [],

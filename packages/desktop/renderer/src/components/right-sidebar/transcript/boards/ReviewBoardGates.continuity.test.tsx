@@ -57,6 +57,7 @@ describe('ReviewBoardGates continuity gate integration', () => {
 
     const view = {
       runId: 'r1',
+      chapter: 3,
       prose: { attempts: [] },
       review: { blocks: [], audits: [] },
     } as any
@@ -68,6 +69,8 @@ describe('ReviewBoardGates continuity gate integration', () => {
 
     const props = JSON.parse(gate.getAttribute('data-props') || '{}')
     expect(props.runId).toBe('r1')
+    // Authoritative chapter comes from BoardsView (runs list / staged view),
+    // not state.chapter || 1.
     expect(props.chapter).toBe(3)
     expect(props.phase).toBe('c-phase')
     expect(props.pending).toEqual({ some: 'data' })
@@ -88,7 +91,7 @@ describe('ReviewBoardGates continuity gate integration', () => {
         continuityGate: { phase: 'c-phase', pending: { some: 'data' } },
       },
     } as any
-    const view = { runId: 'r1', prose: { attempts: [] }, review: { blocks: [], audits: [] } } as any
+    const view = { runId: 'r1', chapter: 3, prose: { attempts: [] }, review: { blocks: [], audits: [] } } as any
     wrap(stagedValue, view, false)
     expect(screen.getByTestId('mock-continuity-gate')).toBeInTheDocument()
   })
