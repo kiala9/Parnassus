@@ -103,6 +103,7 @@ import type {
   SynopsisCandidateSetV3,
   SynopsisWorksetBinding,
   SynopsisWorkset,
+  WriterContextLaunchModeV0,
 } from '@muses/writing-contracts'
 import type {
   ArchitectInput,
@@ -150,8 +151,11 @@ import { SynopsisStore } from '../book/synopsis-store'
 import { loadOutlineBridgeDocument, type PipelineOutlineBridge } from './outline-bridge-shared.js'
 import {
   admitStagedRunBeforeTakeoverV0,
+  assertWriterContextArchiveReadBindingV0,
   bindWriterContextRecoveryBeforeArchiveReadV0,
+  createWriterContextBoundArchiveStoreV0,
   prepareWriterContextRecoveryBeforeRehydrateV0,
+  type WriterContextArchiveReadBindingV0,
 } from './writer-context-run-recovery.js'
 import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
@@ -1382,13 +1386,17 @@ async function launchStagedRecovery(
     candidate = admitStagedRunBeforeTakeoverV0({
       pipeline: current.pipeline,
       meta,
+      expected: {
+        runId: meta.runId,
+        bookId: meta.bookId,
+        chapter: meta.chapter,
+      },
       archive: archiveAuthority,
-      buildTakeoverCandidate: () => buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore),
+      buildTakeoverCandidate: (binding) =>
+        buildTakeoverCandidate(internals.runArchiveStore, binding, meta, internals.draftStore),
     }).candidate
   } catch (error) {
-    if (current.pipeline.phase() === 'idle' || current.pipeline.phase() === 'completed' || current.pipeline.phase() === 'failed') {
-      current.pipeline.setActiveRunId(null)
-    }
+    clearIdleRecoveryBinding(current.pipeline)
     throw error
   }
   if (!candidate) {
@@ -1822,19 +1830,37 @@ interface WorkerTakeoverCandidate {
 
 type TakeoverCandidate = GateTakeoverCandidate | GateReentryCandidate | WorkerTakeoverCandidate
 
+/**
+ * Build a takeover candidate only after launch-mode binding proof exists.
+ * Checkpoint/product reads go through a binding-gated archive view so call
+ * sites cannot bypass bind-before-read by invoking this helper directly.
+ */
 function buildTakeoverCandidate(
   store: RunArchiveStore,
+  binding: WriterContextArchiveReadBindingV0,
   meta: RunMeta,
   draftStore?: DraftStore,
 ): TakeoverCandidate | null {
+  assertWriterContextArchiveReadBindingV0(binding)
+  if (
+    binding.runId !== meta.runId
+    || binding.bookId !== meta.bookId
+    || binding.chapter !== meta.chapter
+  ) {
+    throw Object.assign(
+      new Error('ABORTED_RESTART_REQUIRED: takeover binding does not match RunMeta identity'),
+      { code: 'ABORTED_RESTART_REQUIRED' as const },
+    )
+  }
+  const gated = createWriterContextBoundArchiveStoreV0(store, binding)
   const fromStage = meta.staged?.phase
   if (!fromStage) return null
 
   if (fromStage === 'awaiting_continuity_acceptance') {
-    const continuityGate = buildContinuityGateResumeCandidate(store, meta)
+    const continuityGate = buildContinuityGateResumeCandidate(gated, meta)
     if (continuityGate) return continuityGate
 
-    const checkpoints = store.readCheckpoints(meta.runId)
+    const checkpoints = gated.readCheckpoints(meta.runId)
     const lastCheckpoint = checkpoints[checkpoints.length - 1]
     return {
       kind: 'gate',
@@ -1845,10 +1871,10 @@ function buildTakeoverCandidate(
   }
 
   if (isTakeoverGatePhase(fromStage)) {
-    const checkpoints = store.readCheckpoints(meta.runId)
+    const checkpoints = gated.readCheckpoints(meta.runId)
     if (fromStage === 'awaiting_decisions') {
       try {
-        const resume = buildDecisionGateResumeFromCheckpoints(store, meta)
+        const resume = buildDecisionGateResumeFromCheckpoints(gated, meta)
         const checkpoint =
           latestCheckpoint(checkpoints, 'audit-report')
           ?? checkpoints[checkpoints.length - 1]
@@ -1887,15 +1913,15 @@ function buildTakeoverCandidate(
 
   if (!canResume && !canRetry) return null
 
-  const baseResume = buildResumeFromCheckpoints(store, meta.runId, fromStage)
+  const baseResume = buildResumeFromCheckpoints(gated, meta.runId, fromStage)
   const checkpoint = latestCheckpoint(
-    store.readCheckpoints(meta.runId),
+    gated.readCheckpoints(meta.runId),
     stageProductKind(fromStage),
   )
   const nextAttempt = (checkpoint?.attempt ?? 0) + 1
 
   if (canResume) {
-    const partial = resolveResumePartial(store, draftStore, meta, fromStage)
+    const partial = resolveResumePartial(gated, draftStore, meta, fromStage)
     return {
       kind: 'resume',
       meta,
@@ -1918,6 +1944,15 @@ function buildTakeoverCandidate(
     previousAttempt: nextAttempt - 1,
     nextAttempt,
     degraded: false,
+  }
+}
+
+function clearIdleRecoveryBinding(pipeline: {
+  phase(): string
+  setActiveRunId(runId: string | null, archivedMode?: WriterContextLaunchModeV0): void
+}): void {
+  if (pipeline.phase() === 'idle' || pipeline.phase() === 'completed' || pipeline.phase() === 'failed') {
+    pipeline.setActiveRunId(null)
   }
 }
 
@@ -2225,6 +2260,8 @@ export function registerPipelineHandlers(
       // Find the latest takeover-capable staged run for this chapter. A raw
       // staged meta is not enough: worker phases also need a valid retry/resume
       // action and the prerequisite checkpoints required to rehydrate the run.
+      // Launch-mode binding is per-candidate and must succeed before any
+      // checkpoint/product read; failed bindings never leak into the next try.
       const allEntries = internals.runArchiveStore.list()
       const candidates = allEntries
         .filter((e) => !e.runId.startsWith('planrun-'))
@@ -2238,17 +2275,52 @@ export function registerPipelineHandlers(
         .filter((m): m is RunMeta => m !== null && isTakeoverCapable(m, input.chapter))
         .sort((a, b) => b.startedAt - a.startedAt)
 
+      const archiveAuthority = {
+        readLaunchGenesis: (id: string) => {
+          const store = internals.runArchiveStore as unknown as {
+            readLaunchGenesis?: (runId: string) => unknown
+          }
+          return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
+        },
+      }
+
       let candidate: TakeoverCandidate | null = null
+      let lastAdmissionError: unknown
       for (const meta of candidates) {
         try {
-          candidate = buildTakeoverCandidate(internals.runArchiveStore, meta, internals.draftStore)
-        } catch {
+          const admitted = admitStagedRunBeforeTakeoverV0({
+            pipeline: current.pipeline,
+            meta,
+            expected: {
+              runId: meta.runId,
+              bookId: meta.bookId,
+              chapter: meta.chapter,
+            },
+            archive: archiveAuthority,
+            buildTakeoverCandidate: (binding) =>
+              buildTakeoverCandidate(
+                internals.runArchiveStore,
+                binding,
+                meta,
+                internals.draftStore,
+              ),
+          })
+          candidate = admitted.candidate
+          if (candidate) break
+          // Bind succeeded but this archive cannot be taken over — clear before
+          // the next candidate so no stale binding leaks across iterations.
+          clearIdleRecoveryBinding(current.pipeline)
+        } catch (error) {
+          lastAdmissionError = error
+          clearIdleRecoveryBinding(current.pipeline)
           candidate = null
         }
-        if (candidate) break
       }
 
       if (!candidate) {
+        if (lastAdmissionError !== undefined && candidates.length > 0) {
+          throw lastAdmissionError
+        }
         throw new Error(
           `pipeline:takeover-staged-run: no takeover-capable staged run for chapter ${input.chapter}`,
         )
@@ -6801,6 +6873,11 @@ function launchRecoveryRun(args: {
     recoveryBinding = bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline: args.current.pipeline,
       meta,
+      expected: {
+        runId: meta.runId,
+        bookId: meta.bookId,
+        chapter: meta.chapter,
+      },
       archive: {
         readLaunchGenesis: (id: string) => {
           const store = (args.current.pipeline as unknown as PipelineInternals).runArchiveStore as unknown as {
@@ -6809,20 +6886,20 @@ function launchRecoveryRun(args: {
           return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
         },
       },
-      readArchive: () => latestPhase1GuardrailFromArchive(
-        (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
-        runId,
-        meta.chapter,
-      ),
+      readArchive: (binding) => {
+        const store = createWriterContextBoundArchiveStoreV0(
+          (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
+          binding,
+        )
+        return latestPhase1GuardrailFromArchive(
+          store,
+          runId,
+          meta.chapter,
+        )
+      },
     })
   } catch (error) {
-    if (
-      args.current.pipeline.phase() === 'idle'
-      || args.current.pipeline.phase() === 'completed'
-      || args.current.pipeline.phase() === 'failed'
-    ) {
-      args.current.pipeline.setActiveRunId(null)
-    }
+    clearIdleRecoveryBinding(args.current.pipeline)
     throw error
   }
   const writerContextLaunchMode = recoveryBinding.mode
