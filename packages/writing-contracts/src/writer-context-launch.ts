@@ -113,10 +113,35 @@ export const WriterContextShadowRoutePlanDiffV0Schema = z
     v2RequiredRefSetHash: Sha256Schema,
     legacyBlocked: z.boolean(),
     v2Blocked: z.boolean(),
+    legacyRouteFingerprint: Sha256Schema,
+    v2RouteFingerprint: Sha256Schema.nullable(),
   })
   .strict();
 export type WriterContextShadowRoutePlanDiffV0 = z.infer<
   typeof WriterContextShadowRoutePlanDiffV0Schema
+>;
+
+/**
+ * Positive proof that a SHADOW dual-run produced zero authority/READY/archive
+ * side effects, bound to the same identity hashes as the plan record.
+ */
+export const WriterContextShadowAuthorityIsolationV0Schema = z
+  .object({
+    schemaVersion: z.literal("shadow-authority-isolation-v0"),
+    bookId: NonBlankStringSchema,
+    runId: NonBlankStringSchema,
+    chapter: z.number().int().nonnegative(),
+    frozenInputHash: Sha256Schema,
+    candidateHash: Sha256Schema.nullable(),
+    acceptedChapterSpec: z.literal(false),
+    readyManifestWritten: z.literal(false),
+    archiveWritten: z.literal(false),
+    authorityMinted: z.literal(false),
+    runStateMutated: z.literal(false),
+  })
+  .strict();
+export type WriterContextShadowAuthorityIsolationV0 = z.infer<
+  typeof WriterContextShadowAuthorityIsolationV0Schema
 >;
 
 export const WriterContextShadowCompileTelemetryV0Schema =
@@ -127,6 +152,7 @@ export const WriterContextShadowCompileTelemetryV0Schema =
     v2BundleHash: Sha256Schema.nullable(),
     routePlanDiff: WriterContextShadowRoutePlanDiffV0Schema,
     blockerCodes: z.array(NonBlankStringSchema),
+    authorityIsolation: WriterContextShadowAuthorityIsolationV0Schema,
   }).strict();
 export type WriterContextShadowCompileTelemetryV0 = z.infer<
   typeof WriterContextShadowCompileTelemetryV0Schema

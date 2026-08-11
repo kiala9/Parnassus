@@ -71,8 +71,23 @@ describe("writer context launch contracts", () => {
           v2RequiredRefSetHash: HASH,
           legacyBlocked: false,
           v2Blocked: false,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: HASH,
         },
         blockerCodes: [],
+        authorityIsolation: {
+          schemaVersion: "shadow-authority-isolation-v0",
+          bookId: "book-1",
+          runId: "run-1",
+          chapter: 1,
+          frozenInputHash: HASH,
+          candidateHash: null,
+          acceptedChapterSpec: false,
+          readyManifestWritten: false,
+          archiveWritten: false,
+          authorityMinted: false,
+          runStateMutated: false,
+        },
       }).stage,
     ).toBe("SHADOW_COMPILE");
     expect(
