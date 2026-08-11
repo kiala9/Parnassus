@@ -8,48 +8,84 @@ Base: `6b143cca`
 ### 1. LegacyTagAdapter (display/telemetry only)
 
 - `packages/writing-core/src/routing/legacy-tag-adapter.ts`
-  - `deriveLegacyChapterTagFromRouteSignals()` — maps typed `narrativeFunctions` + opening signals → `ChapterTag`
-  - `deriveLegacyChapterTagFromExecutionContext()` — thin wrapper over route signals
+  - `deriveLegacyChapterTagFromRouteSignals()` — maps typed `narrativeFunctions` + chapter-scoped opening signals → `ChapterTag`
   - `resolveDisplayChapterTag()` — prefers derived tag, falls back to `storedLegacyTag` for old archives
-- Exported from `packages/writing-core/src/index.ts`
-- Unit tests: `packages/writing-core/src/routing/legacy-tag-adapter.test.ts` (23 tests)
-  - Predicate combination matrix, golden-opening/opening-contract precedence, stored fallback
-  - Import guard: routing modules + `agent-dispatcher.ts` must not import the adapter
+  - `LEGACY_GOLDEN_OPENING_MAX_CHAPTER` (= 3) gates opening derivation
+- Named exports from `packages/writing-core/src/index.ts:80-85` (`resolveDisplayChapterTag`, `deriveLegacyChapterTagFromRouteSignals`, input types only — no dead `deriveLegacyChapterTagFromExecutionContext`)
+- Unit tests: `packages/writing-core/src/routing/legacy-tag-adapter.test.ts` (43 tests)
+  - Predicate matrix, early-chapter opening gating, late-chapter REVERSAL + opening-contract → `climax`
+  - Import guard: `routing/*`, `pipeline/pipeline.ts`, `pipeline/agent-dispatcher.ts`, `context/*.ts` (non-test)
 
 **Derivation priority (display only):**
 
-1. `openingContractRef` / `openingContractId` / `isGoldenOpening` → `opening`
+1. `isGoldenOpening` or opening-contract ref/id **only when `chapterNumber` ≤ 3** → `opening`
 2. `REVERSAL`, or `ESCALATION+PAYOFF`, or `REVEAL+PAYOFF` → `climax`
 3. `PAYOFF` / `RECOVERY` → `aftermath`
 4. lone `TRANSITION` → `transit`
-5. `HOOK` / `SETUP` / `ESCALATION` / `REVEAL` → `buildup`
-6. other non-empty function sets → `filler`
+5. `HOOK` / `SETUP` / `ESCALATION` / `REVEAL` / mixed `TRANSITION+*` → `buildup`
+6. non-empty but unmatched function sets → `undefined` (falls through to stored legacy tag)
 
-### 2. Stop writing `chapterTag`
+### 2. Stop writing `chapterTag` (new artifacts)
 
 | Location | Change |
 |---|---|
-| `packages/writing-agents/src/planner.ts:229-245` | Still parses legacy frontmatter; no longer writes `chapterTag` into `PlannerOutput.frontmatter` |
-| `packages/writing-agents/src/planner-chapter-spec-v2.ts` | Already stop-write clean (no `chapterTag` in V2 frontmatter) |
-| `packages/writing-core/src/outline/outline-bridge.ts:40-41` | `convertPlanToStagedOutline` no longer copies `plan.chapterTag` |
-| `packages/writing-core/src/outline/outline-migration.ts:485-486` | `convertPlannerOutputToPlan` no longer copies planner `chapterTag` |
-| `packages/writing-core/src/outline/outline-migration.ts:315,456` | **Preserved** — legacy migration keeps inert stored strings (`label` / `convertStagedOutlineToPlan`) |
-| `packages/desktop/main/ipc/session-handlers.ts:4223-4241,4336-4338` | Staging / outline plan frontmatter no longer writes `chapterTag` |
-
-Regression tests: `packages/writing-core/src/outline/outline-stop-write.test.ts`, `packages/writing-agents/src/planner.test.ts` (legacy read tolerance).
+| `packages/writing-agents/src/planner.ts:229-245` | Legacy frontmatter tolerated read-only; no `chapterTag` in output |
+| `packages/writing-agents/src/planner-chapter-spec-v2.ts` | Already stop-write clean |
+| `packages/writing-core/src/outline/outline-migration.ts:485-486` | `convertPlannerOutputToPlan` no longer copies planner tag |
+| `packages/writing-core/src/outline/outline-bridge.ts:41` | **Read-only pass-through** of *existing* `plan.chapterTag` into staged outline (inert display metadata — not fabricated) |
+| `packages/writing-core/src/outline/outline-migration.ts:315,456` | **Preserved** — legacy migration inert stored strings |
+| `packages/desktop/main/ipc/session-handlers.ts:4219-4241,4333-4338` | Staging / outline plan frontmatter no longer writes fresh tag |
 
 ### 3. IPC/UI adapter routing
 
 | Location | Change |
 |---|---|
-| `packages/desktop/main/ipc/pipeline-handlers.ts` | `resolvePlannerDisplayChapterTag` / `resolveStagedDisplayChapterTag`; `stagedPlanTranscriptText` derives tag; `auditChapter` takes adapter-resolved `displayChapterTag`; `activeRun.tag` refreshed after planning |
-| `packages/desktop/main/ipc/pipeline-handlers.ts:2110` | `pipeline:status` continues to surface `activeRun.tag` (now adapter-derived post-planning) |
+| `pipeline-handlers.ts:4454-4482` | `resolvePlannerDisplayChapterTag` / `resolveStagedDisplayChapterTag` pass `chapterNumber` |
+| `pipeline-handlers.ts:4481-4493` | `stagedPlanTranscriptText` derives tag for display transcript |
+| `pipeline-handlers.ts:7478-7485` | `activeRun.tag` refreshed post-planning from adapter |
+| `pipeline-handlers.ts:8747-8760` | `auditChapter` uses `ChapterTagSchema.safeParse` — non-enum stored strings omitted from auditor input |
+| `pipeline-handlers.ts:2110` | `pipeline:status` surfaces adapter-derived `activeRun.tag` |
 
-UI readers (`LogsContext`, `PlanCards`, `plan-memo`, `ChapterPanel`) unchanged — they already consume stored transcript/frontmatter strings; new runs no longer persist fresh tags, but adapter-derived transcript text keeps PlanCards working when typed signals exist.
+**Known display quirk:** fresh-run staged-plan synthesis (`pipeline-handlers.ts:7450-7461`) builds frontmatter without `chapterTag`; display tag comes from adapter + `staged.chapterTag` stored fallback. Resume/rehydrate paths may lack planner frontmatter to derive from — stored outline tag pass-through (`outline-bridge.ts:41`) covers pre-Task-20 outline plans.
 
-### 4. Surface projector fingerprint
+UI readers (`LogsContext`, `PlanCards`, `plan-memo`, `ChapterPanel`) unchanged — consume stored transcript/frontmatter.
 
-- `packages/writing-core/src/context/surface-projector-source-fingerprint-v0.ts` refreshed after `index.ts` export addition.
+## Open scope — archive `input.tag` persistence (deferred)
+
+Spec §9.2 step 5 ("停止写新 chapterTag") is **not fully satisfied** on this branch. Caller/UI-supplied `input.tag` is still persisted into run archives and replayed on recovery. **Not code-fixed this round** — recovery-area lines are actively rewritten on main; fix deferred to avoid rebase conflicts.
+
+| File:line | Behavior |
+|---|---|
+| `pipeline-handlers.ts:2514` | `activeRun.tag = input.tag ?? null` on fresh run |
+| `pipeline-handlers.ts:2539` | `RunRecorder` constructed with `{ tag: input.tag }` |
+| `run-recorder.ts:160,441,484,524,556` | Tag written into run meta / archive events |
+| `pipeline-handlers.ts:6951,6985,7010` | Tag re-persisted on recovery relaunch |
+| `pipeline-handlers.ts:7041` | Recovered run feeds `runInput.tag` back into handlers |
+| Derived tag in plan transcript | Adapter-derived tag still lands in archived plan transcript text |
+
+Follow-up: stop persisting `input.tag` into archive authority once recovery worker lands; derive display tag exclusively at read time via adapter.
+
+## Fix round (review NOT PASS → addressed)
+
+| Severity | Item | Fix |
+|---|---|---|
+| Critical | `pipeline-handlers.reaudit.test.ts:5529` asserted removed `chapterTag` frontmatter | Dropped `chapterTag` from `toMatchObject` (`:5525-5530`) |
+| Important | Archive `input.tag` write path | Documented in **Open scope** above — no code change |
+| Minor 1 | Opening precedence unscoped | `legacy-tag-adapter.ts:27-48,59-61` — gate on `chapterNumber ≤ 3`; tests for ch.50 + opening contract → `climax` |
+| Minor 2 | Dead `transit`/`filler` branches | Removed; `TRANSITION+*` → `buildup` via unified `buildupSignals`; unmatched → `undefined` |
+| Minor 3 | Import guard too narrow | Guard now scans `routing/*`, `pipeline/pipeline.ts`, `agent-dispatcher.ts`, `context/*.ts` |
+| Minor 4 | `as ChapterTag` cast | `ChapterTagSchema.safeParse` at `pipeline-handlers.ts:8749-8758` |
+| Minor 5 | Lost stored-tag display on outline promote | Restored read-only pass-through `outline-bridge.ts:41`; tests in `outline-stop-write.test.ts`, `outline-bridge.test.ts` |
+| Minor 6 | Report + dead API | Named exports `index.ts:80-85`; removed `deriveLegacyChapterTagFromExecutionContext`; fingerprint refreshed |
+
+### Reaudit staged-plan test verification
+
+```
+pnpm --filter @muses/desktop test -- --run main/ipc/pipeline-handlers.reaudit.test.ts \
+  -t "fresh run with a staged outline skips the planner via skipPlanning and uses the memo"
+```
+
+**Result:** fails at `pipeline-handlers.ts:2533` — `writerContextHostLaunchMode is not a function` (pre-existing launch/recovery baseline mock gap). **`chapterTag: 'opening'` assertion removed**; test no longer contradicts stop-write frontmatter shape once baseline is fixed.
 
 ## Commits
 
@@ -58,29 +94,30 @@ UI readers (`LogsContext`, `PlanCards`, `plan-memo`, `ChapterPanel`) unchanged �
 | `2be6c6e9` | feat: add LegacyTagAdapter for display-only chapterTag derivation |
 | `b8d7831f` | fix: stop writing chapterTag in planner and outline propagation |
 | `e0a95ea3` | fix: route desktop IPC chapterTag reads through LegacyTagAdapter |
-| `b7ebd4f4` | docs: add Task 20 LegacyTagAdapter implementation report |
+| `88f9edc7` | docs: add Task 20 LegacyTagAdapter implementation report |
+| `746628e0` | fix: tighten LegacyTagAdapter and extend import guard |
+| `039c3fae` | fix: restore stored chapterTag pass-through for outline display |
+| `ed5c58e2` | fix: address Task 20 review findings in desktop IPC |
+| `b152511e` | docs: update Task 20 report with fix round and open scope |
 
-## Gate results
+## Gate results (fix round)
 
 | Gate | Result |
 |---|---|
-| `pnpm --filter @muses/writing-core test` (focused) | **25 passed** (`legacy-tag-adapter` 23 + `outline-stop-write` 2) |
-| `pnpm --filter @muses/writing-agents test` (focused) | **25 passed** (`planner.test.ts`) |
-| `pnpm -r typecheck` | **pass** (7/7 workspace packages) |
-| `pnpm -r build` | **pass** |
-| Known baseline failures | Not re-run full core suite; `outline-migration.test.ts` unreadable-text case still fails on Windows (pre-existing baseline) |
+| `legacy-tag-adapter.test.ts` | **43 passed** |
+| `outline-stop-write.test.ts` | **3 passed** |
+| `outline-bridge.test.ts` | **18 passed** |
+| `planner.test.ts` | **25 passed** |
+| reaudit staged-plan case | **baseline fail** (`writerContextHostLaunchMode`); `chapterTag` assertion gone |
+| `pnpm -r typecheck` | **7/7 pass** |
+| `pnpm --filter @muses/writing-core build` | **pass** (fingerprint verified) |
 
 ## Deviations
 
-- **Scoping memo missing** at `.superpowers/sdd/.../task-20-scoping-memo.md` (not in repo at base SHA). Consumer inventory re-verified via `rg chapterTag` on worktree.
-- **Tag derivation table** inferred from spec §9.1 narrative functions + `ChapterTagSchema` comments; no explicit mapping table existed in spec. Golden test case #16 (`legacy tag=buildup` vs `HOOK+SETUP` + `openingContractRef`) informed opening-contract precedence over narrative functions.
-- **RoutePlan** does not carry tag semantics directly; adapter inputs are `ChapterExecutionContext` / `TypedRouteSignalsV0` predicates, not `RoutePlan.decisions`.
+- Scoping memo missing at base SHA; consumer inventory via `rg chapterTag`.
+- Tag mapping inferred from `ChapterTagSchema` + §9.1; opening gated to ch.1–3 (not unscoped opening-contract presence).
+- RoutePlan does not carry tag semantics; adapter reads typed route signals.
 
 ## Out of scope (untouched)
 
-Shadow harness (T21), legacy renderer (T22), Composer retirement (T23), default mode flip (T24), launch-mode / recovery / journal / archive authority files.
-
-## Follow-ups / scope questions
-
-- Desktop renderer could import `resolveDisplayChapterTag` for `ChapterPanel` / `PlanCards` when execution context becomes available client-side (currently still reads stored frontmatter — fine for old archives).
-- `pipeline.beginChapter(chapter, input.tag)` still accepts user override tag for pipeline internal state; not removed (brief did not require removing user override path).
+Shadow harness (T21), legacy renderer (T22), Composer retirement (T23), default mode flip (T24), launch-mode / recovery / journal / archive authority code paths.
