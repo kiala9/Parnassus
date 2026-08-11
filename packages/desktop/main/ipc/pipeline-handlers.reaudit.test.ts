@@ -22,6 +22,7 @@ import {
   EventBus,
   InMemoryDraftStore,
   InMemoryRunArchiveStore,
+  resolveArchivedWriterContextLaunchModeV0,
   type OutlineSnapshotStore,
   Pipeline,
 } from '@muses/writing-core'
@@ -167,6 +168,43 @@ const fakeIpcMain = {
 
 const fakeBroadcast = vi.fn()
 
+/**
+ * Task 19 recovery paths require `resolveAttestedLaunchMode` on the archive
+ * store (FsRunArchiveStore has journal issuance; InMemory does not). Stamp
+ * LEGACY migration at beginRun so staged lifecycle fixtures exercise the same
+ * recovery admission path without minting a full journal.
+ */
+function createAttestedInMemoryRunArchiveStore(): InMemoryRunArchiveStore {
+  const store = new InMemoryRunArchiveStore()
+  const legacyMigrationStamps = new Set<string>()
+  const originalBeginRun = store.beginRun.bind(store)
+  store.beginRun = ((meta: RunMeta) => {
+    const outcome = originalBeginRun(meta)
+    legacyMigrationStamps.add(meta.runId)
+    return outcome
+  }) as InMemoryRunArchiveStore['beginRun']
+  Object.assign(store, {
+    resolveAttestedLaunchMode(meta: RunMeta) {
+      return resolveArchivedWriterContextLaunchModeV0({
+        meta: {
+          runId: meta.runId,
+          bookId: meta.bookId,
+          chapter: meta.chapter,
+          ...(meta.writerContextLaunchMode !== undefined
+            ? { writerContextLaunchMode: meta.writerContextLaunchMode }
+            : {}),
+          ...(meta.runArchiveProtocol !== undefined
+            ? { runArchiveProtocol: meta.runArchiveProtocol }
+            : {}),
+        },
+        attestedGenesis: undefined,
+        hasLegacyMigrationStamp: legacyMigrationStamps.has(meta.runId),
+      })
+    },
+  })
+  return store
+}
+
 function makeFakePipeline(opts: {
   mainResult?: BookBibleReviewResult | Error
   relevanceResult?: { passed: boolean; rationale: string } | Error
@@ -180,9 +218,15 @@ function makeFakePipeline(opts: {
   | 'resetAfterAbort'
   | 'dispatchStandalone'
   | 'router'
+  | 'writerContextHostLaunchMode'
+  | 'phase'
 > {
   return {
     chapter: vi.fn(() => 0),
+    // Task 19: begin-chapter-full-run records host launch mode onto the archive.
+    writerContextHostLaunchMode: vi.fn(() => 'LEGACY' as const),
+    // clearWriterContextLaunchBinding reads phase() before setActiveRunId(null).
+    phase: vi.fn(() => 'idle' as const),
     // runWithActiveRun always wires these for BookBible quiet-timer streaming.
     setStreamSink: vi.fn(),
     setActiveRunId: vi.fn(),
@@ -423,6 +467,7 @@ type BookBibleReauditPipelineFixture = Pick<
   | 'resetAfterAbort'
   | 'dispatchStandalone'
   | 'router'
+  | 'writerContextHostLaunchMode'
 >
 
 function registerWithBook(
@@ -2828,6 +2873,9 @@ type FullChapterPipeline = {
   pinLengthContract: ReturnType<typeof vi.fn>
   currentLengthValidation: ReturnType<typeof vi.fn>
   assertArtifactAcceptable: ReturnType<typeof vi.fn>
+  writerContextHostLaunchMode: ReturnType<typeof vi.fn>
+  prepareWriterContextRecovery: ReturnType<typeof vi.fn>
+  rehydratePhase1GuardrailSnapshot: ReturnType<typeof vi.fn>
 }
 
 function nonBlankRuntimeState() {
@@ -3332,6 +3380,11 @@ function makeFullChapterPipeline(options: {
     setStreamSink: vi.fn(),
     setActiveRunId: vi.fn(),
     setDraftEventSink: vi.fn(),
+    // Task 19: host launch mode recorded onto RunRecorder / setActiveRunId.
+    writerContextHostLaunchMode: vi.fn(() => 'LEGACY' as const),
+    // Task 19: resume/retry/takeover rehydrate calls this before rehydrateForRetry.
+    prepareWriterContextRecovery: vi.fn(),
+    rehydratePhase1GuardrailSnapshot: vi.fn(),
     setRouteOverrideForRun: vi.fn(),
     setResumeContinuation: vi.fn((partial: string | null) => {
       options.setResumeContinuation?.(partial)
@@ -3885,7 +3938,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("a completed full run writes checkpoints for each stage product", async () => {
-    const store = new InMemoryRunArchiveStore();
+    const store = createAttestedInMemoryRunArchiveStore();
     const pipeline = makeFullChapterPipeline({ store });
     await registerFullChapterBook(bookId, tmpRoot, pipeline);
 
@@ -3898,7 +3951,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       continuitySettled: true,
     })
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!;
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" });
+    await resolveReviseGate(null, { runId, chapter: 12, action: "skip" });
     await waitForRunEnded();
 
     expect(store.readMeta(runId).status).toBe("completed");
@@ -3919,7 +3972,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   });
 
   it('does not advertise or resolve live revise skip under LENGTH_FAIL', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const shortText = '短'.repeat(2071)
     const pipeline = makeFullChapterPipeline({
       store,
@@ -3955,10 +4008,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     await expect(handlers.get('pipeline:resolve-revise-gate')!(
       null,
-      { runId, chapter: 1, action: 'skip' },
+      { runId, chapter: 12, action: 'skip' },
     )).rejects.toThrow(/LENGTH_FAIL.*2071.*2125/)
     expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'run' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(2)
     expect(pipeline.revise.mock.calls[0]?.[0]).toMatchObject({
       issues: [expect.objectContaining({ id: 'wc-001' })],
@@ -3971,7 +4024,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('rejects staged revise skip before seeding recovery under LENGTH_FAIL', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store, lengthInvalid: true })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
     const runId = 'staged-length-fail'
@@ -3999,14 +4052,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     await expect(handlers.get('pipeline:resolve-revise-gate')!(
       null,
-      { runId, chapter: 1, action: 'skip' },
+      { runId, chapter: 12, action: 'skip' },
     )).rejects.toThrow(/LENGTH_FAIL/)
     expect(pipeline.pinLengthContract).toHaveBeenCalledTimes(1)
     expect(pipeline.assertArtifactAcceptable).toHaveBeenCalledTimes(1)
   })
 
   it('writes approved chapter and consolidation summaries to the outline bridge first', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const chapter = chapterSummary(12, { title: 'Approved chapter' })
     const rollup = chapterSummary(10, {
       title: 'Volume rollup',
@@ -4036,7 +4089,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     const persisted = bridge.persisted.at(-1)
@@ -4048,7 +4101,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('backfills an approved chapter into the outline when the summary has no matching node', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const orphan = chapterSummary(12, { title: 'Orphan chapter summary' })
     const pipeline = makeFullChapterPipeline({
       store,
@@ -4065,7 +4118,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const begin = handlers.get('pipeline:begin-chapter-full-run')!
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     const persisted = bridge.persisted.at(-1)
@@ -4087,7 +4140,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("uses the continuity sidecar instead of the blocking gate when CA is due", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -4098,7 +4151,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     // v3: the round-1 大CA launch is candidate-blind — no proposal exists
@@ -4119,7 +4172,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("starts the continuity sidecar before the ordinary audit gate is resolved", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const events: string[] = []
     const pipeline = makeFullChapterPipeline({
       store,
@@ -4141,7 +4194,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const eventsBeforeGateDecision = [...events]
 
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     expect(eventsBeforeGateDecision).toEqual([
@@ -4151,7 +4204,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("abandons an unresolved sidecar when the author chooses to revise", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let resolveFirstSidecar:
       | ((result: {
           attached: boolean
@@ -4187,13 +4240,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "run" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "run" })
     resolveFirstSidecar?.({
       attached: false,
     })
     await waitForNthReviseGatePending(2)
 
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.revise).toHaveBeenCalledOnce()
@@ -4201,7 +4254,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("keeps a blocked sidecar continuity gate beside the revise gate before completing", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const sidecarReview = {
       reviewId: 'car-blocked',
       chapterRange: { from: 1, to: 12 },
@@ -4249,7 +4302,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
       note: 'accepted by author',
@@ -4261,7 +4314,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
 
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
@@ -4272,7 +4325,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("broadcasts a cleared continuity gate after revert (no stale ghost gate)", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => false,
@@ -4286,14 +4339,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     // Round 0 → revise → round 1, so revert has a previous round to go to.
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "run" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "run" })
     await waitForNthReviseGatePending(2)
 
     // Component 5 v3: the 大CA verdict is range-scoped and candidate-blind —
     // a round revert neither clears nor restores it, so no ghost-clearing
     // broadcast is needed (or sent). The gate simply re-pends on the
     // restored round.
-    await resolveReviseGate(null, { runId, chapter: 1, action: "revert" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "revert" })
     await waitForNthReviseGatePending(3)
 
     expect(pipeline.loadRevisionSnapshot).toHaveBeenCalled()
@@ -4302,7 +4355,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("restores the accepted continuity review after revert", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => auditWithIssues(false),
@@ -4335,18 +4388,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-1',
     })
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: "run",
       selectedIssueIds: ['b1'],
     })
     await waitForReviseCall(pipeline)
     await waitForNthReviseGatePending(3)
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "revert" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "revert" })
     await waitForNthReviseGatePending(4)
 
     const gate = findLastBroadcastPayload('event:continuity-audit-gate')
@@ -4355,7 +4408,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("restores continuity from the archive after resume + revert", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let due = true
     const pipeline = makeFullChapterPipeline({
       store,
@@ -4389,13 +4442,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-1',
     })
     due = false
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: "run",
       selectedIssueIds: ['b1'],
     })
@@ -4409,7 +4462,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     )
     expect(continuityCheckpoint).toBeUndefined()
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     const completedMeta = store.readMeta(runId)
@@ -4438,7 +4491,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
     expect(findBroadcastPayload('event:stage-resume-started')).toBeUndefined()
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "revert" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "revert" })
     await waitForNthReviseGatePending(2)
 
     // v3: revert does not resurrect per-round continuity state — the range
@@ -4448,12 +4501,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const pending = gate?.pending as { acceptances?: { issueId: string }[] } | undefined
     expect(pending?.acceptances?.some((acceptance) => acceptance.issueId === 'ci-1') ?? false).toBe(false)
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
   })
 
   it("delegates a continuity issue to the reviser and rebuilds both gate surfaces", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -4472,7 +4525,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
@@ -4497,7 +4550,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     )
 
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'revoke-delegation',
       issueId: 'ci-sidecar',
     })
@@ -4510,17 +4563,17 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     )).toBe(false)
 
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
       note: 'accepted after revoke',
     })
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
   })
 
   it("relaunches the CA sidecar and unfreezes the gate after revise consumes a delegated issue", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let sidecarRuns = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -4545,7 +4598,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(sidecarRuns).toBe(1)
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
@@ -4555,7 +4608,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // renderer must be told the old gate is gone (ghost-gate fix) and the
     // sidecar must re-run on the revised candidate instead of freezing the
     // round-1 verdict forever (soft-lock fix).
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "run" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "run" })
     await waitForReviseCall(pipeline)
 
     expect(pipeline.requestContinuityReauditForNextCandidate).toHaveBeenCalledTimes(1)
@@ -4570,12 +4623,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findBroadcastPayload('event:run-error')).toBeUndefined()
 
     // The soft-lock is gone: accepting the now-clean draft ends the run.
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
   })
 
   it("accept-all-warn skips continuity issues already delegated to the reviser", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -4616,12 +4669,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-all-warn',
     })
 
@@ -4630,21 +4683,21 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.acceptContinuityIssue).not.toHaveBeenCalledWith('ci-sidecar')
 
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'revoke-delegation',
       issueId: 'ci-sidecar',
     })
     await resolveContinuityGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
   })
 
   it("force-includes delegated continuity issues and requests a candidate re-audit", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let due = true
     let sidecarCalls = 0
     const pipeline = makeFullChapterPipeline({
@@ -4681,14 +4734,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
 
     due = false
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: "run",
       selectedIssueIds: ['i1'],
     })
@@ -4711,7 +4764,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(sidecarCalls).toBe(2)
     expect(pipeline.consumeContinuityReauditRequest).toHaveBeenCalled()
 
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     // The forced request was consumed mid-loop — the post-accept verification
@@ -4720,7 +4773,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("rejects delegation for info-level continuity issues", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -4750,7 +4803,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await expect(handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'delegate-to-reviser',
       issueId: 'ci-info',
     })).rejects.toThrow('only block/warn')
@@ -4758,12 +4811,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
       issue.id.startsWith('ca-revise:'),
     )).toBe(false)
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
   })
 
   it("shows only the new continuity review when forced re-audit still blocks", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let due = true
     let sidecarCalls = 0
     const nextReview = blockedContinuityReview({
@@ -4814,14 +4867,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForContinuityGatePending()
     await waitForReviseGatePending()
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'delegate-to-reviser',
       issueId: 'ci-sidecar',
     })
 
     due = false
     await handlers.get("pipeline:resolve-revise-gate")!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: "run",
       selectedIssueIds: ['ca-revise:ca-sidecar-blocked:ci-sidecar'],
     })
@@ -4838,18 +4891,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pending.issues.map((issue) => issue.id)).not.toContain('ci-sidecar')
 
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-after',
       note: 'accepted new blocker for test cleanup',
     })
-    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 1, action: 'approve' })
-    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 1, action: "skip" })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 12, action: 'approve' })
+    await handlers.get("pipeline:resolve-revise-gate")!(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
   })
 
   it("continues when a failed sidecar gate is retried and the sidecar then passes", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let sidecarCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -4885,11 +4938,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForContinuityGatePending()
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
-    await resolveContinuityGate(null, { runId, chapter: 1, action: 'retry' })
+    await resolveContinuityGate(null, { runId, chapter: 12, action: 'retry' })
     await waitForReviseGatePending()
     await waitForReviseGateContinuitySettled()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 12, action: "skip" })
     await waitForRunEnded()
 
     expect(pipeline.retryContinuityGate).toHaveBeenCalledOnce()
@@ -4898,7 +4951,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('coexists a blocked-review sidecar gate with revise after audit phase lag', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let resolveSidecar:
       | ((result: {
         attached: boolean
@@ -4948,7 +5001,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.confirmPendingAfterCaSettle).toHaveBeenCalledWith(
@@ -4959,7 +5012,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('broadcasts a pending revise gate while the background small-CA chain is still running', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let resolveChain: (() => void) | undefined
     const chain = new Promise<void>((resolve) => {
       resolveChain = resolve
@@ -4998,7 +5051,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       runId,
       smallCa: { status: 'fresh', conflicts: 0 },
     })
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
@@ -5011,7 +5064,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   // extractor). Draining equally removes the interleave/race — the chain is
   // finished, not orphaned, by the time the run archives.
   it('drains the in-flight background extraction chain before staging on a stage error', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let chainSignal: AbortSignal | undefined
     let chainStatus: 'idle' | 'running' | 'fresh' = 'idle'
     let resolveChain: (() => void) | undefined
@@ -5048,7 +5101,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('user cancel still aborts the in-flight background extraction chain', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let chainSignal: AbortSignal | undefined
     let chainStatus: 'idle' | 'running' | 'degraded' = 'idle'
     let auditStarted: (() => void) | undefined
@@ -5099,7 +5152,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('keeps a provider-failure sidecar gate beside revise until skip-once settles it', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let resolveSidecar:
       | ((result: {
         attached: boolean
@@ -5149,14 +5202,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await expect(resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })).rejects.toThrow(
+    await expect(resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })).rejects.toThrow(
       /continuity/i,
     )
 
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await expect(resolveContinuityGate(
       null,
-      { runId, chapter: 1, action: 'skip-once', reason: 'continue despite sidecar crash' },
+      { runId, chapter: 12, action: 'skip-once', reason: 'continue despite sidecar crash' },
     )).resolves.toBeUndefined()
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
       runId,
@@ -5164,7 +5217,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
     expect(findBroadcastPayload('event:run-ended')).toBeUndefined()
 
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.skipContinuityGateOnce).toHaveBeenCalledWith(
@@ -5174,7 +5227,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('does not let continuity terminal acceptance bypass LENGTH_FAIL', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let resolveSidecar: ((result: {
       attached: boolean
       pendingFailure?: ReturnType<typeof providerFailurePending>
@@ -5202,7 +5255,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ) as { runId: string }
     await waitForContinuityGatePending()
     await expect(handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'skip-once',
       reason: 'must not bypass length',
     })).rejects.toThrow(/LENGTH_FAIL/)
@@ -5211,7 +5264,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('reruns a provider-failure sidecar gate without leaving the revise gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let sidecarCalls = 0
     let resolveSidecar:
       | ((result: {
@@ -5264,7 +5317,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const resolveContinuityGate = handlers.get('continuity:resolve-gate')!
     await expect(resolveContinuityGate(
       null,
-      { runId, chapter: 1, action: 'retry' },
+      { runId, chapter: 12, action: 'retry' },
     )).resolves.toBeUndefined()
     await waitForReviseGatePending()
     expect(findLastBroadcastPayload('event:revise-gate-pending')).toMatchObject({
@@ -5273,7 +5326,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.retryContinuityGate).toHaveBeenCalledOnce()
@@ -5282,7 +5335,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('passes Bible and running-state slots through to PlannerInput', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let plannerInputSeen: any = null
     const roles = [
       '---ROLE---', 'tier: major', 'name: 叶一', '---CONTENT---',
@@ -5380,7 +5433,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 8, action: 'skip' })
     await waitForRunEnded()
 
     expect(plannerInputSeen).toMatchObject({
@@ -5400,7 +5453,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('injects outline summaries into codex-seeded full-run PlannerInput', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let plannerInputSeen: any = null
     const runtimeState = {
       ...nonBlankRuntimeState(),
@@ -5439,7 +5492,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 8, action: 'skip' })
     await waitForRunEnded()
 
     expect(setOutlineDocument).toHaveBeenCalledWith(outlineDoc)
@@ -5448,7 +5501,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('clears cached pipeline outline document when begin-chapter outline load fails', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const setOutlineDocument = vi.fn()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -5468,14 +5521,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 8 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 8, action: 'skip' })
     await waitForRunEnded()
 
     expect(setOutlineDocument).toHaveBeenCalledWith(undefined)
   })
 
   it('fresh run with a staged outline skips the planner via skipPlanning and uses the memo', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let composeInputSeen: any = null
     let writerInputSeen: any = null
     const applyStagedOutlineDelta = vi.fn()
@@ -5512,7 +5565,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12, tag: 'opening' }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.skipPlanning).toHaveBeenCalledWith(12, 'opening')
@@ -5560,7 +5613,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('fresh run without a staged outline runs the planner as before', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const applyStagedOutlineDelta = vi.fn()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -5574,7 +5627,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.plan).toHaveBeenCalledTimes(1)
@@ -5586,7 +5639,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('resume run ignores staged outlines and keeps the resume memo', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let state: unknown = { ...nonBlankRuntimeState(), stagedOutlines: [] }
     let writeCalls = 0
     const writerInputs: any[] = []
@@ -5634,10 +5687,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     fakeBroadcast.mockClear()
 
     const resume = handlers.get('pipeline:resume-staged-run')!
-    await resume(null, { runId })
+    await resume(null, { runId, chapter: 12 })
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(pipeline.plan).not.toHaveBeenCalled()
@@ -5650,7 +5703,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('automatically sends an unmet opening contract to the existing Reviser loop before the user gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const targetAssessments = [
       { promiseId: 'opening:title', status: 'introduced' as const, evidence: '书名意象已落地' },
       { promiseId: 'opening:crisis', status: 'established' as const, evidence: '失败后果与时限已明确' },
@@ -5748,7 +5801,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     await handlers.get('pipeline:resolve-revise-gate')!(
       null,
-      { runId, chapter: 1, action: 'skip' },
+      { runId, chapter: 12, action: 'skip' },
     )
     await waitForRunEnded()
 
@@ -5766,7 +5819,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('Bug3: run gate revises with block+warn issues via auto mode, then re-audits', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     let reviseInputSeen: any = null
     const pipeline = makeFullChapterPipeline({
@@ -5790,11 +5843,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // first gate (after audit#1) → run
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
 
     // second gate (after audit#2, which passes) → skip to accept
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -5806,7 +5859,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('Bug4: post-revise audit still failing re-shows the gate instead of auto-approving', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let reviseCalls = 0
     const approveOrder: string[] = []
     const pipeline = makeFullChapterPipeline({
@@ -5828,13 +5881,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     // gate#1 → run (revise once)
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     // gate#2 MUST appear because re-audit still failed (Bug 4 fix)
     await waitForNthReviseGatePending(2)
     // approve must NOT have fired yet
     expect(approveOrder).toHaveLength(0)
     // accept the failing draft explicitly
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(reviseCalls).toBe(1)
@@ -5842,7 +5895,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('TokenEconomy: regression scope re-audits only the implicated module subset', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const auditInputs: any[] = []
     let auditCalls = 0
     const pipeline = makeFullChapterPipeline({
@@ -5868,9 +5921,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForNthReviseGatePending(1)
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(auditCalls).toBe(2)
@@ -5881,7 +5934,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('TokenEconomy: targeted scope skips the LLM re-audit and installs a synthesized report', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     // the block issue's evidence disappears in the revised text → fixed;
     // w1 has no evidence → fixed on trust; i1/i2 not selected → carried over.
@@ -5917,9 +5970,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForNthReviseGatePending(1)
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     // exactly ONE LLM audit (the first); the re-audit was synthesized
@@ -5935,7 +5988,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('StrictnessFix: span-guard escalates a targeted round to scoped regression + merge keeps unrun-module issues', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const auditInputs: any[] = []
     let auditCalls = 0
     const pipeline = makeFullChapterPipeline({
@@ -5959,10 +6012,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForNthReviseGatePending(1)
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(2)
     const gate2 = findLastBroadcastPayload('event:revise-gate-pending')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     // targeted resolution was overridden — no synthesized report, a real
@@ -5978,7 +6031,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('StrictnessFix: 3rd consecutive targeted round forces a scoped regression; survivors stack verifyFailures', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const auditInputs: any[] = []
     let auditCalls = 0
     const paragraphs = ['暗门的铰链没有上油。', '段二不变。', '段三不变。', '段四不变。', '段五不变。']
@@ -6011,13 +6064,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(3)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(4)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     const install = (pipeline as any).installSynthesizedAudit
@@ -6033,7 +6086,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('v2 revert: restores the previous round into the pipeline and approves it', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const writeText = '原始草稿足够长'.repeat(50)
     let snapshotArg: any = null
     const pipeline = makeFullChapterPipeline({
@@ -6050,11 +6103,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
 
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })    // revise round 1
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })    // revise round 1
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'revert' }) // revert to round 0
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'revert' }) // revert to round 0
     await waitForNthReviseGatePending(3)                       // gate re-appears for round 0
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })   // accept the reverted draft
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })   // accept the reverted draft
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -6077,7 +6130,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('restore short after a valid revision survives staging as the exact recovery candidate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const shortText = '短'.repeat(2071)
     const validText = '长'.repeat(2125)
     const pipeline = makeFullChapterPipeline({
@@ -6103,9 +6156,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run', selectedIssueIds: ['wc-001'] })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run', selectedIssueIds: ['wc-001'] })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'revert' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'revert' })
     await waitForNthReviseGatePending(3)
     const restoredGate = findLastBroadcastPayload('event:revise-gate-pending') as
       RendererEvents['event:revise-gate-pending']
@@ -6134,7 +6187,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       recordingComplete: true,
     })
 
-    await expect(resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })).rejects.toThrow(
+    await expect(resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })).rejects.toThrow(
       /LENGTH_FAIL.*2071.*2125/,
     )
     const takeover = await handlers.get('pipeline:takeover-staged-run')!(
@@ -6151,7 +6204,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('v2: each revise round writes a distinct (non-overwriting) audit checkpoint', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       write: async () => ({ chapterTitle: 'T', chapterText: '草稿足够长'.repeat(50) }),
@@ -6164,9 +6217,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })  // 1 revise round
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })  // 1 revise round
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     const auditAttempts = store
@@ -6179,7 +6232,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('v2: revise round checkpoints continuity patch guard diagnostics', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const continuityPatchGuard = {
       status: 'unresolved',
       attempts: 1,
@@ -6211,7 +6264,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForReviseCall(pipeline)
     await waitForNthReviseGatePending(2)
 
@@ -6245,12 +6298,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         ],
       })
 
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('v2: revise gate summary surfaces passed + severity counts + prev-round trend', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -6267,9 +6320,9 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })
     await waitForNthReviseGatePending(2)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     const gates = fakeBroadcast.mock.calls
@@ -6286,7 +6339,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('v2: revise gate payload carries per-issue digests', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => auditWithIssues(false),
@@ -6337,12 +6390,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(gate?.reviseIssues?.[0]).not.toHaveProperty('anchor')
     expect(gate?.reviseIssues?.[0]).not.toHaveProperty('evidence')
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('v2: selectedIssueIds forwards exactly the selected info audit issues to revise', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => auditWithIssues(false),
@@ -6354,7 +6407,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: 'run',
       selectedIssueIds: ['i1'],
     })
@@ -6366,12 +6419,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
 
     await waitForNthReviseGatePending(2)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('retry from revising preserves the originally selected issue subset', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let reviseCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -6395,7 +6448,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     await waitForReviseGatePending()
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: 'run',
       selectedIssueIds: ['i1'],
     })
@@ -6414,7 +6467,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     fakeBroadcast.mockClear()
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await retry(null, { runId })
+    await retry(null, { runId, chapter: 12 })
     await waitForReviseCallCount(pipeline, 2)
 
     const revivedCard = getLiveRunsRegistry().list().runs.find((r) => r.id === runId)
@@ -6426,12 +6479,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(retryInput.issues?.map((issue) => issue.id)).toEqual(['i1'])
 
     await waitForNthReviseGatePending(1)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('v2: running without selectedIssueIds keeps legacy auto issue selection', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => auditWithIssues(false),
@@ -6442,7 +6495,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     const { runId } = await begin(null, { chapter: 12 }) as { runId: string }
     await waitForReviseGatePending()
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'run' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'run' })
     await waitForReviseCall(pipeline)
 
     const reviseInput = pipeline.revise.mock.calls[0]?.[0] as {
@@ -6451,12 +6504,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(reviseInput.issues?.map((issue) => issue.id)).toEqual(['b1', 'w1'])
 
     await waitForNthReviseGatePending(2)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('v2: stale selectedIssueIds reject before clearing the revise gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => auditWithIssues(false),
@@ -6469,18 +6522,18 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await expect(resolveReviseGate(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'run',
       selectedIssueIds: ['ghost'],
     })).rejects.toThrow('stale selectedIssueIds')
 
     expect(pipeline.revise).not.toHaveBeenCalled()
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('v2: retry-from-auditing still offers revert (proposal seeded from resume)', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     let loadCalled = false
     const pipeline = makeFullChapterPipeline({
@@ -6503,11 +6556,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     fakeBroadcast.mockClear()
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await retry(null, { runId })
+    await retry(null, { runId, chapter: 12 })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
     await waitForNthReviseGatePending(1)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'run' })   // revise the resumed round
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'run' })   // revise the resumed round
     await waitForNthReviseGatePending(2)
     // The previous (resumed) round is snapshot-able even though reconciling was
     // skipped on resume → gate#2 carries a trend AND revert is wired.
@@ -6515,16 +6568,16 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       .filter(([, channel]) => channel === 'event:revise-gate-pending')
       .map(([, , payload]) => (payload as RendererEvents['event:revise-gate-pending']).auditReport)[1]
     expect(gate2?.prev).toBeDefined()
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'revert' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'revert' })
     await waitForNthReviseGatePending(3)
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(loadCalled).toBe(true) // revert restored the resumed round (proposal was seeded)
   })
 
   it('stages a chapter run cancelled during writing and resets the pipeline to idle', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       write: async (_input, signal?: AbortSignal) => {
@@ -6554,7 +6607,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('stages pending story-conflict decisions on a cancelled revise gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
     const pipeline = makeFullChapterPipeline({
       store,
@@ -6578,7 +6631,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('stages coexisting revise and continuity gates on a cancelled decision run', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const continuityReview = blockedContinuityReview({
       reviewId: 'ca-coexisting-staged',
       acceptances: [],
@@ -6629,7 +6682,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover restores an archived coexisting gate surface without rerun', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
     const runId = 'coexisting-static'
@@ -6688,7 +6741,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('stages a chapter run after a non-abort stage error', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       audit: async () => {
@@ -6715,7 +6768,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover skips a newer worker staged run when its checkpoints cannot rehydrate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -6751,7 +6804,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('runs:list converts orphaned running chapter archives into manual-pause staged runs', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -6805,7 +6858,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('materializes flushed writing partials when a user abort stages the run', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({
       nextId: () => 'attempt-partial',
     })
@@ -6852,7 +6905,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('materializes flushed writing partials when a stage error (not abort) stages the run', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({
       nextId: () => 'attempt-err-partial',
     })
@@ -6889,7 +6942,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('does not materialize a partial attempt when writing aborts before any delta is flushed', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({
       nextId: () => {
         throw new Error('unexpected partial attempt')
@@ -6919,7 +6972,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('resume feeds the materialized partial attempt, not a delta re-extraction (Ship 2 T2.1)', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({ nextId: () => 'attempt-mat' })
     // Materialized attempt text intentionally differs from the raw deltas —
     // proves the resume read the attempt, not extractStagePartial.
@@ -6951,7 +7004,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resume = handlers.get('pipeline:resume-staged-run')!
-    await resume(null, { runId: 'rS' })
+    await resume(null, { runId: 'rS', chapter: 12 })
 
     // launchRecoveryRun applies the continuation synchronously during setup —
     // assert directly (matching the orphan-takeover test), no run-ended wait.
@@ -6959,7 +7012,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('resume falls back to delta extraction when the materialized attempt is unreadable (nit1)', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore() // attempt-mat 不存在 → readAttempt 抛
     const pipeline = makeFullChapterPipeline({ store, draftStore })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
@@ -6986,13 +7039,13 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resume = handlers.get('pipeline:resume-staged-run')!
-    await resume(null, { runId: 'rF' })
+    await resume(null, { runId: 'rF', chapter: 12 })
 
     expect(pipeline.setResumeContinuation).toHaveBeenCalledWith('旧的delta半稿', null)
   })
 
   it('materializes flushed writing partials when runs:list stages an orphaned running archive', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const draftStore = new InMemoryDraftStore({
       nextId: () => 'attempt-orphan-partial',
     })
@@ -7044,7 +7097,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover resumes a same-chapter orphaned running archive after restart', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -7117,7 +7170,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover re-enters an orphaned running awaiting-decisions archive and broadcasts the revise gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -7166,7 +7219,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover rebuilds archived revise gate surface from checkpoints', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -7240,7 +7293,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover does not attach an earlier continuity patch guard to a later ordinary revise round', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -7330,7 +7383,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     // read only the 'chapter-draft' checkpoint, so an abort→resume AFTER a
     // committed revise round silently rolled the base text back to the writer
     // original — every later audit/revise then ran against a stale draft.
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const audit = vi.fn(async () => auditWithIssues(false))
     const pipeline = makeFullChapterPipeline({ store, audit })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
@@ -7408,7 +7461,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover rehydrates archived revise gates as a live run without re-auditing', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const audit = vi.fn(async () => auditWithIssues(false))
     const pipeline = makeFullChapterPipeline({ store, audit })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
@@ -7497,14 +7550,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(status.chapter).toBe(12)
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await expect(resolveReviseGate(null, { runId: 'gate-live', chapter: 1, action: 'skip' })).resolves.toBeUndefined()
+    await expect(resolveReviseGate(null, { runId: 'gate-live', chapter: 12, action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
     expect(store.readMeta('gate-live').status).toBe('completed')
     expect(pipeline.returnToDecisions).not.toHaveBeenCalled()
   })
 
   it('pipeline:status replays a pending revise gate when the first gate event was missed', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
 
@@ -7585,12 +7638,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await expect(resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })).resolves.toBeUndefined()
+    await expect(resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })).resolves.toBeUndefined()
     await waitForRunEnded()
   })
 
   it('takeover re-enters archived revise gates with pending story-conflict decisions restored', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pendingDecisions = [{ warningId: 'scw-tf-old-tf-new', action: 'accept-new' as const }]
     const audit = vi.fn(async () => auditWithIssues(false))
     const pipeline = makeFullChapterPipeline({
@@ -7635,12 +7688,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId: 'gate-live-decisions', chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId: 'gate-live-decisions', chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('takeover rehydrates delegated continuity bridge issues from coexisting gate surface', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let due = true
     const runId = 'gate-delegated-continuity'
     const bridgeId = 'ca-revise:ca-sidecar-blocked:ci-sidecar'
@@ -7744,7 +7797,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     due = false
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: 'run',
       selectedIssueIds: [bridgeId],
     })
@@ -7776,17 +7829,17 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect((reparked?.pending as { reviewId?: string } | undefined)?.reviewId)
       .toBe('ca-sidecar-blocked')
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
-    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 1, action: 'approve' })
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 12, action: 'approve' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('takeover drops malformed delegated continuity patch context from archived gate surface', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let due = true
     const runId = 'gate-delegated-continuity-malformed'
     const bridgeId = 'ca-revise:ca-sidecar-blocked:ci-sidecar'
@@ -7864,7 +7917,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     due = false
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: 'run',
       selectedIssueIds: [bridgeId],
     })
@@ -7890,17 +7943,17 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect((reparked?.pending as { reviewId?: string } | undefined)?.reviewId)
       .toBe('ca-sidecar-blocked')
     await handlers.get('continuity:resolve-gate')!(null, {
-      runId, chapter: 1,
+      runId, chapter: 12,
       action: 'accept-issue',
       issueId: 'ci-sidecar',
     })
-    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 1, action: 'approve' })
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('continuity:resolve-gate')!(null, { runId, chapter: 12, action: 'approve' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('takeover surfaces coexisting continuity and revise gates before awaiting revise action', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -7947,14 +8000,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId: 'gate-sidecar-blocked', chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId: 'gate-sidecar-blocked', chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-blocked').status).toBe('completed')
   })
 
   it('takeover surfaces continuity gate when the sidecar parks after revise gate broadcast', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let resolveSidecar:
       | ((result: {
         attached: boolean
@@ -8007,14 +8060,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       continuitySettled: true,
     })
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId: 'gate-sidecar-delayed', chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId: 'gate-sidecar-delayed', chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta('gate-sidecar-delayed').status).toBe('completed')
   })
 
   it('takeover aborts cleanly while parked on a continuity sidecar gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -8049,7 +8102,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover still shows the revise gate when a due continuity sidecar passes', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       isContinuityAuditDue: () => true,
@@ -8080,7 +8133,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('pipeline:resolve-story-conflict accept-new records a pending decision and returns it', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8102,12 +8155,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith(warning.id, 'accept-new')
     expect(res.pendingDecisions).toEqual([{ warningId: warning.id, action: 'accept-new' }])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('pipeline:resolve-story-conflict rejects an unknown warningId', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8126,12 +8179,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       action: 'accept-new',
     })).rejects.toThrow(/no such story conflict warning/)
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('pipeline:resolve-story-conflict revoke removes pending decision twice without live warning', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8160,12 +8213,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(first.pendingDecisions).toEqual([])
     expect(second.pendingDecisions).toEqual([])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('pipeline:resolve-story-conflict revoke unknown warningId is a no-op', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({
       store,
       storyConflictDecisions: [{ warningId: 'scw-existing', action: 'accept-new' }],
@@ -8187,12 +8240,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(pipeline.resolveStoryConflict).toHaveBeenCalledWith('scw-unknown', 'revoke')
     expect(res.pendingDecisions).toEqual([{ warningId: 'scw-existing', action: 'accept-new' }])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('pipeline:resolve-story-conflict rewrite-chapter injects a checked user issue into the revise gate', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8228,14 +8281,14 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       }),
     ])
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it.each(['revert', 'revert-best'] as const)(
     'pipeline:resolve-revise-gate %s clears pending story-conflict user issues',
     async (action) => {
-      const store = new InMemoryRunArchiveStore()
+      const store = createAttestedInMemoryRunArchiveStore()
       const warning = storyConflictWarning()
       const pipeline = makeFullChapterPipeline({
         store,
@@ -8257,20 +8310,20 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
         (issue as { userAdded?: boolean }).userAdded,
       )).toBe(true)
 
-      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action })
+      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action })
       await waitForNthReviseGatePending(3)
 
       expect(findLastBroadcastPayload('event:revise-gate-pending')?.reviseIssues.some((issue) =>
         (issue as { userAdded?: boolean }).userAdded,
       )).toBe(false)
 
-      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+      await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
       await waitForRunEnded()
     },
   )
 
   it('pipeline:resolve-story-conflict rewrite-chapter re-syncs continuity state before re-broadcast', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8326,12 +8379,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       }),
     })
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('pipeline:resolve-revise-gate run sends a selected story-conflict user issue to reviser', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8361,7 +8414,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     }))
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: 'run',
       selectedIssueIds: [userIssue!.id],
     })
@@ -8388,12 +8441,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     ])
 
     await waitForNthReviseGatePending(2)
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('pipeline:resolve-revise-gate clears consumed story-conflict user issues after a revise round', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const warning = storyConflictWarning()
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8420,7 +8473,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(userIssue?.description).toBe(instruction)
 
     await handlers.get('pipeline:resolve-revise-gate')!(null, {
-      runId,chapter: 1,
+      runId,chapter: 12,
       action: 'run',
       selectedIssueIds: [userIssue!.id],
     })
@@ -8431,12 +8484,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
       (issue as { userAdded?: boolean }).userAdded,
     )).toBe(false)
 
-    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 1, action: 'skip' })
+    await handlers.get('pipeline:resolve-revise-gate')!(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
   })
 
   it('takeover re-enters archived serial continuity gates and restores the live resolver', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const gateReview = {
       reviewId: 'ca-live',
       status: 'blocked' as const,
@@ -8547,7 +8600,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover keeps archived sidecar continuity gates as a persisted surface', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const sidecarReview = {
       reviewId: 'ca-sidecar',
       status: 'blocked' as const,
@@ -8613,7 +8666,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('takeover returns persisted continuity gate surface', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const pipeline = makeFullChapterPipeline({ store })
     await registerFullChapterBook(bookId, tmpRoot, pipeline)
     const pending = {
@@ -8654,7 +8707,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("a softMin-staged writing run offers release and captures the draft checkpoint", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const shortText = "短".repeat(600)
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8683,7 +8736,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it("release accepts the short draft and continues to completion", async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const shortText = "短".repeat(600)
     const extractSpy = vi.fn(async () => ({ candidates: [] }))
     const pipeline = makeFullChapterPipeline({
@@ -8705,7 +8758,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     fakeBroadcast.mockClear()
     const release = handlers.get("pipeline:release-staged-stage")!
-    const res = await release(null, { runId }) as {
+    const res = await release(null, { runId, chapter: 7}) as {
       runId: string
       stage: string
       productRef: string
@@ -8713,7 +8766,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     expect(res.stage).toBe("writing")
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get("pipeline:resolve-revise-gate")!
-    await resolveReviseGate(null, { runId, chapter: 1, action: "skip" })
+    await resolveReviseGate(null, { runId, chapter: 7, action: "skip" })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe("completed")
@@ -8724,7 +8777,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('continues release if stage released broadcast throws', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     const shortText = '短'.repeat(600)
     const extractSpy = vi.fn(async () => ({ candidates: [] }))
     const pipeline = makeFullChapterPipeline({
@@ -8754,11 +8807,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const release = handlers.get('pipeline:release-staged-stage')!
-    await release(null, { runId })
+    await release(null, { runId, chapter: 7})
     expect(bookManager.isRunInFlight()).toBe(true)
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 7, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8774,7 +8827,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('retry from auditing re-runs audit + downstream without re-running writer/extractor/reconciler', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     const writeSpy = vi.fn(async () => ({
       chapterTitle: 'T',
@@ -8804,10 +8857,10 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     fakeBroadcast.mockClear()
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await retry(null, { runId })
+    await retry(null, { runId, chapter: 12 })
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8820,7 +8873,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('resume from writing re-runs writer with continuation context and completes', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let writeCalls = 0
     const continuationSeen: Array<string | null> = []
     const pipeline = makeFullChapterPipeline({
@@ -8849,12 +8902,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     fakeBroadcast.mockClear()
     const resume = handlers.get('pipeline:resume-staged-run')!
-    const result = await resume(null, { runId }) as { degraded: boolean }
+    const result = await resume(null, { runId, chapter: 12 }) as { degraded: boolean }
     expect(result.degraded).toBe(true)
 
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8868,7 +8921,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('retry preserves the original chapter tag for audit input', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     const auditInputs: unknown[] = []
     const pipeline = makeFullChapterPipeline({
@@ -8894,17 +8947,17 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
 
     fakeBroadcast.mockClear()
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await retry(null, { runId })
+    await retry(null, { runId, chapter: 12 })
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect((auditInputs[1] as { chapterTag?: string }).chapterTag).toBe('opening')
   })
 
   it('retry re-applies the original model override route', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let writeCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8938,7 +8991,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     vi.mocked(pipeline.setRouteOverrideForRun).mockClear()
     fakeBroadcast.mockClear()
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await retry(null, { runId })
+    await retry(null, { runId, chapter: 12 })
 
     expect(pipeline.setRouteOverrideForRun).toHaveBeenCalledWith({
       provider: 'opencode-go',
@@ -8948,7 +9001,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('continues retry if retry start broadcast throws', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -8979,11 +9032,11 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await retry(null, { runId })
+    await retry(null, { runId, chapter: 12 })
     expect(bookManager.isRunInFlight()).toBe(true)
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -8995,7 +9048,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('continues resume if resume start broadcast throws', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let writeCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -9027,12 +9080,12 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const resume = handlers.get('pipeline:resume-staged-run')!
-    const result = await resume(null, { runId }) as { degraded: boolean }
+    const result = await resume(null, { runId, chapter: 12 }) as { degraded: boolean }
     expect(result.degraded).toBe(true)
     expect(bookManager.isRunInFlight()).toBe(true)
     await waitForReviseGatePending()
     const resolveReviseGate = handlers.get('pipeline:resolve-revise-gate')!
-    await resolveReviseGate(null, { runId, chapter: 1, action: 'skip' })
+    await resolveReviseGate(null, { runId, chapter: 12, action: 'skip' })
     await waitForRunEnded()
 
     expect(store.readMeta(runId).status).toBe('completed')
@@ -9044,7 +9097,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
   })
 
   it('cleans up active run if recovery window lookup throws', async () => {
-    const store = new InMemoryRunArchiveStore()
+    const store = createAttestedInMemoryRunArchiveStore()
     let auditCalls = 0
     const pipeline = makeFullChapterPipeline({
       store,
@@ -9074,7 +9127,7 @@ describe('chapter run staged lifecycle (P6-3c Ship 1)', () => {
     })
 
     const retry = handlers.get('pipeline:retry-staged-stage')!
-    await expect(retry(null, { runId })).rejects.toThrow(/window lookup failed/)
+    await expect(retry(null, { runId, chapter: 12 })).rejects.toThrow(/window lookup failed/)
 
     expect(store.readMeta(runId).status).toBe('staged')
     expect(bookManager.isRunInFlight()).toBe(false)
@@ -9092,6 +9145,7 @@ type BookBibleCyclePipeline = Pick<
   | 'resetAfterAbort'
   | 'dispatchStandalone'
   | 'router'
+  | 'writerContextHostLaunchMode'
 >
 
 function mockArchitectProposal(): Awaited<ReturnType<Pipeline['createBook']>> {
@@ -9145,6 +9199,7 @@ function makeBookBibleCyclePipeline(): BookBibleCyclePipeline {
     phase: vi.fn((): ReturnType<Pipeline['phase']> => 'idle'),
     setStreamSink: vi.fn(),
     setActiveRunId: vi.fn(),
+    writerContextHostLaunchMode: vi.fn(() => 'LEGACY' as const),
     resetAfterAbort: vi.fn(),
     router: {
       resolve: vi.fn(() => ({
