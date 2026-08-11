@@ -88,6 +88,7 @@ import type {
   RuleWritebackPatch,
   RunArchiveEvent,
   RunMeta,
+  RunStageCheckpoint,
   RunStagedInfo,
   RuntimeState,
   RuntimeStateDelta,
@@ -1374,24 +1375,31 @@ async function launchStagedRecovery(
   }
 
   const archiveAuthority = writerContextRecoveryArchiveAuthority(internals.runArchiveStore)
+  // Caller context: seed/IPC runId + focused/located book. Chapter comes from
+  // meta only after runId/bookId are bound to that caller context.
+  const expected = {
+    runId,
+    bookId: current.summary.bookId,
+    chapter: meta.chapter,
+  }
   let candidate: ReturnType<typeof buildTakeoverCandidate>
+  let binding: WriterContextArchiveReadBindingV0
   try {
-    candidate = admitStagedRunBeforeTakeoverV0({
+    const admitted = admitStagedRunBeforeTakeoverV0({
       pipeline: current.pipeline,
       meta,
-      expected: {
-        runId: meta.runId,
-        bookId: meta.bookId,
-        chapter: meta.chapter,
-      },
+      expected,
       archive: archiveAuthority,
-      buildTakeoverCandidate: (binding) =>
-        buildTakeoverCandidate(internals.runArchiveStore, binding, meta, internals.draftStore),
-    }).candidate
+      buildTakeoverCandidate: (readBinding) =>
+        buildTakeoverCandidate(internals.runArchiveStore, readBinding, meta, internals.draftStore),
+    })
+    candidate = admitted.candidate
+    binding = admitted.binding
   } catch (error) {
     clearIdleRecoveryBinding(current.pipeline)
     throw error
   }
+  void binding
   if (!candidate) {
     throw new Error(`pipeline:staged-resolve: no takeover candidate for run ${runId}`)
   }
@@ -1421,6 +1429,7 @@ async function launchStagedRecovery(
       previousAttempt: candidate.previousAttempt,
       nextAttempt: candidate.nextAttempt,
       preRunEvent: { kind: 'gate' },
+      expected,
     })
     return
   }
@@ -1440,6 +1449,7 @@ async function launchStagedRecovery(
       candidate.kind === 'retry'
         ? { kind: 'retry' }
         : { kind: 'resume', degraded: candidate.degraded },
+    expected,
   })
 }
 
@@ -1566,19 +1576,59 @@ export async function resumeStagedRun(input: IpcRequest['pipeline:resume-staged-
   // switched.
   const current = await locateRunBookView(input.runId)
   const internals = current.pipeline as unknown as PipelineInternals
+  // Meta-only read is allowed for selection; checkpoint/product reads require
+  // a live binding whose expected identity comes from IPC + book state.
   const meta = internals.runArchiveStore.readMeta(input.runId)
   if (meta.status !== 'staged') throw new Error('pipeline:resume-staged-run: only staged runs can resume')
   const fromStage = meta.staged?.phase as PipelinePhase | undefined
   if (!fromStage || !RESUMABLE_STAGES.includes(fromStage) || !meta.staged?.availableActions.includes('resume')) {
     throw new Error('pipeline:resume-staged-run: staged run is not resumable')
   }
-  const baseResume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
-  const partial = resolveResumePartial(internals.runArchiveStore, internals.draftStore, meta, fromStage)
-  const resume: ResumePlan = { ...baseResume, continuation: { stage: fromStage, ...partial } }
-  const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
-  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
+  // Caller context: IPC runId + located book. Prefer registry card chapter
+  // over archive meta so expected identity is not tautological with mode fields.
+  const expected = recoveryExpectedIdentityFromCaller({
+    runId: input.runId,
+    bookId: current.summary.bookId,
+    meta,
+  })
+  let resume: ResumePlan
+  let nextAttempt: number
+  try {
+    const admitted = bindWriterContextRecoveryBeforeArchiveReadV0({
+      pipeline: current.pipeline,
+      meta,
+      expected,
+      archive: writerContextRecoveryArchiveAuthority(internals.runArchiveStore),
+      readArchive: (binding) => {
+        const gated = createWriterContextBoundArchiveStoreV0(internals.runArchiveStore, binding)
+        const baseResume = buildResumeFromCheckpoints(gated, input.runId, fromStage)
+        const partial = resolveResumePartial(gated, internals.draftStore, meta, fromStage)
+        const checkpoint = latestCheckpoint(gated.readCheckpoints(input.runId), stageProductKind(fromStage))
+        return {
+          resume: { ...baseResume, continuation: { stage: fromStage, ...partial } } satisfies ResumePlan,
+          nextAttempt: (checkpoint?.attempt ?? 0) + 1,
+        }
+      },
+    }).archive
+    resume = admitted.resume
+    nextAttempt = admitted.nextAttempt
+  } catch (error) {
+    clearIdleRecoveryBinding(current.pipeline)
+    throw error
+  }
   const degraded = true
-  launchRecoveryRun({ runId: input.runId, meta, current, dependencies: pipelineDeps, resume, fromStage, previousAttempt: nextAttempt - 1, nextAttempt, preRunEvent: { kind: 'resume', degraded } })
+  launchRecoveryRun({
+    runId: input.runId,
+    meta,
+    current,
+    dependencies: pipelineDeps,
+    resume,
+    fromStage,
+    previousAttempt: nextAttempt - 1,
+    nextAttempt,
+    preRunEvent: { kind: 'resume', degraded },
+    expected,
+  })
   return { runId: input.runId, stage: fromStage, attempt: nextAttempt, degraded }
 }
 
@@ -1594,10 +1644,47 @@ export async function retryStagedStage(input: IpcRequest['pipeline:retry-staged-
   if (!fromStage || !STAGE_ORDER.includes(fromStage) || !meta.staged?.availableActions.includes('retry')) {
     throw new Error('pipeline:retry-staged-stage: staged run is not retriable')
   }
-  const resume = buildResumeFromCheckpoints(internals.runArchiveStore, input.runId, fromStage)
-  const checkpoint = latestCheckpoint(internals.runArchiveStore.readCheckpoints(input.runId), stageProductKind(fromStage))
-  const nextAttempt = (checkpoint?.attempt ?? 0) + 1
-  launchRecoveryRun({ runId: input.runId, meta, current, dependencies: pipelineDeps, resume, fromStage, previousAttempt: nextAttempt - 1, nextAttempt, preRunEvent: { kind: 'retry' } })
+  const expected = recoveryExpectedIdentityFromCaller({
+    runId: input.runId,
+    bookId: current.summary.bookId,
+    meta,
+  })
+  let resume: ResumePlan
+  let nextAttempt: number
+  try {
+    const admitted = bindWriterContextRecoveryBeforeArchiveReadV0({
+      pipeline: current.pipeline,
+      meta,
+      expected,
+      archive: writerContextRecoveryArchiveAuthority(internals.runArchiveStore),
+      readArchive: (binding) => {
+        const gated = createWriterContextBoundArchiveStoreV0(internals.runArchiveStore, binding)
+        const built = buildResumeFromCheckpoints(gated, input.runId, fromStage)
+        const checkpoint = latestCheckpoint(gated.readCheckpoints(input.runId), stageProductKind(fromStage))
+        return {
+          resume: built,
+          nextAttempt: (checkpoint?.attempt ?? 0) + 1,
+        }
+      },
+    }).archive
+    resume = admitted.resume
+    nextAttempt = admitted.nextAttempt
+  } catch (error) {
+    clearIdleRecoveryBinding(current.pipeline)
+    throw error
+  }
+  launchRecoveryRun({
+    runId: input.runId,
+    meta,
+    current,
+    dependencies: pipelineDeps,
+    resume,
+    fromStage,
+    previousAttempt: nextAttempt - 1,
+    nextAttempt,
+    preRunEvent: { kind: 'retry' },
+    expected,
+  })
   return { runId: input.runId, stage: fromStage, nextAttempt }
 }
 const RESUMABLE_STAGES: readonly PipelinePhase[] = ['writing', 'revising']
@@ -2292,17 +2379,21 @@ export function registerPipelineHandlers(
       const archiveAuthority = writerContextRecoveryArchiveAuthority(internals.runArchiveStore)
 
       let candidate: TakeoverCandidate | null = null
+      let retainedBinding: WriterContextArchiveReadBindingV0 | null = null
       let lastAdmissionError: unknown
       for (const meta of candidates) {
+        // Caller context: IPC chapter + active book. runId from enumeration
+        // index entry (list/readMeta selection), not copied from mode fields.
+        const expected = {
+          runId: meta.runId,
+          bookId: current.summary.bookId,
+          chapter: input.chapter,
+        }
         try {
           const admitted = admitStagedRunBeforeTakeoverV0({
             pipeline: current.pipeline,
             meta,
-            expected: {
-              runId: meta.runId,
-              bookId: meta.bookId,
-              chapter: meta.chapter,
-            },
+            expected,
             archive: archiveAuthority,
             buildTakeoverCandidate: (binding) =>
               buildTakeoverCandidate(
@@ -2313,24 +2404,37 @@ export function registerPipelineHandlers(
               ),
           })
           candidate = admitted.candidate
+          retainedBinding = admitted.binding
           if (candidate) break
           // Bind succeeded but this archive cannot be taken over — clear before
           // the next candidate so no stale binding leaks across iterations.
+          retainedBinding = null
           clearIdleRecoveryBinding(current.pipeline)
         } catch (error) {
           lastAdmissionError = error
+          retainedBinding = null
           clearIdleRecoveryBinding(current.pipeline)
           candidate = null
         }
       }
 
-      if (!candidate) {
+      if (!candidate || retainedBinding === null) {
         if (lastAdmissionError !== undefined && candidates.length > 0) {
           throw lastAdmissionError
         }
         throw new Error(
           `pipeline:takeover-staged-run: no takeover-capable staged run for chapter ${input.chapter}`,
         )
+      }
+
+      const gatedArchive = createWriterContextBoundArchiveStoreV0(
+        internals.runArchiveStore,
+        retainedBinding,
+      )
+      const expected = {
+        runId: candidate.meta.runId,
+        bookId: current.summary.bookId,
+        chapter: input.chapter,
       }
 
       let result: IpcResponse['pipeline:takeover-staged-run']
@@ -2340,18 +2444,18 @@ export function registerPipelineHandlers(
         // No resume plan needed — the pipeline just needs to re-enter the gate;
         // the worker-only helpers (buildResumeFromCheckpoints / extractStagePartial
         // / stageProductKind / latestCheckpoint) do not handle gate phases and
-        // would throw here.
+        // would throw here. Product reads must stay on the bound archive view.
         result = {
           runId: candidate.meta.runId,
           phase: candidate.fromStage,
-          gateSurface: buildTakeoverGateSurface(internals.runArchiveStore, candidate.meta),
+          gateSurface: buildTakeoverGateSurface(gatedArchive, candidate.meta),
           attempt: candidate.attempt,
           degraded: false,
         }
       } else {
         const gateSurface =
           candidate.kind === 'gate-reentry'
-            ? buildTakeoverGateSurface(internals.runArchiveStore, candidate.meta)
+            ? buildTakeoverGateSurface(gatedArchive, candidate.meta)
             : undefined
         // Takeover re-captures the composer's current model pick: patching the
         // meta here threads it through the recovery run's recorder (which
@@ -2374,6 +2478,7 @@ export function registerPipelineHandlers(
             : candidate.kind === 'gate-reentry' && candidate.fromStage === 'awaiting_decisions'
               ? { kind: 'gate' }
               : { kind: 'resume', degraded: candidate.degraded },
+          expected,
         })
 
         result = {
@@ -2410,19 +2515,50 @@ export function registerPipelineHandlers(
         throw new Error('pipeline:release-staged-stage: staged run is not releasable')
       }
 
-      const draftCp = latestCheckpoint(
-        internals.runArchiveStore.readCheckpoints(input.runId),
-        'chapter-draft',
-      )
-      if (!draftCp) {
-        throw new Error('pipeline:release-staged-stage: no draft checkpoint to release')
-      }
-      const product = internals.runArchiveStore.readCheckpointProduct(
-        input.runId,
-        draftCp.productRef,
-      )
-      if (!isReleasableDraft(product)) {
-        throw new Error('pipeline:release-staged-stage: draft is not releasable')
+      const expected = recoveryExpectedIdentityFromCaller({
+        runId: input.runId,
+        bookId: current.summary.bookId,
+        meta,
+      })
+      let draftCp: RunStageCheckpoint
+      let product: { chapterTitle?: string; chapterText: string }
+      let resume: ResumePlan
+      let nextAttempt: number
+      try {
+        const admitted = bindWriterContextRecoveryBeforeArchiveReadV0({
+          pipeline: current.pipeline,
+          meta,
+          expected,
+          archive: writerContextRecoveryArchiveAuthority(internals.runArchiveStore),
+          readArchive: (binding) => {
+            const gated = createWriterContextBoundArchiveStoreV0(internals.runArchiveStore, binding)
+            const checkpoint = latestCheckpoint(gated.readCheckpoints(input.runId), 'chapter-draft')
+            if (!checkpoint) {
+              throw new Error('pipeline:release-staged-stage: no draft checkpoint to release')
+            }
+            const draftProduct = gated.readCheckpointProduct(input.runId, checkpoint.productRef)
+            if (!isReleasableDraft(draftProduct)) {
+              throw new Error('pipeline:release-staged-stage: draft is not releasable')
+            }
+            const builtResume = buildResumeFromCheckpoints(gated, input.runId, 'auditing')
+            const auditAttempt = (
+              latestCheckpoint(gated.readCheckpoints(input.runId), 'audit-report')?.attempt ?? 0
+            ) + 1
+            return {
+              draftCp: checkpoint,
+              product: draftProduct,
+              resume: builtResume,
+              nextAttempt: auditAttempt,
+            }
+          },
+        }).archive
+        draftCp = admitted.draftCp
+        product = admitted.product
+        resume = admitted.resume
+        nextAttempt = admitted.nextAttempt
+      } catch (error) {
+        clearIdleRecoveryBinding(current.pipeline)
+        throw error
       }
 
       const releasedCheckpoint = { ...draftCp, status: 'released' as const }
@@ -2444,19 +2580,6 @@ export function registerPipelineHandlers(
         productRef: draftCp.productRef,
       })
 
-      // Component 5 v3 audit-first: the stage downstream of writing is the
-      // audit, not extraction (extract/reconcile run post-accept).
-      const resume = buildResumeFromCheckpoints(
-        internals.runArchiveStore,
-        input.runId,
-        'auditing',
-      )
-      const nextAttempt = (
-        latestCheckpoint(
-          internals.runArchiveStore.readCheckpoints(input.runId),
-          'audit-report',
-        )?.attempt ?? 0
-      ) + 1
       const focusedWindow = BrowserWindow.getFocusedWindow()
         ?? BrowserWindow.getAllWindows()[0]
         ?? null
@@ -2482,6 +2605,7 @@ export function registerPipelineHandlers(
         previousAttempt: nextAttempt - 1,
         nextAttempt,
         preRunEvent: { kind: 'retry' },
+        expected,
       })
 
       return { runId: input.runId, stage: 'writing', productRef: draftCp.productRef }
@@ -6857,6 +6981,31 @@ function activeRunKindToPhase(
   }
 }
 
+/**
+ * Caller-sourced recovery identity. runId/bookId come from IPC / book state;
+ * chapter prefers the liveRuns registry card (renderer/kanban context) and only
+ * falls back to archive meta after those caller fields are fixed.
+ */
+function recoveryExpectedIdentityFromCaller(input: {
+  readonly runId: string
+  readonly bookId: string
+  readonly meta: RunMeta
+  readonly chapter?: number
+}): {
+  readonly runId: string
+  readonly bookId: string
+  readonly chapter: number
+} {
+  if (input.chapter !== undefined) {
+    return { runId: input.runId, bookId: input.bookId, chapter: input.chapter }
+  }
+  const card = liveRuns.list().runs.find((run) => run.id === input.runId)
+  if (typeof card?.chapter === 'number') {
+    return { runId: input.runId, bookId: input.bookId, chapter: card.chapter }
+  }
+  return { runId: input.runId, bookId: input.bookId, chapter: input.meta.chapter }
+}
+
 function launchRecoveryRun(args: {
   readonly runId: string
   readonly meta: RunMeta
@@ -6870,8 +7019,14 @@ function launchRecoveryRun(args: {
     | { readonly kind: 'retry' }
     | { readonly kind: 'resume'; readonly degraded: boolean }
     | { readonly kind: 'gate' }
+  /** Must come from IPC / book / registry context — never copied from archive meta alone. */
+  readonly expected: {
+    readonly runId: string
+    readonly bookId: string
+    readonly chapter: number
+  }
 }): void {
-  const { runId, meta } = args
+  const { runId, meta, expected } = args
   let recoveryBinding: {
     readonly mode: NonNullable<RunMeta['writerContextLaunchMode']>
     readonly archive: Phase1GuardrailSnapshot | undefined
@@ -6880,11 +7035,7 @@ function launchRecoveryRun(args: {
     recoveryBinding = bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline: args.current.pipeline,
       meta,
-      expected: {
-        runId: meta.runId,
-        bookId: meta.bookId,
-        chapter: meta.chapter,
-      },
+      expected,
       archive: writerContextRecoveryArchiveAuthority(
         (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
       ),
@@ -6896,7 +7047,7 @@ function launchRecoveryRun(args: {
         return latestPhase1GuardrailFromArchive(
           store,
           runId,
-          meta.chapter,
+          expected.chapter,
         )
       },
     })

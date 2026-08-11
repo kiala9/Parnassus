@@ -6,7 +6,12 @@ import {
   FsRunArchiveStore,
   type RunArchiveStore,
 } from '@muses/writing-core'
-import type { RunArchiveEvent, RunMeta } from '@muses/writing-contracts'
+import type {
+  CheckpointProductKind,
+  RunArchiveEvent,
+  RunMeta,
+  StagedAction,
+} from '@muses/writing-contracts'
 import {
   cleanupPipelineHarness,
   createCurrentPipelineBook,
@@ -170,6 +175,121 @@ function writeStagedGateRun(input: {
   }
 }
 
+function writeCheckpoint(input: {
+  readonly store: RunArchiveStore
+  readonly runId: string
+  readonly chapter: number
+  readonly stage: string
+  readonly productKind: CheckpointProductKind
+  readonly product: unknown
+  readonly productText?: string
+}): void {
+  const productRef = `checkpoints/${input.stage}-attempt-1.json`
+  input.store.writeCheckpoint(input.runId, {
+    checkpoint: {
+      runId: input.runId,
+      chapter: input.chapter,
+      stage: input.stage,
+      agent: input.stage,
+      attempt: 1,
+      status: 'completed',
+      productKind: input.productKind,
+      productRef,
+      startedAt: 1,
+      endedAt: 1,
+    },
+    productJson: input.product,
+    ...(input.productText !== undefined ? { productText: input.productText } : {}),
+  })
+}
+
+function writeStagedWorkerRun(input: {
+  readonly store: ProbeStore
+  readonly rootDir: string
+  readonly runId: string
+  readonly bookId: string
+  readonly chapter: number
+  readonly phase: 'writing' | 'revising'
+  readonly actions: readonly StagedAction[]
+  readonly withDraft?: boolean
+}): void {
+  const outcome = input.store.beginRun({
+    runId: input.runId,
+    chapter: input.chapter,
+    bookId: input.bookId,
+    startedAt: 1000,
+    status: 'running',
+    recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
+  })
+  expect(outcome === undefined || outcome.ok).toBe(true)
+
+  writeCheckpoint({
+    store: input.store,
+    runId: input.runId,
+    chapter: input.chapter,
+    stage: 'planning',
+    productKind: 'plan',
+    product: { body: 'memo' },
+  })
+  writeCheckpoint({
+    store: input.store,
+    runId: input.runId,
+    chapter: input.chapter,
+    stage: 'composing',
+    productKind: 'composer-context',
+    product: { phase1RequiredContext: {} },
+  })
+  if (input.withDraft || input.actions.includes('release') || input.phase === 'revising') {
+    const chapterText = '短'.repeat(600)
+    writeCheckpoint({
+      store: input.store,
+      runId: input.runId,
+      chapter: input.chapter,
+      stage: 'writing',
+      productKind: 'chapter-draft',
+      product: { chapterTitle: '标题', chapterText },
+      productText: chapterText,
+    })
+  }
+
+  const meta: RunMeta = {
+    runId: input.runId,
+    chapter: input.chapter,
+    bookId: input.bookId,
+    startedAt: 1000,
+    status: 'staged',
+    recordingComplete: true,
+    writerContextLaunchMode: 'LEGACY',
+    runArchiveProtocol: 'writer-context-launch-v0',
+    staged: {
+      reason: 'stage-error',
+      phase: input.phase,
+      message: 'probe staged worker',
+      recoverable: true,
+      availableActions: [...input.actions],
+    },
+  }
+  writeFileSync(
+    path.join(input.rootDir, '.swarm', 'runs', input.runId, 'meta.json'),
+    JSON.stringify(meta, null, 2),
+    'utf-8',
+  )
+}
+
+function assertBindBeforeArchiveReads(store: ProbeStore, runId: string): void {
+  const firstCheckpoint = store.order.findIndex((entry) => entry.startsWith('checkpoints:'))
+  const firstProduct = store.order.findIndex((entry) => entry.startsWith('product:'))
+  const bindEvidence = store.order.findIndex((entry) => entry === `bind:${runId}`)
+  expect(bindEvidence).toBeGreaterThan(-1)
+  expect(firstCheckpoint).toBeGreaterThan(-1)
+  expect(firstCheckpoint).toBeGreaterThan(bindEvidence)
+  if (firstProduct >= 0) {
+    expect(firstProduct).toBeGreaterThan(bindEvidence)
+  }
+}
+
 describe('pipeline:takeover-staged-run bind-before-read order', () => {
   it('records zero checkpoint/product reads before successful binding, including inadmissible candidates', async () => {
     const book = await createCurrentPipelineBook({ bookId: 'book-probe' })
@@ -243,5 +363,80 @@ describe('pipeline:takeover-staged-run bind-before-read order', () => {
 
     expect(store.order.some((entry) => entry.startsWith('checkpoints:'))).toBe(false)
     expect(store.order.some((entry) => entry.startsWith('product:'))).toBe(false)
+  })
+})
+
+describe('resume/retry/release bind-before-read order', () => {
+  it('pipeline:resume-staged-run binds before checkpoint/product reads', async () => {
+    const book = await createCurrentPipelineBook({ bookId: 'book-resume-order' })
+    const store = probeArchiveStore(book.rootDir)
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = store
+
+    writeStagedWorkerRun({
+      store,
+      rootDir: book.rootDir,
+      runId: 'run-resume',
+      bookId: 'book-resume-order',
+      chapter: 4,
+      phase: 'writing',
+      actions: ['resume', 'retry', 'purge'],
+    })
+
+    store.order.length = 0
+    try {
+      await invokeIpc('pipeline:resume-staged-run', { runId: 'run-resume' })
+    } catch {
+      // Launch may fail after archive admission; bind-before-read is the gate.
+    }
+    assertBindBeforeArchiveReads(store, 'run-resume')
+  })
+
+  it('pipeline:retry-staged-stage binds before checkpoint/product reads', async () => {
+    const book = await createCurrentPipelineBook({ bookId: 'book-retry-order' })
+    const store = probeArchiveStore(book.rootDir)
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = store
+
+    writeStagedWorkerRun({
+      store,
+      rootDir: book.rootDir,
+      runId: 'run-retry',
+      bookId: 'book-retry-order',
+      chapter: 5,
+      phase: 'writing',
+      actions: ['retry', 'purge'],
+    })
+
+    store.order.length = 0
+    try {
+      await invokeIpc('pipeline:retry-staged-stage', { runId: 'run-retry' })
+    } catch {
+      // Launch may fail after archive admission; bind-before-read is the gate.
+    }
+    assertBindBeforeArchiveReads(store, 'run-retry')
+  })
+
+  it('pipeline:release-staged-stage binds before checkpoint/product reads', async () => {
+    const book = await createCurrentPipelineBook({ bookId: 'book-release-order' })
+    const store = probeArchiveStore(book.rootDir)
+    ;(book.pipeline as unknown as { runArchiveStore: RunArchiveStore }).runArchiveStore = store
+
+    writeStagedWorkerRun({
+      store,
+      rootDir: book.rootDir,
+      runId: 'run-release',
+      bookId: 'book-release-order',
+      chapter: 6,
+      phase: 'writing',
+      actions: ['release', 'retry', 'purge'],
+      withDraft: true,
+    })
+
+    store.order.length = 0
+    try {
+      await invokeIpc('pipeline:release-staged-stage', { runId: 'run-release' })
+    } catch {
+      // Launch may fail after archive admission; bind-before-read is the gate.
+    }
+    assertBindBeforeArchiveReads(store, 'run-release')
   })
 })
