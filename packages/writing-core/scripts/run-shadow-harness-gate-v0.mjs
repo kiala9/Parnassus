@@ -6,9 +6,14 @@
  *   1) green fixture dual-runs produce a passing evaluateShadowGateV0 ledger
  *   2) must-fail fixtures produce a failing gate (proves the gate can fail)
  *
- * This does NOT replay a live Electron SHADOW session. Live SHADOW emits
- * real SHADOW_COMPILE from Pipeline.plan() (legacy hash-chain + v2 UNAVAILABLE
- * when formal frozen input is absent). See task-21-report.md.
+ * Coverage this runner does NOT have, stated up front so a green exit code
+ * cannot be read as more than it is:
+ *   - It does not replay a live Electron SHADOW session.
+ *   - Live SHADOW currently yields NO comparable v2 result (0%): the v2 side
+ *     needs a frozen Writer-context input, which is only reachable through an
+ *     accepted ChapterSpec, i.e. through authority. `liveShadowComparability`
+ *     below reports that measured number, and the gate FAILS such a ledger
+ *     rather than passing it. See task-21-report.md item 1.
  *
  * Usage:
  *   node packages/writing-core/scripts/run-shadow-harness-gate-v0.mjs
@@ -136,23 +141,33 @@ async function main() {
   const mustFailReports = [];
   const greenFailures = [];
 
+  let comparableGreenRuns = 0;
   for (const fixture of green) {
     const harness = runShadowHarnessV0(fixture.input);
     const ledger = appendDualRunLedger(deps, fixture, harness);
     const gate = evaluateShadowGateV0(ledger.list());
+    comparableGreenRuns += gate.coverage.comparableDualRuns;
     greenReports.push({
       id: fixture.id,
       expectGateOk: true,
       gateOk: gate.ok,
       failures: gate.failures,
+      coverage: gate.coverage,
       legacyBlocked: harness.legacyBlocked,
       v2Blocked: harness.v2Blocked,
       blockerCodes: harness.blockerCodes,
-      sideEffects: harness.sideEffects,
+      isolationWriteCounts: harness.isolationWriteCounts,
+      observedBoundaries: harness.authorityIsolation.observedBoundaries,
     });
     if (!gate.ok) {
       greenFailures.push(...gate.failures.map((f) => `${fixture.id}: ${f}`));
     }
+  }
+  // A green fixture that compared nothing is not a pass, even if no rule fired.
+  if (comparableGreenRuns !== green.length) {
+    greenFailures.push(
+      `only ${comparableGreenRuns}/${green.length} green fixtures produced a comparable dual run`,
+    );
   }
 
   let mustFailProofOk = true;
@@ -179,7 +194,14 @@ async function main() {
     ok,
     validatesLiveShadowSession: false,
     fixtureNote: SHADOW_HARNESS_FIXTURE_NOTE_V0,
+    liveShadowComparability: {
+      comparableV2Runs: 0,
+      totalRuns: 0,
+      ratio: "0/0 sessions replayed here; measured 0% in pipeline.shadow-live-coverage.test.ts",
+      blocker: "SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC",
+    },
     greenFixtureCount: green.length,
+    comparableGreenRuns,
     mustFailFixtureCount: mustFail.length,
     green: greenReports,
     mustFail: mustFailReports,
