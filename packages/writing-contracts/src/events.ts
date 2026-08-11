@@ -21,6 +21,7 @@ import {
 import { TokenUsageSchema } from "./agent.js";
 import { StyleDriftSchema } from "./style.js";
 import { Phase1GuardrailSnapshotSchema } from "./phase1-guardrail.js";
+import { WriterContextLaunchTelemetryV0Schema } from "./writer-context-launch.js";
 
 const BaseEventFields = {
   eventId: z.string(),
@@ -183,6 +184,16 @@ export type PipelinePhase1GuardrailEvent = z.infer<
   typeof PipelinePhase1GuardrailEventSchema
 >;
 
+export const PipelineWriterContextLaunchTelemetryEventSchema = z.object({
+  type: z.literal("pipeline.writerContextLaunchTelemetry"),
+  ...BaseEventFields,
+  telemetry: WriterContextLaunchTelemetryV0Schema,
+});
+
+export type PipelineWriterContextLaunchTelemetryEvent = z.infer<
+  typeof PipelineWriterContextLaunchTelemetryEventSchema
+>;
+
 // ---------------------------------------------------------------------------
 // Proposal lifecycle (created / approved / rejected / edited)
 // ---------------------------------------------------------------------------
@@ -332,6 +343,7 @@ export const MusesEventSchema = z.discriminatedUnion("type", [
   PipelineTransitionEventSchema,
   PipelineComposerContextEventSchema,
   PipelinePhase1GuardrailEventSchema,
+  PipelineWriterContextLaunchTelemetryEventSchema,
   ProposalLifecycleEventSchema,
   AuditLifecycleEventSchema,
   DecisionLifecycleEventSchema,

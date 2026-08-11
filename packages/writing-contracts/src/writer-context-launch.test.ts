@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  WriterContextLaunchModeV0Schema,
+  WriterContextLaunchTelemetryV0Schema,
+} from "./writer-context-launch.js";
+import { RunMetaSchema } from "./run-archive.js";
+
+const HASH = `sha256:${"1".repeat(64)}`;
+
+describe("writer context launch contracts", () => {
+  it("defaults are a host concern and the contract rejects unknown modes", () => {
+    expect(WriterContextLaunchModeV0Schema.parse("LEGACY")).toBe("LEGACY");
+    expect(() => WriterContextLaunchModeV0Schema.parse("FORMAL")).toThrow();
+  });
+
+  it("binds launch mode in canonical RunMeta while preserving old archives", () => {
+    const base = {
+      runId: "run-1",
+      chapter: 1,
+      bookId: "book-1",
+      startedAt: 1,
+      status: "running",
+      recordingComplete: true,
+    } as const;
+    expect(RunMetaSchema.parse(base).writerContextLaunchMode).toBeUndefined();
+    expect(RunMetaSchema.parse({ ...base, writerContextLaunchMode: "FORMAL_CANARY" }).writerContextLaunchMode)
+      .toBe("FORMAL_CANARY");
+    expect(RunMetaSchema.safeParse({ ...base, writerContextLaunchMode: "FORMAL" }).success).toBe(false);
+  });
+
+  it("accepts one closed record shape per launch stage", () => {
+    const common = {
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId: "run-1",
+      bookId: "book-1",
+      chapter: 1,
+      recordHash: HASH,
+    } as const;
+
+    expect(
+      WriterContextLaunchTelemetryV0Schema.parse({
+        ...common,
+        stage: "LAUNCH",
+        mode: "LEGACY",
+        launchConfigHash: HASH,
+      }).stage,
+    ).toBe("LAUNCH");
+    expect(
+      WriterContextLaunchTelemetryV0Schema.parse({
+        ...common,
+        stage: "SHADOW_PLAN",
+        mode: "SHADOW",
+        frozenInputHash: HASH,
+        candidateHash: null,
+        compileHash: null,
+        legacyOutputHash: HASH,
+        blocker: { code: "NO_STRICT_CANDIDATE", detail: "legacy only" },
+      }).stage,
+    ).toBe("SHADOW_PLAN");
+    expect(
+      WriterContextLaunchTelemetryV0Schema.parse({
+        ...common,
+        stage: "CANARY_PREFLIGHT",
+        mode: "FORMAL_CANARY",
+        frozenInputHash: HASH,
+        universe: "EMPTY",
+        eligible: true,
+        planningCatalogHash: HASH,
+        validationSupportHash: HASH,
+        blocker: null,
+      }).stage,
+    ).toBe("CANARY_PREFLIGHT");
+  });
+
+  it("rejects extra authority fields and contradictory eligibility", () => {
+    const base = {
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId: "run-1",
+      bookId: "book-1",
+      chapter: 1,
+      recordHash: HASH,
+      stage: "CANARY_PREFLIGHT",
+      mode: "FORMAL_CANARY",
+      frozenInputHash: HASH,
+      universe: "INELIGIBLE",
+      eligible: false,
+      planningCatalogHash: null,
+      validationSupportHash: null,
+      blocker: { code: "UNSUPPORTED_UNIVERSE", detail: "closed canary" },
+    } as const;
+
+    expect(WriterContextLaunchTelemetryV0Schema.safeParse(base).success).toBe(true);
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse({
+        ...base,
+        eligible: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse({
+        ...base,
+        acceptedChapterSpecHash: HASH,
+      }).success,
+    ).toBe(false);
+  });
+});

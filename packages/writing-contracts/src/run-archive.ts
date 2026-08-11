@@ -10,6 +10,10 @@
 import { z } from "zod";
 import { AuditReportSchema } from "./audit.js";
 import { Phase1GuardrailSnapshotSchema } from "./phase1-guardrail.js";
+import {
+  WriterContextLaunchModeV0Schema,
+  WriterContextLaunchTelemetryV0Schema,
+} from "./writer-context-launch.js";
 
 export const StreamChannelSchema = z.enum(["text", "thinking"]);
 export type StreamChannel = z.infer<typeof StreamChannelSchema>;
@@ -392,6 +396,12 @@ export const RunArchiveEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     ...ArchiveSeqField,
+    type: z.literal("writer-context-launch-telemetry"),
+    t: z.number().int().nonnegative(),
+    telemetry: WriterContextLaunchTelemetryV0Schema,
+  }),
+  z.object({
+    ...ArchiveSeqField,
     type: z.literal("run-ended"),
     t: z.number().int().nonnegative(),
     terminated: z.enum(["completed", "aborted", "errored", "staged", "purged"]),
@@ -410,6 +420,8 @@ export const RunMetaSchema = z.object({
   bookId: z.string(),
   tag: z.string().optional(),
   modelOverride: z.string().optional(),
+  /** Canonical rollout authority for this exact run. Old archives default to LEGACY. */
+  writerContextLaunchMode: WriterContextLaunchModeV0Schema.optional(),
   startedAt: z.number().int().nonnegative(), // epoch ms
   endedAt: z.number().int().nonnegative().optional(),
   status: RunSessionStatusSchema,
