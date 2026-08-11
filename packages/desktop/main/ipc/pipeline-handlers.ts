@@ -8681,7 +8681,11 @@ export async function runFullChapter(
     }
     flushPendingStageExits()
     pipeline.setStreamSink(null)
-    clearWriterContextLaunchBinding(pipeline)
+    // Capture live gate surfaces BEFORE clearing the Writer-context launch
+    // fence. clearWriterContextLaunchBinding may resetAfterAbort() → idle, and
+    // buildContinuityGatePayload reads pipeline.phase() into the archived
+    // continuityGate — capturing after the clear would stamp phase:'idle' into
+    // coexisting/continuity staged surfaces (Task 19 abort-order regression).
     pipeline.setDraftEventSink(null)
     activeAuditedDraftAttemptId = undefined
     if (terminated === 'staged' && releasableProduct) {
@@ -8717,6 +8721,7 @@ export async function runFullChapter(
     try {
       if (terminated === 'completed') {
         activeRecorder?.finalize('completed', totals)
+        clearWriterContextLaunchBinding(pipeline)
       } else {
         const info = stagedInfo ?? makeStageErrorInfo(
           safePhase(pipeline),
@@ -8754,6 +8759,7 @@ export async function runFullChapter(
           runId,
           input.chapter,
         )
+        clearWriterContextLaunchBinding(pipeline)
         // Ship 1: pin the in-flight prose before archiving the staged record.
         // Skipped when a releasable product exists (softMin case above — the
         // full text already lives in the chapter-draft checkpoint).
