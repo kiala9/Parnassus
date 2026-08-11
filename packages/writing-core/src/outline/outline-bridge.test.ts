@@ -128,14 +128,15 @@ describe("convertPlanToStagedOutline", () => {
       threadRefs: ["thread-a", "thread-b"],
       brief: "Context brief",
       isGoldenOpening: true,
+      chapterTag: "climax",
       status: "staged",
       stagedAtChapter: 4,
       stagedAt: doc.plans[planId].createdAt,
     });
-    expect(staged.chapterTag).toBeUndefined();
+    expect(staged.chapterTag).toBe("climax");
   });
 
-  it("omits optional empty values while keeping schema defaults valid", () => {
+  it("does not fabricate chapterTag when the source plan has none", () => {
     const base = createEmptyOutlineDocument("book-1", "Test Book");
     const { doc, nodeId, planId } = addChapterWithActivePlan(base, 2);
     const plan = {
