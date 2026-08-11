@@ -1,8 +1,9 @@
-import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { RunMeta, WriterContextLaunchModeV0 } from '@muses/writing-contracts'
-import {
-  buildWriterContextRunGenesisAuthorityV0,
-} from '@muses/writing-core'
+import { FsRunArchiveStore } from '@muses/writing-core'
 import {
   admitStagedRunBeforeTakeoverV0,
   assertWriterContextArchiveReadBindingV0,
@@ -34,7 +35,19 @@ const expected = {
 } as const
 
 describe('Writer-context staged-run recovery binding', () => {
+  let root = ''
+  let store: FsRunArchiveStore
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'recovery-bind-'))
+    store = new FsRunArchiveStore({ rootDir: root })
+  })
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
   it('binds explicit pre-launch archives as LEGACY before the first recovery archive read', () => {
+    expect(store.beginRun(meta(undefined, 'pre-writer-context-launch-v0')).ok).toBe(true)
     const order: string[] = []
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
@@ -42,8 +55,9 @@ describe('Writer-context staged-run recovery binding', () => {
     }
     const result = bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline,
-      meta: meta(undefined, 'pre-writer-context-launch-v0'),
+      meta: store.readMeta('run-recovery'),
       expected,
+      archive: { resolveAttestedLaunchMode: (value) => store.resolveAttestedLaunchMode(value) },
       readArchive: () => { order.push('archive'); return 'snapshot' },
     })
     expect(result.mode).toBe('LEGACY')
@@ -53,37 +67,33 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('structurally validates expected run/book/chapter before binding', () => {
+    expect(store.beginRun(meta('LEGACY', 'writer-context-launch-v0')).ok).toBe(true)
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn(),
       prepareWriterContextRecovery: vi.fn(),
     }
     expect(() => bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline,
-      meta: meta('LEGACY', 'writer-context-launch-v0'),
+      meta: store.readMeta('run-recovery'),
       expected: { ...expected, chapter: 99 },
+      archive: { resolveAttestedLaunchMode: (value) => store.resolveAttestedLaunchMode(value) },
       readArchive: () => 'x',
     })).toThrow(/ABORTED_RESTART_REQUIRED/)
     expect(pipeline.setActiveRunId).not.toHaveBeenCalled()
   })
 
   it('runs FORMAL_CANARY preflight before rehydrate reaches a formal phase', () => {
+    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0')).ok).toBe(true)
     const order: string[] = []
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
       prepareWriterContextRecovery: vi.fn(() => { order.push('preflight') }),
     }
-    const genesis = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: 'writer-context-run-genesis-v0',
-      runId: 'run-recovery',
-      bookId: 'book-1',
-      chapter: 3,
-      mode: 'FORMAL_CANARY',
-    })
     bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline,
-      meta: meta('FORMAL_CANARY', 'writer-context-launch-v0'),
+      meta: store.readMeta('run-recovery'),
       expected,
-      archive: { readLaunchGenesis: () => genesis },
+      archive: { resolveAttestedLaunchMode: (value) => store.resolveAttestedLaunchMode(value) },
       readArchive: () => { order.push('archive'); return undefined },
     })
     prepareWriterContextRecoveryBeforeRehydrateV0({
@@ -95,17 +105,11 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('stops an unavailable archived FORMAL_CANARY before archive, preflight, rehydrate, or provider', () => {
+    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0')).ok).toBe(true)
     const archive = vi.fn()
     const preflight = vi.fn()
     const rehydrate = vi.fn()
     const provider = vi.fn()
-    const genesis = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: 'writer-context-run-genesis-v0',
-      runId: 'run-recovery',
-      bookId: 'book-1',
-      chapter: 3,
-      mode: 'FORMAL_CANARY',
-    })
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn(() => {
         throw Object.assign(new Error('ABORTED_RESTART_REQUIRED: archived FORMAL_CANARY requires host capability'), {
@@ -116,9 +120,9 @@ describe('Writer-context staged-run recovery binding', () => {
     }
     expect(() => bindWriterContextRecoveryBeforeArchiveReadV0({
       pipeline,
-      meta: meta('FORMAL_CANARY', 'writer-context-launch-v0'),
+      meta: store.readMeta('run-recovery'),
       expected,
-      archive: { readLaunchGenesis: () => genesis },
+      archive: { resolveAttestedLaunchMode: (value) => store.resolveAttestedLaunchMode(value) },
       readArchive: archive,
     })).toThrow(/ABORTED_RESTART_REQUIRED/)
     expect(archive).not.toHaveBeenCalled()
@@ -150,7 +154,7 @@ describe('Writer-context staged-run recovery binding', () => {
     expect(archive).not.toHaveBeenCalled()
   })
 
-  it('admits staged runs before takeover checkpoint/product reads and fails closed on stripped FORMAL_CANARY', () => {
+  it('fails closed before takeover checkpoint/product reads when genesis attestation is absent', () => {
     const order: string[] = []
     const pipeline: WriterContextRecoveryPipelineV0 = {
       setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
@@ -176,19 +180,20 @@ describe('Writer-context staged-run recovery binding', () => {
     expect(checkpoints).not.toHaveBeenCalled()
     expect(products).not.toHaveBeenCalled()
     expect(order).toEqual([])
+  })
 
-    const genesis = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: 'writer-context-run-genesis-v0',
-      runId: 'run-recovery',
-      bookId: 'book-1',
-      chapter: 3,
-      mode: 'FORMAL_CANARY',
-    })
+  it('admits journal-attested FORMAL_CANARY before takeover reads', () => {
+    expect(store.beginRun(meta('FORMAL_CANARY', 'writer-context-launch-v0')).ok).toBe(true)
+    const order: string[] = []
+    const pipeline: WriterContextRecoveryPipelineV0 = {
+      setActiveRunId: vi.fn((_runId, mode) => { order.push(`bind:${mode}`) }),
+      prepareWriterContextRecovery: vi.fn(),
+    }
     const admitted = admitStagedRunBeforeTakeoverV0({
       pipeline,
-      meta: meta(undefined, 'writer-context-launch-v0'),
+      meta: store.readMeta('run-recovery'),
       expected,
-      archive: { readLaunchGenesis: () => genesis },
+      archive: { resolveAttestedLaunchMode: (value) => store.resolveAttestedLaunchMode(value) },
       buildTakeoverCandidate: (binding) => {
         order.push('takeover')
         assertWriterContextArchiveReadBindingV0(binding)
@@ -201,6 +206,7 @@ describe('Writer-context staged-run recovery binding', () => {
   })
 
   it('rejects forged binding tokens and gates checkpoint reads behind a live binding', () => {
+    expect(store.beginRun(meta('LEGACY', 'writer-context-launch-v0')).ok).toBe(true)
     const forged = {
       runId: 'run-recovery',
       bookId: 'book-1',
@@ -213,22 +219,15 @@ describe('Writer-context staged-run recovery binding', () => {
       setActiveRunId: vi.fn(),
       prepareWriterContextRecovery: vi.fn(),
     }
-    const genesis = buildWriterContextRunGenesisAuthorityV0({
-      schemaVersion: 'writer-context-run-genesis-v0',
-      runId: 'run-recovery',
-      bookId: 'book-1',
-      chapter: 3,
-      mode: 'LEGACY',
-    })
     const bound = admitStagedRunBeforeTakeoverV0({
       pipeline,
-      meta: meta('LEGACY', 'writer-context-launch-v0'),
+      meta: store.readMeta('run-recovery'),
       expected,
-      archive: { readLaunchGenesis: () => genesis },
+      archive: { resolveAttestedLaunchMode: (value) => store.resolveAttestedLaunchMode(value) },
       buildTakeoverCandidate: (binding) => binding,
     })
     const order: string[] = []
-    const store = {
+    const probed = {
       readCheckpoints: (runId: string) => {
         order.push(`checkpoints:${runId}`)
         return []
@@ -238,9 +237,9 @@ describe('Writer-context staged-run recovery binding', () => {
         return null
       },
     }
-    const gated = createWriterContextBoundArchiveStoreV0(store, bound.binding)
+    const gated = createWriterContextBoundArchiveStoreV0(probed, bound.binding)
     expect(gated.readCheckpoints('run-recovery')).toEqual([])
-    expect(() => createWriterContextBoundArchiveStoreV0(store, forged)).toThrow(/ABORTED_RESTART_REQUIRED/)
+    expect(() => createWriterContextBoundArchiveStoreV0(probed, forged)).toThrow(/ABORTED_RESTART_REQUIRED/)
     expect(order).toEqual(['checkpoints:run-recovery'])
   })
 
@@ -259,7 +258,14 @@ describe('Writer-context staged-run recovery binding', () => {
           bookId: 'book-1',
           chapter: 3,
           mode: 'FORMAL_CANARY',
-          // attacker-chosen hash that does not rederive
+          authorityHash: `sha256:${'a'.repeat(64)}`,
+        }),
+        readGenesisSidecar: () => ({
+          schemaVersion: 'writer-context-run-genesis-v0',
+          runId: 'run-recovery',
+          bookId: 'book-1',
+          chapter: 3,
+          mode: 'FORMAL_CANARY',
           authorityHash: `sha256:${'a'.repeat(64)}`,
         }),
       },

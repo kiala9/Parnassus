@@ -20,8 +20,9 @@ export const RunArchiveProtocolV0Schema = z.enum([
 export type RunArchiveProtocolV0 = z.infer<typeof RunArchiveProtocolV0Schema>;
 
 /**
- * Write-once run-genesis launch authority. Recovery must re-read this file;
- * rewriting meta.json alone cannot downgrade or forge the mode.
+ * Write-once run-genesis launch authority payload. Issuance is owned by the
+ * Pipeline launch-authority journal; the per-run sidecar is only a cache that
+ * must match journal attestation during recovery.
  */
 export const WriterContextRunGenesisAuthorityV0Schema = z
   .object({

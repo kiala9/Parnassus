@@ -423,13 +423,15 @@ export const RunMetaSchema = z.object({
   modelOverride: z.string().optional(),
   /**
    * Display/index copy of the run launch mode. Recovery authority is the
-   * write-once launch-genesis file; a missing field is not itself LEGACY proof.
+   * book-level launch-authority journal (plus matching genesis sidecar cache);
+   * a missing field is not itself LEGACY proof.
    */
   writerContextLaunchMode: WriterContextLaunchModeV0Schema.optional(),
   /**
-   * Explicit archive protocol. Only `pre-writer-context-launch-v0` may recover
-   * without a genesis file (and only as LEGACY). New runs write
-   * `writer-context-launch-v0` together with genesis.
+   * Explicit archive protocol. LEGACY recovery for pre-launch archives requires
+   * an authorized journal migration stamp; the mutable meta marker alone is
+   * insufficient. New runs write `writer-context-launch-v0` with journal-attested
+   * genesis.
    */
   runArchiveProtocol: RunArchiveProtocolV0Schema.optional(),
   startedAt: z.number().int().nonnegative(), // epoch ms

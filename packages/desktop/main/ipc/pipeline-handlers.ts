@@ -1373,14 +1373,7 @@ async function launchStagedRecovery(
     throw new Error(`pipeline:staged-resolve: run ${runId} is not staged (status: ${meta.status})`)
   }
 
-  const archiveAuthority = {
-    readLaunchGenesis: (id: string) => {
-      const store = internals.runArchiveStore as unknown as {
-        readLaunchGenesis?: (runId: string) => unknown
-      }
-      return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
-    },
-  }
+  const archiveAuthority = writerContextRecoveryArchiveAuthority(internals.runArchiveStore)
   let candidate: ReturnType<typeof buildTakeoverCandidate>
   try {
     candidate = admitStagedRunBeforeTakeoverV0({
@@ -1947,6 +1940,27 @@ function buildTakeoverCandidate(
   }
 }
 
+function writerContextRecoveryArchiveAuthority(
+  store: RunArchiveStore,
+): {
+  readonly resolveAttestedLaunchMode: (meta: RunMeta) => WriterContextLaunchModeV0
+} {
+  return {
+    resolveAttestedLaunchMode: (meta: RunMeta) => {
+      const candidate = store as unknown as {
+        resolveAttestedLaunchMode?: (value: RunMeta) => WriterContextLaunchModeV0
+      }
+      if (typeof candidate.resolveAttestedLaunchMode === 'function') {
+        return candidate.resolveAttestedLaunchMode(meta)
+      }
+      throw Object.assign(
+        new Error('ABORTED_RESTART_REQUIRED: run archive lacks journal-attested launch authority'),
+        { code: 'ABORTED_RESTART_REQUIRED' as const },
+      )
+    },
+  }
+}
+
 function clearIdleRecoveryBinding(pipeline: {
   phase(): string
   setActiveRunId(runId: string | null, archivedMode?: WriterContextLaunchModeV0): void
@@ -2275,14 +2289,7 @@ export function registerPipelineHandlers(
         .filter((m): m is RunMeta => m !== null && isTakeoverCapable(m, input.chapter))
         .sort((a, b) => b.startedAt - a.startedAt)
 
-      const archiveAuthority = {
-        readLaunchGenesis: (id: string) => {
-          const store = internals.runArchiveStore as unknown as {
-            readLaunchGenesis?: (runId: string) => unknown
-          }
-          return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
-        },
-      }
+      const archiveAuthority = writerContextRecoveryArchiveAuthority(internals.runArchiveStore)
 
       let candidate: TakeoverCandidate | null = null
       let lastAdmissionError: unknown
@@ -6878,14 +6885,9 @@ function launchRecoveryRun(args: {
         bookId: meta.bookId,
         chapter: meta.chapter,
       },
-      archive: {
-        readLaunchGenesis: (id: string) => {
-          const store = (args.current.pipeline as unknown as PipelineInternals).runArchiveStore as unknown as {
-            readLaunchGenesis?: (runId: string) => unknown
-          }
-          return typeof store.readLaunchGenesis === 'function' ? store.readLaunchGenesis(id) : undefined
-        },
-      },
+      archive: writerContextRecoveryArchiveAuthority(
+        (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,
+      ),
       readArchive: (binding) => {
         const store = createWriterContextBoundArchiveStoreV0(
           (args.current.pipeline as unknown as PipelineInternals).runArchiveStore,

@@ -12,8 +12,10 @@ export interface WriterContextRecoveryPipelineV0 {
 }
 
 export interface WriterContextRecoveryArchiveAuthorityV0 {
-  readonly readLaunchGenesis?: (runId: string) => unknown | undefined
   readonly resolveAttestedLaunchMode?: (meta: RunMeta) => WriterContextLaunchModeV0
+  readonly readLaunchGenesis?: (runId: string) => unknown | undefined
+  readonly hasLegacyMigrationStamp?: (runId: string) => boolean
+  readonly readGenesisSidecar?: (runId: string) => unknown | undefined
 }
 
 export interface WriterContextRecoveryExpectedIdentityV0 {
@@ -170,7 +172,11 @@ export function writerContextLaunchModeFromRunMetaV0(
   }
   return resolveArchivedWriterContextLaunchModeV0({
     meta: archivedLaunchModeMetaV0(meta),
-    genesis: archive?.readLaunchGenesis?.(meta.runId),
+    attestedGenesis: archive?.readLaunchGenesis?.(meta.runId),
+    hasLegacyMigrationStamp: archive?.hasLegacyMigrationStamp?.(meta.runId) ?? false,
+    ...(archive?.readGenesisSidecar !== undefined
+      ? { genesisSidecar: archive.readGenesisSidecar(meta.runId) }
+      : {}),
   })
 }
 
