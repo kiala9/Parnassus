@@ -2,50 +2,16 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { ChapterExecutionContext, ChapterTag, NarrativeFunction } from "@muses/writing-contracts";
+import type { ChapterTag, NarrativeFunction } from "@muses/writing-contracts";
 
 import {
-  deriveLegacyChapterTagFromExecutionContext,
   deriveLegacyChapterTagFromRouteSignals,
+  LEGACY_GOLDEN_OPENING_MAX_CHAPTER,
   resolveDisplayChapterTag,
 } from "./legacy-tag-adapter.js";
 
 function revision(value: string) {
   return { authority: "test", revision: value };
-}
-
-function executionContext(
-  overrides: Partial<ChapterExecutionContext> = {},
-): ChapterExecutionContext {
-  return {
-    executionContextId: "exec-1",
-    chapterId: "chapter-1",
-    chapterNumber: 5,
-    compilationKeyHash: "hash-compilation",
-    protocolFence: {
-      contextContractVersion: "m1-v0",
-      routingPolicyVersion: "route-v0",
-      validationPolicyVersion: "validation-v0",
-      persistenceProtocolVersion: "persistence-v0",
-    },
-    narrativeFunctions: [],
-    riskFlags: [],
-    codexUseProfiles: [],
-    hasRequiredBeats: false,
-    hasDisclosureOperations: false,
-    hasExpectedStateDeltas: false,
-    planningRoutePlan: {
-      stage: "PLANNING",
-      ruleSetVersion: "route-v0",
-      decisions: [],
-    },
-    postPlanRoutePlan: {
-      stage: "POST_PLAN",
-      ruleSetVersion: "route-v0",
-      decisions: [],
-    },
-    ...overrides,
-  };
 }
 
 describe("deriveLegacyChapterTagFromRouteSignals", () => {
@@ -68,43 +34,63 @@ describe("deriveLegacyChapterTagFromRouteSignals", () => {
     ).toBe(expected);
   });
 
-  it("prefers opening when an opening contract ref is present", () => {
+  it("derives opening on golden-opening chapters with an opening contract ref", () => {
     expect(
       deriveLegacyChapterTagFromRouteSignals({
+        chapterNumber: 2,
         narrativeFunctions: ["REVERSAL"],
         openingContractRef: revision("opening-1"),
       }),
     ).toBe("opening");
   });
 
-  it("prefers opening for golden-opening display hints", () => {
+  it("derives opening for isGoldenOpening only on early chapters", () => {
     expect(
       deriveLegacyChapterTagFromRouteSignals({
+        chapterNumber: 2,
         narrativeFunctions: ["REVERSAL"],
         isGoldenOpening: true,
       }),
     ).toBe("opening");
   });
 
-  it("treats openingContractId as an opening-contract signal", () => {
+  it("does not derive opening from isGoldenOpening on late chapters", () => {
     expect(
       deriveLegacyChapterTagFromRouteSignals({
+        chapterNumber: 50,
+        narrativeFunctions: ["REVERSAL"],
+        isGoldenOpening: true,
+      }),
+    ).toBe("climax");
+  });
+
+  it("derives climax on late chapters even when an opening contract ref exists", () => {
+    expect(
+      deriveLegacyChapterTagFromRouteSignals({
+        chapterNumber: 50,
+        narrativeFunctions: ["REVERSAL"],
+        openingContractRef: revision("opening-1"),
+      }),
+    ).toBe("climax");
+  });
+
+  it("ignores openingContractId without a golden-opening chapter number", () => {
+    expect(
+      deriveLegacyChapterTagFromRouteSignals({
+        chapterNumber: 50,
         narrativeFunctions: ["SETUP"],
         openingContractId: "opening-contract-1",
       }),
-    ).toBe("opening");
+    ).toBe("buildup");
   });
-});
 
-describe("deriveLegacyChapterTagFromExecutionContext", () => {
-  it("derives from typed execution-context predicates", () => {
+  it("treats openingContractId as an opening signal only on early chapters", () => {
     expect(
-      deriveLegacyChapterTagFromExecutionContext(
-        executionContext({
-          narrativeFunctions: ["REVERSAL"],
-          openingContractRef: revision("opening-1"),
-        }),
-      ),
+      deriveLegacyChapterTagFromRouteSignals({
+        chapterNumber: LEGACY_GOLDEN_OPENING_MAX_CHAPTER,
+        narrativeFunctions: ["SETUP"],
+        openingContractId: "opening-contract-1",
+      }),
     ).toBe("opening");
   });
 });
@@ -133,20 +119,29 @@ describe("resolveDisplayChapterTag", () => {
 });
 
 describe("legacy tag adapter import guard", () => {
-  const routingDir = fileURLToPath(new URL(".", import.meta.url));
-  const decisionModules = readdirSync(routingDir)
-    .filter((name) => name.endsWith(".ts") && name !== "legacy-tag-adapter.ts" && !name.endsWith(".test.ts"));
+  const srcRoot = fileURLToPath(new URL("..", import.meta.url));
 
-  it.each(decisionModules)("routing/%s does not import the display adapter", (fileName) => {
-    const source = readFileSync(join(routingDir, fileName), "utf8");
-    expect(source).not.toMatch(/legacy-tag-adapter/);
-  });
+  function listContextModules(): string[] {
+    const contextDir = join(srcRoot, "context");
+    const files: string[] = [];
+    for (const name of readdirSync(contextDir)) {
+      if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+      files.push(join("context", name));
+    }
+    return files;
+  }
 
-  it("pipeline route-authority code does not import the display adapter", () => {
-    const source = readFileSync(
-      new URL("../pipeline/agent-dispatcher.ts", import.meta.url),
-      "utf8",
-    );
+  const decisionModules = [
+    ...readdirSync(fileURLToPath(new URL(".", import.meta.url)))
+      .filter((name) => name.endsWith(".ts") && name !== "legacy-tag-adapter.ts" && !name.endsWith(".test.ts"))
+      .map((name) => join("routing", name)),
+    join("pipeline", "pipeline.ts"),
+    join("pipeline", "agent-dispatcher.ts"),
+    ...listContextModules(),
+  ];
+
+  it.each(decisionModules)("%s does not import the display adapter", (relativePath) => {
+    const source = readFileSync(join(srcRoot, relativePath), "utf8");
     expect(source).not.toMatch(/legacy-tag-adapter/);
   });
 });

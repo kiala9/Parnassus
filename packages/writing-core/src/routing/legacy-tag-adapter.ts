@@ -6,13 +6,16 @@
  */
 
 import type {
-  ChapterExecutionContext,
   ChapterTag,
   NarrativeFunction,
   RevisionRef,
 } from "@muses/writing-contracts";
 
+/** Golden-opening chapters per legacy ChapterTag semantics (ch. 1–3). */
+export const LEGACY_GOLDEN_OPENING_MAX_CHAPTER = 3;
+
 export interface LegacyTagRouteSignalInput {
+  readonly chapterNumber?: number;
   readonly narrativeFunctions?: readonly NarrativeFunction[];
   readonly openingContractRef?: RevisionRef;
   readonly openingContractId?: string;
@@ -24,12 +27,25 @@ export interface LegacyTagDisplayInput extends LegacyTagRouteSignalInput {
   readonly storedLegacyTag?: string;
 }
 
-function hasOpeningContractSignal(input: LegacyTagRouteSignalInput): boolean {
+function isGoldenOpeningChapter(chapterNumber: number | undefined): boolean {
   return (
-    input.openingContractRef !== undefined
-    || input.openingContractId !== undefined
-    || input.isGoldenOpening === true
+    chapterNumber !== undefined
+    && chapterNumber >= 1
+    && chapterNumber <= LEGACY_GOLDEN_OPENING_MAX_CHAPTER
   );
+}
+
+function hasOpeningDisplaySignal(input: LegacyTagRouteSignalInput): boolean {
+  if (input.isGoldenOpening === true && isGoldenOpeningChapter(input.chapterNumber)) {
+    return true;
+  }
+  if (
+    isGoldenOpeningChapter(input.chapterNumber)
+    && (input.openingContractRef !== undefined || input.openingContractId !== undefined)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function climaxSignals(functions: ReadonlySet<NarrativeFunction>): boolean {
@@ -46,6 +62,7 @@ function buildupSignals(functions: ReadonlySet<NarrativeFunction>): boolean {
     || functions.has("SETUP")
     || functions.has("ESCALATION")
     || functions.has("REVEAL")
+    || functions.has("TRANSITION")
   );
 }
 
@@ -56,7 +73,7 @@ function buildupSignals(functions: ReadonlySet<NarrativeFunction>): boolean {
 export function deriveLegacyChapterTagFromRouteSignals(
   input: LegacyTagRouteSignalInput,
 ): ChapterTag | undefined {
-  if (hasOpeningContractSignal(input)) {
+  if (hasOpeningDisplaySignal(input)) {
     return "opening";
   }
 
@@ -78,27 +95,7 @@ export function deriveLegacyChapterTagFromRouteSignals(
   if (buildupSignals(functionSet)) {
     return "buildup";
   }
-  if (functionSet.has("TRANSITION")) {
-    return "transit";
-  }
-  return "filler";
-}
-
-export function deriveLegacyChapterTagFromExecutionContext(
-  context: Pick<
-    ChapterExecutionContext,
-    "narrativeFunctions" | "openingContractRef"
-  > & { readonly isGoldenOpening?: boolean },
-): ChapterTag | undefined {
-  return deriveLegacyChapterTagFromRouteSignals({
-    narrativeFunctions: context.narrativeFunctions,
-    ...(context.openingContractRef === undefined
-      ? {}
-      : { openingContractRef: context.openingContractRef }),
-    ...(context.isGoldenOpening === undefined
-      ? {}
-      : { isGoldenOpening: context.isGoldenOpening }),
-  });
+  return undefined;
 }
 
 /**
