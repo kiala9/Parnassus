@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
   WriterContextLaunchTelemetryV0,
+  WriterContextShadowAuthorityIsolationV0,
   WriterContextShadowCompileTelemetryV0,
 } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
@@ -18,11 +19,30 @@ function withHash<T extends Omit<WriterContextLaunchTelemetryV0, "recordHash">>(
   } as WriterContextLaunchTelemetryV0;
 }
 
-function launch(mode: "SHADOW" | "LEGACY" = "SHADOW") {
+function isolation(
+  overrides: Partial<WriterContextShadowAuthorityIsolationV0> = {},
+): WriterContextShadowAuthorityIsolationV0 {
+  return {
+    schemaVersion: "shadow-authority-isolation-v0",
+    bookId: "book-1",
+    runId: "run-1",
+    chapter: 1,
+    frozenInputHash: HASH,
+    candidateHash: null,
+    acceptedChapterSpec: false,
+    readyManifestWritten: false,
+    archiveWritten: false,
+    authorityMinted: false,
+    runStateMutated: false,
+    ...overrides,
+  };
+}
+
+function launch(mode: "SHADOW" | "LEGACY" = "SHADOW", bookId = "book-1") {
   return withHash({
     schemaVersion: "writer-context-launch-telemetry-v0",
     runId: "run-1",
-    bookId: "book-1",
+    bookId,
     chapter: 1,
     stage: "LAUNCH",
     mode,
@@ -30,19 +50,27 @@ function launch(mode: "SHADOW" | "LEGACY" = "SHADOW") {
   });
 }
 
-function shadowPlan(blocker: { code: string; detail: string } | null = null) {
+function shadowPlan(
+  overrides: {
+    readonly blocker?: { code: string; detail: string } | null;
+    readonly bookId?: string;
+    readonly compileHash?: string | null;
+    readonly candidateHash?: string | null;
+    readonly frozenInputHash?: string;
+  } = {},
+) {
   return withHash({
     schemaVersion: "writer-context-launch-telemetry-v0",
     runId: "run-1",
-    bookId: "book-1",
+    bookId: overrides.bookId ?? "book-1",
     chapter: 1,
     stage: "SHADOW_PLAN",
     mode: "SHADOW",
-    frozenInputHash: HASH,
-    candidateHash: null,
-    compileHash: null,
+    frozenInputHash: overrides.frozenInputHash ?? HASH,
+    candidateHash: overrides.candidateHash === undefined ? null : overrides.candidateHash,
+    compileHash: overrides.compileHash === undefined ? HASH : overrides.compileHash,
     legacyOutputHash: HASH,
-    blocker,
+    blocker: overrides.blocker === undefined ? null : overrides.blocker,
   });
 }
 
@@ -65,8 +93,11 @@ function shadowCompile(
       v2RequiredRefSetHash: HASH,
       legacyBlocked: false,
       v2Blocked: false,
+      legacyRouteFingerprint: HASH,
+      v2RouteFingerprint: HASH,
     },
     blockerCodes: [],
+    authorityIsolation: isolation(),
     ...overrides,
   });
 }
@@ -86,7 +117,7 @@ describe("evaluateShadowGateV0", () => {
   it("fails when v2 is blocked while legacy is not", () => {
     const result = evaluateShadowGateV0([
       launch(),
-      shadowPlan(),
+      shadowPlan({ compileHash: null }),
       shadowCompile({
         v2BundleHash: null,
         routePlanDiff: {
@@ -96,6 +127,8 @@ describe("evaluateShadowGateV0", () => {
           v2RequiredRefSetHash: HASH,
           legacyBlocked: false,
           v2Blocked: true,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: null,
         },
         blockerCodes: ["UNSUPPORTED_CANON_CONSTRAINT"],
       }),
@@ -104,10 +137,10 @@ describe("evaluateShadowGateV0", () => {
     expect(result.failures.some((f) => /v2.*blocked/i.test(f))).toBe(true);
   });
 
-  it("passes when both legacy and v2 are blocked", () => {
+  it("passes when both legacy and v2 are blocked with sourced codes", () => {
     const result = evaluateShadowGateV0([
       launch(),
-      shadowPlan(),
+      shadowPlan({ compileHash: null }),
       shadowCompile({
         v2BundleHash: null,
         routePlanDiff: {
@@ -117,6 +150,8 @@ describe("evaluateShadowGateV0", () => {
           v2RequiredRefSetHash: HASH,
           legacyBlocked: true,
           v2Blocked: true,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: null,
         },
         blockerCodes: ["UNRESOLVED_REF"],
       }),
@@ -136,6 +171,8 @@ describe("evaluateShadowGateV0", () => {
           v2RequiredRefSetHash: HASH_B,
           legacyBlocked: false,
           v2Blocked: false,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: HASH,
         },
       }),
     ]);
@@ -155,6 +192,8 @@ describe("evaluateShadowGateV0", () => {
           v2RequiredRefSetHash: HASH,
           legacyBlocked: false,
           v2Blocked: false,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: HASH,
         },
       }),
     ]);
@@ -162,14 +201,37 @@ describe("evaluateShadowGateV0", () => {
     expect(result.failures.some((f) => /postPlan/i.test(f))).toBe(true);
   });
 
-  it("fails on SHADOW_AUTHORITY_DISABLED_V0 anywhere in the ledger", () => {
+  it("requires authorityIsolation evidence bound to SHADOW_PLAN identity (preferred)", () => {
+    const { authorityIsolation: _omit, ...withoutIsolation } = shadowCompile() as WriterContextShadowCompileTelemetryV0 & {
+      authorityIsolation: WriterContextShadowAuthorityIsolationV0;
+    };
+    const missing = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      withoutIsolation as WriterContextLaunchTelemetryV0,
+    ]);
+    expect(missing.ok).toBe(false);
+    expect(missing.failures.some((f) => /authorityIsolation/i.test(f))).toBe(true);
+
+    const unbound = evaluateShadowGateV0([
+      launch(),
+      shadowPlan({ frozenInputHash: HASH }),
+      shadowCompile({
+        authorityIsolation: isolation({ frozenInputHash: HASH_B }),
+      }),
+    ]);
+    expect(unbound.ok).toBe(false);
+    expect(unbound.failures.some((f) => /frozenInputHash unbound/i.test(f))).toBe(true);
+  });
+
+  it("does not fail merely because SHADOW_PLAN carries a non-authority blocker", () => {
+    // Preferred isolation: SHADOW_AUTHORITY_DISABLED_V0 is no longer a gate poison pill.
     const result = evaluateShadowGateV0([
       launch(),
-      shadowPlan({ code: "SHADOW_AUTHORITY_DISABLED_V0", detail: "disabled" }),
+      shadowPlan({ blocker: { code: "NO_STRICT_CANDIDATE", detail: "legacy only" } }),
       shadowCompile(),
     ]);
-    expect(result.ok).toBe(false);
-    expect(result.failures.some((f) => f.includes("SHADOW_AUTHORITY_DISABLED_V0"))).toBe(true);
+    expect(result).toEqual({ ok: true, failures: [] });
   });
 
   it("fails on unexplained routing divergence", () => {
@@ -184,6 +246,8 @@ describe("evaluateShadowGateV0", () => {
           v2RequiredRefSetHash: HASH,
           legacyBlocked: false,
           v2Blocked: false,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: HASH,
         },
       }),
     ]);
@@ -199,7 +263,7 @@ describe("evaluateShadowGateV0", () => {
   it("fails closed when SHADOW_COMPILE fields are ambiguous (null bundle without blocked)", () => {
     const result = evaluateShadowGateV0([
       launch(),
-      shadowPlan(),
+      shadowPlan({ compileHash: null }),
       shadowCompile({
         v2BundleHash: null,
         routePlanDiff: {
@@ -209,10 +273,57 @@ describe("evaluateShadowGateV0", () => {
           v2RequiredRefSetHash: HASH,
           legacyBlocked: false,
           v2Blocked: false,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: HASH,
         },
       }),
     ]);
     expect(result.ok).toBe(false);
     expect(result.failures.some((f) => /ambiguous|missing/i.test(f))).toBe(true);
+  });
+
+  it("P1-3(a) fails: missing SHADOW_PLAN + LAUNCH/COMPILE bookId mismatch", () => {
+    const result = evaluateShadowGateV0([
+      launch("SHADOW", "book-launch"),
+      shadowCompile({ bookId: "book-compile" }),
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.failures.some((f) => /missing SHADOW_PLAN/i.test(f))).toBe(true);
+    expect(result.failures.some((f) => /bookId mismatch/i.test(f))).toBe(true);
+  });
+
+  it("P1-3(b) fails: neither blocked yet INCOMPLETE_CONTEXT_CONTRACT present", () => {
+    const result = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({
+        blockerCodes: ["INCOMPLETE_CONTEXT_CONTRACT"],
+      }),
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.failures.some((f) => /self-contradictory blockerCodes/i.test(f))).toBe(true);
+  });
+
+  it("P1-3(c) fails: both blocked but no blocker code anywhere", () => {
+    const result = evaluateShadowGateV0([
+      launch(),
+      shadowPlan({ compileHash: null }),
+      shadowCompile({
+        v2BundleHash: null,
+        routePlanDiff: {
+          unexplainedDivergenceCodes: [],
+          postPlanConsistentWithSignals: true,
+          legacyRequiredRefSetHash: HASH,
+          v2RequiredRefSetHash: HASH,
+          legacyBlocked: true,
+          v2Blocked: true,
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: null,
+        },
+        blockerCodes: [],
+      }),
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.failures.some((f) => /lacks sourced blockerCodes/i.test(f))).toBe(true);
   });
 });

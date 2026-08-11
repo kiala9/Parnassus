@@ -1,26 +1,13 @@
 import type {
   WriterContextLaunchTelemetryV0,
+  WriterContextShadowAuthorityIsolationV0,
   WriterContextShadowCompileTelemetryV0,
+  WriterContextShadowPlanTelemetryV0,
 } from "@muses/writing-contracts";
 
 export interface ShadowGateResultV0 {
   readonly ok: boolean;
   readonly failures: readonly string[];
-}
-
-const AUTHORITY_DISABLED = "SHADOW_AUTHORITY_DISABLED_V0";
-
-function collectAuthorityDisabled(records: readonly WriterContextLaunchTelemetryV0[]): string[] {
-  const hits: string[] = [];
-  for (const record of records) {
-    if (record.stage === "SHADOW_PLAN" && record.blocker?.code === AUTHORITY_DISABLED) {
-      hits.push(`${record.runId}@${record.chapter}: SHADOW_PLAN carries ${AUTHORITY_DISABLED}`);
-    }
-    if (record.stage === "SHADOW_COMPILE" && record.blockerCodes.includes(AUTHORITY_DISABLED)) {
-      hits.push(`${record.runId}@${record.chapter}: SHADOW_COMPILE carries ${AUTHORITY_DISABLED}`);
-    }
-  }
-  return hits;
 }
 
 function shadowCompileRecords(
@@ -31,9 +18,85 @@ function shadowCompileRecords(
   );
 }
 
-function evaluateCompileRecord(record: WriterContextShadowCompileTelemetryV0): string[] {
+function shadowPlanRecords(
+  records: readonly WriterContextLaunchTelemetryV0[],
+): WriterContextShadowPlanTelemetryV0[] {
+  return records.filter(
+    (record): record is WriterContextShadowPlanTelemetryV0 => record.stage === "SHADOW_PLAN",
+  );
+}
+
+function verifyAuthorityIsolation(
+  isolation: WriterContextShadowAuthorityIsolationV0 | undefined,
+  expected: {
+    readonly bookId: string;
+    readonly runId: string;
+    readonly chapter: number;
+    readonly frozenInputHash: string;
+    readonly candidateHash: string | null;
+  },
+): string[] {
+  const failures: string[] = [];
+  if (isolation === undefined) {
+    return [`${expected.runId}@${expected.chapter}: missing authorityIsolation evidence`];
+  }
+  if (
+    isolation.bookId !== expected.bookId
+    || isolation.runId !== expected.runId
+    || isolation.chapter !== expected.chapter
+  ) {
+    failures.push(`${expected.runId}@${expected.chapter}: authorityIsolation identity diverges from ledger`);
+  }
+  if (isolation.frozenInputHash !== expected.frozenInputHash) {
+    failures.push(`${expected.runId}@${expected.chapter}: authorityIsolation.frozenInputHash unbound from SHADOW_PLAN`);
+  }
+  if (isolation.candidateHash !== expected.candidateHash) {
+    failures.push(`${expected.runId}@${expected.chapter}: authorityIsolation.candidateHash unbound from SHADOW_PLAN`);
+  }
+  if (
+    isolation.acceptedChapterSpec !== false
+    || isolation.readyManifestWritten !== false
+    || isolation.archiveWritten !== false
+    || isolation.authorityMinted !== false
+    || isolation.runStateMutated !== false
+  ) {
+    failures.push(`${expected.runId}@${expected.chapter}: authorityIsolation claims a forbidden side effect`);
+  }
+  return failures;
+}
+
+function evaluateCompileRecord(
+  record: WriterContextShadowCompileTelemetryV0,
+  plan: WriterContextShadowPlanTelemetryV0 | undefined,
+): string[] {
   const failures: string[] = [];
   const diff = record.routePlanDiff;
+
+  if (plan === undefined) {
+    failures.push(`${record.runId}@${record.chapter}: SHADOW_COMPILE lacks matching SHADOW_PLAN`);
+  } else {
+    if (plan.bookId !== record.bookId) {
+      failures.push(`${record.runId}@${record.chapter}: SHADOW_PLAN/COMPILE bookId mismatch`);
+    }
+    // Fail-closed bind: planner compileHash must equal dual-run v2BundleHash
+    // (including null↔null when v2 is blocked / unavailable).
+    if (plan.compileHash !== record.v2BundleHash) {
+      failures.push(
+        `${record.runId}@${record.chapter}: SHADOW_PLAN.compileHash unbound from SHADOW_COMPILE.v2BundleHash`,
+      );
+    }
+    failures.push(...verifyAuthorityIsolation(record.authorityIsolation, {
+      bookId: plan.bookId,
+      runId: plan.runId,
+      chapter: plan.chapter,
+      frozenInputHash: plan.frozenInputHash,
+      candidateHash: plan.candidateHash,
+    }));
+  }
+
+  if (record.authorityIsolation === undefined) {
+    failures.push(`${record.runId}@${record.chapter}: missing authorityIsolation evidence`);
+  }
 
   if (diff.v2Blocked && !diff.legacyBlocked) {
     failures.push(
@@ -67,8 +130,29 @@ function evaluateCompileRecord(record: WriterContextShadowCompileTelemetryV0): s
     );
   }
 
+  if (!diff.v2Blocked && diff.v2RouteFingerprint === null) {
+    failures.push(
+      `${record.runId}@${record.chapter}: ambiguous/missing v2RouteFingerprint while v2 is not blocked`,
+    );
+  }
+
   if (record.legacyPromptHash.trim() === "") {
     failures.push(`${record.runId}@${record.chapter}: missing legacyPromptHash`);
+  }
+
+  const eitherBlocked = diff.legacyBlocked || diff.v2Blocked;
+  const bothUnblocked = !diff.legacyBlocked && !diff.v2Blocked;
+
+  if (bothUnblocked && record.blockerCodes.length > 0) {
+    failures.push(
+      `${record.runId}@${record.chapter}: self-contradictory blockerCodes present while neither side is blocked`,
+    );
+  }
+
+  if (eitherBlocked && record.blockerCodes.length === 0) {
+    failures.push(
+      `${record.runId}@${record.chapter}: blocked dual-run lacks sourced blockerCodes`,
+    );
   }
 
   return failures;
@@ -94,26 +178,36 @@ export function evaluateShadowGateV0(
     return { ok: false, failures: ["no SHADOW LAUNCH record in ledger"] };
   }
 
-  failures.push(...collectAuthorityDisabled(records));
-
+  const plans = shadowPlanRecords(records);
   const compiles = shadowCompileRecords(records);
-  if (compiles.length === 0) {
-    failures.push("missing SHADOW_COMPILE dual-run telemetry");
-  } else {
-    for (const compile of compiles) {
-      failures.push(...evaluateCompileRecord(compile));
+
+  for (const launch of shadowLaunches) {
+    const plan = plans.find((item) => item.runId === launch.runId && item.chapter === launch.chapter);
+    const compile = compiles.find((item) => item.runId === launch.runId && item.chapter === launch.chapter);
+
+    if (plan === undefined) {
+      failures.push(`${launch.runId}@${launch.chapter}: missing SHADOW_PLAN`);
+    } else if (plan.bookId !== launch.bookId) {
+      failures.push(`${launch.runId}@${launch.chapter}: LAUNCH/SHADOW_PLAN bookId mismatch`);
+    }
+
+    if (compile === undefined) {
+      failures.push(`${launch.runId}@${launch.chapter}: missing SHADOW_COMPILE dual-run telemetry`);
+    } else {
+      if (compile.bookId !== launch.bookId) {
+        failures.push(`${launch.runId}@${launch.chapter}: LAUNCH/SHADOW_COMPILE bookId mismatch`);
+      }
+      failures.push(...evaluateCompileRecord(compile, plan));
     }
   }
 
-  // Every SHADOW launch chapter must have a matching SHADOW_COMPILE.
-  for (const launch of shadowLaunches) {
-    const matched = compiles.some(
-      (compile) => compile.runId === launch.runId && compile.chapter === launch.chapter,
+  // Orphan COMPILE records (no matching SHADOW LAUNCH) are also fail-closed.
+  for (const compile of compiles) {
+    const matchedLaunch = shadowLaunches.some(
+      (launch) => launch.runId === compile.runId && launch.chapter === compile.chapter,
     );
-    if (!matched) {
-      failures.push(
-        `${launch.runId}@${launch.chapter}: SHADOW LAUNCH lacks matching SHADOW_COMPILE`,
-      );
+    if (!matchedLaunch) {
+      failures.push(`${compile.runId}@${compile.chapter}: orphan SHADOW_COMPILE without SHADOW LAUNCH`);
     }
   }
 
