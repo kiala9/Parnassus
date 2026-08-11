@@ -12,6 +12,31 @@ export type WriterContextLaunchModeV0 = z.infer<
   typeof WriterContextLaunchModeV0Schema
 >;
 
+/** Explicit archive protocol. Missing is not proof of a pre-launch-mode archive. */
+export const RunArchiveProtocolV0Schema = z.enum([
+  "pre-writer-context-launch-v0",
+  "writer-context-launch-v0",
+]);
+export type RunArchiveProtocolV0 = z.infer<typeof RunArchiveProtocolV0Schema>;
+
+/**
+ * Write-once run-genesis launch authority. Recovery must re-read this file;
+ * rewriting meta.json alone cannot downgrade or forge the mode.
+ */
+export const WriterContextRunGenesisAuthorityV0Schema = z
+  .object({
+    schemaVersion: z.literal("writer-context-run-genesis-v0"),
+    runId: NonBlankStringSchema,
+    bookId: NonBlankStringSchema,
+    chapter: z.number().int().nonnegative(),
+    mode: WriterContextLaunchModeV0Schema,
+    authorityHash: Sha256Schema,
+  })
+  .strict();
+export type WriterContextRunGenesisAuthorityV0 = z.infer<
+  typeof WriterContextRunGenesisAuthorityV0Schema
+>;
+
 export const WriterContextLaunchTelemetryStageV0Schema = z.enum([
   "LAUNCH",
   "SHADOW_PLAN",

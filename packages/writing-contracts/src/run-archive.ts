@@ -11,6 +11,7 @@ import { z } from "zod";
 import { AuditReportSchema } from "./audit.js";
 import { Phase1GuardrailSnapshotSchema } from "./phase1-guardrail.js";
 import {
+  RunArchiveProtocolV0Schema,
   WriterContextLaunchModeV0Schema,
   WriterContextLaunchTelemetryV0Schema,
 } from "./writer-context-launch.js";
@@ -420,8 +421,17 @@ export const RunMetaSchema = z.object({
   bookId: z.string(),
   tag: z.string().optional(),
   modelOverride: z.string().optional(),
-  /** Canonical rollout authority for this exact run. Old archives default to LEGACY. */
+  /**
+   * Display/index copy of the run launch mode. Recovery authority is the
+   * write-once launch-genesis file; a missing field is not itself LEGACY proof.
+   */
   writerContextLaunchMode: WriterContextLaunchModeV0Schema.optional(),
+  /**
+   * Explicit archive protocol. Only `pre-writer-context-launch-v0` may recover
+   * without a genesis file (and only as LEGACY). New runs write
+   * `writer-context-launch-v0` together with genesis.
+   */
+  runArchiveProtocol: RunArchiveProtocolV0Schema.optional(),
   startedAt: z.number().int().nonnegative(), // epoch ms
   endedAt: z.number().int().nonnegative().optional(),
   status: RunSessionStatusSchema,
