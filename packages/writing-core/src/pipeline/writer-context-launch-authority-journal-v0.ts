@@ -412,10 +412,26 @@ export class WriterContextLaunchAuthorityJournalV0 {
     });
   }
 
-  hasLegacyMigrationStamp(runId: string): boolean {
-    return this.#loadCommitted().records.some(
-      (record) => record.kind === "legacy-migration-v0" && record.runId === runId,
+  /**
+   * True only when a legacy-migration stamp exists for the exact
+   * runId+bookId+chapter identity. A runId hit with mismatched book/chapter
+   * is tamper evidence (not a soft miss).
+   */
+  hasLegacyMigrationStamp(identity: {
+    readonly runId: string;
+    readonly bookId: string;
+    readonly chapter: number;
+  }): boolean {
+    const record = this.#loadCommitted().records.find(
+      (candidate) => candidate.kind === "legacy-migration-v0" && candidate.runId === identity.runId,
     );
+    if (record === undefined) return false;
+    if (record.bookId !== identity.bookId || record.chapter !== identity.chapter) {
+      abort(
+        `legacy migration stamp identity mismatch for ${identity.runId} (expected bookId/chapter ${identity.bookId}/${identity.chapter})`,
+      );
+    }
+    return true;
   }
 }
 

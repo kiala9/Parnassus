@@ -62,7 +62,10 @@ export interface FsRunArchiveStoreOptions {
   readonly issuanceCapability?: WriterContextLaunchIssuanceCapabilityV0;
 }
 
-/** Pipeline-owned archive store that can mint launch-authority records. */
+/**
+ * Pipeline-internal minting constructor. Not re-exported from the package
+ * barrel — only Pipeline (and in-package tests) may import this module path.
+ */
 export function createPipelineOwnedFsRunArchiveStoreV0(rootDir: string): FsRunArchiveStore {
   return new FsRunArchiveStore({
     rootDir,
@@ -473,7 +476,11 @@ export class FsRunArchiveStore implements RunArchiveStore {
           : {}),
       },
       attestedGenesis,
-      hasLegacyMigrationStamp: this.launchAuthority.hasLegacyMigrationStamp(meta.runId),
+      hasLegacyMigrationStamp: this.launchAuthority.hasLegacyMigrationStamp({
+        runId: meta.runId,
+        bookId: meta.bookId,
+        chapter: meta.chapter,
+      }),
       ...(attestedGenesis !== undefined && sidecar !== undefined
         ? { genesisSidecar: sidecar.genesis }
         : {}),

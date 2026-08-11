@@ -15,7 +15,7 @@ import {
   ContractViolationError,
   ExtractionWorkspace,
   FeedDogQueue,
-  createPipelineOwnedFsRunArchiveStoreV0,
+  FsRunArchiveStore,
   PipelineAbortError,
   STAGE_ORDER,
   SPAN_PRESERVATION_THRESHOLD,
@@ -1300,7 +1300,7 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
         return readRunMetaBookId(runArchiveStore, runId)
       }
       try {
-        const store = createPipelineOwnedFsRunArchiveStoreV0(bookRoot)
+        const store = new FsRunArchiveStore({ rootDir: bookRoot })
         return readRunMetaBookId(store, runId)
       } catch {
         return undefined
@@ -1314,7 +1314,7 @@ function buildGateAuthorityDeps(runArchiveStore: RunArchiveStore): GateAuthority
         return readRunMetaBookIdFull(runArchiveStore, runId)
       }
       try {
-        const store = createPipelineOwnedFsRunArchiveStoreV0(bookRoot)
+        const store = new FsRunArchiveStore({ rootDir: bookRoot })
         return readRunMetaBookIdFull(store, runId)
       } catch {
         return undefined
@@ -1507,7 +1507,9 @@ function locateRunArchiveStore(runId: string): { store: RunArchiveStore; bookId:
   if (!bookRoot) {
     throw new Error(`cannot resolve book root for book ${bookId} (run ${runId})`)
   }
-  return { store: createPipelineOwnedFsRunArchiveStoreV0(bookRoot), bookId }
+  // Foreign-book locate is read/mutate of existing archive only — never mints
+  // launch authority (capability stays inside Pipeline construction).
+  return { store: new FsRunArchiveStore({ rootDir: bookRoot }), bookId }
 }
 
 /**
@@ -2225,7 +2227,7 @@ export function registerPipelineHandlers(
         if (!bookRoot) {
           throw new Error(`runs:read: cannot resolve book root for book ${input.bookId}`)
         }
-        const store = createPipelineOwnedFsRunArchiveStoreV0(bookRoot)
+        const store = new FsRunArchiveStore({ rootDir: bookRoot })
         stageOrphanedRunningRuns(store)
         return handleRunsRead(store, input)
       }
@@ -6983,8 +6985,9 @@ function activeRunKindToPhase(
 
 /**
  * Caller-sourced recovery identity. runId/bookId come from IPC / book state;
- * chapter prefers the liveRuns registry card (renderer/kanban context) and only
- * falls back to archive meta after those caller fields are fixed.
+ * chapter prefers the IPC chapter, then the liveRuns registry card. Archive
+ * meta.chapter is never used — that would let a migrated pre-v0 archive
+ * self-attest chapter without a LiveRun card.
  */
 function recoveryExpectedIdentityFromCaller(input: {
   readonly runId: string
@@ -7009,7 +7012,14 @@ function recoveryExpectedIdentityFromCaller(input: {
   if (cardChapter !== undefined) {
     return { runId: input.runId, bookId: input.bookId, chapter: cardChapter }
   }
-  return { runId: input.runId, bookId: input.bookId, chapter: input.meta.chapter }
+  // Never fall back to archive meta.chapter — that lets a migrated pre-v0
+  // archive self-attest chapter when no LiveRun card exists.
+  throw Object.assign(
+    new Error(
+      'ABORTED_RESTART_REQUIRED: recovery chapter identity requires IPC chapter or a LiveRun registry card',
+    ),
+    { code: 'ABORTED_RESTART_REQUIRED' as const },
+  )
 }
 
 function launchRecoveryRun(args: {

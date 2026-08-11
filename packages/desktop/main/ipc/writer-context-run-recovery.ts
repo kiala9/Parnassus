@@ -14,7 +14,11 @@ export interface WriterContextRecoveryPipelineV0 {
 export interface WriterContextRecoveryArchiveAuthorityV0 {
   readonly resolveAttestedLaunchMode?: (meta: RunMeta) => WriterContextLaunchModeV0
   readonly readLaunchGenesis?: (runId: string) => unknown | undefined
-  readonly hasLegacyMigrationStamp?: (runId: string) => boolean
+  readonly hasLegacyMigrationStamp?: (identity: {
+    readonly runId: string
+    readonly bookId: string
+    readonly chapter: number
+  }) => boolean
   readonly readGenesisSidecar?: (runId: string) => unknown | undefined
 }
 
@@ -173,7 +177,11 @@ export function writerContextLaunchModeFromRunMetaV0(
   return resolveArchivedWriterContextLaunchModeV0({
     meta: archivedLaunchModeMetaV0(meta),
     attestedGenesis: archive?.readLaunchGenesis?.(meta.runId),
-    hasLegacyMigrationStamp: archive?.hasLegacyMigrationStamp?.(meta.runId) ?? false,
+    hasLegacyMigrationStamp: archive?.hasLegacyMigrationStamp?.({
+      runId: meta.runId,
+      bookId: meta.bookId,
+      chapter: meta.chapter,
+    }) ?? false,
     ...(archive?.readGenesisSidecar !== undefined
       ? { genesisSidecar: archive.readGenesisSidecar(meta.runId) }
       : {}),
