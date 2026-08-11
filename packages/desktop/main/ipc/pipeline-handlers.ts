@@ -159,6 +159,7 @@ import {
   prepareWriterContextRecoveryBeforeRehydrateV0,
   type WriterContextArchiveReadBindingV0,
 } from './writer-context-run-recovery.js'
+import { resolvePlannerDisplayChapterTag } from './planner-display-chapter-tag.js'
 import { PipelineHost } from '../pipeline-host'
 import { providerStore } from '../providers/provider-store'
 import { computeDiffStats, checkHarness } from '../../shared/bookbible-diff'
@@ -4452,28 +4453,6 @@ function withRequestedSynopsisLane(
   return requested ? { ...sidecar, synopsisLane: requested } : sidecar
 }
 
-function resolvePlannerDisplayChapterTag(
-  frontmatter: PlannerOutput['frontmatter'] | undefined,
-  chapterSpecCandidate: PlannerOutput['chapterSpecCandidate'] | undefined,
-  storedLegacyTag?: string | null,
-): string | undefined {
-  const legacyTag = storedLegacyTag ?? undefined
-  const chapterNumber = frontmatter?.chapter ?? chapterSpecCandidate?.chapterNumber
-  return resolveDisplayChapterTag({
-    ...(chapterNumber === undefined ? {} : { chapterNumber }),
-    ...(chapterSpecCandidate?.narrativeFunctions === undefined
-      ? {}
-      : { narrativeFunctions: chapterSpecCandidate.narrativeFunctions }),
-    ...(chapterSpecCandidate?.openingContractId === undefined
-      ? {}
-      : { openingContractId: chapterSpecCandidate.openingContractId }),
-    ...(frontmatter?.isGoldenOpening === undefined
-      ? {}
-      : { isGoldenOpening: frontmatter.isGoldenOpening }),
-    ...(legacyTag === undefined ? {} : { storedLegacyTag: legacyTag }),
-  })
-}
-
 function resolveStagedDisplayChapterTag(staged: StagedOutline): string | undefined {
   return resolveDisplayChapterTag({
     chapterNumber: staged.chapter,
@@ -7483,6 +7462,7 @@ export async function runFullChapter(
       plannerOutput.frontmatter,
       plannerOutput.chapterSpecCandidate,
       input.tag ?? staged?.chapterTag ?? activeRun?.tag,
+      input.chapter,
     )
     if (activeRun?.runId === runId) {
       activeRun = { ...activeRun, tag: displayChapterTag ?? null }
