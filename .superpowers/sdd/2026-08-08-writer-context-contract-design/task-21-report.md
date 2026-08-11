@@ -1,108 +1,211 @@
-# Task 21 report — Shadow harness v0 (rework after NOT PASS)
+# Task 21 report — Shadow harness v0 (round 3: measured evidence)
 
 ## Status
 
-Rework on `codex/wcc-task-21` (base `1812c399`) addressing independent review **5×P1 + 2×P2**. Tree left clean after this report commit.
+Round 3 on `codex/wcc-task-21`, base `dd93f3ab`. Addresses the reviewer's single root cause across both prior
+rejections: **self-reported constants standing in for measured evidence**.
 
-## Verdict after rework
+Round 3 rule applied everywhere: *a value that was not measured is represented as unknown/unavailable and FAILS the
+gate; it is never defaulted to the safe-looking value.* One consequence is that the live SHADOW path — which round 2
+reported as clean — now **fails the gate**, because it cannot produce a comparable v2 result. That is the honest
+result, not a regression.
 
-Harness now (1) runs on the live SHADOW `plan()` path and emits real `SHADOW_COMPILE`, (2) reuses production materializer pre-publish checks for v2 dry-run, (3) fail-closes on missing/contradictory ledger evidence, (4) genuinely diffs legacy-vs-v2 routing / typed-signal consistency, and (5) requires positive `authorityIsolation` evidence (preferred option).
+## Verdict per item
 
-## Per-finding fixes (file:line)
+| # | Item | Verdict |
+|---|---|---|
+| 1 | Live SHADOW comparable v2 result | **NOT DONE — architecturally blocked.** Blocker + minimal change below. Legacy side of item 1 **is** done (real Composer inputs). Measured: **0/3 live runs comparable**, and the gate now refuses that ledger. |
+| 2 | `authorityIsolation` measured | **DONE.** Tri-state observations derived from instrumentation; positive-control tests flip each field and fail the gate. |
+| 3 | Sinks wired to real boundaries | **DONE.** Fixtures instrument the real in-memory stores; live SHADOW watches the real Pipeline state. |
+| 4 | Legacy route fingerprint | **DONE.** Fake fingerprint deleted; real legacy `RoutePlan` captured and compared, with a `routeFingerprintCompared` flag so "not compared" cannot read as "compared and equal". |
+| 5 | Deleted `SHADOW_AUTHORITY_DISABLED_V0` assertion | **DONE.** Equivalent assertion restored under the new evidence scheme. |
 
-### [P1] 1. Live SHADOW dual-run
-- `packages/writing-core/src/pipeline/pipeline.ts`
-  - `runLiveShadowHarnessV0` (~4327): builds legacy hash-chain from planner output + empty Phase-1 compile input; v2 uses `kind:"UNAVAILABLE"` when formal frozen input is absent (SHADOW installs no formal runtime).
-  - `emitShadowPlannerTelemetry` (~4385): **always** runs the harness and emits `SHADOW_PLAN` + `SHADOW_COMPILE` (via `buildShadowCompileTelemetryV0`).
-  - `plan()` call site still invokes `emitShadowPlannerTelemetry(plannerInput, result)` — now produces `SHADOW_COMPILE`.
-- Live SHADOW with legacy-only planner: `v2Blocked=true`, `blockerCodes=["INCOMPLETE_CONTEXT_CONTRACT"]`, `compileHash=null`, `authorityIsolation` all side-effect flags `false`.
-- **Non-goal (explicit):** reconstructing a READY v2 frozen materializer input under live SHADOW without installing formal persistence. Gate runner sets `validatesLiveShadowSession:false` and does not claim to replay Electron SHADOW sessions.
+---
 
-### [P1] 2. Dry-run production parity
-- `packages/writing-core/src/context/materialize-writer-context-v0.ts`
-  - `assessWriterContextMaterializationDryRunV0` (~998): same repeatable-read / compile / scalar-shape / exact validator set / compilation-key / post-plan / bundle-envelope / pin-fence path as production materializer, **stops before any store write**.
-- `packages/writing-core/src/context/shadow-harness-v0.ts` — `runShadowHarnessV0` calls that assessor (not a hand-built happy path).
-- Regression: scalar fixture with `validators:[]` → shadow `INCOMPLETE_CONTEXT_CONTRACT` / `v2Blocked=true` (matches production). Covered in `shadow-harness-v0.test.ts` and must-fail fixture `fail-empty-validators-incomplete-contract`.
+## 1. Live SHADOW comparable v2 result — NOT DONE (blocked), reported honestly
 
-### [P1] 3. Gate fail-closed evidence
-- `packages/writing-core/src/context/shadow-gate-v0.ts` — requires `SHADOW_PLAN`, bookId consistency across LAUNCH/PLAN/COMPILE, `compileHash === v2BundleHash` (incl. null↔null), `authorityIsolation` bound to plan identity, empty `blockerCodes` when unblocked, sourced codes when blocked, route/fingerprint ambiguity checks.
-- Empirical reviewer ledgers (now tests):
-  - (a) no `SHADOW_PLAN` + LAUNCH/COMPILE bookId mismatch → **FAIL**
-  - (b) neither blocked + `INCOMPLETE_CONTEXT_CONTRACT` in codes → **FAIL**
-  - (c) both blocked + empty `blockerCodes` → **FAIL**
+### Measured result
 
-### [P1] 4. Real routing divergence
-- Harness compares typed-signal canonical post-plan (`deriveShadowPostPlanRoutePlanV0`) vs supplied derive; ignores → `POST_PLAN_IGNORES_TYPED_SIGNALS`.
-- Cross-path required-ref set divergence → `REQUIRED_REF_SET_DIVERGENCE` + gate fail.
-- Must-fail fixtures: `fail-postplan-ignores-typed-signals`, `fail-legacy-vs-v2-required-ref-divergence`, plus v2-only-blocked via empty validators.
+**0 of 3 live SHADOW runs (0%) produce a comparable v2 result. 3 of 3 produce a comparable, real legacy result.**
 
-### [P1] 5. Authority isolation (preferred)
-- Contracts: `WriterContextShadowAuthorityIsolationV0Schema` + mandatory `authorityIsolation` on `SHADOW_COMPILE`.
-- Harness emits isolation bound to `(bookId, runId, chapter, frozenInputHash, candidateHash)` with all write flags literal `false`.
-- Gate **requires** isolation evidence; absence / unbound hashes / claimed writes → FAIL.
-- Did **not** restore `SHADOW_AUTHORITY_DISABLED_V0` as a poison pill (preferred positive proof instead).
-- Structural gates unchanged (no formal runtime under SHADOW; no ChapterSpec accept under SHADOW).
-- Fail-on-write: publication sinks observed; non-zero sinks → `SHADOW_SIDE_EFFECT_VIOLATION_V0`.
+Verified by `packages/writing-core/src/pipeline/pipeline.shadow-live-coverage.test.ts` — a new test that drives three
+real `Pipeline.plan()` calls in `SHADOW` mode against a shared `EventBus`, collects the `SHADOW_COMPILE` ledger, and
+counts comparability instead of asserting it:
 
-### [P2] 6. Side-effect tests
-- Tests pass real `publicationSinks` into harness and assert `result.sideEffects === sinks.counts()` (not a hardcoded constant). Sink write → violation path covered.
+- `:103-123` — counts `v2Comparability === "COMPARED"` (0) and `legacyComparability === "COMPARED"` (3), and asserts
+  every record carries `SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC` with `v2BundleHash === null`.
+- `:161-174` — feeds the same live ledger to `evaluateShadowGateV0` and asserts **`gate.ok === false`** with coverage
+  `{ comparableDualRuns: 0, v2UnavailableRuns: 3, totalDualRuns: 3 }`. The live path does not print ok.
 
-### [P2] 7. Registry golden + fingerprint
-- Source fingerprint refreshed to `sha256:b22ee926c4b127e1e469dbd39637b076e0d016c010cf479aeb77ce3070abfba5`.
-- Registry golden refreshed to `sha256:99bf177574f56e561002968dcc0b1448c889e6e9adb357d57ee074642209a0b2` in `surface-projector-v0.test.ts:391`.
-- **Merge conflict flag:** reviewer/sibling expected `sha256:a9a76b2457e5b51128c893cacf7a2d89b1be705ad42d94d7b944c94df7570703`. On this branch the registry hash moved again because the source-set fingerprint is part of registry identity after our public-surface changes. Expect conflict on this constant at merge; resolve by re-running registry snapshot + fingerprint `--write` on the merge result.
+### What blocks it
 
-## Authority-isolation option chosen
+A frozen v2 materialization input is reachable only through an **accepted** ChapterSpec, and acceptance is authority:
 
-**Preferred:** mandatory `authorityIsolation` evidence on every `SHADOW_COMPILE`, gate-fail on absence. Feasible because dry-run + sinks already prove zero writes; marker restore would keep the gate's pass condition tied to a non-enforcing telemetry string.
+- `pipeline.ts:2776-2777` — `buildPipelineFrozenInput(chapterSpecId)` starts with
+  `loadPipelineAcceptedChapterSpec(chapterSpecId)`.
+- `pipeline.ts:2691-2697` — that loader goes through `activeFormalCapabilityView().chapterSpecOwner.loadAcceptedArtifact`,
+  and `:3090-3101` admits the formal capability only under `FORMAL_CANARY`.
+- `pipeline.ts:2776` sits **inside** `installWriterContextFormalRuntime`, whose body only runs when a
+  `writerContextRuntimeRootDir` exists (`:2725`) and which is assigned only for `FORMAL_CANARY` (`:2978`). It also
+  issues formal chain persistence (`:2728`) and filesystem artifact-commit persistence (`:2685-2690`) as part of the
+  same closure — construction and authority installation are one unit.
+- `pipeline.ts:2979-2987` — a `SHADOW` Pipeline that is even *handed* the formal dependencies throws
+  `CONTRACT_EDGE_MISMATCH: formal dependencies cannot authorize LEGACY or SHADOW`. So under SHADOW the closure that
+  builds the frozen input does not exist at all.
 
-## Commits (rework)
+The suggested "reuse the FORMAL_CANARY input-construction path in a dry/no-authority mode" is therefore not a wiring
+change on this branch: the input constructor is defined inside the authority-installing closure and its first step
+reads an artifact that only acceptance can produce.
 
-1. `1ac22fa3` — `feat(contracts): require shadow authorityIsolation and route fingerprints`
-2. `f8f1d9b0` — `feat(core): extract production writer-context materializer dry-run`
-3. `108eb5e6` — `feat(core): rework shadow harness for production parity and route diff`
-4. `a00ebc78` — `fix(core): harden shadow gate fail-closed evidence checks`
-5. `bbd3d788` — `feat(core): wire live SHADOW dual-run into plan telemetry`
-6. `64899882` — `chore(core): refresh surface fingerprint and registry golden`
-7. (this) docs report update
+### Minimal architectural change required
 
-## Gate / verification results
+1. Extract frozen-input construction out of `installWriterContextFormalRuntime` into a pure builder that takes
+   `(acceptedChapterSpec, routeAuthority, codexEntry, readerState, ledgerBases)` and returns
+   `FrozenWriterContextMaterializationInputV0`. Today those are closure captures; this is the bulk of the work.
+2. Introduce an **unaccepted** ChapterSpec projection — a candidate spec good enough to build a frozen input but which
+   never enters acceptance, is never journaled, and mints no revision. Without this, SHADOW has no `accepted.artifact`
+   to feed step 1, and the alternative (accepting under SHADOW) is exactly the authority grant §10.4 forbids.
+3. Give SHADOW an in-memory, non-persisting store set (CAS / manifest / artifact-commit) so the builder's reader-state
+   and ledger-base reads resolve without a runtime root, and relax `:2979-2987` to admit that store set while still
+   rejecting the filesystem one.
 
-### Focused
+That is a Task-20-sized change to the formal runtime's construction boundary, not a Task 21 wiring fix.
 
-- `writer-context-launch.test.ts` — PASS
-- `shadow-gate-v0.test.ts` — 14 PASS (incl. P1-3 a/b/c)
-- `shadow-harness-v0.test.ts` — 8 PASS (incl. empty validators + sink instrumentation + must-fail fixtures)
-- `pipeline.writer-context-launch-mode.test.ts` — 16 PASS (SHADOW now emits `SHADOW_COMPILE`)
-- `surface-projector-v0` registry golden + fingerprint self-check — PASS
+### Descope proposal
 
-### Shadow CI gate runner
+Task 21 delivers: real legacy compile inputs, measured isolation, a real route comparison, and a fail-closed gate whose
+coverage numbers are honest — including **refusing** the live ledger while v2 is unavailable. The live comparable dual
+run should move to a follow-up task that owns the three changes above. Nothing here silently reports success in the
+meantime: live SHADOW carries `SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC`
+(`pipeline.ts:4477-4488`) and the gate fails on it (`shadow-gate-v0.ts:141`).
 
-`pnpm --filter @muses/writing-core gate:shadow-harness-v0` → **PASS**
+### What IS done in item 1: the legacy side is real
 
-- `ok: true`
-- `validatesLiveShadowSession: false`
-- `greenFixtureCount: 3` / `mustFailFixtureCount: 3` / `mustFailProofOk: true`
-- Must-fail proofs:
-  - empty validators → v2-only-blocked (`INCOMPLETE_CONTEXT_CONTRACT`)
-  - postPlan ignores typed signals → `POST_PLAN_IGNORES_TYPED_SIGNALS`
-  - required-ref divergence → `REQUIRED_REF_SET_DIVERGENCE`
+- `pipeline.ts:4374-4405` — `liveShadowLegacyComposerInputV0` builds the legacy side from
+  `enrichComposerInputWithCodex` plus real `state`, real codex entries, real read model, and the chapter's real
+  `outlineCodexEntryIds`. No empty state, no fixed budget.
+- `shadow-harness-v0.ts:382` — `compileLegacyShadowHashChainV0` hashes the actual Composer chain.
+- Parity is **measured**, not asserted: `packages/writing-agents/src/composer.shadow-parity.test.ts` runs a real
+  `ComposerAgent` over four input shapes (no codex / optional lane / required lane / both) and asserts the harness
+  reproduces `compiledHash`, `writerCodexContextHash` and `phase1RequiredProjectionSetHash` exactly, and that the
+  harness records `UNRESOLVED_REF` precisely where ComposerAgent throws.
+- Reproducibility of the live hash is checked by recomputing it from the Pipeline's own runtime state
+  (`pipeline.shadow-live-coverage.test.ts:125-147`), and a seeded-codex variant (`:149-159`) proves the hash tracks
+  real book content instead of being a constant.
 
-### Typecheck / fingerprint
+---
 
-- `pnpm -r typecheck` — PASS
-- fingerprint verify + `--self-check` — PASS
+## 2. `authorityIsolation` is now measured
 
-### Full `@muses/writing-core` suite
+- Contracts `writer-context-launch.ts:142-180` — the five booleans are gone. Each boundary is
+  `WriterContextShadowIsolationObservationV0` = `NO_WRITE_OBSERVED | WRITE_OBSERVED | UNOBSERVED`, plus
+  `observedBoundaries: string[]` naming what was actually instrumented. `UNOBSERVED` is the value for a boundary
+  nothing bound, and the gate treats it exactly as harshly as an observed write.
+- Harness `shadow-harness-v0.ts:85-166` — `ShadowIsolationProbeV0` / `createShadowIsolationProbeV0`. `instrument()`
+  registers a bound boundary; `watch()` snapshots serializable state at open and reports any later change as a write;
+  `observe()` derives the tri-state. `shadow-harness-v0.ts:644-659` builds the telemetry purely from `probe.observe()`
+  — no literal in the object.
+- Gate `shadow-gate-v0.ts:55-70` — a field that is not `NO_WRITE_OBSERVED` fails, with distinct messages
+  (`observed a forbidden write` vs `was never instrumented (unmeasured)`).
+- Positive controls (the check that used to pass vacuously):
+  - `shadow-harness-v0.test.ts:361-401` — writing through the instrumented ARCHIVE / READY_MANIFEST / AUTHORITY_MINT
+    boundary flips the corresponding field to `WRITE_OBSERVED`, raises `SHADOW_SIDE_EFFECT_VIOLATION_V0`, and the gate
+    fails.
+  - `:403-415` — mutating watched run state flips `runStateMutation` with **no** `noteWrite` call, proving the watch
+    observes rather than trusts.
+  - `:346-359` — a partially instrumented run leaves `authorityMint` `UNOBSERVED` and fails the gate.
+  - `writer-context-launch.test.ts:112-161` (contracts) — the pre-rework shape (`archiveWrite: false`,
+    `archiveWritten: false`) no longer parses; "trust me, no write" is now unrepresentable.
 
-- **2764 passed / 1 skipped / 9 failed**
-- Residuals (inherited, not this branch):
-  - 8× `stale-field-audit` (`rg` regex parse / allowlist — base `1812c399`)
-  - 1× Windows `outline-migration` “wordCount 0 when unreadable”
-- No additional failures attributed to Task 21 rework.
+## 3. Sinks wired to real boundaries
 
-## Deviations
+- Fixtures: `shadow-harness-fixtures-v0.ts` — `instrumentShadowFixtureInputV0` wraps the real
+  `InMemoryContentCasBackendV0`, `InMemoryExecutionManifestStoreV0` and `InMemoryArtifactCommitStoreV0` with
+  `instrumentShadowWriteBoundaryV0` (`shadow-harness-v0.ts:168-190`), and the **wrapped** objects are the ones handed
+  to the production materializer. The spies are no longer unused locals.
+- Live: `pipeline.ts:4347-4367` — `openShadowIsolationWindowV0` watches the actual Pipeline surfaces for the whole
+  `plan()` span: chapter-spec receipts, ready writer context + runtime installation, `archiveStore.list()`, formal
+  persistence/capability handles, and `this.state`. Opened at `:4942` and passed through `:4951`.
+- Measured, not claimed: live runs report all five boundaries in `observedBoundaries`
+  (`pipeline.shadow-live-coverage.test.ts:176-184`), and the gate runner prints per-fixture
+  `isolationWriteCounts` + `observedBoundaries`.
+- Scope note (honest limit): the live window attests to the `plan()` span only, and to the boundaries named above. It
+  does not attest to the rest of the run; that is stated in the code comment at `pipeline.ts:4338-4346`.
 
-1. Live SHADOW v2 path is `UNAVAILABLE` (INCOMPLETE) until a reconstructible frozen input exists without formal persistence — documented non-goal; still emits real `SHADOW_COMPILE`.
-2. Gate runner validates fixture dual-run evidence + must-fail proofs; does not claim live session replay (`validatesLiveShadowSession:false`).
-3. Registry golden landed at `99bf177…` rather than reviewer-cited `a9a76b…` because fingerprint moved with this branch’s public surface; merge must recompute.
+## 4. Legacy route fingerprint
+
+The fake `{ owner: "router-config", chapter }` hash is deleted.
+
+- `shadow-harness-v0.ts:629-642` — `legacyRouteFingerprint` is computed only from a supplied real `legacyRoutePlan`,
+  otherwise `null`. When both sides exist, per-agent decisions are diffed and mismatches raise
+  `LEGACY_V2_ROUTE_DIVERGENCE:<agent>`.
+- Contracts `writer-context-launch.ts:121-137` — both fingerprints are nullable and a separate
+  `routeFingerprintCompared: boolean` records whether a diff actually happened, so "not compared" can never read as
+  "compared and equal".
+- Live source: `pipeline.ts:4429-4451` — `liveShadowLegacyRoutePlanV0` captures real decisions from the live Router
+  (`captureRoutes` + override), and returns `undefined` on failure rather than synthesizing one.
+- Coverage is reported, not assumed: `shadow-gate-v0.ts:236-286` counts `routeFingerprintComparedRuns`. Fixtures
+  currently supply no legacy route plan, so the gate runner honestly prints `routeFingerprintComparedRuns: 0` for them.
+  The comparison itself is covered by `shadow-harness-v0.test.ts:484-509` (agreeing plan → compared; diverging writer
+  route → `LEGACY_V2_ROUTE_DIVERGENCE:writer`).
+
+## 5. Restored assertion
+
+`shadow-harness-v0.test.ts:417-433` — "keeps the SHADOW-never-gains-authority assertion the deleted marker test used to
+make": all five boundaries must be `NO_WRITE_OBSERVED`, no `SHADOW_SIDE_EFFECT_VIOLATION_V0`, gate green. Per the
+reviewer's ruling the non-enforcing marker string is not restored; the safety claim is now carried by evidence that
+can actually fail (items 2-3), and this test is its gate-level assertion.
+
+---
+
+## Commits (round 3)
+
+| SHA | Title |
+|---|---|
+| `dd57e7bf` | `feat(shadow): derive SHADOW isolation and comparability from measurement` |
+| `7daaf9f9` | `feat(pipeline): feed live SHADOW real Composer inputs and a measured isolation window` |
+| `0207e5b2` | `test(shadow): measure the claims the gate runner used to assume` |
+| `99528808` | `chore(core): refresh surface projection registry golden` |
+| `f1cce395` | `test(contracts): lock SHADOW isolation to measured observations` |
+| (this) | docs: Task 21 report — round 3 verdicts |
+
+## Gate results
+
+| Gate | Result |
+|---|---|
+| `pnpm -r typecheck` (7 projects) | **PASS** |
+| `@muses/writing-contracts` suite | **PASS** — 601 tests, 42 files |
+| `@muses/writing-core` full suite | 2782 passed / 1 skipped / **9 failed** — all 9 inherited (below) |
+| `@muses/writing-core` `src/context` + `src/pipeline` | 878 passed / 1 skipped / 8 failed (the inherited `stale-field-audit` 8) |
+| `@muses/writing-agents` suite | 45/45 files pass, incl. new `composer.shadow-parity.test.ts` (5) — see runner note below |
+| `gate:shadow-harness-v0` | **PASS** — `ok:true`, 3 green fixtures, `comparableGreenRuns:3`, 3 must-fail fixtures, `mustFailProofOk:true` |
+| Surface fingerprint verify | **PASS** |
+| Registry golden | **PASS** after refresh (see conflict flag) |
+
+Gate runner now also fails closed if a "green" fixture is green without being comparable
+(`comparableGreenRuns !== greenFixtureCount`), and prints a `liveShadowComparability` block stating the measured 0%
+and the blocker code rather than leaving live coverage unmentioned.
+
+### Residuals, attributed
+
+- 8× `src/pipeline/stale-field-audit.test.ts` — **inherited.** Verified directly: checked out base `dd93f3ab`'s
+  `pipeline.ts` into the tree and reran the file — the identical 8 test names fail at base and at HEAD. These are
+  line-keyed allowlists that were already stale at base; my `pipeline.ts` additions shift line numbers but add no new
+  failures.
+- 1× `src/outline/outline-migration.test.ts` "wordCount 0 when unreadable" — **inherited**, Windows-specific.
+- `@muses/writing-agents`: every one of the 45 test files reports pass, but the vitest process exits 1 at teardown
+  with no summary line. **Inherited** — reproduced with my new test file excluded from the run, same behaviour. Not
+  investigated further; it is not this task's file.
+
+## Deviations and flags
+
+1. **Item 1 is not done.** Live SHADOW yields 0/3 comparable v2 results, blocked as analysed above. The path is not
+   left inert-but-green: the gate fails on it and the runner prints the 0%.
+2. **Registry golden merge conflict — flagged.** The constant moved again this round, to
+   `sha256:b006aa623fe73826b6f138d36f455a67b4673d00d80eda4930111ca17655ca1a`
+   (`surface-projector-v0.test.ts:391`), because the source-set digest is part of registry identity and the contracts
+   surface changed. A sibling branch is changing the same constant; expect a conflict and resolve by re-running the
+   fingerprint `--write` plus the registry snapshot on the merge result rather than by picking a side.
+3. Route fingerprint comparison is exercised by unit tests but **not** by the fixtures, so the gate runner reports
+   `routeFingerprintComparedRuns: 0`. Left honest rather than backfilled with a synthesized legacy plan.
+4. Isolation attests to the `plan()` span and the five named boundaries only (§3 scope note).
