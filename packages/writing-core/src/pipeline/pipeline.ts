@@ -4281,9 +4281,16 @@ export class Pipeline {
       eligibility,
     }));
     if (!eligibility.eligible) {
-      throw Object.assign(new Error(`UNSUPPORTED_CANON_CONSTRAINT: ${eligibility.blocker!.detail}`), {
-        code: "UNSUPPORTED_CANON_CONSTRAINT" as const,
-        blocker: eligibility.blocker,
+      const blocker = eligibility.blocker!;
+      // Spec §12: identity/hash mismatch vs unsupported canon constraint.
+      // Registry envelope hash drift is CONTEXT_HASH_MISMATCH (not a universe gate).
+      const code = blocker.code === "CONTEXT_HASH_MISMATCH"
+        || blocker.code === "STALE_CONTEXT"
+        ? blocker.code
+        : "UNSUPPORTED_CANON_CONSTRAINT";
+      throw Object.assign(new Error(`${code}: ${blocker.detail}`), {
+        code,
+        blocker,
       });
     }
     this.#installWriterContextFormalRuntime?.(Object.freeze({
@@ -10913,7 +10920,7 @@ function createPipelineChapterSpecRuntimeOwner(
         "pinned runtime validation support registry",
       );
       if (registry.registryHash !== pipelineChapterSpecHash(registry.payload)) {
-        pipelineChapterSpecFail("STALE_CONTEXT", "Validation support registry hash drifted");
+        pipelineChapterSpecFail("CONTEXT_HASH_MISMATCH", "Validation support registry hash drifted");
       }
 
       const attempt: PipelineChapterSpecRuntimeAttemptV0 = {

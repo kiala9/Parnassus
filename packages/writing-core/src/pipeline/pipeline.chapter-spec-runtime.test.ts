@@ -521,8 +521,12 @@ describe("Pipeline-owned ChapterSpec runtime integration", () => {
       }],
       expectedStateDeltaSchemas: [],
     });
-    await expect(accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) })))
-      .rejects.toThrow(/UNSUPPORTED_CANON_CONSTRAINT/);
+    try {
+      await accept(source, dependencies({ registry: () => ({ ...badRegistry, registryHash: HASH_A }) }));
+      throw new Error("Expected action to fail");
+    } catch (error) {
+      expect((error as { code?: string }).code).toBe("CONTEXT_HASH_MISMATCH");
+    }
   });
 
   it("maps trusted catalog field limits to CONTEXT_WORK_LIMIT", async () => {

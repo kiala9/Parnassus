@@ -120,7 +120,7 @@ function assertRegistryEnvelopeHash(
   if (recomputed !== input.validationSupportRegistry.registryHash) {
     return ineligible(
       input,
-      "VALIDATION_REGISTRY_HASH_MISMATCH_V0",
+      "CONTEXT_HASH_MISMATCH",
       "Formal canary validation registry envelope hash must equal the payload digest",
     );
   }

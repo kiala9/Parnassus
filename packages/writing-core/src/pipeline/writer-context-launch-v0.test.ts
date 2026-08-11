@@ -98,6 +98,10 @@ describe("Writer-context launch core", () => {
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, outlineCodexEntryIds: ["cheat-1"] }).blocker?.code).toBe("OUTLINE_CODEX_LINKS_UNSUPPORTED_V0");
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, planningCatalog: { ...exactCatalog, openingContracts: [{ openingContractId: "opening-1", revision: exactCatalog.revision }] } }).blocker?.code).toBe("OPENING_CONTRACT_UNSUPPORTED_V0");
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, planningCatalog: catalog([{ ...exactCatalog.entities[0]!, supportedProfiles: ["CONSTRAIN", "MENTION"] }]) }).blocker?.code).toBe("PLANNING_CATALOG_OVERCLAIM_V0");
+    expect(assessWriterContextFormalCanaryEligibilityV0({
+      ...base,
+      validationSupportRegistry: { ...registry(true), registryHash: HASH },
+    }).blocker?.code).toBe("CONTEXT_HASH_MISMATCH");
     expect(assessWriterContextFormalCanaryEligibilityV0({ ...base, planningCatalog: catalog([{ ...exactCatalog.entities[0]!, canonicalName: "伪造名" }]) }).blocker?.code).toBe("PLANNING_CATALOG_OVERCLAIM_V0");
     const overclaimRegistry = registry(true);
     overclaimRegistry.payload.expectedStateDeltaSchemas.push({ schemaId: "delta", schemaVersion: 0 });
