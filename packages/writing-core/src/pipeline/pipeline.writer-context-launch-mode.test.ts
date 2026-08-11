@@ -167,20 +167,39 @@ describe("Pipeline Writer-context launch modes", () => {
       stage: "SHADOW_COMPILE",
       mode: "SHADOW",
       v2BundleHash: null,
-      blockerCodes: ["INCOMPLETE_CONTEXT_CONTRACT"],
+      blockerCodes: ["SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC"],
       routePlanDiff: {
         legacyBlocked: false,
         v2Blocked: true,
+        legacyComparability: "COMPARED",
+        // Live SHADOW cannot reach a frozen Writer-context input; the record
+        // says so rather than reporting an empty comparison as agreement.
+        v2Comparability: "UNAVAILABLE",
+        routeFingerprintCompared: false,
       },
       authorityIsolation: {
         schemaVersion: "shadow-authority-isolation-v0",
-        acceptedChapterSpec: false,
-        readyManifestWritten: false,
-        archiveWritten: false,
-        authorityMinted: false,
-        runStateMutated: false,
+        chapterSpecAcceptance: "NO_WRITE_OBSERVED",
+        readyManifestWrite: "NO_WRITE_OBSERVED",
+        archiveWrite: "NO_WRITE_OBSERVED",
+        authorityMint: "NO_WRITE_OBSERVED",
+        runStateMutation: "NO_WRITE_OBSERVED",
       },
     });
+    // Every observation above is sourced to something that watched a boundary.
+    expect(
+      (compile as { readonly authorityIsolation: { readonly observedBoundaries: readonly string[] } })
+        .authorityIsolation.observedBoundaries,
+    ).toEqual([
+      "ARCHIVE:pipeline-archive-store-index",
+      "AUTHORITY_MINT:pipeline-formal-authority-handles",
+      "CHAPTER_SPEC_ACCEPTANCE:pipeline-chapter-spec-receipts",
+      "READY_MANIFEST:pipeline-ready-writer-context",
+      "RUN_STATE:pipeline-runtime-state",
+    ]);
+    // The legacy side hashes the real Composer chain, not an empty stand-in.
+    expect((compile as { readonly legacyPromptHash: string | null }).legacyPromptHash)
+      .toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
   it("installs formal persistence only after an eligible canary preflight", () => {

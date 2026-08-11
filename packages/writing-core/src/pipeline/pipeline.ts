@@ -24,6 +24,7 @@ import type {
   PredicateKeywordProposalStatus,
   OutlineDocument,
   ResolvedRoute,
+  RoutePlan,
   RuntimeState,
   RuntimeStateDelta,
   SliceProvenance,
@@ -191,10 +192,11 @@ import {
 } from "./writer-context-launch-v0.js";
 import {
   buildShadowCompileTelemetryV0,
-  createShadowPublicationSinksV0,
-  emptyShadowLegacyCompileInputV0,
+  createShadowIsolationProbeV0,
   runShadowHarnessV0,
   type ShadowHarnessResultV0,
+  type ShadowIsolationProbeV0,
+  type ShadowLegacyComposerInputV0,
 } from "../context/shadow-harness-v0.js";
 import { hydrateRuntimeState } from "./hydrate-runtime-state.js";
 import { genId, nowIso } from "../util/id.js";
@@ -4330,53 +4332,159 @@ export class Pipeline {
     }
   }
 
-  private runLiveShadowHarnessV0(input: unknown, output: unknown): ShadowHarnessResultV0 {
+  /**
+   * Open the SHADOW isolation observation window.
+   *
+   * Every boundary is bound to state the Pipeline actually owns and re-read
+   * when the window closes, so a net change is reported as an observed write.
+   * Nothing here can declare a boundary clean: a boundary that is never bound
+   * stays UNOBSERVED and the gate rejects it.
+   *
+   * The window spans `plan()` — planner invocation included — which is the
+   * span in which a SHADOW run could plausibly accept a ChapterSpec, mint
+   * authority, or publish. It does not attest to the rest of the run.
+   */
+  private openShadowIsolationWindowV0(chapter: number): ShadowIsolationProbeV0 {
+    const probe = createShadowIsolationProbeV0();
+    const fingerprint = (value: unknown): string => safeStringify(value);
+    probe.watch("CHAPTER_SPEC_ACCEPTANCE", "pipeline-chapter-spec-receipts", () => fingerprint({
+      pending: this.pendingChapterSpecReceipt ?? null,
+      accepted: this.#chapterSpecRuntimeOwner?.acceptedReceiptForChapter(chapter) ?? null,
+    }));
+    probe.watch("READY_MANIFEST", "pipeline-ready-writer-context", () => fingerprint({
+      readyWriterContext: this.#readyWriterContext ?? null,
+      writerContextRuntimeInstalled: this.#writerContextRuntime !== undefined,
+    }));
+    probe.watch("ARCHIVE", "pipeline-archive-store-index", () =>
+      fingerprint(this.archiveStore.list()));
+    probe.watch("AUTHORITY_MINT", "pipeline-formal-authority-handles", () => fingerprint({
+      formalPersistenceInstalled: this.#writerContextFormalPersistence !== undefined,
+      artifactPersistenceInstalled: this.#writerContextArtifactPersistence !== undefined,
+      formalCapability: this.activeFormalCapabilityView(chapter) !== undefined,
+    }));
+    probe.watch("RUN_STATE", "pipeline-runtime-state", () => fingerprint(this.state));
+    return probe;
+  }
+
+  /**
+   * Legacy Composer compile inputs for this chapter — the same values
+   * `compose()` would hand ComposerAgent, so the legacy side of the dual run
+   * hashes the real chain rather than an empty stand-in.
+   */
+  private liveShadowLegacyComposerInputV0(
+    chapter: number,
+    plannerOutput: unknown,
+  ): ShadowLegacyComposerInputV0 {
+    const enriched = this.enrichComposerInputWithCodex({
+      plan: this.shadowLegacyPlanFromPlannerOutputV0(chapter, plannerOutput),
+    });
+    const source = enriched as {
+      readonly plan: ShadowLegacyComposerInputV0["plan"];
+      readonly codex?: readonly CodexEntry[];
+      readonly readModel?: NarrativeReadModel;
+      readonly outlineCodexEntryIds?: readonly string[];
+      readonly codexSelectIds?: readonly string[];
+      readonly recentChapterCount?: number;
+      readonly totalContextBudgetTokens?: number;
+    };
+    return {
+      state: this.state,
+      plan: source.plan,
+      atChapter: chapter,
+      codex: source.codex ?? [...this.codexEntries()],
+      readModel: source.readModel ?? this.narrativeReadModelFor(this.state),
+      ...(source.outlineCodexEntryIds === undefined
+        ? { outlineCodexEntryIds: [...this.outlineCodexEntryIdsForChapter(chapter)] }
+        : { outlineCodexEntryIds: source.outlineCodexEntryIds }),
+      ...(source.codexSelectIds === undefined ? {} : { codexSelectIds: source.codexSelectIds }),
+      ...(source.recentChapterCount === undefined ? {} : { recentChapterCount: source.recentChapterCount }),
+      ...(source.totalContextBudgetTokens === undefined
+        ? {}
+        : { totalContextBudgetTokens: source.totalContextBudgetTokens }),
+    };
+  }
+
+  private shadowLegacyPlanFromPlannerOutputV0(
+    chapter: number,
+    plannerOutput: unknown,
+  ): ShadowLegacyComposerInputV0["plan"] {
+    const record = plannerOutput !== null && typeof plannerOutput === "object"
+      ? plannerOutput as {
+        readonly body?: unknown;
+        readonly frontmatter?: { readonly goal?: unknown; readonly threadRefs?: unknown };
+      }
+      : undefined;
+    const body = typeof record?.body === "string" ? record.body : safeStringify(plannerOutput);
+    const goal = typeof record?.frontmatter?.goal === "string" ? record.frontmatter.goal : undefined;
+    const threadRefs = Array.isArray(record?.frontmatter?.threadRefs)
+      ? record.frontmatter.threadRefs.filter((ref): ref is string => typeof ref === "string")
+      : [];
+    return {
+      frontmatter: { chapter, threadRefs, ...(goal === undefined ? {} : { goal }) },
+      body,
+    };
+  }
+
+  /** Real per-agent routing decision for this chapter, from the live Router. */
+  private liveShadowLegacyRoutePlanV0(chapter: number): RoutePlan | undefined {
+    const agents = ["writer", "reviser", "auditor"] as const;
+    try {
+      const override = this.routeOverride === undefined ? undefined : Object.freeze({ ...this.routeOverride });
+      const captured = this.router.captureRoutes(agents.map((agent) => ({ agent, chapterNumber: chapter })));
+      return {
+        stage: "POST_PLAN",
+        ruleSetVersion: sha256CanonicalJson({
+          schemaVersion: "pipeline-writer-route-authority-v0",
+          routerConfig: captured.config,
+          routeOverride: override ?? null,
+        } as unknown as JsonValue),
+        decisions: captured.decisions.map((decision) => ({
+          agent: decision.query.agent,
+          route: frozenResolvedRouteTokenV0(applyRouteOverride(decision.resolved, override)),
+          reasons: ["live-router-capture"],
+        })),
+      };
+    } catch {
+      // No routing decision is better than a synthesized one.
+      return undefined;
+    }
+  }
+
+  private runLiveShadowHarnessV0(
+    input: unknown,
+    output: unknown,
+    probe: ShadowIsolationProbeV0,
+  ): ShadowHarnessResultV0 {
     const bound = this.activeWriterContextLaunchBinding();
     if (bound?.mode !== "SHADOW") {
       throw new Error("runLiveShadowHarnessV0: requires active SHADOW launch binding");
     }
     const chapter = this.chapter();
-    const sinks = createShadowPublicationSinksV0();
     const frozenInputHash = sha256Utf8(safeStringify(input));
     const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
       ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
       : undefined;
     const candidateHash = candidate === undefined ? null : sha256Utf8(safeStringify(candidate));
-    const planBody = output !== null && typeof output === "object" && "body" in output
-      && typeof (output as { readonly body?: unknown }).body === "string"
-      ? (output as { readonly body: string }).body
-      : safeStringify(output);
-    const legacyCompile = emptyShadowLegacyCompileInputV0(chapter);
+    const legacyRoutePlan = this.liveShadowLegacyRoutePlanV0(chapter);
     return runShadowHarnessV0({
       bookId: this.bookId,
       chapter,
       frozenInputHash,
       candidateHash,
-      publicationSinks: sinks,
-      legacy: {
-        compileInput: {
-          ...legacyCompile,
-          plan: {
-            frontmatter: { chapter, threadRefs: [] },
-            body: planBody,
-          },
-        },
-        writerCodex: {
-          totalBudgetTokens: 6000,
-          planText: planBody,
-          atChapter: chapter,
-        },
-        requiredEntryIds: [],
-        codexEntries: [...this.codexEntries()],
-        chapter,
-      },
-      // Live SHADOW does not install formal Writer-context runtime, so a
-      // reconstructible frozen materializer input is unavailable in v0.
-      // Dual-run still executes: legacy hash-chain + explicit v2 UNAVAILABLE.
+      isolationProbe: probe,
+      legacy: this.liveShadowLegacyComposerInputV0(chapter, output),
+      ...(legacyRoutePlan === undefined ? {} : { legacyRoutePlan }),
+      // A frozen Writer-context input is reachable only through an ACCEPTED
+      // ChapterSpec (`buildPipelineFrozenInput` → `loadAcceptedArtifact`), and
+      // acceptance is authority. A SHADOW Pipeline additionally cannot be
+      // constructed with the formal runtime root at all (CONTRACT_EDGE_MISMATCH),
+      // so the closure that builds the frozen input does not exist here. The v2
+      // side is therefore genuinely unavailable, and says so rather than
+      // reporting an empty comparison. See task-21-report.md item 1.
       v2: {
         kind: "UNAVAILABLE",
         runId: bound.runId,
-        blockerCodes: ["INCOMPLETE_CONTEXT_CONTRACT"],
+        blockerCodes: ["SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC"],
       },
     });
   }
@@ -4384,12 +4492,13 @@ export class Pipeline {
   private emitShadowPlannerTelemetry(
     input: unknown,
     output: unknown,
+    probe: ShadowIsolationProbeV0,
   ): void {
     const bound = this.activeWriterContextLaunchBinding();
     if (bound?.mode !== "SHADOW") return;
     const runId = bound.runId;
     const chapter = this.chapter();
-    const harness = this.runLiveShadowHarnessV0(input, output);
+    const harness = this.runLiveShadowHarnessV0(input, output, probe);
     const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
       ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
       : undefined;
@@ -4827,13 +4936,20 @@ export class Pipeline {
     this.pendingChapterSpecReceipt = undefined;
     this.clearFormalRunState();
     const formal = this.activeFormalCapabilityView();
+    // Opened before the planner runs so the observation window covers the
+    // whole planning turn, not just the dual run that reports on it.
+    const shadowIsolationProbe = this.activeWriterContextLaunchBinding()?.mode === "SHADOW"
+      ? this.openShadowIsolationWindowV0(this.chapter())
+      : undefined;
     const { plannerInput, chapterSpecAttempt } = preparePipelineChapterSpecPlannerInvocation(
       formal?.chapterSpecOwner,
       this.enrichPlannerInputWithCodex(input),
       this.chapter(),
     );
     const result = await this.invokeAgent("planner", "planning", plannerInput, signal);
-    this.emitShadowPlannerTelemetry(plannerInput, result);
+    if (shadowIsolationProbe !== undefined) {
+      this.emitShadowPlannerTelemetry(plannerInput, result, shadowIsolationProbe);
+    }
     if (
       typeof result === "object" && result !== null &&
       "chapterSpecCandidate" in result && "plannerMemoArtifact" in result
