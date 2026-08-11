@@ -3,6 +3,7 @@ import type {
   WriterContextLaunchTelemetryV0,
   WriterContextShadowAuthorityIsolationV0,
   WriterContextShadowCompileTelemetryV0,
+  WriterContextShadowRoutePlanDiffV0,
 } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { evaluateShadowGateV0 } from "./shadow-gate-v0.js";
@@ -29,11 +30,37 @@ function isolation(
     chapter: 1,
     frozenInputHash: HASH,
     candidateHash: null,
-    acceptedChapterSpec: false,
-    readyManifestWritten: false,
-    archiveWritten: false,
-    authorityMinted: false,
-    runStateMutated: false,
+    observedBoundaries: [
+      "ARCHIVE:test-store",
+      "AUTHORITY_MINT:test-cas",
+      "CHAPTER_SPEC_ACCEPTANCE:test-spec",
+      "READY_MANIFEST:test-manifest",
+      "RUN_STATE:test-state",
+    ],
+    chapterSpecAcceptance: "NO_WRITE_OBSERVED",
+    readyManifestWrite: "NO_WRITE_OBSERVED",
+    archiveWrite: "NO_WRITE_OBSERVED",
+    authorityMint: "NO_WRITE_OBSERVED",
+    runStateMutation: "NO_WRITE_OBSERVED",
+    ...overrides,
+  };
+}
+
+function routeDiff(
+  overrides: Partial<WriterContextShadowRoutePlanDiffV0> = {},
+): WriterContextShadowRoutePlanDiffV0 {
+  return {
+    unexplainedDivergenceCodes: [],
+    postPlanConsistentWithSignals: true,
+    legacyRequiredRefSetHash: HASH,
+    v2RequiredRefSetHash: HASH,
+    legacyBlocked: false,
+    v2Blocked: false,
+    legacyComparability: "COMPARED",
+    v2Comparability: "COMPARED",
+    legacyRouteFingerprint: null,
+    v2RouteFingerprint: HASH,
+    routeFingerprintCompared: false,
     ...overrides,
   };
 }
@@ -86,16 +113,7 @@ function shadowCompile(
     mode: "SHADOW",
     legacyPromptHash: HASH,
     v2BundleHash: HASH,
-    routePlanDiff: {
-      unexplainedDivergenceCodes: [],
-      postPlanConsistentWithSignals: true,
-      legacyRequiredRefSetHash: HASH,
-      v2RequiredRefSetHash: HASH,
-      legacyBlocked: false,
-      v2Blocked: false,
-      legacyRouteFingerprint: HASH,
-      v2RouteFingerprint: HASH,
-    },
+    routePlanDiff: routeDiff(),
     blockerCodes: [],
     authorityIsolation: isolation(),
     ...overrides,
@@ -105,7 +123,32 @@ function shadowCompile(
 describe("evaluateShadowGateV0", () => {
   it("passes when dual-run telemetry is complete and aligned", () => {
     const result = evaluateShadowGateV0([launch(), shadowPlan(), shadowCompile()]);
-    expect(result).toEqual({ ok: true, failures: [] });
+    expect(result.failures).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("reports what it actually compared, so a pass cannot overstate coverage", () => {
+    const compared = evaluateShadowGateV0([launch(), shadowPlan(), shadowCompile()]);
+    expect(compared.coverage).toEqual({
+      comparableDualRuns: 1,
+      v2UnavailableRuns: 0,
+      legacyUnavailableRuns: 0,
+      routeFingerprintComparedRuns: 0,
+      totalDualRuns: 1,
+    });
+
+    const withRouteComparison = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({
+        routePlanDiff: routeDiff({
+          legacyRouteFingerprint: HASH,
+          routeFingerprintCompared: true,
+        }),
+      }),
+    ]);
+    expect(withRouteComparison.ok).toBe(true);
+    expect(withRouteComparison.coverage.routeFingerprintComparedRuns).toBe(1);
   });
 
   it("fails closed when SHADOW_COMPILE is missing", () => {
@@ -120,16 +163,7 @@ describe("evaluateShadowGateV0", () => {
       shadowPlan({ compileHash: null }),
       shadowCompile({
         v2BundleHash: null,
-        routePlanDiff: {
-          unexplainedDivergenceCodes: [],
-          postPlanConsistentWithSignals: true,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH,
-          legacyBlocked: false,
-          v2Blocked: true,
-          legacyRouteFingerprint: HASH,
-          v2RouteFingerprint: null,
-        },
+        routePlanDiff: routeDiff({ v2Blocked: true, v2RouteFingerprint: null }),
         blockerCodes: ["UNSUPPORTED_CANON_CONSTRAINT"],
       }),
     ]);
@@ -143,38 +177,78 @@ describe("evaluateShadowGateV0", () => {
       shadowPlan({ compileHash: null }),
       shadowCompile({
         v2BundleHash: null,
-        routePlanDiff: {
-          unexplainedDivergenceCodes: [],
-          postPlanConsistentWithSignals: true,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH,
+        routePlanDiff: routeDiff({
           legacyBlocked: true,
           v2Blocked: true,
-          legacyRouteFingerprint: HASH,
           v2RouteFingerprint: null,
-        },
+        }),
         blockerCodes: ["UNRESOLVED_REF"],
       }),
     ]);
-    expect(result).toEqual({ ok: true, failures: [] });
+    expect(result.failures).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("fails when a side produced no comparable result at all", () => {
+    const v2Missing = evaluateShadowGateV0([
+      launch(),
+      shadowPlan({ compileHash: null }),
+      shadowCompile({
+        v2BundleHash: null,
+        routePlanDiff: routeDiff({
+          v2Comparability: "UNAVAILABLE",
+          v2Blocked: true,
+          v2RequiredRefSetHash: null,
+          v2RouteFingerprint: null,
+        }),
+        blockerCodes: ["SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC"],
+      }),
+    ]);
+    expect(v2Missing.ok).toBe(false);
+    expect(v2Missing.failures.some((f) => /v2 produced no comparable result/i.test(f))).toBe(true);
+    expect(v2Missing.coverage).toEqual({
+      comparableDualRuns: 0,
+      v2UnavailableRuns: 1,
+      legacyUnavailableRuns: 0,
+      routeFingerprintComparedRuns: 0,
+      totalDualRuns: 1,
+    });
+
+    const legacyMissing = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({
+        legacyPromptHash: null,
+        routePlanDiff: routeDiff({
+          legacyComparability: "UNAVAILABLE",
+          legacyBlocked: true,
+          legacyRequiredRefSetHash: null,
+        }),
+        blockerCodes: ["LEGACY_COMPILE_INPUT_UNAVAILABLE"],
+      }),
+    ]);
+    expect(legacyMissing.ok).toBe(false);
+    expect(legacyMissing.failures.some((f) => /legacy produced no comparable result/i.test(f))).toBe(true);
+    expect(legacyMissing.coverage.legacyUnavailableRuns).toBe(1);
+  });
+
+  it("fails when a route fingerprint comparison is claimed without both fingerprints", () => {
+    const result = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({
+        routePlanDiff: routeDiff({ routeFingerprintCompared: true }),
+      }),
+    ]);
+    expect(result.ok).toBe(false);
+    expect(result.failures.some((f) => /route fingerprint comparison/i.test(f))).toBe(true);
   });
 
   it("fails when required-ref sets diverge", () => {
     const result = evaluateShadowGateV0([
       launch(),
       shadowPlan(),
-      shadowCompile({
-        routePlanDiff: {
-          unexplainedDivergenceCodes: [],
-          postPlanConsistentWithSignals: true,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH_B,
-          legacyBlocked: false,
-          v2Blocked: false,
-          legacyRouteFingerprint: HASH,
-          v2RouteFingerprint: HASH,
-        },
-      }),
+      shadowCompile({ routePlanDiff: routeDiff({ v2RequiredRefSetHash: HASH_B }) }),
     ]);
     expect(result.ok).toBe(false);
     expect(result.failures.some((f) => /required-ref/i.test(f))).toBe(true);
@@ -184,18 +258,7 @@ describe("evaluateShadowGateV0", () => {
     const result = evaluateShadowGateV0([
       launch(),
       shadowPlan(),
-      shadowCompile({
-        routePlanDiff: {
-          unexplainedDivergenceCodes: [],
-          postPlanConsistentWithSignals: false,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH,
-          legacyBlocked: false,
-          v2Blocked: false,
-          legacyRouteFingerprint: HASH,
-          v2RouteFingerprint: HASH,
-        },
-      }),
+      shadowCompile({ routePlanDiff: routeDiff({ postPlanConsistentWithSignals: false }) }),
     ]);
     expect(result.ok).toBe(false);
     expect(result.failures.some((f) => /postPlan/i.test(f))).toBe(true);
@@ -224,6 +287,32 @@ describe("evaluateShadowGateV0", () => {
     expect(unbound.failures.some((f) => /frozenInputHash unbound/i.test(f))).toBe(true);
   });
 
+  it("fails on an unmeasured isolation boundary exactly as hard as on a write", () => {
+    const unmeasured = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({ authorityIsolation: isolation({ archiveWrite: "UNOBSERVED" }) }),
+    ]);
+    expect(unmeasured.ok).toBe(false);
+    expect(unmeasured.failures.some((f) => /archiveWrite was never instrumented/i.test(f))).toBe(true);
+
+    const observedWrite = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({ authorityIsolation: isolation({ authorityMint: "WRITE_OBSERVED" }) }),
+    ]);
+    expect(observedWrite.ok).toBe(false);
+    expect(observedWrite.failures.some((f) => /authorityMint observed a forbidden write/i.test(f))).toBe(true);
+
+    const noEvidenceIds = evaluateShadowGateV0([
+      launch(),
+      shadowPlan(),
+      shadowCompile({ authorityIsolation: isolation({ observedBoundaries: [] }) }),
+    ]);
+    expect(noEvidenceIds.ok).toBe(false);
+    expect(noEvidenceIds.failures.some((f) => /no instrumented boundary/i.test(f))).toBe(true);
+  });
+
   it("does not fail merely because SHADOW_PLAN carries a non-authority blocker", () => {
     // Preferred isolation: SHADOW_AUTHORITY_DISABLED_V0 is no longer a gate poison pill.
     const result = evaluateShadowGateV0([
@@ -231,7 +320,8 @@ describe("evaluateShadowGateV0", () => {
       shadowPlan({ blocker: { code: "NO_STRICT_CANDIDATE", detail: "legacy only" } }),
       shadowCompile(),
     ]);
-    expect(result).toEqual({ ok: true, failures: [] });
+    expect(result.failures).toEqual([]);
+    expect(result.ok).toBe(true);
   });
 
   it("fails on unexplained routing divergence", () => {
@@ -239,16 +329,7 @@ describe("evaluateShadowGateV0", () => {
       launch(),
       shadowPlan(),
       shadowCompile({
-        routePlanDiff: {
-          unexplainedDivergenceCodes: ["ROUTE_OWNER_DRIFT"],
-          postPlanConsistentWithSignals: true,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH,
-          legacyBlocked: false,
-          v2Blocked: false,
-          legacyRouteFingerprint: HASH,
-          v2RouteFingerprint: HASH,
-        },
+        routePlanDiff: routeDiff({ unexplainedDivergenceCodes: ["ROUTE_OWNER_DRIFT"] }),
       }),
     ]);
     expect(result.ok).toBe(false);
@@ -264,19 +345,7 @@ describe("evaluateShadowGateV0", () => {
     const result = evaluateShadowGateV0([
       launch(),
       shadowPlan({ compileHash: null }),
-      shadowCompile({
-        v2BundleHash: null,
-        routePlanDiff: {
-          unexplainedDivergenceCodes: [],
-          postPlanConsistentWithSignals: true,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH,
-          legacyBlocked: false,
-          v2Blocked: false,
-          legacyRouteFingerprint: HASH,
-          v2RouteFingerprint: HASH,
-        },
-      }),
+      shadowCompile({ v2BundleHash: null }),
     ]);
     expect(result.ok).toBe(false);
     expect(result.failures.some((f) => /ambiguous|missing/i.test(f))).toBe(true);
@@ -310,16 +379,11 @@ describe("evaluateShadowGateV0", () => {
       shadowPlan({ compileHash: null }),
       shadowCompile({
         v2BundleHash: null,
-        routePlanDiff: {
-          unexplainedDivergenceCodes: [],
-          postPlanConsistentWithSignals: true,
-          legacyRequiredRefSetHash: HASH,
-          v2RequiredRefSetHash: HASH,
+        routePlanDiff: routeDiff({
           legacyBlocked: true,
           v2Blocked: true,
-          legacyRouteFingerprint: HASH,
           v2RouteFingerprint: null,
-        },
+        }),
         blockerCodes: [],
       }),
     ]);

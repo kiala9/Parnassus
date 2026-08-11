@@ -4,15 +4,23 @@ import type {
   ValidationSupportRegistryEnvelopeV0,
 } from "@muses/writing-contracts";
 import { CodexEntrySchema } from "@muses/writing-contracts";
-import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
+import { canonicalJsonStringify, sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 import { buildMinimalWriterContextInputV0 } from "./minimal-writer-context-input-v0.js";
 import type { FrozenWriterContextMaterializationInputV0 } from "./materialize-writer-context-v0.js";
 import { buildValidationSupportRegistryEnvelopeV0 } from "./validation-v0.js";
 import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 import {
+  InMemoryContentCasBackendV0,
+  InMemoryExecutionManifestStoreV0,
+} from "./content-cas-v0.js";
+import { InMemoryArtifactCommitStoreV0 } from "./artifact-commit-v0.js";
+import {
+  createShadowIsolationProbeV0,
   deriveShadowPostPlanRoutePlanV0,
-  emptyShadowLegacyCompileInputV0,
+  emptyShadowLegacyComposerInputV0,
+  instrumentShadowWriteBoundaryV0,
   type ShadowHarnessInputV0,
+  type ShadowIsolationProbeV0,
 } from "./shadow-harness-v0.js";
 
 const hash = (value: unknown) => sha256CanonicalJson(value as JsonValue);
@@ -34,13 +42,83 @@ function withIdentity(
   input: Omit<ShadowHarnessInputV0, "bookId" | "chapter" | "frozenInputHash" | "candidateHash">,
   overrides: Partial<Pick<ShadowHarnessInputV0, "bookId" | "chapter" | "frozenInputHash" | "candidateHash">> = {},
 ): ShadowHarnessInputV0 {
-  return {
+  return instrumentShadowFixtureInputV0({
     bookId: BOOK_ID,
     chapter: CHAPTER,
     frozenInputHash: FROZEN_INPUT_HASH,
     candidateHash: CANDIDATE_HASH,
     ...input,
     ...overrides,
+  }).input;
+}
+
+export interface ShadowFixtureDualRunSetupV0 {
+  readonly input: ShadowHarnessInputV0;
+  readonly probe: ShadowIsolationProbeV0;
+  /** The instrumented objects, so a test can write through them on purpose. */
+  readonly boundaries: {
+    readonly executionManifestStore: InMemoryExecutionManifestStoreV0;
+    readonly artifactCommitStore: InMemoryArtifactCommitStoreV0;
+    readonly formalAuthorityBackend: InMemoryContentCasBackendV0;
+  };
+}
+
+/**
+ * Instrument the boundaries a fixture dual-run can honestly observe. These are
+ * in-memory stand-ins for the production stores — the evidence ids say so, so a
+ * reader can tell fixture instrumentation apart from live-pipeline
+ * instrumentation — but they are real objects whose writes are counted, not
+ * assumed-zero constants. `shadow-harness-v0.test.ts` writes through each one
+ * and asserts the matching observation flips to WRITE_OBSERVED.
+ */
+export function instrumentShadowFixtureInputV0(
+  input: ShadowHarnessInputV0,
+): ShadowFixtureDualRunSetupV0 {
+  const probe = createShadowIsolationProbeV0();
+  probe.watch("RUN_STATE", "fixture-legacy-composer-input", () =>
+    input.legacy.kind === "UNAVAILABLE"
+      ? canonicalJsonStringify(null)
+      : canonicalJsonStringify({
+        state: input.legacy.state,
+        plan: input.legacy.plan,
+        codex: input.legacy.codex,
+      } as unknown as JsonValue));
+  probe.watch("CHAPTER_SPEC_ACCEPTANCE", "fixture-pinned-chapter-spec", () =>
+    input.v2.kind === "UNAVAILABLE"
+      ? canonicalJsonStringify(null)
+      : canonicalJsonStringify(input.v2.frozenInput.compileInput.chapterSpec as unknown as JsonValue));
+  return {
+    probe,
+    input: { ...input, isolationProbe: probe },
+    boundaries: {
+      executionManifestStore: instrumentShadowWriteBoundaryV0(
+        probe,
+        "READY_MANIFEST",
+        "fixture-in-memory-execution-manifest-store",
+        new InMemoryExecutionManifestStoreV0(),
+        ["compareAndSet"],
+      ),
+      artifactCommitStore: instrumentShadowWriteBoundaryV0(
+        probe,
+        "ARCHIVE",
+        "fixture-in-memory-artifact-commit-store",
+        new InMemoryArtifactCommitStoreV0(),
+        [
+          "compareAndSetPending",
+          "atomicCommit",
+          "compareAndSetPublicationGrant",
+          "compareAndSetAuthorityBlob",
+          "compareAndSetFormalJournalHead",
+        ],
+      ),
+      formalAuthorityBackend: instrumentShadowWriteBoundaryV0(
+        probe,
+        "AUTHORITY_MINT",
+        "fixture-in-memory-formal-authority-cas",
+        new InMemoryContentCasBackendV0(),
+        ["compareAndSetAbsent"],
+      ),
+    },
   };
 }
 
@@ -269,10 +347,8 @@ export function shadowHarnessFixtureInputsV0(): readonly {
       input: withIdentity({
         // Distinct from empty/scalar greens: both sides blocked with sourced codes.
         legacy: {
-          compileInput: emptyShadowLegacyCompileInputV0(1),
-          writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: ["missing-codex-required"],
-          codexEntries: [],
+          ...emptyShadowLegacyComposerInputV0(1),
+          outlineCodexEntryIds: ["missing-codex-required"],
         },
         v2: {
           runId: "run-shadow-phase1-both-blocked",
@@ -286,12 +362,7 @@ export function shadowHarnessFixtureInputsV0(): readonly {
       id: "task17-empty-canary",
       expectGateOk: true as const,
       input: withIdentity({
-        legacy: {
-          compileInput: emptyShadowLegacyCompileInputV0(1),
-          writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: [],
-          codexEntries: [],
-        },
+        legacy: emptyShadowLegacyComposerInputV0(1),
         v2: {
           runId: "run-shadow-task17-empty",
           chapterSpecId: emptyFrozen.compileInput.chapterSpec.artifactId,
@@ -305,10 +376,9 @@ export function shadowHarnessFixtureInputsV0(): readonly {
       expectGateOk: true as const,
       input: withIdentity({
         legacy: {
-          compileInput: emptyShadowLegacyCompileInputV0(1),
-          writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: [scalar.codexEntry.id],
-          codexEntries: [scalar.codexEntry],
+          ...emptyShadowLegacyComposerInputV0(1),
+          codex: [scalar.codexEntry],
+          outlineCodexEntryIds: [scalar.codexEntry.id],
         },
         v2: {
           runId: "run-shadow-task17-scalar",
@@ -343,10 +413,9 @@ export function shadowHarnessMustFailFixtureInputsV0(): readonly {
       expectGateOk: false as const,
       input: withIdentity({
         legacy: {
-          compileInput: emptyShadowLegacyCompileInputV0(1),
-          writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: [scalar.codexEntry.id],
-          codexEntries: [scalar.codexEntry],
+          ...emptyShadowLegacyComposerInputV0(1),
+          codex: [scalar.codexEntry],
+          outlineCodexEntryIds: [scalar.codexEntry.id],
         },
         v2: {
           runId: "run-shadow-fail-empty-validators",
@@ -360,12 +429,7 @@ export function shadowHarnessMustFailFixtureInputsV0(): readonly {
       id: "fail-postplan-ignores-typed-signals",
       expectGateOk: false as const,
       input: withIdentity({
-        legacy: {
-          compileInput: emptyShadowLegacyCompileInputV0(1),
-          writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: [],
-          codexEntries: [],
-        },
+        legacy: emptyShadowLegacyComposerInputV0(1),
         v2: {
           runId: "run-shadow-fail-route-ignore",
           chapterSpecId: emptyFrozen.compileInput.chapterSpec.artifactId,
@@ -388,12 +452,7 @@ export function shadowHarnessMustFailFixtureInputsV0(): readonly {
       expectGateOk: false as const,
       input: withIdentity({
         // Legacy admits with NO required refs; v2 scalar admits with codex requirement.
-        legacy: {
-          compileInput: emptyShadowLegacyCompileInputV0(1),
-          writerCodex: { totalBudgetTokens: 6000 },
-          requiredEntryIds: [],
-          codexEntries: [],
-        },
+        legacy: emptyShadowLegacyComposerInputV0(1),
         v2: {
           runId: "run-shadow-fail-ref-divergence",
           chapterSpecId: scalarFrozen.compileInput.chapterSpec.artifactId,
