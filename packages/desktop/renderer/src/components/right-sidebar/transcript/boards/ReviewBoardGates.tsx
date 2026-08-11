@@ -111,7 +111,7 @@ export function ReviewBoardGates({
             <div data-vdk-anchor="continuity">
             <ContinuityAuditGate
               runId={state.runId || ''}
-              chapter={state.chapter || 1}
+              chapter={view.chapter}
               phase={state.continuityGate!.phase}
               pending={state.continuityGate!.pending}
               {...(state.continuityGate!.lengthValidation !== undefined

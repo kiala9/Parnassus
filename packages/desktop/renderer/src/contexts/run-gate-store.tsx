@@ -176,15 +176,22 @@ export function RunGateStoreProvider({
   const resolveRevise = useCallback<RunGateStoreValue["resolveRevise"]>(
     async (runId, action, selectedIssueIds) => {
       if (!runId) return;
-      let chapter = 1;
-      setGates((m) => {
-        chapter = m.get(runId)?.chapter ?? 1;
-        return reduceResumeRunning(m, {
+      // Read chapter from the current slice BEFORE setState — never from a
+      // setState updater side-effect (React may defer the updater; that was
+      // fabricating chapter: 1 on legitimate gate recovery).
+      const chapter = gatesByRun.get(runId)?.chapter;
+      if (typeof chapter !== "number") {
+        throw new Error(
+          `pipeline:resolve-revise-gate: chapter identity is required for run ${runId}`,
+        );
+      }
+      setGates((m) =>
+        reduceResumeRunning(m, {
           runId,
           phase: m.get(runId)?.phase ?? "revising",
           chapter,
-        });
-      });
+        }),
+      );
       await window.muses?.pipeline.resolveReviseGate({
         runId,
         chapter,
@@ -192,7 +199,7 @@ export function RunGateStoreProvider({
         ...(action === "run" && selectedIssueIds ? { selectedIssueIds } : {}),
       });
     },
-    [],
+    [gatesByRun],
   );
 
   const resolveStoryConflict = useCallback<RunGateStoreValue["resolveStoryConflict"]>(
