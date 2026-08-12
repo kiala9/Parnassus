@@ -38,7 +38,10 @@ async function planOneLiveShadowChapter(
   bus: EventBus,
   chapter: number,
   options: LiveShadowRunOptions = {},
-): Promise<{ readonly state: RuntimeState }> {
+): Promise<{
+  readonly state: RuntimeState;
+  readonly pendingChapterSpecReceipt: unknown;
+}> {
   const codex = emptyCodexStore();
   if (options.seedCodexCharacter === true) {
     codex.store.upsert({
@@ -68,7 +71,10 @@ async function planOneLiveShadowChapter(
     pipeline.setActiveRunId(`run-shadow-live-${chapter}`, "SHADOW");
     pipeline.beginChapter(chapter);
     await pipeline.plan({ chapterNumber: chapter, objective: `objective ${chapter}` });
-    return { state: pipeline.runtimeState() };
+    return {
+      state: pipeline.runtimeState(),
+      pendingChapterSpecReceipt: pipeline.pendingChapterSpecReceiptView(),
+    };
   } finally {
     pipeline.disposeWriterContextRuntime();
     codex.dispose();
@@ -112,14 +118,36 @@ describe("live SHADOW dual-run coverage", () => {
     );
 
     // The measured result, asserted so it cannot drift unnoticed:
-    // legacy 3/3 real Composer hash chains, v2 0/3 comparable results.
+    // legacy 3/3 real Composer hash chains, v2 3/3 comparable results built
+    // from an unaccepted ChapterSpec projection.
     expect(comparableLegacy).toHaveLength(CHAPTERS.length);
-    expect(comparableV2).toHaveLength(0);
+    expect(comparableV2).toHaveLength(CHAPTERS.length);
     for (const record of compiles) {
-      expect(record.blockerCodes).toContain("SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC");
-      expect(record.v2BundleHash).toBeNull();
+      expect(record.blockerCodes)
+        .not.toContain("SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC");
+      expect(record.v2BundleHash).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(record.legacyPromptHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(record.routePlanDiff.legacyRequiredRefSetHash)
+        .toBe(record.routePlanDiff.v2RequiredRefSetHash);
     }
+  });
+
+  it("the v2 bundle hash tracks the projected chapter, so it is not a constant", async () => {
+    const { compiles } = await collectLiveShadowTelemetry();
+    const hashes = compiles.map((record) => record.v2BundleHash);
+    expect(new Set(hashes).size).toBe(CHAPTERS.length);
+  });
+
+  it("the projected v2 side mints no ChapterSpec acceptance", async () => {
+    const bus = new EventBus();
+    const { pendingChapterSpecReceipt } = await planOneLiveShadowChapter(bus, 1);
+    // A comparable v2 result must not have come from an accepted artifact:
+    // SHADOW has no ChapterSpec owner and never records an acceptance receipt.
+    expect(pendingChapterSpecReceipt).toBeUndefined();
+    const [record] = telemetryFrom(bus).compiles;
+    expect(record?.v2BundleHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(record?.authorityIsolation?.chapterSpecAcceptance).toBe("NO_WRITE_OBSERVED");
+    expect(record?.authorityIsolation?.authorityMint).toBe("NO_WRITE_OBSERVED");
   });
 
   it("hashes the real legacy Composer chain, reproducible from the same inputs", async () => {
@@ -163,14 +191,20 @@ describe("live SHADOW dual-run coverage", () => {
     const gate = evaluateShadowGateV0(records);
     expect(gate.ok).toBe(false);
     expect(gate.coverage).toEqual({
-      comparableDualRuns: 0,
-      v2UnavailableRuns: CHAPTERS.length,
+      comparableDualRuns: CHAPTERS.length,
+      v2UnavailableRuns: 0,
       legacyUnavailableRuns: 0,
-      routeFingerprintComparedRuns: 0,
+      routeFingerprintComparedRuns: CHAPTERS.length,
       totalDualRuns: CHAPTERS.length,
     });
-    expect(gate.failures.some((failure) => /v2 produced no comparable result \(UNAVAILABLE\)/.test(failure)))
-      .toBe(true);
+    expect(gate.failures.some((failure) => /produced no comparable result/.test(failure)))
+      .toBe(false);
+    // The remaining reason the gate is red is the one live SHADOW newly
+    // exposes: the harness expects the v2 post-plan route plan to be a pure
+    // function of typed signals, while the real Pipeline derives it from the
+    // live Router. Reconciling that belongs to the shadow-gate route work.
+    expect(gate.failures.some((failure) =>
+      /postPlanRoutePlan inconsistent with typed signals/.test(failure))).toBe(true);
   });
 
   it("live SHADOW isolation evidence is instrumented, so it is not vacuous", async () => {
