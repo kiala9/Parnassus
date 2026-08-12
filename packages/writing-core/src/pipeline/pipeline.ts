@@ -74,7 +74,9 @@ import {
   type VerifiedFormalAuditorInvocationV0,
   type VerifiedFormalReviserInvocationV0,
 } from "../context/materialize-writer-context-v0.js";
-import { buildMinimalWriterContextInputV0 } from "../context/minimal-writer-context-input-v0.js";
+import { buildFrozenWriterContextMaterializationInputV0 } from "../context/frozen-writer-context-input-v0.js";
+import { buildShadowUnacceptedChapterSpecProjectionV0 } from "../context/shadow-unaccepted-chapter-spec-v0.js";
+import { ShadowNonPersistingArtifactStoreV0 } from "../context/shadow-non-persisting-store-v0.js";
 import {
   createFileSystemArtifactCommitPersistenceV0,
   createPipelineOwnedChapterSpecPersistenceV0,
@@ -196,6 +198,7 @@ import {
   createShadowIsolationProbeV0,
   runShadowHarnessV0,
   type ShadowHarnessResultV0,
+  type ShadowHarnessV2InputV0,
   type ShadowIsolationProbeV0,
   type ShadowLegacyComposerInputV0,
 } from "../context/shadow-harness-v0.js";
@@ -2696,33 +2699,8 @@ export class Pipeline {
         }
         return formal.chapterSpecOwner.loadAcceptedArtifact(artifactId);
     };
-    const snapshotPipelineWriterRoutes = (chapterNumber: number): PipelineWriterRouteAuthoritySnapshotV0 => {
-        const router = this.router;
-        const override = this.routeOverride === undefined ? undefined : Object.freeze({ ...this.routeOverride });
-        const agents = ["planner", "writer", "reviser", "auditor"] as const;
-        const captured = router.captureRoutes(agents.map((agent) => ({ agent, chapterNumber })));
-        const resolved = Object.fromEntries(captured.decisions.map((decision) => [
-          decision.query.agent,
-          Object.freeze({ ...applyRouteOverride(decision.resolved, override) }),
-        ])) as Record<(typeof agents)[number], ResolvedRoute>;
-        const routes = Object.freeze({
-          planner: resolved.planner,
-          writer: resolved.writer,
-          reviser: resolved.reviser,
-          auditor: resolved.auditor,
-        });
-        const authority = Object.freeze({
-          routingPolicyVersion: sha256CanonicalJson({
-            schemaVersion: "pipeline-writer-route-authority-v0",
-            routerConfig: captured.config,
-            routeOverride: override ?? null,
-            routes,
-          } as unknown as JsonValue),
-          routes,
-        });
-        router.emitCaptured(captured);
-        return authority;
-    };
+    const snapshotPipelineWriterRoutes = (chapterNumber: number): PipelineWriterRouteAuthoritySnapshotV0 =>
+      this.snapshotWriterRouteAuthorityV0(chapterNumber, { emit: true });
     if (writerContextRuntimeRoot !== undefined) {
       let formalPersistence: PipelineFormalPersistenceV0;
       try {
@@ -2761,90 +2739,19 @@ export class Pipeline {
         const executionManifestStore = new ExecutionManifestStoreBoundaryV0(
           new FileSystemExecutionManifestStoreBackendV0(writerContextRuntimeRoot),
         );
-        const initialLedgerBase = (kind: "disclosure-ledger" | "character-knowledge"): RevisionRef => {
-          const payload = { schemaVersion: `${kind}-base-v0`, bookId: this.bookId, entries: [] };
-          return Object.freeze({
-            authority: `pipeline:${this.bookId}:writer-context`,
-            artifactId: `${kind}:${this.bookId}`,
-            revision: "0",
-            contentHash: sha256CanonicalJson(payload as unknown as JsonValue),
-          });
-        };
-        const initialLedgerBases = Object.freeze({
-          disclosureLedgerBaseRevision: initialLedgerBase("disclosure-ledger"),
-          characterKnowledgeBaseRevision: initialLedgerBase("character-knowledge"),
-        });
+        // The accepted-artifact load stays here, on the formal side of the
+        // boundary: the shared builder below is pure and cannot mint or read
+        // acceptance authority on its own.
         const buildPipelineFrozenInput = (chapterSpecId: string): FrozenWriterContextMaterializationInputV0 => {
           const accepted = loadPipelineAcceptedChapterSpec(chapterSpecId);
-          const chapterNumber = accepted.artifact.spec.chapterNumber;
-          const routeAuthority = snapshotPipelineWriterRoutes(chapterNumber);
-          const codexUse = accepted.artifact.spec.codexUses.length === 1
-            ? accepted.artifact.spec.codexUses[0]
-            : undefined;
-          const codexEntry = codexUse === undefined
-            ? undefined
-            : this.codexStore?.get(codexUse.entityId) ?? undefined;
-          if (codexUse !== undefined && codexEntry === undefined) {
-            throw Object.assign(
-              new Error("STALE_CONTEXT: accepted Writer Codex entry is no longer available"),
-              { code: "STALE_CONTEXT" as const },
-            );
-          }
-          const readerState = codexEntry === undefined
-            ? undefined
-            : loadReaderDisclosureStateV0(artifactCommitPersistence!, `fact:${codexEntry.id}:data.maxLevel`);
-          const writerRoute = resolvedRouteFromFrozenTokenV0(
-            frozenResolvedRouteTokenV0(routeAuthority.routes.writer),
-          );
-          const built = buildMinimalWriterContextInputV0({
-            ...accepted,
-            bundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
-            promptTemplateVersion: "writer-template-v0",
-            modelRoute: frozenResolvedRouteTokenV0(writerRoute),
-            auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
-            auditorPromptTemplateVersion: "auditor-template-v0",
-            auditorModelRoute: frozenResolvedRouteTokenV0(routeAuthority.routes.auditor),
-            reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
-            reviserPromptTemplateVersion: "reviser-template-v0",
-            reviserModelRoute: frozenResolvedRouteTokenV0(routeAuthority.routes.reviser),
-            codexEntry,
-            ...(readerState?.state === "PRESENT"
-              ? { readerDisclosureState: { readerStateRevision: readerState.revision, payload: readerState.value } }
-              : {}),
+          return buildFrozenWriterContextMaterializationInputV0({
+            bookId: this.bookId,
+            chapterSpec: accepted,
+            routeAuthority: snapshotPipelineWriterRoutes(accepted.artifact.spec.chapterNumber),
+            resolveCodexEntry: (entityId) => this.codexStore?.get(entityId) ?? undefined,
+            readReaderDisclosureState: (factId) =>
+              loadReaderDisclosureStateV0(artifactCommitPersistence!, factId),
           });
-          return {
-            runProtocolFence: {
-              contextContractVersion: "writer-context-v0",
-              routingPolicyVersion: routeAuthority.routingPolicyVersion,
-              validationPolicyVersion: accepted.validationSupportRegistry.payload.registryVersion,
-              persistenceProtocolVersion: "writer-context-cas-v0",
-            },
-            planningRoutePlan: {
-              stage: "PLANNING" as const,
-              ruleSetVersion: routeAuthority.routingPolicyVersion,
-              decisions: [{
-                agent: "planner" as const,
-                route: frozenResolvedRouteTokenV0(routeAuthority.routes.planner),
-                reasons: ["runtime-owned-route"],
-              }],
-            },
-            repeatableReadBases: {
-              ...initialLedgerBases,
-              manuscriptSnapshotRevision: accepted.artifact.planningInputSnapshot,
-            },
-            compileInput: built.compileInput,
-            frozenCandidateSet: built.frozenCandidateSet,
-            writerBundleId: `writer-bundle:${accepted.artifact.revision.contentHash}`,
-            auditorBundleId: `auditor-bundle:${accepted.artifact.revision.contentHash}`,
-            reviserBundleId: `reviser-bundle:${accepted.artifact.revision.contentHash}`,
-            projectionAuditSnapshot: built.projectionAuditSnapshot,
-            machineTokenAuthorityHash: built.machineTokenAuthorityHash,
-            promptTemplateVersion: "writer-template-v0",
-            auditorPromptTemplateVersion: "auditor-template-v0",
-            reviserPromptTemplateVersion: "reviser-template-v0",
-            validators: built.validators,
-            ...(built.codexEntryPin === undefined ? {} : { codexEntryPin: built.codexEntryPin }),
-          };
         };
         const authenticateFrozenInput = <T extends Parameters<PipelineWriterContextMaterializerDependenciesV0["assertPinsCurrent"]>[0]>(
           input: T,
@@ -3088,6 +2995,42 @@ export class Pipeline {
       || bound.chapter !== chapter
     ) return undefined;
     return bound;
+  }
+
+  /**
+   * The one route authority both launch modes read. FORMAL_CANARY emits the
+   * captured decisions as it always has; SHADOW reads the same routes without
+   * emitting, so an observation window sees no extra router traffic.
+   */
+  private snapshotWriterRouteAuthorityV0(
+    chapterNumber: number,
+    options: { readonly emit: boolean },
+  ): PipelineWriterRouteAuthoritySnapshotV0 {
+    const router = this.router;
+    const override = this.routeOverride === undefined ? undefined : Object.freeze({ ...this.routeOverride });
+    const agents = ["planner", "writer", "reviser", "auditor"] as const;
+    const captured = router.captureRoutes(agents.map((agent) => ({ agent, chapterNumber })));
+    const resolved = Object.fromEntries(captured.decisions.map((decision) => [
+      decision.query.agent,
+      Object.freeze({ ...applyRouteOverride(decision.resolved, override) }),
+    ])) as Record<(typeof agents)[number], ResolvedRoute>;
+    const routes = Object.freeze({
+      planner: resolved.planner,
+      writer: resolved.writer,
+      reviser: resolved.reviser,
+      auditor: resolved.auditor,
+    });
+    const authority = Object.freeze({
+      routingPolicyVersion: sha256CanonicalJson({
+        schemaVersion: "pipeline-writer-route-authority-v0",
+        routerConfig: captured.config,
+        routeOverride: override ?? null,
+        routes,
+      } as unknown as JsonValue),
+      routes,
+    });
+    if (options.emit) router.emitCaptured(captured);
+    return authority;
   }
 
   private activeFormalCapabilityView(
@@ -4451,6 +4394,89 @@ export class Pipeline {
     }
   }
 
+  /**
+   * The v2 side of a live SHADOW dual run.
+   *
+   * SHADOW holds no acceptance authority and never will, so instead of loading
+   * an accepted ChapterSpec it projects an unaccepted one from the same planner
+   * turn the legacy side compiles, and feeds the pure frozen-input builder with
+   * a store that cannot write. Nothing here reads or mints authority: the
+   * ChapterSpec owner, the formal persistence chain and the artifact-commit
+   * capability are all absent under SHADOW and are not consulted.
+   *
+   * The result is deliberately weaker evidence than the accepted path — see
+   * `buildShadowUnacceptedChapterSpecProjectionV0` for exactly what a
+   * comparison against it can and cannot prove.
+   */
+  private liveShadowV2FrozenInputV0(
+    chapter: number,
+    runId: string,
+    plannerOutput: unknown,
+  ): ShadowHarnessV2InputV0 {
+    try {
+      const legacyPlan = this.shadowLegacyPlanFromPlannerOutputV0(chapter, plannerOutput);
+      const projection = buildShadowUnacceptedChapterSpecProjectionV0({
+        bookId: this.bookId,
+        chapterNumber: chapter,
+        objective: legacyPlan.frontmatter.goal ?? legacyPlan.body,
+        plannerFingerprint: sha256CanonicalJson(legacyPlan as unknown as JsonValue),
+        ...(this.lengthContract === undefined ? {} : { length: this.lengthContract }),
+        // The outline is the same authority-free source the legacy side reads,
+        // so both sides of the required-ref diff start from identical inputs and
+        // only their resolution rules differ.
+        declaredRequiredCodexRefs: this.outlineCodexEntryIdsForChapter(chapter),
+        resolveCodexEntry: (entityId) => this.codexStore?.get(entityId) ?? undefined,
+      });
+      const readerStates = new ShadowNonPersistingArtifactStoreV0();
+      const frozenInput = buildFrozenWriterContextMaterializationInputV0({
+        bookId: this.bookId,
+        chapterSpec: projection,
+        routeAuthority: this.snapshotWriterRouteAuthorityV0(chapter, { emit: false }),
+        resolveCodexEntry: (entityId) => this.codexStore?.get(entityId) ?? undefined,
+        readReaderDisclosureState: (factId) => readerStates.readReaderState(factId),
+      });
+      return {
+        runId,
+        chapterSpecId: projection.artifact.artifactId,
+        frozenInput,
+        // Mirrors the formal runtime: the post-plan plan comes from the live
+        // Router, not from a harness-canonical derivation, so the dual run
+        // compares the routing v2 would really use.
+        derivePostPlanRoutePlan: (signals, fence) => {
+          const authority = this.snapshotWriterRouteAuthorityV0(signals.chapterNumber, { emit: false });
+          if (fence.routingPolicyVersion !== authority.routingPolicyVersion) {
+            throw Object.assign(
+              new Error("STALE_CONTEXT: shadow route plan does not match Pipeline route authority"),
+              { code: "STALE_CONTEXT" as const },
+            );
+          }
+          return {
+            stage: "POST_PLAN" as const,
+            ruleSetVersion: authority.routingPolicyVersion,
+            decisions: (["writer", "reviser", "auditor"] as const).map((agent) => ({
+              agent,
+              route: frozenResolvedRouteTokenV0(authority.routes[agent]),
+              reasons: ["typed-compiler-signals"],
+            })),
+          };
+        },
+      };
+    } catch (error) {
+      const code = error !== null && typeof error === "object"
+        ? (error as { readonly code?: unknown }).code
+        : undefined;
+      return {
+        kind: "UNAVAILABLE",
+        runId,
+        blockerCodes: [
+          typeof code === "string" && code.trim().length > 0
+            ? code
+            : "SHADOW_V2_CHAPTER_SPEC_PROJECTION_FAILED",
+        ],
+      };
+    }
+  }
+
   private runLiveShadowHarnessV0(
     input: unknown,
     output: unknown,
@@ -4475,18 +4501,7 @@ export class Pipeline {
       isolationProbe: probe,
       legacy: this.liveShadowLegacyComposerInputV0(chapter, output),
       ...(legacyRoutePlan === undefined ? {} : { legacyRoutePlan }),
-      // A frozen Writer-context input is reachable only through an ACCEPTED
-      // ChapterSpec (`buildPipelineFrozenInput` → `loadAcceptedArtifact`), and
-      // acceptance is authority. A SHADOW Pipeline additionally cannot be
-      // constructed with the formal runtime root at all (CONTRACT_EDGE_MISMATCH),
-      // so the closure that builds the frozen input does not exist here. The v2
-      // side is therefore genuinely unavailable, and says so rather than
-      // reporting an empty comparison. See task-21-report.md item 1.
-      v2: {
-        kind: "UNAVAILABLE",
-        runId: bound.runId,
-        blockerCodes: ["SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC"],
-      },
+      v2: this.liveShadowV2FrozenInputV0(chapter, bound.runId, output),
     });
   }
 

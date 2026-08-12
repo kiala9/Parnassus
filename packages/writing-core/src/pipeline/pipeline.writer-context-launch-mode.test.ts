@@ -161,21 +161,21 @@ describe("Pipeline Writer-context launch modes", () => {
       stage: "SHADOW_PLAN",
       mode: "SHADOW",
       blocker: null,
-      compileHash: null,
+      // Chained to the dual run, not asserted as a literal.
+      compileHash: (compile as { readonly v2BundleHash: string | null }).v2BundleHash,
     });
     expect(compile).toMatchObject({
       stage: "SHADOW_COMPILE",
       mode: "SHADOW",
-      v2BundleHash: null,
-      blockerCodes: ["SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC"],
+      blockerCodes: [],
       routePlanDiff: {
         legacyBlocked: false,
-        v2Blocked: true,
+        v2Blocked: false,
         legacyComparability: "COMPARED",
-        // Live SHADOW cannot reach a frozen Writer-context input; the record
-        // says so rather than reporting an empty comparison as agreement.
-        v2Comparability: "UNAVAILABLE",
-        routeFingerprintCompared: false,
+        // Live SHADOW reaches a frozen Writer-context input through an
+        // unaccepted ChapterSpec projection, so both sides are comparable.
+        v2Comparability: "COMPARED",
+        routeFingerprintCompared: true,
       },
       authorityIsolation: {
         schemaVersion: "shadow-authority-isolation-v0",
@@ -199,6 +199,9 @@ describe("Pipeline Writer-context launch modes", () => {
     ]);
     // The legacy side hashes the real Composer chain, not an empty stand-in.
     expect((compile as { readonly legacyPromptHash: string | null }).legacyPromptHash)
+      .toMatch(/^sha256:[0-9a-f]{64}$/);
+    // The v2 side reached a real frozen input without any acceptance authority.
+    expect((compile as { readonly v2BundleHash: string | null }).v2BundleHash)
       .toMatch(/^sha256:[0-9a-f]{64}$/);
 
     // Live SHADOW emits one chain, not three rows that happen to agree: each
