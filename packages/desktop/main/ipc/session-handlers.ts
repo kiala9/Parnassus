@@ -4220,10 +4220,6 @@ function buildStagedOutlineDelta(
   const threadRefs = Array.isArray(frontmatter.threadRefs)
     ? frontmatter.threadRefs.filter((ref): ref is string => typeof ref === 'string')
     : []
-  const chapterTag =
-    typeof frontmatter.chapterTag === 'string' && frontmatter.chapterTag.length > 0
-      ? frontmatter.chapterTag
-      : undefined
   const stagedOutline: StagedOutline = {
     chapter,
     memo: typeof out.body === 'string' ? out.body : out.body == null ? '' : String(out.body),
@@ -4238,7 +4234,6 @@ function buildStagedOutlineDelta(
     status: 'staged',
     stagedAtChapter: state.worldClock.currentChapter,
     stagedAt: new Date().toISOString(),
-    ...(chapterTag ? { chapterTag } : {}),
     ...(brief ? { brief } : {}),
   }
   return {
@@ -4335,7 +4330,6 @@ function appendPlannerOutputToOutline(
         goal: staged.goal,
         isGoldenOpening: staged.isGoldenOpening,
         threadRefs: staged.threadRefs,
-        ...(staged.chapterTag ? { chapterTag: staged.chapterTag } : {}),
         ...(staged.wordBudget ? { wordBudget: staged.wordBudget } : {}),
       },
     },

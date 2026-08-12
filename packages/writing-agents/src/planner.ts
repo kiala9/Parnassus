@@ -226,9 +226,6 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
     const threadRefs = Array.isArray(threadRefsRaw)
       ? (threadRefsRaw as unknown[]).map((s) => String(s))
       : [];
-    const chapterTagRaw = frontmatter["chapterTag"];
-    const chapterTag =
-      typeof chapterTagRaw === "string" ? chapterTagRaw : undefined;
     const rawWordBudget = frontmatter["wordBudget"];
     const wordBudget =
       typeof rawWordBudget === "number" && rawWordBudget > 0
@@ -242,7 +239,6 @@ export class PlannerAgent extends BaseAgent<PlannerInput, PlannerOutput> {
         chapter,
         goal,
         isGoldenOpening,
-        ...(chapterTag !== undefined ? { chapterTag } : {}),
         threadRefs,
         wordBudget,
       },

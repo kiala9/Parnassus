@@ -346,4 +346,21 @@ describe("PlannerAgent PLAN_END sentinel (tolerant)", () => {
     expect(parsed.body).not.toContain("多余的话");
     expect(parsed.body).toContain("推进。");
   });
+
+  it("tolerates legacy chapterTag frontmatter without writing it back", () => {
+    const raw = [
+      "---",
+      "chapter: 5",
+      "goal: 测试",
+      "isGoldenOpening: false",
+      "chapterTag: climax",
+      "wordBudget: 3000",
+      "---",
+      "## 当前任务",
+      "推进。",
+    ].join("\n");
+    const parsed = parser.parseResponse(raw, baseInput(), stubCtx);
+    expect(parsed.frontmatter.goal).toBe("测试");
+    expect("chapterTag" in parsed.frontmatter).toBe(false);
+  });
 });

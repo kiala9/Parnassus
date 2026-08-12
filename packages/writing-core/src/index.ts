@@ -78,6 +78,12 @@ export * from "./routing/router.js";
 export * from "./routing/migrate.js";
 export * from "./routing/model-classes.js";
 export {
+  deriveLegacyChapterTagFromRouteSignals,
+  resolveDisplayChapterTag,
+  type LegacyTagDisplayInput,
+  type LegacyTagRouteSignalInput,
+} from "./routing/legacy-tag-adapter.js";
+export {
   WRITER_CONTEXT_LAUNCH_MODE_DEFAULT_V0,
   WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_ID_V0,
   WRITER_CONTEXT_SCALAR_CLAIM_SCHEMA_VERSION_V0,
