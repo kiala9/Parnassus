@@ -20,6 +20,7 @@ import {
   type CompileContextInputV0,
   type FrozenCandidateSetV0,
   type ReadyUnboundCompileResultV0,
+  type UnboundCompileResultV0,
   type RepeatableReadBases,
   type ResolvedRoute,
   type RoutePlan,
@@ -940,6 +941,213 @@ interface FormalChainCommittedAuthorityBlobV0 {
   readonly producerContextHash: Sha256;
   readonly resultAuthorityHash: Sha256;
   readonly artifactCommit: CommittedArtifactReceiptV0;
+}
+
+export type WriterContextMaterializationDryRunV0 =
+  | {
+      readonly status: "BLOCKED";
+      readonly blockerCodes: readonly string[];
+      readonly routeSignals: null;
+      readonly v2BundleHash: null;
+      readonly postPlanRoutePlan: null;
+      readonly requiredRefIds: readonly string[];
+      readonly compileResult: UnboundCompileResultV0 | null;
+    }
+  | {
+      readonly status: "READY";
+      readonly blockerCodes: readonly [];
+      readonly routeSignals: TypedRouteSignalsV0;
+      readonly v2BundleHash: Sha256;
+      readonly postPlanRoutePlan: Immutable<RoutePlan>;
+      readonly requiredRefIds: readonly string[];
+      readonly compileResult: ReadyUnboundCompileResultV0;
+    };
+
+function blockedDryRun(
+  codes: readonly string[],
+  requiredRefIds: readonly string[] = [],
+  compileResult: UnboundCompileResultV0 | null = null,
+): WriterContextMaterializationDryRunV0 {
+  return Object.freeze({
+    status: "BLOCKED",
+    blockerCodes: Object.freeze([...codes]),
+    routeSignals: null,
+    v2BundleHash: null,
+    postPlanRoutePlan: null,
+    requiredRefIds: Object.freeze([...requiredRefIds]),
+    compileResult,
+  });
+}
+
+function requirementEntityIds(compiled: UnboundCompileResultV0): string[] {
+  return compiled.requirements
+    .map((requirement) => {
+      const record = requirement as { readonly entityId?: unknown };
+      return typeof record.entityId === "string" ? record.entityId : "";
+    })
+    .filter((id) => id.length > 0);
+}
+
+/**
+ * Production materializer pre-publish assessment with zero store writes.
+ * Reuses the same repeatable-read / compile / scalar-shape / validator-set /
+ * compilation-key / post-plan / bundle-envelope checks as
+ * {@link WriterContextMaterializerV0.materializeWriterContext}, stopping before
+ * any CAS/READY publication.
+ */
+export function assessWriterContextMaterializationDryRunV0(input: {
+  readonly runId: string;
+  readonly chapterSpecId: string;
+  readonly frozenInput: FrozenWriterContextMaterializationInputV0;
+  readonly derivePostPlanRoutePlan: (
+    signals: Immutable<TypedRouteSignalsV0>,
+    fence: Immutable<RunProtocolFence>,
+  ) => RoutePlan;
+  readonly assertPinsCurrent?: (
+    snapshot: Immutable<FrozenWriterContextMaterializationInputV0>,
+    stage: "AFTER_LOAD" | "BEFORE_PUBLICATION",
+  ) => void;
+}): WriterContextMaterializationDryRunV0 {
+  try {
+    if (input.runId.trim().length === 0 || input.chapterSpecId.trim().length === 0) {
+      return blockedDryRun(["INCOMPLETE_CONTEXT_CONTRACT"]);
+    }
+    const snapshot = canonicalClone<FrozenWriterContextMaterializationInputV0>(
+      input.frozenInput,
+      "materializer dry-run frozen input",
+    );
+    const fence = RunProtocolFenceSchema.parse(snapshot.runProtocolFence);
+    const planningRoute = RoutePlanSchema.parse(snapshot.planningRoutePlan);
+    RepeatableReadBasesSchema.parse(snapshot.repeatableReadBases);
+    const repeatableBaseIdentities = [
+      snapshot.repeatableReadBases.disclosureLedgerBaseRevision,
+      snapshot.repeatableReadBases.characterKnowledgeBaseRevision,
+      snapshot.repeatableReadBases.manuscriptSnapshotRevision,
+    ].map((revision) => canonicalJsonStringify(revision as unknown as JsonValue));
+    if (new Set(repeatableBaseIdentities).size !== repeatableBaseIdentities.length) {
+      return blockedDryRun(["CONTRACT_EDGE_MISMATCH"]);
+    }
+    FrozenCandidateSetV0Schema.parse(snapshot.frozenCandidateSet);
+    if (
+      planningRoute.stage !== "PLANNING"
+      || planningRoute.ruleSetVersion !== fence.routingPolicyVersion
+      || snapshot.compileInput.chapterSpec.artifactId !== input.chapterSpecId
+    ) {
+      return blockedDryRun(["CONTRACT_EDGE_MISMATCH"]);
+    }
+    input.assertPinsCurrent?.(snapshot, "AFTER_LOAD");
+
+    deriveRequiredPlan(snapshot.compileInput);
+    const compiled = verifyCompileContextV0(
+      compileContextV0(snapshot.compileInput, snapshot.frozenCandidateSet),
+      snapshot.compileInput,
+      snapshot.frozenCandidateSet,
+    );
+    if (compiled.status === "BLOCKED") {
+      return blockedDryRun(
+        compiled.blockers.map((blocker) => blocker.code),
+        requirementEntityIds(compiled),
+        compiled,
+      );
+    }
+    const scalarProduction = compiled.validation.beats.length !== 0
+      || compiled.requirements.length !== 0
+      || snapshot.compileInput.canonicalAtomSources.length !== 0
+      || snapshot.frozenCandidateSet.candidates.length !== 0
+      || compiled.validation.beatProofValidationObligations.length !== 0;
+    if (scalarProduction && (
+      compiled.validation.beats.length !== 1
+      || compiled.requirements.length !== 1
+      || compiled.requirements[0]!.profile !== "CONSTRAIN"
+      || !compiled.requirements[0]!.effectiveRequired
+      || snapshot.compileInput.canonicalAtomSources.length !== 1
+      || snapshot.frozenCandidateSet.candidates.length !== 1
+      || compiled.validation.beats[0]!.proofCriteria.length !== 1
+      || compiled.validation.beatProofValidationObligations.length !== 1
+    )) {
+      return blockedDryRun(["UNSUPPORTED_CANON_CONSTRAINT"], requirementEntityIds(compiled), compiled);
+    }
+    const expectedValidators = scalarProduction
+      ? ["length", "required-surface", "scalar-canon", "beat-proof"]
+      : ["length"];
+    if (
+      snapshot.validators.length !== expectedValidators.length
+      || snapshot.validators.some((validator, index) =>
+        validator.validatorId !== expectedValidators[index] || validator.validatorVersion !== "v0")
+    ) {
+      return blockedDryRun(
+        ["INCOMPLETE_CONTEXT_CONTRACT"],
+        requirementEntityIds(compiled),
+        compiled,
+      );
+    }
+
+    const compilationKey = buildCompilationKey(snapshot, compiled);
+    const postPlanRoute = canonicalClone<RoutePlan>(
+      RoutePlanSchema.parse(input.derivePostPlanRoutePlan(compiled.routeSignals, fence)),
+      "post-plan route",
+    );
+    if (postPlanRoute.stage !== "POST_PLAN" || postPlanRoute.ruleSetVersion !== fence.routingPolicyVersion) {
+      return blockedDryRun(["CONTRACT_EDGE_MISMATCH"], requirementEntityIds(compiled), compiled);
+    }
+    assertWriterRoute(postPlanRoute);
+    const execution = buildChapterExecutionContextV0({
+      runId: input.runId,
+      chapterId: compiled.routeSignals.chapterId,
+      chapterNumber: compiled.routeSignals.chapterNumber,
+      compilationKey,
+      protocolFence: fence,
+      narrativeFunctions: compiled.routeSignals.narrativeFunctions,
+      riskFlags: compiled.routeSignals.riskFlags,
+      ...(compiled.routeSignals.openingContractRef === undefined
+        ? {}
+        : { openingContractRef: compiled.routeSignals.openingContractRef }),
+      codexUseProfiles: compiled.routeSignals.codexUseProfiles,
+      requiredBeatCount: compiled.routeSignals.requiredBeatCount,
+      disclosureOperationCount: compiled.routeSignals.disclosureOperationCount,
+      expectedStateDeltaCount: compiled.routeSignals.expectedStateDeltaCount,
+      planningRoutePlan: planningRoute,
+      postPlanRoutePlan: postPlanRoute,
+    });
+    const agentContextKey = canonicalClone<AgentContextKey>({
+      targetAgent: "WRITER",
+      executionContextId: execution.chapterExecutionContext.executionContextId,
+    }, "Writer AgentContextKey");
+    const bundleEnvelope = buildAgentBundleEnvelopeV0(
+      snapshot.writerBundleId,
+      agentContextKey,
+      { targetAgent: "WRITER", payload: compiled.contexts.proseContext },
+      mutableTypedClone<AgentBundleProjectionAuditSnapshotV0>(
+        snapshot.projectionAuditSnapshot,
+        "projection audit snapshot",
+      ),
+      { targetAgent: "WRITER" },
+      snapshot.machineTokenAuthorityHash,
+    );
+    // Pin fence check without publication — same stage production runs before READY.
+    input.assertPinsCurrent?.(snapshot, "BEFORE_PUBLICATION");
+
+    return Object.freeze({
+      status: "READY" as const,
+      blockerCodes: Object.freeze([]) as readonly [],
+      routeSignals: compiled.routeSignals,
+      v2BundleHash: bundleEnvelope.bundleHash,
+      postPlanRoutePlan: postPlanRoute,
+      requiredRefIds: Object.freeze(requirementEntityIds(compiled)),
+      compileResult: compiled,
+    });
+  } catch (error) {
+    if (error instanceof WriterContextMaterializerV0Error) {
+      return blockedDryRun([error.code]);
+    }
+    const code = error !== null && typeof error === "object"
+      ? (error as { readonly code?: unknown }).code
+      : undefined;
+    if (typeof code === "string" && code.trim().length > 0) {
+      return blockedDryRun([code]);
+    }
+    return blockedDryRun(["INCOMPLETE_CONTEXT_CONTRACT"]);
+  }
 }
 
 export class WriterContextMaterializerV0 {

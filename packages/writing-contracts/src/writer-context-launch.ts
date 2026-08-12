@@ -41,6 +41,7 @@ export type WriterContextRunGenesisAuthorityV0 = z.infer<
 export const WriterContextLaunchTelemetryStageV0Schema = z.enum([
   "LAUNCH",
   "SHADOW_PLAN",
+  "SHADOW_COMPILE",
   "CANARY_PREFLIGHT",
 ]);
 export type WriterContextLaunchTelemetryStageV0 = z.infer<
@@ -100,6 +101,98 @@ export type WriterContextShadowPlanTelemetryV0 = z.infer<
   typeof WriterContextShadowPlanTelemetryV0Schema
 >;
 
+/**
+ * Dual-run compile comparison for SHADOW mode (spec §10.4 / Task 21).
+ * Telemetry-only: never grants acceptance or launch authority.
+ */
+/**
+ * Whether one side of the dual run produced a result the other side can be
+ * compared against. `UNAVAILABLE` means the run never happened — it is not a
+ * weaker form of "ran and was blocked" and must never be read as one.
+ */
+export const WriterContextShadowComparabilityV0Schema = z.enum([
+  "COMPARED",
+  "UNAVAILABLE",
+]);
+export type WriterContextShadowComparabilityV0 = z.infer<
+  typeof WriterContextShadowComparabilityV0Schema
+>;
+
+export const WriterContextShadowRoutePlanDiffV0Schema = z
+  .object({
+    unexplainedDivergenceCodes: z.array(NonBlankStringSchema),
+    postPlanConsistentWithSignals: z.boolean(),
+    legacyRequiredRefSetHash: Sha256Schema.nullable(),
+    v2RequiredRefSetHash: Sha256Schema.nullable(),
+    legacyBlocked: z.boolean(),
+    v2Blocked: z.boolean(),
+    legacyComparability: WriterContextShadowComparabilityV0Schema,
+    v2Comparability: WriterContextShadowComparabilityV0Schema,
+    /** Null whenever no real legacy routing decision was captured. */
+    legacyRouteFingerprint: Sha256Schema.nullable(),
+    v2RouteFingerprint: Sha256Schema.nullable(),
+    /** True only when both fingerprints exist and were actually diffed. */
+    routeFingerprintCompared: z.boolean(),
+  })
+  .strict();
+export type WriterContextShadowRoutePlanDiffV0 = z.infer<
+  typeof WriterContextShadowRoutePlanDiffV0Schema
+>;
+
+/**
+ * One measured isolation boundary. `UNOBSERVED` is the only honest value for a
+ * boundary nothing instrumented: absence of evidence is never evidence of
+ * absence, so the gate must treat it exactly as harshly as an observed write.
+ */
+export const WriterContextShadowIsolationObservationV0Schema = z.enum([
+  "NO_WRITE_OBSERVED",
+  "WRITE_OBSERVED",
+  "UNOBSERVED",
+]);
+export type WriterContextShadowIsolationObservationV0 = z.infer<
+  typeof WriterContextShadowIsolationObservationV0Schema
+>;
+
+/**
+ * Measured authority-isolation evidence for one SHADOW dual-run, bound to the
+ * same identity hashes as the plan record. Every field is an observation from
+ * an instrumented boundary — never a claim asserted by the code under test.
+ */
+export const WriterContextShadowAuthorityIsolationV0Schema = z
+  .object({
+    schemaVersion: z.literal("shadow-authority-isolation-v0"),
+    bookId: NonBlankStringSchema,
+    runId: NonBlankStringSchema,
+    chapter: z.number().int().nonnegative(),
+    frozenInputHash: Sha256Schema,
+    candidateHash: Sha256Schema.nullable(),
+    /** Identifiers of the boundaries that were actually instrumented. */
+    observedBoundaries: z.array(NonBlankStringSchema),
+    chapterSpecAcceptance: WriterContextShadowIsolationObservationV0Schema,
+    readyManifestWrite: WriterContextShadowIsolationObservationV0Schema,
+    archiveWrite: WriterContextShadowIsolationObservationV0Schema,
+    authorityMint: WriterContextShadowIsolationObservationV0Schema,
+    runStateMutation: WriterContextShadowIsolationObservationV0Schema,
+  })
+  .strict();
+export type WriterContextShadowAuthorityIsolationV0 = z.infer<
+  typeof WriterContextShadowAuthorityIsolationV0Schema
+>;
+
+export const WriterContextShadowCompileTelemetryV0Schema =
+  WriterContextLaunchTelemetryCommonV0Schema.extend({
+    stage: z.literal("SHADOW_COMPILE"),
+    mode: z.literal("SHADOW"),
+    legacyPromptHash: Sha256Schema.nullable(),
+    v2BundleHash: Sha256Schema.nullable(),
+    routePlanDiff: WriterContextShadowRoutePlanDiffV0Schema,
+    blockerCodes: z.array(NonBlankStringSchema),
+    authorityIsolation: WriterContextShadowAuthorityIsolationV0Schema,
+  }).strict();
+export type WriterContextShadowCompileTelemetryV0 = z.infer<
+  typeof WriterContextShadowCompileTelemetryV0Schema
+>;
+
 export const WriterContextFormalCanaryPreflightTelemetryV0Schema =
   WriterContextLaunchTelemetryCommonV0Schema.extend({
     stage: z.literal("CANARY_PREFLIGHT"),
@@ -144,6 +237,7 @@ export const WriterContextLaunchTelemetryV0Schema = z.discriminatedUnion(
   [
     WriterContextLaunchRunTelemetryV0Schema,
     WriterContextShadowPlanTelemetryV0Schema,
+    WriterContextShadowCompileTelemetryV0Schema,
     WriterContextFormalCanaryPreflightTelemetryV0Schema,
   ],
 );

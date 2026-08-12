@@ -60,6 +60,43 @@ describe("writer context launch contracts", () => {
     expect(
       WriterContextLaunchTelemetryV0Schema.parse({
         ...common,
+        stage: "SHADOW_COMPILE",
+        mode: "SHADOW",
+        legacyPromptHash: HASH,
+        v2BundleHash: HASH,
+        routePlanDiff: {
+          unexplainedDivergenceCodes: [],
+          postPlanConsistentWithSignals: true,
+          legacyRequiredRefSetHash: HASH,
+          v2RequiredRefSetHash: HASH,
+          legacyBlocked: false,
+          v2Blocked: false,
+          legacyComparability: "COMPARED",
+          v2Comparability: "COMPARED",
+          legacyRouteFingerprint: HASH,
+          v2RouteFingerprint: HASH,
+          routeFingerprintCompared: true,
+        },
+        blockerCodes: [],
+        authorityIsolation: {
+          schemaVersion: "shadow-authority-isolation-v0",
+          bookId: "book-1",
+          runId: "run-1",
+          chapter: 1,
+          frozenInputHash: HASH,
+          candidateHash: null,
+          observedBoundaries: ["ARCHIVE:store"],
+          chapterSpecAcceptance: "NO_WRITE_OBSERVED",
+          readyManifestWrite: "NO_WRITE_OBSERVED",
+          archiveWrite: "NO_WRITE_OBSERVED",
+          authorityMint: "UNOBSERVED",
+          runStateMutation: "WRITE_OBSERVED",
+        },
+      }).stage,
+    ).toBe("SHADOW_COMPILE");
+    expect(
+      WriterContextLaunchTelemetryV0Schema.parse({
+        ...common,
         stage: "CANARY_PREFLIGHT",
         mode: "FORMAL_CANARY",
         frozenInputHash: HASH,
@@ -70,6 +107,59 @@ describe("writer context launch contracts", () => {
         blocker: null,
       }).stage,
     ).toBe("CANARY_PREFLIGHT");
+  });
+
+  it("refuses to express isolation as a self-declared boolean", () => {
+    const shadowCompile = (isolation: Record<string, unknown>) => ({
+      schemaVersion: "writer-context-launch-telemetry-v0",
+      runId: "run-1",
+      bookId: "book-1",
+      chapter: 1,
+      recordHash: HASH,
+      stage: "SHADOW_COMPILE",
+      mode: "SHADOW",
+      legacyPromptHash: HASH,
+      v2BundleHash: null,
+      routePlanDiff: {
+        unexplainedDivergenceCodes: [],
+        postPlanConsistentWithSignals: true,
+        legacyRequiredRefSetHash: HASH,
+        v2RequiredRefSetHash: null,
+        legacyBlocked: false,
+        v2Blocked: false,
+        legacyComparability: "COMPARED",
+        v2Comparability: "UNAVAILABLE",
+        legacyRouteFingerprint: null,
+        v2RouteFingerprint: null,
+        routeFingerprintCompared: false,
+      },
+      blockerCodes: ["SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC"],
+      authorityIsolation: {
+        schemaVersion: "shadow-authority-isolation-v0",
+        bookId: "book-1",
+        runId: "run-1",
+        chapter: 1,
+        frozenInputHash: HASH,
+        candidateHash: null,
+        observedBoundaries: [],
+        chapterSpecAcceptance: "UNOBSERVED",
+        readyManifestWrite: "UNOBSERVED",
+        archiveWrite: "UNOBSERVED",
+        authorityMint: "UNOBSERVED",
+        runStateMutation: "UNOBSERVED",
+        ...isolation,
+      },
+    });
+
+    // An unmeasured boundary is representable; it is the gate's job to reject it.
+    expect(WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({})).success).toBe(true);
+    // The pre-rework shape — "no write happened, trust me" — no longer parses.
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({ archiveWrite: false })).success,
+    ).toBe(false);
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({ archiveWritten: false })).success,
+    ).toBe(false);
   });
 
   it("rejects extra authority fields and contradictory eligibility", () => {
