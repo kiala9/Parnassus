@@ -4,6 +4,7 @@ import type {
   WriterContextLaunchTelemetryV0,
   WriterContextShadowCompileTelemetryV0,
 } from "@muses/writing-contracts";
+import { sha256CanonicalJson } from "../context/canonical-json.js";
 import { evaluateShadowGateV0 } from "../context/shadow-gate-v0.js";
 import { compileLegacyShadowHashChainV0 } from "../context/shadow-harness-v0.js";
 import { buildNarrativeReadModel } from "../memory/read-model.js";
@@ -21,6 +22,8 @@ import { Pipeline } from "./pipeline.js";
  * the numbers quoted in task-21-report.md item 1.
  */
 const CHAPTERS = [1, 2, 3] as const;
+/** `requiredRefSetHash([])` — the harness hash of an empty required-ref set. */
+const EMPTY_REF_SET_HASH = sha256CanonicalJson([]);
 
 function plannerOutputFor(chapter: number) {
   return Object.freeze({
@@ -127,8 +130,23 @@ describe("live SHADOW dual-run coverage", () => {
         .not.toContain("SHADOW_V2_FROZEN_INPUT_REQUIRES_ACCEPTED_CHAPTER_SPEC");
       expect(record.v2BundleHash).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(record.legacyPromptHash).toMatch(/^sha256:[0-9a-f]{64}$/);
-      expect(record.routePlanDiff.legacyRequiredRefSetHash)
-        .toBe(record.routePlanDiff.v2RequiredRefSetHash);
+    }
+  });
+
+  it("records that required-ref parity here is two empty sets, not evidence", async () => {
+    const { compiles } = await collectLiveShadowTelemetry();
+    for (const record of compiles) {
+      // Both sides are empty, so their equality proves nothing, and this test
+      // pins that fact rather than letting the equality read as parity.
+      //
+      // v2 is empty by construction: the unaccepted projection carries no
+      // CodexUse, so the compile has no requirements at all. Legacy is empty
+      // because its required set comes from the outline document
+      // (`outlineCodexEntryIdsForChapter`), and these fixtures have no
+      // outline — seeding a Codex character moves the *optional* context (and
+      // therefore `legacyPromptHash`) without adding a required ref.
+      expect(record.routePlanDiff.legacyRequiredRefSetHash).toBe(EMPTY_REF_SET_HASH);
+      expect(record.routePlanDiff.v2RequiredRefSetHash).toBe(EMPTY_REF_SET_HASH);
     }
   });
 

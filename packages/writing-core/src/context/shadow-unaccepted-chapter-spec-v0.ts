@@ -47,8 +47,10 @@ export interface ShadowUnacceptedChapterSpecProjectionInputV0 {
  *
  * WHAT A COMPARISON AGAINST THIS PROVES: that the v2 compile → bundle →
  * route-derivation chain runs end to end on the same planner turn the legacy
- * side compiled, and that the two sides' required-ref sets and per-agent route
- * decisions can actually be diffed on real book content.
+ * side compiled, that it tracks that turn rather than emitting a constant, and
+ * that the per-agent route decisions of the two sides can be diffed.
+ * Everything the projection zeroes out is excluded from that claim — in
+ * particular the required-ref diff is empty-vs-empty, see below.
  *
  * WHAT IT DOES NOT PROVE, and must never be reported as proving:
  *  - Nothing about the accepted-artifact path. Revision issuance, the head CAS,
