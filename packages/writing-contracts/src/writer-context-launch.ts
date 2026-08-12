@@ -91,9 +91,17 @@ export const WriterContextShadowPlanTelemetryV0Schema =
   WriterContextLaunchTelemetryCommonV0Schema.extend({
     stage: z.literal("SHADOW_PLAN"),
     mode: z.literal("SHADOW"),
+    /** recordHash of the SHADOW LAUNCH this plan belongs to. */
+    parentLaunchRecordHash: Sha256Schema,
     frozenInputHash: Sha256Schema,
     candidateHash: Sha256Schema.nullable(),
     compileHash: Sha256Schema.nullable(),
+    /**
+     * Digest of the legacy *compile* chain, distinct from `legacyOutputHash`
+     * (which digests the planner output). The gate binds it to the dual-run
+     * `legacyPromptHash`, so a spliced legacy result cannot ride along.
+     */
+    legacyCompileHash: Sha256Schema.nullable(),
     legacyOutputHash: Sha256Schema,
     blocker: WriterContextLaunchBlockerV0Schema.nullable(),
   }).strict();
@@ -153,10 +161,65 @@ export type WriterContextShadowIsolationObservationV0 = z.infer<
   typeof WriterContextShadowIsolationObservationV0Schema
 >;
 
+/** The five authority boundaries a SHADOW dual-run is forbidden to cross. */
+export const WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0 = [
+  "CHAPTER_SPEC_ACCEPTANCE",
+  "READY_MANIFEST",
+  "ARCHIVE",
+  "AUTHORITY_MINT",
+  "RUN_STATE",
+] as const;
+export type WriterContextShadowIsolationBoundaryV0 =
+  (typeof WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0)[number];
+
+/**
+ * Which boundary has to have been instrumented for each observation field to
+ * mean anything. Single source of truth for the schema, the harness probe and
+ * the gate, so the three cannot drift into disagreeing about what is measured.
+ */
+export const WRITER_CONTEXT_SHADOW_ISOLATION_FIELD_BOUNDARIES_V0 = Object.freeze([
+  Object.freeze(["chapterSpecAcceptance", "CHAPTER_SPEC_ACCEPTANCE"]),
+  Object.freeze(["readyManifestWrite", "READY_MANIFEST"]),
+  Object.freeze(["archiveWrite", "ARCHIVE"]),
+  Object.freeze(["authorityMint", "AUTHORITY_MINT"]),
+  Object.freeze(["runStateMutation", "RUN_STATE"]),
+]) as readonly (readonly [
+  (
+    | "chapterSpecAcceptance"
+    | "readyManifestWrite"
+    | "archiveWrite"
+    | "authorityMint"
+    | "runStateMutation"
+  ),
+  WriterContextShadowIsolationBoundaryV0,
+])[];
+
+/**
+ * `<BOUNDARY>:<evidence id>`, where the boundary is one of the five and the
+ * evidence id names the seam that produced the observation. A free-form string
+ * is not evidence of anything, so the contract will not carry one.
+ */
+const WriterContextShadowBoundaryEvidenceV0Schema = z
+  .string()
+  .refine((value) => {
+    const separator = value.indexOf(":");
+    if (separator <= 0) return false;
+    const boundary = value.slice(0, separator);
+    const evidenceId = value.slice(separator + 1);
+    return (WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0 as readonly string[]).includes(boundary)
+      && evidenceId.trim().length > 0;
+  }, "boundary evidence must read <BOUNDARY>:<evidence id> for one of the five isolation boundaries");
+
 /**
  * Measured authority-isolation evidence for one SHADOW dual-run, bound to the
  * same identity hashes as the plan record. Every field is an observation from
  * an instrumented boundary — never a claim asserted by the code under test.
+ *
+ * A field may only report a measurement (`NO_WRITE_OBSERVED` /
+ * `WRITE_OBSERVED`) when `observedBoundaries` carries an entry for its
+ * boundary, and may only report `UNOBSERVED` when it does not. That
+ * biconditional is what stops a record from claiming clean isolation it never
+ * instrumented.
  */
 export const WriterContextShadowAuthorityIsolationV0Schema = z
   .object({
@@ -167,14 +230,36 @@ export const WriterContextShadowAuthorityIsolationV0Schema = z
     frozenInputHash: Sha256Schema,
     candidateHash: Sha256Schema.nullable(),
     /** Identifiers of the boundaries that were actually instrumented. */
-    observedBoundaries: z.array(NonBlankStringSchema),
+    observedBoundaries: z.array(WriterContextShadowBoundaryEvidenceV0Schema),
     chapterSpecAcceptance: WriterContextShadowIsolationObservationV0Schema,
     readyManifestWrite: WriterContextShadowIsolationObservationV0Schema,
     archiveWrite: WriterContextShadowIsolationObservationV0Schema,
     authorityMint: WriterContextShadowIsolationObservationV0Schema,
     runStateMutation: WriterContextShadowIsolationObservationV0Schema,
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const instrumented = new Set(
+      value.observedBoundaries.map((entry) => entry.slice(0, entry.indexOf(":"))),
+    );
+    for (const [field, boundary] of WRITER_CONTEXT_SHADOW_ISOLATION_FIELD_BOUNDARIES_V0) {
+      const hasEvidence = instrumented.has(boundary);
+      if (value[field] === "UNOBSERVED" && hasEvidence) {
+        ctx.addIssue({
+          code: "custom",
+          path: [field],
+          message: `${field} reports UNOBSERVED while ${boundary} boundary evidence is present`,
+        });
+      }
+      if (value[field] !== "UNOBSERVED" && !hasEvidence) {
+        ctx.addIssue({
+          code: "custom",
+          path: [field],
+          message: `${field} claims a measurement with no ${boundary} boundary evidence`,
+        });
+      }
+    }
+  });
 export type WriterContextShadowAuthorityIsolationV0 = z.infer<
   typeof WriterContextShadowAuthorityIsolationV0Schema
 >;
@@ -183,6 +268,10 @@ export const WriterContextShadowCompileTelemetryV0Schema =
   WriterContextLaunchTelemetryCommonV0Schema.extend({
     stage: z.literal("SHADOW_COMPILE"),
     mode: z.literal("SHADOW"),
+    /** recordHash of the SHADOW LAUNCH this dual run belongs to. */
+    parentLaunchRecordHash: Sha256Schema,
+    /** recordHash of the SHADOW_PLAN this dual run compiled from. */
+    parentPlanRecordHash: Sha256Schema,
     legacyPromptHash: Sha256Schema.nullable(),
     v2BundleHash: Sha256Schema.nullable(),
     routePlanDiff: WriterContextShadowRoutePlanDiffV0Schema,

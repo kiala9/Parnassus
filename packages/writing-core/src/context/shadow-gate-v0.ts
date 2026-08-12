@@ -1,10 +1,16 @@
 import type {
+  WriterContextLaunchRunTelemetryV0,
   WriterContextLaunchTelemetryV0,
   WriterContextShadowAuthorityIsolationV0,
   WriterContextShadowCompileTelemetryV0,
   WriterContextShadowIsolationObservationV0,
   WriterContextShadowPlanTelemetryV0,
 } from "@muses/writing-contracts";
+import {
+  WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0,
+  WRITER_CONTEXT_SHADOW_ISOLATION_FIELD_BOUNDARIES_V0,
+} from "@muses/writing-contracts";
+import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
 
 /**
  * What the gate actually looked at. Reported alongside the verdict so a green
@@ -28,13 +34,10 @@ export interface ShadowGateResultV0 {
   readonly coverage: ShadowGateCoverageV0;
 }
 
-const ISOLATION_FIELDS_V0 = [
-  "chapterSpecAcceptance",
-  "readyManifestWrite",
-  "archiveWrite",
-  "authorityMint",
-  "runStateMutation",
-] as const;
+const ISOLATION_FIELD_BOUNDARIES_V0 = WRITER_CONTEXT_SHADOW_ISOLATION_FIELD_BOUNDARIES_V0;
+const ISOLATION_BOUNDARY_IDS_V0: ReadonlySet<string> = new Set(
+  WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0,
+);
 
 function shadowCompileRecords(
   records: readonly WriterContextLaunchTelemetryV0[],
@@ -91,7 +94,7 @@ function verifyAuthorityIsolation(
   }
   // Unmeasured is treated exactly as harshly as an observed write: the gate
   // may only pass on evidence that something watched the boundary.
-  for (const field of ISOLATION_FIELDS_V0) {
+  for (const [field] of ISOLATION_FIELD_BOUNDARIES_V0) {
     const detail = describeObservation(isolation[field]);
     if (detail !== undefined) {
       failures.push(`${where}: authorityIsolation.${field} ${detail}`);
@@ -99,6 +102,36 @@ function verifyAuthorityIsolation(
   }
   if (isolation.observedBoundaries.length === 0) {
     failures.push(`${where}: authorityIsolation lists no instrumented boundary`);
+  }
+
+  // The listed boundaries have to be the five real ones, and each observation
+  // has to name a boundary that is actually in the list. Without this the
+  // evidence is self-declared: any string at all would satisfy "instrumented".
+  const instrumented = new Set<string>();
+  for (const entry of isolation.observedBoundaries) {
+    const separator = entry.indexOf(":");
+    const boundary = separator <= 0 ? "" : entry.slice(0, separator);
+    const evidenceId = separator <= 0 ? "" : entry.slice(separator + 1).trim();
+    if (!ISOLATION_BOUNDARY_IDS_V0.has(boundary) || evidenceId.length === 0) {
+      failures.push(
+        `${where}: authorityIsolation lists unrecognised boundary evidence "${entry}"`,
+      );
+      continue;
+    }
+    instrumented.add(boundary);
+  }
+  for (const [field, boundary] of ISOLATION_FIELD_BOUNDARIES_V0) {
+    const hasEvidence = instrumented.has(boundary);
+    if (isolation[field] !== "UNOBSERVED" && !hasEvidence) {
+      failures.push(
+        `${where}: authorityIsolation.${field} claims a measurement with no ${boundary} boundary evidence`,
+      );
+    }
+    if (isolation[field] === "UNOBSERVED" && hasEvidence) {
+      failures.push(
+        `${where}: authorityIsolation.${field} reports UNOBSERVED while ${boundary} boundary evidence is present`,
+      );
+    }
   }
   return failures;
 }
@@ -121,6 +154,11 @@ function evaluateCompileRecord(
     // (including null↔null when v2 is blocked / unavailable).
     if (plan.compileHash !== record.v2BundleHash) {
       failures.push(`${where}: SHADOW_PLAN.compileHash unbound from SHADOW_COMPILE.v2BundleHash`);
+    }
+    // Same bind on the legacy side, so a legacy result from another run cannot
+    // be spliced under a plan record that never produced it.
+    if (plan.legacyCompileHash !== record.legacyPromptHash) {
+      failures.push(`${where}: SHADOW_PLAN.legacyCompileHash unbound from SHADOW_COMPILE.legacyPromptHash`);
     }
     failures.push(...verifyAuthorityIsolation(record.authorityIsolation, {
       bookId: plan.bookId,
@@ -181,6 +219,13 @@ function evaluateCompileRecord(
     failures.push(`${where}: claims a route fingerprint comparison without both fingerprints`);
   }
 
+  // The converse hole: holding both fingerprints while reporting no comparison
+  // is a dual run that had everything it needed and diffed nothing.
+  if (!diff.routeFingerprintCompared
+    && diff.legacyRouteFingerprint !== null && diff.v2RouteFingerprint !== null) {
+    failures.push(`${where}: holds both route fingerprints but reports no comparison`);
+  }
+
   if (record.legacyPromptHash === null || record.legacyPromptHash.trim() === "") {
     failures.push(`${where}: missing legacyPromptHash`);
   }
@@ -196,6 +241,62 @@ function evaluateCompileRecord(
     failures.push(`${where}: blocked dual-run lacks sourced blockerCodes`);
   }
 
+  return failures;
+}
+
+function stageKey(record: { readonly runId: string; readonly chapter: number }): string {
+  return `${record.runId}@${record.chapter}`;
+}
+
+/**
+ * A recordHash that is not the digest of its own payload binds nothing: the
+ * parent links below would then just be numbers agreeing with other numbers.
+ */
+function recordHashFailures(records: readonly WriterContextLaunchTelemetryV0[]): string[] {
+  const failures: string[] = [];
+  for (const record of records) {
+    const { recordHash, ...payload } = record;
+    if (recordHash !== sha256CanonicalJson(payload as unknown as JsonValue)) {
+      failures.push(`${stageKey(record)}: ${record.stage} recordHash is not the digest of its payload`);
+    }
+  }
+  return failures;
+}
+
+/** One stage record per run/chapter. A second one is a ledger nobody can read. */
+function duplicateStageFailures(
+  records: readonly { readonly runId: string; readonly chapter: number }[],
+  stage: string,
+): string[] {
+  const seen = new Map<string, number>();
+  for (const record of records) {
+    const key = stageKey(record);
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  return [...seen.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([key, count]) => `${key}: duplicate ${stage} records in ledger (${count})`);
+}
+
+/** Parent links, verified in the direction the evidence actually flows. */
+function chainFailures(input: {
+  readonly launch: WriterContextLaunchRunTelemetryV0;
+  readonly plan: WriterContextShadowPlanTelemetryV0 | undefined;
+  readonly compile: WriterContextShadowCompileTelemetryV0 | undefined;
+}): string[] {
+  const failures: string[] = [];
+  const where = stageKey(input.launch);
+  if (input.plan !== undefined && input.plan.parentLaunchRecordHash !== input.launch.recordHash) {
+    failures.push(`${where}: SHADOW_PLAN.parentLaunchRecordHash unbound from the SHADOW LAUNCH record`);
+  }
+  if (input.compile !== undefined) {
+    if (input.compile.parentLaunchRecordHash !== input.launch.recordHash) {
+      failures.push(`${where}: SHADOW_COMPILE.parentLaunchRecordHash unbound from the SHADOW LAUNCH record`);
+    }
+    if (input.plan !== undefined && input.compile.parentPlanRecordHash !== input.plan.recordHash) {
+      failures.push(`${where}: SHADOW_COMPILE.parentPlanRecordHash unbound from the SHADOW_PLAN record`);
+    }
+  }
   return failures;
 }
 
@@ -224,7 +325,8 @@ export function evaluateShadowGateV0(
   }
 
   const shadowLaunches = records.filter(
-    (record) => record.stage === "LAUNCH" && record.mode === "SHADOW",
+    (record): record is WriterContextLaunchRunTelemetryV0 =>
+      record.stage === "LAUNCH" && record.mode === "SHADOW",
   );
   if (shadowLaunches.length === 0) {
     return { ok: false, failures: ["no SHADOW LAUNCH record in ledger"], coverage: emptyCoverage() };
@@ -232,6 +334,11 @@ export function evaluateShadowGateV0(
 
   const plans = shadowPlanRecords(records);
   const compiles = shadowCompileRecords(records);
+
+  failures.push(...recordHashFailures(records));
+  failures.push(...duplicateStageFailures(shadowLaunches, "SHADOW LAUNCH"));
+  failures.push(...duplicateStageFailures(plans, "SHADOW_PLAN"));
+  failures.push(...duplicateStageFailures(compiles, "SHADOW_COMPILE"));
 
   let comparableDualRuns = 0;
   let v2UnavailableRuns = 0;
@@ -263,15 +370,26 @@ export function evaluateShadowGateV0(
       if (diff.routeFingerprintCompared) routeFingerprintComparedRuns += 1;
       failures.push(...evaluateCompileRecord(compile, plan));
     }
+
+    failures.push(...chainFailures({ launch, plan, compile }));
   }
 
-  // Orphan COMPILE records (no matching SHADOW LAUNCH) are also fail-closed.
+  // Orphan stage records (no matching SHADOW LAUNCH) are fail-closed in both
+  // directions: a PLAN nobody launched is as unreadable as a COMPILE.
   for (const compile of compiles) {
     const matchedLaunch = shadowLaunches.some(
       (launch) => launch.runId === compile.runId && launch.chapter === compile.chapter,
     );
     if (!matchedLaunch) {
-      failures.push(`${compile.runId}@${compile.chapter}: orphan SHADOW_COMPILE without SHADOW LAUNCH`);
+      failures.push(`${stageKey(compile)}: orphan SHADOW_COMPILE without SHADOW LAUNCH`);
+    }
+  }
+  for (const plan of plans) {
+    const matchedLaunch = shadowLaunches.some(
+      (launch) => launch.runId === plan.runId && launch.chapter === plan.chapter,
+    );
+    if (!matchedLaunch) {
+      failures.push(`${stageKey(plan)}: orphan SHADOW_PLAN without SHADOW LAUNCH`);
     }
   }
 

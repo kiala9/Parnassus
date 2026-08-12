@@ -85,6 +85,8 @@ describe("FsRunArchiveStore", () => {
       candidateHash: null,
       compileHash: null,
       legacyOutputHash: `sha256:${"2".repeat(64)}`,
+      legacyCompileHash: `sha256:${"3".repeat(64)}`,
+      parentLaunchRecordHash: `sha256:${"4".repeat(64)}`,
       blocker: { code: "SHADOW_ONLY", detail: "diagnostic" },
     });
     const file = path.join(root, ".swarm", "runs", "r1", "events.jsonl");

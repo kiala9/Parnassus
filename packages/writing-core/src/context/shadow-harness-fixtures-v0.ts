@@ -19,9 +19,11 @@ import {
   deriveShadowPostPlanRoutePlanV0,
   emptyShadowLegacyComposerInputV0,
   instrumentShadowWriteBoundaryV0,
+  runShadowHarnessV0,
   type ShadowHarnessInputV0,
   type ShadowIsolationProbeV0,
 } from "./shadow-harness-v0.js";
+import type { RoutePlan } from "@muses/writing-contracts";
 
 const hash = (value: unknown) => sha256CanonicalJson(value as JsonValue);
 const BOOK_ID = "shadow-harness-gate-v0";
@@ -391,6 +393,19 @@ export function shadowHarnessFixtureInputsV0(): readonly {
   ]);
 }
 
+/**
+ * The v2 post-plan route this input actually derives, so a route must-fail
+ * fixture can perturb the real decision set instead of a guessed one.
+ */
+function v2PostPlanRoutePlanFor(input: ShadowHarnessInputV0): RoutePlan {
+  if (input.v2.kind === "UNAVAILABLE") {
+    throw new Error("v2PostPlanRoutePlanFor: requires a frozen v2 input");
+  }
+  const signals = runShadowHarnessV0(input).routeSignals;
+  if (signals === null) throw new Error("v2PostPlanRoutePlanFor: v2 produced no route signals");
+  return deriveShadowPostPlanRoutePlanV0(signals, input.v2.frozenInput.runProtocolFence);
+}
+
 /** Fixtures that MUST make the harness and/or gate fail (prove fail-closed). */
 export function shadowHarnessMustFailFixtureInputsV0(): readonly {
   readonly id: string;
@@ -401,6 +416,30 @@ export function shadowHarnessMustFailFixtureInputsV0(): readonly {
   const scalar = scalarAccepted();
   const emptyFrozen = frozenFromMinimal(empty);
   const scalarFrozen = frozenFromMinimal(scalar, { codexEntry: scalar.codexEntry });
+
+  const routeBase = withIdentity({
+    legacy: emptyShadowLegacyComposerInputV0(1),
+    v2: {
+      runId: "run-shadow-fail-route-compare",
+      chapterSpecId: emptyFrozen.compileInput.chapterSpec.artifactId,
+      frozenInput: emptyFrozen,
+      derivePostPlanRoutePlan: deriveShadowPostPlanRoutePlanV0,
+    },
+  });
+  const v2Route = v2PostPlanRoutePlanFor(routeBase);
+  const withLegacyRoute = (
+    id: string,
+    runId: string,
+    decisions: RoutePlan["decisions"],
+  ) => Object.freeze({
+    id,
+    expectGateOk: false as const,
+    input: {
+      ...routeBase,
+      v2: routeBase.v2.kind === "UNAVAILABLE" ? routeBase.v2 : { ...routeBase.v2, runId },
+      legacyRoutePlan: { ...v2Route, decisions },
+    } satisfies ShadowHarnessInputV0,
+  });
 
   const emptyValidatorsFrozen: FrozenWriterContextMaterializationInputV0 = {
     ...scalarFrozen,
@@ -461,11 +500,33 @@ export function shadowHarnessMustFailFixtureInputsV0(): readonly {
         },
       }),
     }),
+    // A route comparison that skips an agent, invents one, or tolerates a
+    // different route is a comparison of nothing. One fixture per shape.
+    withLegacyRoute(
+      "fail-route-agent-missing-in-legacy",
+      "run-shadow-fail-route-missing-agent",
+      v2Route.decisions.filter((decision) => decision.agent !== "auditor"),
+    ),
+    withLegacyRoute(
+      "fail-route-agent-missing-in-v2",
+      "run-shadow-fail-route-extra-agent",
+      [
+        ...v2Route.decisions,
+        { agent: "composer", route: "composer-route-legacy-only", reasons: ["legacy-only"] },
+      ],
+    ),
+    withLegacyRoute(
+      "fail-route-decision-diverges",
+      "run-shadow-fail-route-divergence",
+      v2Route.decisions.map((decision) => decision.agent === "writer"
+        ? { ...decision, route: "writer-route-legacy-only" }
+        : decision),
+    ),
   ]);
 }
 
 export const SHADOW_HARNESS_FIXTURE_NOTE_V0 =
-  "v0 fixtures: 3 green dual-runs (Phase-1 empty + Task 17 empty/scalar) plus must-fail fixtures (empty validators / typed-signal ignore / required-ref divergence). Runner validates fixture evidence only — not a live Electron SHADOW session replay.";
+  "v0 fixtures: 3 green dual-runs (Phase-1 empty + Task 17 empty/scalar) plus must-fail fixtures (empty validators / typed-signal ignore / required-ref divergence / route agent missing in legacy / route agent missing in v2 / route decision divergence). Runner validates fixture evidence only — not a live Electron SHADOW session replay.";
 
 export {
   emptyAccepted as shadowHarnessEmptyAcceptedFixtureV0,

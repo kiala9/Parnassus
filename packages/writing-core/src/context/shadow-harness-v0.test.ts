@@ -20,6 +20,7 @@ import {
   instrumentShadowWriteBoundaryV0,
   runShadowHarnessV0,
   buildShadowCompileTelemetryV0,
+  buildShadowPlanTelemetryV0,
   type ShadowHarnessInputV0,
   type ShadowHarnessResultV0,
 } from "./shadow-harness-v0.js";
@@ -281,7 +282,7 @@ function instrumentedPairedInput(kind: "empty" | "scalar") {
 function ledgerFor(input: ShadowHarnessInputV0, harness: ShadowHarnessResultV0, fixtureId: string) {
   const ledger = new WriterContextLaunchTelemetryLedgerV0();
   const runId = input.v2.runId;
-  ledger.accept(buildWriterContextLaunchTelemetryV0({
+  const launch = buildWriterContextLaunchTelemetryV0({
     schemaVersion: "writer-context-launch-telemetry-v0",
     runId,
     bookId: input.bookId,
@@ -289,24 +290,25 @@ function ledgerFor(input: ShadowHarnessInputV0, harness: ShadowHarnessResultV0, 
     stage: "LAUNCH",
     mode: "SHADOW",
     launchConfigHash: hash({ mode: "SHADOW", fixture: fixtureId }),
-  }));
-  ledger.accept(buildWriterContextLaunchTelemetryV0({
-    schemaVersion: "writer-context-launch-telemetry-v0",
+  });
+  ledger.accept(launch);
+  const plan = buildShadowPlanTelemetryV0({
     runId,
     bookId: input.bookId,
     chapter: input.chapter,
-    stage: "SHADOW_PLAN",
-    mode: "SHADOW",
+    parentLaunchRecordHash: launch.recordHash,
     frozenInputHash: input.frozenInputHash,
     candidateHash: input.candidateHash,
-    compileHash: harness.v2BundleHash,
-    legacyOutputHash: harness.legacyPromptHash,
-    blocker: null,
-  }));
+    legacyOutputHash: harness.legacyPromptHash ?? input.frozenInputHash,
+    harness,
+  });
+  ledger.accept(plan);
   ledger.accept(buildShadowCompileTelemetryV0({
     runId,
     bookId: input.bookId,
     chapter: input.chapter,
+    parentLaunchRecordHash: launch.recordHash,
+    parentPlanRecordHash: plan.recordHash,
     harness,
   }));
   return ledger;
@@ -345,7 +347,13 @@ describe("shadow harness v0 isolation is measured, not declared", () => {
 
   it("an uninstrumented boundary reports UNOBSERVED and fails the gate", () => {
     const probe = createShadowIsolationProbeV0();
-    probe.instrument("ARCHIVE", "partial-instrumentation");
+    instrumentShadowWriteBoundaryV0(
+      probe,
+      "ARCHIVE",
+      "partial-instrumentation",
+      { commit: () => undefined },
+      ["commit"],
+    );
     const input = { ...pairedHarnessInput("empty"), isolationProbe: probe };
 
     const result = runShadowHarnessV0(input);

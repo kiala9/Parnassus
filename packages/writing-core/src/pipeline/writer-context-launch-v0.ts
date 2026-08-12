@@ -439,6 +439,15 @@ export class WriterContextLaunchTelemetryLedgerV0 {
     return "APPLIED";
   }
 
+  /** The retained record for one stage, so a child record can bind to it. */
+  retainedRecord(
+    runId: string,
+    chapter: number,
+    stage: WriterContextLaunchTelemetryStageV0,
+  ): WriterContextLaunchTelemetryV0 | undefined {
+    return this.#records.get(writerContextLaunchTelemetryKeyV0({ runId, chapter, stage }));
+  }
+
   launchMode(runId: string, chapter: number): WriterContextLaunchModeV0 {
     const retained = this.#records.get(writerContextLaunchTelemetryKeyV0({ runId, chapter, stage: "LAUNCH" }));
     return retained?.stage === "LAUNCH" ? retained.mode : WRITER_CONTEXT_LAUNCH_MODE_DEFAULT_V0;

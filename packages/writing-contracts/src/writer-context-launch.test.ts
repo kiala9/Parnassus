@@ -50,9 +50,11 @@ describe("writer context launch contracts", () => {
         ...common,
         stage: "SHADOW_PLAN",
         mode: "SHADOW",
+        parentLaunchRecordHash: HASH,
         frozenInputHash: HASH,
         candidateHash: null,
         compileHash: null,
+        legacyCompileHash: null,
         legacyOutputHash: HASH,
         blocker: { code: "NO_STRICT_CANDIDATE", detail: "legacy only" },
       }).stage,
@@ -62,6 +64,8 @@ describe("writer context launch contracts", () => {
         ...common,
         stage: "SHADOW_COMPILE",
         mode: "SHADOW",
+        parentLaunchRecordHash: HASH,
+        parentPlanRecordHash: HASH,
         legacyPromptHash: HASH,
         v2BundleHash: HASH,
         routePlanDiff: {
@@ -85,10 +89,16 @@ describe("writer context launch contracts", () => {
           chapter: 1,
           frozenInputHash: HASH,
           candidateHash: null,
-          observedBoundaries: ["ARCHIVE:store"],
+          observedBoundaries: [
+            "ARCHIVE:store",
+            "CHAPTER_SPEC_ACCEPTANCE:spec",
+            "READY_MANIFEST:manifest",
+            "RUN_STATE:state",
+          ],
           chapterSpecAcceptance: "NO_WRITE_OBSERVED",
           readyManifestWrite: "NO_WRITE_OBSERVED",
           archiveWrite: "NO_WRITE_OBSERVED",
+          // No AUTHORITY_MINT evidence, so the only honest value is UNOBSERVED.
           authorityMint: "UNOBSERVED",
           runStateMutation: "WRITE_OBSERVED",
         },
@@ -118,6 +128,8 @@ describe("writer context launch contracts", () => {
       recordHash: HASH,
       stage: "SHADOW_COMPILE",
       mode: "SHADOW",
+      parentLaunchRecordHash: HASH,
+      parentPlanRecordHash: HASH,
       legacyPromptHash: HASH,
       v2BundleHash: null,
       routePlanDiff: {
@@ -159,6 +171,41 @@ describe("writer context launch contracts", () => {
     ).toBe(false);
     expect(
       WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({ archiveWritten: false })).success,
+    ).toBe(false);
+
+    // Nor does the self-declared shape that replaced it: a boundary evidence
+    // string that names no real boundary is not evidence.
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({
+        observedBoundaries: ["FAKE:any"],
+        archiveWrite: "NO_WRITE_OBSERVED",
+      })).success,
+    ).toBe(false);
+    // A measurement with no seam behind it, and a seam with no measurement,
+    // are both rejected: the two have to agree boundary by boundary.
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({
+        observedBoundaries: ["ARCHIVE:store"],
+        readyManifestWrite: "NO_WRITE_OBSERVED",
+        archiveWrite: "NO_WRITE_OBSERVED",
+      })).success,
+    ).toBe(false);
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({
+        observedBoundaries: ["ARCHIVE:store"],
+      })).success,
+    ).toBe(false);
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({
+        observedBoundaries: ["ARCHIVE:store"],
+        archiveWrite: "NO_WRITE_OBSERVED",
+      })).success,
+    ).toBe(true);
+    expect(
+      WriterContextLaunchTelemetryV0Schema.safeParse(shadowCompile({
+        observedBoundaries: ["ARCHIVE:   "],
+        archiveWrite: "NO_WRITE_OBSERVED",
+      })).success,
     ).toBe(false);
   });
 

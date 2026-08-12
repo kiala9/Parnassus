@@ -192,6 +192,7 @@ import {
 } from "./writer-context-launch-v0.js";
 import {
   buildShadowCompileTelemetryV0,
+  buildShadowPlanTelemetryV0,
   createShadowIsolationProbeV0,
   runShadowHarnessV0,
   type ShadowHarnessResultV0,
@@ -4502,26 +4503,35 @@ export class Pipeline {
     const candidate = output !== null && typeof output === "object" && "chapterSpecCandidate" in output
       ? (output as { readonly chapterSpecCandidate: unknown }).chapterSpecCandidate
       : undefined;
+    // Every stage record names the record it descends from, so the gate can
+    // verify one chain instead of three loose rows that happen to agree.
+    const launchRecord = this.#writerContextLaunchTelemetry.retainedRecord(runId, chapter, "LAUNCH");
+    if (launchRecord?.stage !== "LAUNCH") {
+      throw Object.assign(
+        new Error("INCOMPLETE_CONTEXT_CONTRACT: SHADOW dual-run telemetry requires a retained LAUNCH record"),
+        { code: "INCOMPLETE_CONTEXT_CONTRACT" as const },
+      );
+    }
     // Preferred isolation: mandatory authorityIsolation on SHADOW_COMPILE
     // (bound to plan identity hashes). Structural gates still prevent accept /
     // READY / archive / authority writes under SHADOW.
-    this.emitWriterContextLaunchTelemetry(buildWriterContextLaunchTelemetryV0({
-      schemaVersion: "writer-context-launch-telemetry-v0",
+    const planRecord = buildShadowPlanTelemetryV0({
       runId,
       bookId: this.bookId,
       chapter,
-      stage: "SHADOW_PLAN",
-      mode: "SHADOW",
+      parentLaunchRecordHash: launchRecord.recordHash,
       frozenInputHash: sha256Utf8(safeStringify(input)),
       candidateHash: candidate === undefined ? null : sha256Utf8(safeStringify(candidate)),
-      compileHash: harness.v2BundleHash,
       legacyOutputHash: sha256Utf8(safeStringify(output)),
-      blocker: null,
-    }));
+      harness,
+    });
+    this.emitWriterContextLaunchTelemetry(planRecord);
     this.emitWriterContextLaunchTelemetry(buildShadowCompileTelemetryV0({
       runId,
       bookId: this.bookId,
       chapter,
+      parentLaunchRecordHash: launchRecord.recordHash,
+      parentPlanRecordHash: planRecord.recordHash,
       harness,
     }));
   }

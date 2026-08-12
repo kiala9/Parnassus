@@ -200,6 +200,28 @@ describe("Pipeline Writer-context launch modes", () => {
     // The legacy side hashes the real Composer chain, not an empty stand-in.
     expect((compile as { readonly legacyPromptHash: string | null }).legacyPromptHash)
       .toMatch(/^sha256:[0-9a-f]{64}$/);
+
+    // Live SHADOW emits one chain, not three rows that happen to agree: each
+    // stage names the record hash of the record it descends from.
+    const launchRecord = bus.historyOf("pipeline.writerContextLaunchTelemetry")
+      .find((event) => event.telemetry.stage === "LAUNCH")?.telemetry;
+    const chain = {
+      launch: launchRecord as { readonly recordHash: string } | undefined,
+      plan: plan as {
+        readonly recordHash: string;
+        readonly parentLaunchRecordHash: string;
+        readonly legacyCompileHash: string | null;
+      } | undefined,
+      compile: compile as {
+        readonly parentLaunchRecordHash: string;
+        readonly parentPlanRecordHash: string;
+        readonly legacyPromptHash: string | null;
+      } | undefined,
+    };
+    expect(chain.plan?.parentLaunchRecordHash).toBe(chain.launch?.recordHash);
+    expect(chain.compile?.parentLaunchRecordHash).toBe(chain.launch?.recordHash);
+    expect(chain.compile?.parentPlanRecordHash).toBe(chain.plan?.recordHash);
+    expect(chain.plan?.legacyCompileHash).toBe(chain.compile?.legacyPromptHash);
   });
 
   it("installs formal persistence only after an eligible canary preflight", () => {

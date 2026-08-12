@@ -8,10 +8,16 @@ import type {
   UnboundCompileResultV0,
   WriterContextShadowAuthorityIsolationV0,
   WriterContextShadowCompileTelemetryV0,
+  WriterContextShadowIsolationBoundaryV0,
   WriterContextShadowIsolationObservationV0,
+  WriterContextShadowPlanTelemetryV0,
   WriterContextShadowRoutePlanDiffV0,
 } from "@muses/writing-contracts";
-import { emptyRuntimeState } from "@muses/writing-contracts";
+import {
+  emptyRuntimeState,
+  WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0,
+  WRITER_CONTEXT_SHADOW_ISOLATION_FIELD_BOUNDARIES_V0,
+} from "@muses/writing-contracts";
 import {
   canonicalJsonStringify,
   sha256CanonicalJson,
@@ -43,25 +49,24 @@ import {
 } from "./materialize-writer-context-v0.js";
 import type { Immutable } from "./execution-context-v0.js";
 import { buildWriterContextLaunchTelemetryV0 } from "../pipeline/writer-context-launch-v0.js";
+import {
+  assertLiveShadowIsolationProbeV0,
+  assertShadowIsolationSeamCapabilityV0,
+  brandShadowIsolationProbeV0,
+  mintShadowIsolationSeamCapabilityV0,
+  type ShadowIsolationSeamCapabilityV0,
+} from "./shadow-isolation-seam-capability-v0.js";
+
+export type { ShadowIsolationSeamCapabilityV0 };
 
 /**
  * The five authority boundaries a SHADOW dual-run is forbidden to cross.
  * Each one is only reportable as clean if something instrumented it.
  */
-export type ShadowIsolationBoundaryV0 =
-  | "CHAPTER_SPEC_ACCEPTANCE"
-  | "READY_MANIFEST"
-  | "ARCHIVE"
-  | "AUTHORITY_MINT"
-  | "RUN_STATE";
+export type ShadowIsolationBoundaryV0 = WriterContextShadowIsolationBoundaryV0;
 
-export const SHADOW_ISOLATION_BOUNDARIES_V0: readonly ShadowIsolationBoundaryV0[] = Object.freeze([
-  "CHAPTER_SPEC_ACCEPTANCE",
-  "READY_MANIFEST",
-  "ARCHIVE",
-  "AUTHORITY_MINT",
-  "RUN_STATE",
-]);
+export const SHADOW_ISOLATION_BOUNDARIES_V0: readonly ShadowIsolationBoundaryV0[] =
+  WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0;
 
 export type ShadowIsolationWriteCountsV0 = Readonly<Record<ShadowIsolationBoundaryV0, number>>;
 
@@ -83,8 +88,17 @@ export interface ShadowIsolationObservationsV0 {
  * assert its own isolation.
  */
 export interface ShadowIsolationProbeV0 {
-  /** Bind a boundary to an instrumented object whose writes call {@link noteWrite}. */
-  instrument(boundary: ShadowIsolationBoundaryV0, evidenceId: string): void;
+  /**
+   * Bind a boundary to an instrumented object whose writes call
+   * {@link noteWrite}. Requires a live seam capability, which only
+   * {@link instrumentShadowWriteBoundaryV0} and {@link watch} can mint: a
+   * caller cannot declare a boundary instrumented without a real seam.
+   */
+  instrument(
+    boundary: ShadowIsolationBoundaryV0,
+    evidenceId: string,
+    seam: ShadowIsolationSeamCapabilityV0,
+  ): void;
   /**
    * Bind a boundary to observable state. The baseline is read immediately; any
    * later change is reported as an observed write.
@@ -116,7 +130,18 @@ export function createShadowIsolationProbeV0(): ShadowIsolationProbeV0 {
     }
     return trimmed;
   };
-  const register = (boundary: ShadowIsolationBoundaryV0, evidenceId: string): void => {
+  const register = (
+    boundary: ShadowIsolationBoundaryV0,
+    evidenceId: string,
+    seam: ShadowIsolationSeamCapabilityV0,
+  ): void => {
+    assertShadowIsolationSeamCapabilityV0(seam);
+    if (!(WRITER_CONTEXT_SHADOW_ISOLATION_BOUNDARIES_V0 as readonly string[]).includes(boundary)) {
+      throw Object.assign(
+        new Error(`CONTRACT_EDGE_MISMATCH: ${String(boundary)} is not a SHADOW isolation boundary`),
+        { code: "CONTRACT_EDGE_MISMATCH" as const },
+      );
+    }
     const trimmed = requireEvidenceId(evidenceId);
     const existing = evidence.get(boundary);
     if (existing === undefined) evidence.set(boundary, new Set([trimmed]));
@@ -129,10 +154,16 @@ export function createShadowIsolationProbeV0(): ShadowIsolationProbeV0 {
     if (counts[boundary] > 0 || changedWatches.has(boundary)) return "WRITE_OBSERVED";
     return evidence.has(boundary) ? "NO_WRITE_OBSERVED" : "UNOBSERVED";
   };
-  return {
+  return brandShadowIsolationProbeV0({
     instrument: register,
     watch(boundary, evidenceId, read) {
-      register(boundary, evidenceId);
+      if (typeof read !== "function") {
+        throw Object.assign(
+          new Error("CONTRACT_EDGE_MISMATCH: a watched boundary requires a real state read"),
+          { code: "CONTRACT_EDGE_MISMATCH" as const },
+        );
+      }
+      register(boundary, evidenceId, mintShadowIsolationSeamCapabilityV0("STATE_WATCH"));
       watches.push({ boundary, baseline: read(), read });
     },
     noteWrite(boundary) {
@@ -157,13 +188,18 @@ export function createShadowIsolationProbeV0(): ShadowIsolationProbeV0 {
         runStateMutation: observationFor("RUN_STATE", changed),
       });
     },
-  };
+  });
 }
 
 /**
  * Wrap an object so the named write methods report to the probe before
  * delegating. The wrapper is the only handle callers get, so any write through
  * it is counted; nothing here can decide it "did not really write".
+ *
+ * This is one of the two seams allowed to mint boundary evidence, so it first
+ * proves there is something to wrap: at least one named write method, each of
+ * them callable on the target. Wrapping nothing would register evidence for a
+ * boundary no write can reach.
  */
 export function instrumentShadowWriteBoundaryV0<T extends object>(
   probe: ShadowIsolationProbeV0,
@@ -172,7 +208,27 @@ export function instrumentShadowWriteBoundaryV0<T extends object>(
   target: T,
   writeMethods: readonly string[],
 ): T {
-  probe.instrument(boundary, evidenceId);
+  if (typeof target !== "object" || target === null) {
+    throw Object.assign(
+      new Error("CONTRACT_EDGE_MISMATCH: an instrumented write boundary requires a real target object"),
+      { code: "CONTRACT_EDGE_MISMATCH" as const },
+    );
+  }
+  if (writeMethods.length === 0) {
+    throw Object.assign(
+      new Error(`CONTRACT_EDGE_MISMATCH: ${boundary} instrumentation names no write method to intercept`),
+      { code: "CONTRACT_EDGE_MISMATCH" as const },
+    );
+  }
+  for (const method of writeMethods) {
+    if (typeof (target as Record<string, unknown>)[method] !== "function") {
+      throw Object.assign(
+        new Error(`CONTRACT_EDGE_MISMATCH: ${boundary} write method ${method} does not exist on the target`),
+        { code: "CONTRACT_EDGE_MISMATCH" as const },
+      );
+    }
+  }
+  probe.instrument(boundary, evidenceId, mintShadowIsolationSeamCapabilityV0("WRITE_WRAPPER"));
   const counted = new Set(writeMethods);
   return new Proxy(target, {
     get(object, property, _receiver) {
@@ -589,6 +645,7 @@ function assessV2ShadowPathV0(v2: ShadowHarnessV2InputV0): {
 
 export function runShadowHarnessV0(input: ShadowHarnessInputV0): ShadowHarnessResultV0 {
   const probe = input.isolationProbe ?? createShadowIsolationProbeV0();
+  assertLiveShadowIsolationProbeV0(probe);
   const legacy = assessLegacyShadowPathV0(input.legacy, input.chapter);
   const v2 = assessV2ShadowPathV0(input.v2);
 
@@ -629,16 +686,37 @@ export function runShadowHarnessV0(input: ShadowHarnessInputV0): ShadowHarnessRe
   const legacyRouteFp = input.legacyRoutePlan === undefined
     ? null
     : routeFingerprint(input.legacyRoutePlan);
-  const routeFingerprintCompared = legacyRouteFp !== null && v2RouteFp !== null;
-  if (routeFingerprintCompared && input.legacyRoutePlan !== undefined && v2.postPlanRoutePlan !== null) {
+  // Comparing only the v2 agents lets a missing legacy decision vanish, and an
+  // empty legacy set compare nothing while still reporting "compared". The
+  // comparison therefore walks the union of both agent sets, and only claims
+  // to have compared when it examined at least one agent.
+  let routeFingerprintCompared = false;
+  if (
+    input.legacyRoutePlan !== undefined && v2.postPlanRoutePlan !== null
+    && legacyRouteFp !== null && v2RouteFp !== null
+  ) {
     const legacyDecisions = routeDecisionsByAgent(input.legacyRoutePlan);
     const v2Decisions = routeDecisionsByAgent(v2.postPlanRoutePlan);
-    for (const [agent, v2Route] of v2Decisions) {
+    if (legacyDecisions.size !== input.legacyRoutePlan.decisions.length) {
+      unexplainedDivergenceCodes.push("LEGACY_ROUTE_DUPLICATE_AGENT");
+    }
+    if (v2Decisions.size !== v2.postPlanRoutePlan.decisions.length) {
+      unexplainedDivergenceCodes.push("V2_ROUTE_DUPLICATE_AGENT");
+    }
+    const agents = [...new Set([...legacyDecisions.keys(), ...v2Decisions.keys()])]
+      .sort((left, right) => left.localeCompare(right));
+    for (const agent of agents) {
       const legacyRoute = legacyDecisions.get(agent);
-      if (legacyRoute !== undefined && legacyRoute !== v2Route) {
+      const v2Route = v2Decisions.get(agent);
+      if (legacyRoute === undefined) {
+        unexplainedDivergenceCodes.push(`LEGACY_V2_ROUTE_AGENT_MISSING_IN_LEGACY:${agent}`);
+      } else if (v2Route === undefined) {
+        unexplainedDivergenceCodes.push(`LEGACY_V2_ROUTE_AGENT_MISSING_IN_V2:${agent}`);
+      } else if (legacyRoute !== v2Route) {
         unexplainedDivergenceCodes.push(`LEGACY_V2_ROUTE_DIVERGENCE:${agent}`);
       }
     }
+    routeFingerprintCompared = agents.length > 0;
   }
 
   const isolationWriteCounts = probe.writeCounts();
@@ -658,8 +736,13 @@ export function runShadowHarnessV0(input: ShadowHarnessInputV0): ShadowHarnessRe
     runStateMutation: observations.runStateMutation,
   };
 
+  // A watch-detected write never calls `noteWrite`, so `writeCounts()` alone
+  // misses it. Both channels are consulted here, at the same point, or a
+  // mutation the probe saw would reach the gate as a clean v2 result.
   const sideEffectObserved = SHADOW_ISOLATION_BOUNDARIES_V0.some(
     (boundary) => isolationWriteCounts[boundary] !== 0,
+  ) || WRITER_CONTEXT_SHADOW_ISOLATION_FIELD_BOUNDARIES_V0.some(
+    ([field]) => observations[field] === "WRITE_OBSERVED",
   );
 
   const blockerCodes = Object.freeze([
@@ -702,10 +785,45 @@ export function runShadowHarnessV0(input: ShadowHarnessInputV0): ShadowHarnessRe
   });
 }
 
+/**
+ * SHADOW_PLAN bound to its LAUNCH parent and carrying the legacy compile
+ * digest the dual run actually produced. Both bindings are what let the gate
+ * refuse a ledger spliced together from unrelated stages.
+ */
+export function buildShadowPlanTelemetryV0(input: {
+  readonly runId: string;
+  readonly bookId: string;
+  readonly chapter: number;
+  readonly parentLaunchRecordHash: Sha256;
+  readonly frozenInputHash: Sha256;
+  readonly candidateHash: Sha256 | null;
+  readonly legacyOutputHash: Sha256;
+  readonly harness: ShadowHarnessResultV0;
+  readonly blocker?: { readonly code: string; readonly detail: string } | null;
+}): WriterContextShadowPlanTelemetryV0 {
+  return buildWriterContextLaunchTelemetryV0({
+    schemaVersion: "writer-context-launch-telemetry-v0",
+    runId: input.runId,
+    bookId: input.bookId,
+    chapter: input.chapter,
+    stage: "SHADOW_PLAN",
+    mode: "SHADOW",
+    parentLaunchRecordHash: input.parentLaunchRecordHash,
+    frozenInputHash: input.frozenInputHash,
+    candidateHash: input.candidateHash,
+    compileHash: input.harness.v2BundleHash,
+    legacyCompileHash: input.harness.legacyPromptHash,
+    legacyOutputHash: input.legacyOutputHash,
+    blocker: input.blocker ?? null,
+  }) as WriterContextShadowPlanTelemetryV0;
+}
+
 export function buildShadowCompileTelemetryV0(input: {
   readonly runId: string;
   readonly bookId: string;
   readonly chapter: number;
+  readonly parentLaunchRecordHash: Sha256;
+  readonly parentPlanRecordHash: Sha256;
   readonly harness: ShadowHarnessResultV0;
 }): WriterContextShadowCompileTelemetryV0 {
   return buildWriterContextLaunchTelemetryV0({
@@ -715,6 +833,8 @@ export function buildShadowCompileTelemetryV0(input: {
     chapter: input.chapter,
     stage: "SHADOW_COMPILE",
     mode: "SHADOW",
+    parentLaunchRecordHash: input.parentLaunchRecordHash,
+    parentPlanRecordHash: input.parentPlanRecordHash,
     legacyPromptHash: input.harness.legacyPromptHash,
     v2BundleHash: input.harness.v2BundleHash,
     routePlanDiff: input.harness.routePlanDiff,

@@ -45,6 +45,7 @@ function appendDualRunLedger(deps, fixture, harness) {
   const {
     WriterContextLaunchTelemetryLedgerV0,
     buildWriterContextLaunchTelemetryV0,
+    buildShadowPlanTelemetryV0,
     buildShadowCompileTelemetryV0,
     sha256CanonicalJson,
   } = deps;
@@ -52,7 +53,7 @@ function appendDualRunLedger(deps, fixture, harness) {
   const runId = fixture.input.v2.runId;
   const bookId = fixture.input.bookId;
   const chapter = fixture.input.chapter;
-  ledger.accept(buildWriterContextLaunchTelemetryV0({
+  const launch = buildWriterContextLaunchTelemetryV0({
     schemaVersion: "writer-context-launch-telemetry-v0",
     runId,
     bookId,
@@ -60,24 +61,25 @@ function appendDualRunLedger(deps, fixture, harness) {
     stage: "LAUNCH",
     mode: "SHADOW",
     launchConfigHash: sha256CanonicalJson({ mode: "SHADOW", fixture: fixture.id }),
-  }));
-  ledger.accept(buildWriterContextLaunchTelemetryV0({
-    schemaVersion: "writer-context-launch-telemetry-v0",
+  });
+  ledger.accept(launch);
+  const plan = buildShadowPlanTelemetryV0({
     runId,
     bookId,
     chapter,
-    stage: "SHADOW_PLAN",
-    mode: "SHADOW",
+    parentLaunchRecordHash: launch.recordHash,
     frozenInputHash: fixture.input.frozenInputHash,
     candidateHash: fixture.input.candidateHash,
-    compileHash: harness.v2BundleHash,
-    legacyOutputHash: harness.legacyPromptHash,
-    blocker: null,
-  }));
+    legacyOutputHash: harness.legacyPromptHash ?? fixture.input.frozenInputHash,
+    harness,
+  });
+  ledger.accept(plan);
   ledger.accept(buildShadowCompileTelemetryV0({
     runId,
     bookId,
     chapter,
+    parentLaunchRecordHash: launch.recordHash,
+    parentPlanRecordHash: plan.recordHash,
     harness,
   }));
   return ledger;
@@ -86,6 +88,7 @@ function appendDualRunLedger(deps, fixture, harness) {
 async function main() {
   let evaluateShadowGateV0;
   let runShadowHarnessV0;
+  let buildShadowPlanTelemetryV0;
   let buildShadowCompileTelemetryV0;
   let shadowHarnessFixtureInputsV0;
   let shadowHarnessMustFailFixtureInputsV0;
@@ -98,6 +101,7 @@ async function main() {
     const core = await import("@muses/writing-core");
     evaluateShadowGateV0 = core.evaluateShadowGateV0;
     runShadowHarnessV0 = core.runShadowHarnessV0;
+    buildShadowPlanTelemetryV0 = core.buildShadowPlanTelemetryV0;
     buildShadowCompileTelemetryV0 = core.buildShadowCompileTelemetryV0;
     shadowHarnessFixtureInputsV0 = core.shadowHarnessFixtureInputsV0;
     shadowHarnessMustFailFixtureInputsV0 = core.shadowHarnessMustFailFixtureInputsV0;
@@ -119,6 +123,7 @@ async function main() {
     const canonical = await loadDistOrSrc("../dist/context/canonical-json.js", "../src/context/canonical-json.ts");
     evaluateShadowGateV0 = gate.evaluateShadowGateV0;
     runShadowHarnessV0 = harness.runShadowHarnessV0;
+    buildShadowPlanTelemetryV0 = harness.buildShadowPlanTelemetryV0;
     buildShadowCompileTelemetryV0 = harness.buildShadowCompileTelemetryV0;
     shadowHarnessFixtureInputsV0 = fixtures.shadowHarnessFixtureInputsV0;
     shadowHarnessMustFailFixtureInputsV0 = fixtures.shadowHarnessMustFailFixtureInputsV0;
@@ -131,6 +136,7 @@ async function main() {
   const deps = {
     WriterContextLaunchTelemetryLedgerV0,
     buildWriterContextLaunchTelemetryV0,
+    buildShadowPlanTelemetryV0,
     buildShadowCompileTelemetryV0,
     sha256CanonicalJson,
   };
