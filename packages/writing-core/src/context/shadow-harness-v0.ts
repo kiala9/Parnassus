@@ -732,10 +732,10 @@ export function emptyShadowLegacyComposerInputV0(chapter = 1): ShadowLegacyCompo
     atChapter: chapter,
     codex: [],
     readModel: {
-      characters: state.characters ?? [],
-      hooks: state.hooks ?? [],
-      secrets: state.secrets ?? [],
-      summaries: state.summaries ?? [],
+      characters: [],
+      hooks: [],
+      secrets: [],
+      summaries: [],
     },
     totalContextBudgetTokens: 6000,
   };

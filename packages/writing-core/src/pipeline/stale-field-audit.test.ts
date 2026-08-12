@@ -148,8 +148,8 @@ const BOOKBIBLE_READ_ALLOWED: readonly AllowedHit[] = [
 // "gating expression" test) — line-only trust is not permitted.
 const BOOKBIBLE_WRITE_ALLOWED: readonly AllowedHit[] = [
   { file: "packages/writing-core/src/pipeline/hydrate-runtime-state.ts", line: 178, reason: "hydrate producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
-  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 7664, reason: "createBook StatePatchProposal producer: V1-only; createBook rejects V2 fail-loud upstream (branch + throw message)", gate: ["if (foundationVersion === 2)", "V2 books do not use the legacy StatePatchProposal flow"], gateScope: "file" },
-  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 8089, reason: "applyBookBibleContent producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
+  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 7849, reason: "createBook StatePatchProposal producer: V1-only; createBook rejects V2 fail-loud upstream (branch + throw message)", gate: ["if (foundationVersion === 2)", "V2 books do not use the legacy StatePatchProposal flow"], gateScope: "file" },
+  { file: "packages/writing-core/src/pipeline/pipeline.ts", line: 8274, reason: "applyBookBibleContent producer: all three mirror fields version-gated", gate: ['roles: isV2 ? ""', 'bookRules: isV2 ? ""', 'rawPendingHooks: isV2 ? ""'] },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 118, reason: "delta applier: writes patch.roles verbatim; gating is at the producers", gate: "next.bookBible.roles = patch.roles" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 119, reason: "delta applier: writes patch.bookRules verbatim; gating is at the producers", gate: "next.bookBible.bookRules = patch.bookRules" },
   { file: "packages/writing-core/src/diff/apply-delta.ts", line: 121, reason: "delta applier: writes patch.rawPendingHooks verbatim; gating is at the producers", gate: "next.bookBible.rawPendingHooks = patch.rawPendingHooks" },
