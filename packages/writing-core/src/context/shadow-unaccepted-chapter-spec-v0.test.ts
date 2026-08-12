@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ChapterSpecArtifactV2Schema } from "@muses/writing-contracts";
+import { ChapterSpecArtifactV2Schema, CodexEntrySchema, type CodexEntry } from "@muses/writing-contracts";
 import { sha256CanonicalJson, type JsonValue } from "./canonical-json.js";
+import { surfaceProjectionRegistrySnapshotV0 } from "./surface-projector-v0.js";
 import {
   SHADOW_NON_PERSISTING_WRITE_METHODS_V0,
   ShadowNonPersistingArtifactStoreV0,
@@ -47,6 +48,99 @@ describe("buildShadowUnacceptedChapterSpecProjectionV0", () => {
       .not.toBe(base.artifact.revision.contentHash);
     expect(projection(4, "turn-a").artifact.revision.contentHash)
       .not.toBe(base.artifact.revision.contentHash);
+  });
+});
+
+const cheatEntry = (overrides: Record<string, unknown> = {}): CodexEntry =>
+  CodexEntrySchema.parse({
+    id: "codex:cheat:scalar",
+    name: "天演外挂",
+    version: 3,
+    createdAt: "2026-08-09T00:00:00.000Z",
+    updatedAt: "2026-08-09T00:00:00.000Z",
+    kind: "cheat",
+    data: { cheatType: "system", maxLevel: 10, abilities: [], usageConstraints: [] },
+    ...overrides,
+  });
+
+const characterEntry = (): CodexEntry =>
+  CodexEntrySchema.parse({
+    id: "codex:character:lin",
+    name: "林",
+    version: 1,
+    createdAt: "2026-08-09T00:00:00.000Z",
+    updatedAt: "2026-08-09T00:00:00.000Z",
+    kind: "character",
+    data: { role: "protagonist", currentLocation: "山门" },
+  });
+
+function projectionOf(
+  declaredRequiredCodexRefs: readonly string[],
+  entries: readonly CodexEntry[],
+) {
+  return buildShadowUnacceptedChapterSpecProjectionV0({
+    bookId: "shadow-projection-book",
+    chapterNumber: 3,
+    objective: "objective 3",
+    plannerFingerprint: fingerprint({ planner: "turn-a" }),
+    declaredRequiredCodexRefs,
+    resolveCodexEntry: (entityId) => entries.find((entry) => entry.id === entityId),
+  });
+}
+
+describe("outline-derived CodexUse projection", () => {
+  it("carries the outline-declared scalar cheat as a real bound CodexUse", () => {
+    const entry = cheatEntry();
+    const { artifact } = projectionOf([entry.id], [entry]);
+    expect(artifact.spec.codexUses).toMatchObject([{
+      entityId: entry.id,
+      profile: "CONSTRAIN",
+      surfaceIntent: "EXPLICIT",
+      required: true,
+    }]);
+    const beat = artifact.spec.beats[0]!;
+    expect(beat.required).toBe(true);
+    expect(beat.dependency).toMatchObject({
+      kind: "BOUND",
+      codexUseIds: [artifact.spec.codexUses[0]!.useId],
+    });
+    // The claim schema is the code-owned scalar registry entry, not invented.
+    const scalar = surfaceProjectionRegistrySnapshotV0().entries
+      .find((candidate) => candidate.predicateSchemaId === "m1.scalar.number")!;
+    expect(beat.proofCriteria).toMatchObject([{
+      claimSchemaId: scalar.claimSchemaId,
+      claimSchemaVersion: scalar.claimSchemaVersion,
+      // Read this as tautological, never as evidence: the expectation is copied
+      // from the very entry the requirement resolves against.
+      expected: 10,
+    }]);
+  });
+
+  it("projects nothing for a ref the M1 slice cannot express, instead of guessing", () => {
+    // A character entry is a legitimate legacy required ref, and the M1 compiler
+    // has no way to express it. The projection must not invent a CodexUse for
+    // it — the required-ref divergence is the honest report.
+    const entry = characterEntry();
+    const { artifact } = projectionOf([entry.id], [entry]);
+    expect(artifact.spec.codexUses).toEqual([]);
+    expect(artifact.spec.beats).toEqual([]);
+  });
+
+  it("projects nothing for a cheat outside the maxLevel closed world", () => {
+    const entry = cheatEntry({ revealChapter: 9 });
+    expect(projectionOf([entry.id], [entry]).artifact.spec.codexUses).toEqual([]);
+  });
+
+  it("projects nothing when the declared ref no longer resolves", () => {
+    expect(projectionOf(["codex:cheat:gone"], []).artifact.spec.codexUses).toEqual([]);
+  });
+
+  it("projects nothing for more than one declared ref, which V0 cannot carry", () => {
+    // Pinned as an expressiveness limit, not as agreement evidence.
+    const entry = cheatEntry();
+    const other = cheatEntry({ id: "codex:cheat:second" });
+    expect(projectionOf([entry.id, other.id], [entry, other]).artifact.spec.codexUses)
+      .toEqual([]);
   });
 });
 

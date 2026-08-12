@@ -4420,6 +4420,11 @@ export class Pipeline {
         objective: legacyPlan.frontmatter.goal ?? legacyPlan.body,
         plannerFingerprint: sha256CanonicalJson(legacyPlan as unknown as JsonValue),
         ...(this.lengthContract === undefined ? {} : { length: this.lengthContract }),
+        // The outline is the same authority-free source the legacy side reads,
+        // so both sides of the required-ref diff start from identical inputs and
+        // only their resolution rules differ.
+        declaredRequiredCodexRefs: this.outlineCodexEntryIdsForChapter(chapter),
+        resolveCodexEntry: (entityId) => this.codexStore?.get(entityId) ?? undefined,
       });
       const readerStates = new ShadowNonPersistingArtifactStoreV0();
       const frozenInput = buildFrozenWriterContextMaterializationInputV0({
